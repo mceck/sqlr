@@ -356,7 +356,6 @@ impl SqlrApp {
         let current = self.active_tab().and_then(|t| t.conn.clone());
         let session = current.is_some();
         let fixed = 24.0 + gap // app mark
-            + divider
             + if session { 3.0 * (button + gap) + divider } else { 0.0 } // run, script, stop
             + if native { 0.0 } else { button + gap } // the compact menu, at least
             + divider
@@ -428,7 +427,6 @@ impl SqlrApp {
                     ))
                     .show(|ui| self.menu(ui));
             }
-            icons::toolbar_divider(ui);
 
             // The tab's connection, tinted with its own color (profile color as fallback).
             let chip = current
