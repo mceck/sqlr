@@ -447,6 +447,65 @@ pub fn main_window_is_key() -> bool {
             .is_some_and(|(key, main)| Retained::as_ptr(&key) == Retained::as_ptr(&main))
 }
 
+/// Centres the window's traffic lights in a custom title bar `height` points tall, as VS Code
+/// does. The window content runs behind the title bar, so the toolbar is the title bar and the
+/// buttons must sit on its middle line. AppKit resets the layout on resize and full screen, so
+/// the caller repeats this every frame; it writes only when something moved.
+pub fn center_traffic_lights(height: f32) {
+    use objc2_app_kit::NSWindowButton;
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let Some(window) = app.mainWindow().or_else(|| app.keyWindow()) else {
+        return;
+    };
+    let height = f64::from(height);
+    let Some(close) = window.standardWindowButton(NSWindowButton::CloseButton) else {
+        return;
+    };
+    // SAFETY: on the main thread, reading a live view's superview.
+    let Some(bar) = (unsafe { close.superview() }) else {
+        return;
+    };
+    // SAFETY: as above.
+    let Some(container) = (unsafe { bar.superview() }) else {
+        return;
+    };
+    // Full screen hides the title bar: nothing to place.
+    if window
+        .styleMask()
+        .contains(objc2_app_kit::NSWindowStyleMask::FullScreen)
+    {
+        return;
+    }
+    let window_height = window.frame().size.height;
+    let mut frame = container.frame();
+    let top = window_height - height;
+    if (frame.size.height - height).abs() > 0.5 || (frame.origin.y - top).abs() > 0.5 {
+        frame.size.height = height;
+        frame.origin.y = top;
+        container.setFrame(frame);
+        let mut inner = bar.frame();
+        inner.size.height = height;
+        bar.setFrame(inner);
+    }
+    for kind in [
+        NSWindowButton::CloseButton,
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ] {
+        if let Some(button) = window.standardWindowButton(kind) {
+            let mut f = button.frame();
+            let y = ((height - f.size.height) / 2.0).round();
+            if (f.origin.y - y).abs() > 0.5 {
+                f.origin.y = y;
+                button.setFrame(f);
+            }
+        }
+    }
+}
+
 /// Shows the standard AppKit About panel with sqlr's icon, version and credits.
 pub fn show_about() {
     let Some(mtm) = MainThreadMarker::new() else {

@@ -55,13 +55,13 @@ A tab's context menu closes it, closes the tabs to its left or right in the same
 
 #### Toolbar
 
-The toolbar starts with the app mark and the classic menus (File, Edit, View, Query, Tools, Help). On macOS the same menus live in the system menu bar instead, and the in-window menus fold into a single Menu button, then disappear as the window narrows.
+The toolbar starts with the sqlr logo and the classic menus (File, Edit, View, Query, Tools, Help). On macOS the same menus live in the system menu bar instead, and the in-window menus fold into a single Menu button, then disappear as the window narrows.
 
 Next is the connection chip, between 96 and 220 pixels wide, tinted with the Connection's color. It shows the Connection name and state, and opens a menu to switch Connection, connect, edit, reconnect or disconnect.
 
 The run controls are Run, Run script and Stop. Stop is shown while something runs and is also reachable with Escape. Transaction controls (commit, rollback, commit mode) sit next to them while a transaction is open, or under a More tools menu when space is short.
 
-The right side of the toolbar holds, in order, the Operations toggle with a count and a spinner while work runs, Preferences, the value panel toggle, history, the terminal toggle when the window is wide enough, a divider, and a search field that opens the Palette. A hairline separates the toolbar from the content.
+The right side of the toolbar holds, in order, the Operations toggle with a count and a spinner while work runs, Preferences, the value panel toggle, history, the terminal toggle when the window is wide enough, a divider, and a search field that opens the Palette. A hairline separates the toolbar from the content. On macOS the toolbar is the window's title bar, as in VS Code: the content runs behind a transparent title bar with the title hidden, the traffic lights are centred on the toolbar's middle line, the controls start to their right (the left 78 pixels stay free, except in full screen), and dragging the bar moves the window while a double click zooms it. Other platforms keep the native title bar above the toolbar.
 
 #### Connection chip and breadcrumb
 

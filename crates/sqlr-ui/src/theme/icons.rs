@@ -537,6 +537,17 @@ pub fn app_mark(ui: &mut Ui, label: &str) -> Response {
     response.on_hover_text(label)
 }
 
+/// The app's logo from an already loaded texture, as large as the toolbar mark.
+pub fn app_logo(ui: &mut Ui, texture: egui::TextureId, label: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        egui::Image::new(egui::load::SizedTexture::new(texture, rect.size()))
+            .corner_radius(CornerRadius::same(6))
+            .paint_at(ui, rect);
+    }
+    response.on_hover_text(label)
+}
+
 /// A 1 px vertical divider for a toolbar.
 pub fn toolbar_divider(ui: &mut Ui) {
     let palette = super::palette(ui.ctx());

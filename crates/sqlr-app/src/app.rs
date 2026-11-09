@@ -510,6 +510,8 @@ impl SqlrApp {
         // Menu bar commands first: they may open a dialog or toggle a panel this frame.
         #[cfg(target_os = "macos")]
         self.native_menu_ui(ui.ctx());
+        #[cfg(target_os = "macos")]
+        crate::native_menu::center_traffic_lights(Spacing::TOOLBAR);
         sqlr_ui::keymap::set_ui_keymap(ui.ctx(), self.keymap.keymap.clone());
         let terminal_focused = self.terminal.focused();
         // Sampled from the last frame, before any dialog draws in this one.

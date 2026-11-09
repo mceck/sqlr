@@ -100,6 +100,15 @@ fn main() -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("sqlr")
         .with_inner_size([1280.0, 800.0]);
+    // macOS: the toolbar is the title bar, as in VS Code. The content runs behind a
+    // transparent title bar and the traffic lights sit on the toolbar's left.
+    #[cfg(target_os = "macos")]
+    {
+        viewport = viewport
+            .with_fullsize_content_view(true)
+            .with_titlebar_shown(false)
+            .with_title_shown(false);
+    }
     if let Some(icon) = sqlr_app::window_icon() {
         viewport = viewport.with_icon(icon);
     }

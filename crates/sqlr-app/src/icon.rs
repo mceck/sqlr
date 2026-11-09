@@ -15,6 +15,23 @@ pub fn window_icon() -> Option<Arc<egui::IconData>> {
     })
     .clone()
 }
+/// The logo as an egui texture, uploaded once per context.
+pub(crate) fn logo_texture(ctx: &egui::Context) -> Option<egui::TextureId> {
+    let id = egui::Id::new("sqlr_logo_texture");
+    if let Some(handle) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return Some(handle.id());
+    }
+    let icon = window_icon()?;
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [icon.width as usize, icon.height as usize],
+        &icon.rgba,
+    );
+    let handle = ctx.load_texture("sqlr_logo", image, egui::TextureOptions::LINEAR);
+    let texture = handle.id();
+    ctx.data_mut(|d| d.insert_temp(id, handle));
+    Some(texture)
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn native_icon_png() -> Option<Vec<u8>> {
     let icon = window_icon()?;

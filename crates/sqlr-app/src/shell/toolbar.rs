@@ -53,6 +53,19 @@ fn check_item(ui: &mut egui::Ui, checked: bool, label: &str, action: ActionId) -
         .clicked()
 }
 
+/// Width the macOS traffic lights take at the toolbar's left edge, past the bar's own margin;
+/// zero elsewhere and in full screen, where the lights are hidden.
+fn title_bar_inset(ctx: &egui::Context) -> f32 {
+    #[cfg(target_os = "macos")]
+    {
+        if !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+            return 78.0 - Spacing::M;
+        }
+    }
+    let _ = ctx;
+    0.0
+}
+
 /// The width a toolbar group took last frame, or `estimate` before it was drawn.
 fn measured(ui: &egui::Ui, id: Id, estimate: f32) -> f32 {
     ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(estimate)
@@ -333,6 +346,8 @@ impl SqlrApp {
         let right_width =
             5.0 * button + 6.0 * Spacing::XS + 1.0 + if operation_count > 0 { 140.0 } else { 0.0 };
         let gap = Spacing::S;
+        // macOS: the toolbar is the title bar, so the traffic lights take its left edge.
+        let inset = title_bar_inset(ui.ctx());
         let divider = 1.0 + gap;
         let menus_id = Id::new("toolbar_menus_width");
         let tx_id = Id::new("toolbar_tx_width");
@@ -345,7 +360,8 @@ impl SqlrApp {
             + if session { 3.0 * (button + gap) + divider } else { 0.0 } // run, script, stop
             + if native { 0.0 } else { button + gap } // the compact menu, at least
             + divider
-            + Spacing::M;
+            + Spacing::M
+            + inset;
         let mut spare = ui.available_width() - right_width - fixed - CHIP_MIN;
         let tx_width = measured(ui, tx_id, TX_ESTIMATE);
         let tx_inline = session && spare >= tx_width + divider;
@@ -361,13 +377,36 @@ impl SqlrApp {
         }
         let chip_width = (CHIP_MIN + spare.max(0.0)).min(CHIP_MAX);
 
+        // The bar doubles as the title bar: dragging it moves the window, a double click
+        // zooms it. Registered first so the controls on top win their own clicks.
+        #[cfg(target_os = "macos")]
+        {
+            let bar = ui.interact(
+                ui.max_rect(),
+                Id::new("title_bar_drag"),
+                egui::Sense::click_and_drag(),
+            );
+            if bar.drag_started() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            if bar.double_clicked() {
+                let zoomed = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Maximized(!zoomed));
+            }
+        }
+
         let layout = Layout::left_to_right(Align::Center);
         ui.with_layout(layout, |ui| {
             ui.spacing_mut().item_spacing.x = gap;
+            ui.add_space(inset);
 
             // App mark and the classic menus, kept compact so the bar reads as one row.
             // With the macOS menu bar installed the menus live there instead.
-            icons::app_mark(ui, "sqlr");
+            match crate::icon::logo_texture(ui.ctx()) {
+                Some(texture) => icons::app_logo(ui, texture, "sqlr"),
+                None => icons::app_mark(ui, "sqlr"),
+            };
             if menus_full {
                 ui.scope(|ui| {
                     ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
