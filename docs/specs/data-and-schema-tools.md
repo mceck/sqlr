@@ -32,8 +32,9 @@ A Dump starts from the database node in the Explorer, or from SQLite's `main` sc
 - PostgreSQL: plain SQL, custom archive, directory, tar.
 - MySQL and MariaDB: a SQL script. `mysqldump` always gets `--no-tablespaces`, and `--column-statistics=0` and `--set-gtid-purged=OFF` when the program knows them, so a recent `mysqldump` works against MariaDB, MySQL 5.7 and managed servers, and its script restores on another server.
 - SQLite: a SQL script written by its dump command, or a binary copy of the database file taken through its online backup interface.
+- MongoDB, through the MongoDB Database Tools: one archive file written by `mongodump --archive`, gzip-compressed by default, or a directory of BSON files written by `mongodump --out`, optionally gzip-compressed. Either holds the chosen database only.
 
-The user picks the output. A suggested name combines the database and the date, and the extension follows the format: `sql` for a plain script, `dump` for a custom archive, `tar`, `dir` for a directory, `db` for a SQLite binary copy. A directory dump writes into a directory that is new or empty.
+The user picks the output. A suggested name combines the database and the date, and the extension follows the format: `sql` for a plain script, `dump` for a custom archive, `tar`, `dir` for a directory, `db` for a SQLite binary copy, `archive` for a MongoDB archive (`archive.gz` compressed). A directory dump writes into a directory that is new or empty.
 
 The options are:
 
@@ -45,6 +46,7 @@ The options are:
 - Encoding for the resulting script.
 - No owner and no privileges, which leave ownership and grants out.
 - For MySQL, stored routines, events and triggers included by default, and a single-transaction snapshot of InnoDB tables on by default.
+- For MongoDB, compress with gzip, on by default.
 - Extra arguments appended to the command line, split on whitespace with quotes honoured.
 - An executable path that overrides tool discovery.
 
@@ -64,6 +66,7 @@ Passwords reach the native tools without appearing on the command line, in the l
 
 - PostgreSQL tools receive the password in their environment. With an SSH tunnel, the tool's host stays the name the user gave, which TLS verifies, and the tunnel's numeric address goes into the connection string as `hostaddr` next to the quoted database name, so the tool dials through the tunnel. The PostgreSQL programs have no host-address option, so it never appears as one.
 - MySQL tools receive a temporary defaults file with owner-only permissions, deleted when the Job ends. Values inside it are escaped.
+- MongoDB tools receive a temporary YAML configuration file with owner-only permissions, deleted when the Job ends, holding the connection string and the password. The connection string carries host, port, user, authentication database, replica set, direct connection and TLS options, percent-encoded, and never the password; the command line names only the file.
 - SQLite needs no credentials.
 
 The command display omits the password, and the environment and file contents never enter the log.
@@ -74,6 +77,7 @@ A Restore starts from the same database nodes, on a Driver that declares native 
 
 - A PostgreSQL plain SQL script runs through the client program; a custom archive, tar or directory runs through the restore program. A SQL script for MySQL runs through the MySQL client.
 - A SQLite SQL script runs through the SQLite program with bail-on-error. A SQLite binary copy replaces the database file through the online backup interface.
+- A MongoDB archive starts with mongodump's archive magic number, possibly inside a whole-file gzip; it always reaches `mongorestore --archive` through standard input, decompressed on the way, which gives the Job a percentage. A MongoDB directory holds `.bson` or `.bson.gz` files, directly or in one level of database folders, and is passed as it is, with `--gzip` when its files are compressed. Every collection is restored into the target database, whatever database it was dumped from: namespaces are renamed with `$db$.$coll$` patterns, or with the target database name for a directory of one database's files. A backup of several databases therefore lands entirely in the target.
 - A plain PostgreSQL script, a MySQL script and every compressed file reach the program through its standard input: the engine reads the file, decompresses gzip on the fly, passes it through the Restore filter and counts the bytes read against the file's size, which gives the Job a percentage. A compressed custom or tar archive goes to the restore program the same way, so it cannot use parallel jobs.
 - The client program runs a plain PostgreSQL script quietly and echoes each failing statement with its SQLSTATE, so the log holds notices and errors rather than one line per statement.
 - Before an uncompressed archive is restored, the engine lists it and takes its number of entries as the Job's total; each item the restore program starts counts as one done.
@@ -88,7 +92,7 @@ A line of that shape inside a function body is removed too; that is a known limi
 
 When a plain PostgreSQL script creates a database other than the target, the dialog warns that the script connects to that database and restores into it.
 
-The options are clean, if exists, create, schema only or data only, no owner, no privileges, exit on error on by default, single transaction on by default, parallel jobs from 1 to 64, extra arguments, and the executable path. A create-database restore never uses a single transaction or parallel jobs, because those cannot create a database. A plain PostgreSQL script gets single transaction, on-error-stop, leave out owners, leave out privileges, and recreate the database, off by default. A MySQL script gets leave out definers.
+The options are clean, if exists, create, schema only or data only, no owner, no privileges, exit on error on by default, single transaction on by default, parallel jobs from 1 to 64, extra arguments, and the executable path. A create-database restore never uses a single transaction or parallel jobs, because those cannot create a database. A plain PostgreSQL script gets single transaction, on-error-stop, leave out owners, leave out privileges, and recreate the database, off by default. A MySQL script gets leave out definers. A MongoDB restore offers drop each collection before restoring it (the clean option), stop at the first error on by default, leave out indexes, and parallel collections from 1 to 64.
 
 A plain script takes its drops from the file itself, so a script dumped without clean fails on the first object the target already holds. Recreate the database covers that case: before the script runs, the client program connects to the `postgres` database, reads the target's owner, drops the target with `FORCE`, which closes every session on it including sqlr's own, and creates it again empty for the same owner. The database name reaches that step as a client variable the client quotes itself, never as text of the script. A failed recreate stops the Job before the script runs. The new database takes the server's default encoding and locale. It needs PostgreSQL 13 or later and the right to drop and create the database.
 
@@ -106,7 +110,9 @@ A failed Dump or Restore ends with a Tool diagnosis instead of an exit code. Its
 | The client is older than the server, or than the archive or script | a hint naming the client version needed and the executable option | — |
 | A MySQL definer the user cannot set | the error | Leave out definers |
 | MySQL's `PROCESS` privilege | a hint explaining the privilege | — |
-| Password authentication | a hint that the tool uses the Connection's saved password | — |
+| Password authentication, including MongoDB's `AuthenticationFailed` | a hint that the tool uses the Connection's saved password | — |
+| MongoDB duplicate keys (`E11000`) | the error | Drop existing collections first |
+| MongoDB cannot reach the server | a hint to check the host, the replica set and the SSH tunnel | — |
 | No program found | the install hint | — |
 
 Any other failure shows its last error line. A Retry applies the fix to the options and starts the Job again; a destructive fix still asks for confirmation.
