@@ -183,15 +183,29 @@ impl ToolDialog {
         if self.log.is_empty() {
             return;
         }
+        let text = self.log.join("\n");
         ui.add_space(Spacing::S);
-        ui.label(RichText::new("Log").strong());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Log").strong());
+            if ui
+                .small_button("Copy log")
+                .on_hover_text("Copy the whole log to the clipboard")
+                .clicked()
+            {
+                ui.ctx().copy_text(text.clone());
+            }
+        });
         egui::ScrollArea::vertical()
             .max_height(190.0)
             .stick_to_bottom(true)
             .show(ui, |ui| {
-                for line in &self.log {
-                    ui.monospace(line);
-                }
+                // A read-only text field: the user can select and copy part of the log.
+                ui.add(
+                    TextEdit::multiline(&mut text.as_str())
+                        .code_editor()
+                        .frame(egui::Frame::NONE)
+                        .desired_width(f32::INFINITY),
+                );
             });
     }
 
@@ -273,7 +287,12 @@ fn encoding_field(ui: &mut egui::Ui, encoding: &mut Option<String>) {
     }
 }
 
-fn confirm_tool(ctx: &egui::Context, state: &ToolDialog, restore: bool) -> Option<bool> {
+fn confirm_tool(
+    ctx: &egui::Context,
+    state: &ToolDialog,
+    restore: bool,
+    warning: &str,
+) -> Option<bool> {
     let title = if restore {
         "Confirm restore"
     } else {
@@ -299,16 +318,7 @@ fn confirm_tool(ctx: &egui::Context, state: &ToolDialog, restore: bool) -> Optio
                 state.database, state.conn_name
             ));
             ui.label(format!("File: {}", state.path));
-            ui.colored_label(
-                theme::palette(ui.ctx()).error,
-                if restore && state.kind == DumpKind::Sqlite {
-                    "The current database file will be replaced. Existing data will be lost."
-                } else if restore {
-                    "Existing database objects will be dropped before restoring the backup."
-                } else {
-                    "This backup includes DROP statements that delete objects when restored."
-                },
-            );
+            ui.colored_label(theme::palette(ui.ctx()).error, warning);
         },
         |_| {},
     )
@@ -376,7 +386,12 @@ impl DumpDialog {
                 });
             });
         if self.confirming {
-            let answer = confirm_tool(ctx, &self.state, false);
+            let answer = confirm_tool(
+                ctx,
+                &self.state,
+                false,
+                "This backup includes DROP statements that delete objects when restored.",
+            );
             if let Some(confirmed) = answer {
                 self.confirming = false;
                 if confirmed {
@@ -649,14 +664,11 @@ impl RestoreDialog {
                     self.options.schema_only && self.options.data_only,
                 );
                 d.footer(|f| {
-                    if self.state.footer(
-                        f,
-                        engine,
-                        "Restore",
-                        blocked,
-                        self.options.clean || self.state.kind == DumpKind::Sqlite,
-                    ) {
-                        if self.options.clean || self.state.kind == DumpKind::Sqlite {
+                    if self
+                        .state
+                        .footer(f, engine, "Restore", blocked, self.needs_confirmation())
+                    {
+                        if self.needs_confirmation() {
                             self.confirming = true;
                         } else {
                             self.start(engine);
@@ -665,7 +677,8 @@ impl RestoreDialog {
                 });
             });
         if self.confirming {
-            let answer = confirm_tool(ctx, &self.state, true);
+            let warning = self.confirmation_warning();
+            let answer = confirm_tool(ctx, &self.state, true, &warning);
             if let Some(confirmed) = answer {
                 self.confirming = false;
                 if confirmed {
@@ -760,6 +773,31 @@ impl RestoreDialog {
         self.state.outcome_ui(ui);
     }
 
+    /// Whether the restore destroys something the user must confirm first: a SQLite file,
+    /// a recreated database, or objects dropped by a clean archive restore. Options hidden
+    /// for the chosen file do not count.
+    fn needs_confirmation(&self) -> bool {
+        match self.state.kind {
+            DumpKind::Sqlite => true,
+            DumpKind::Postgres if self.is_plain_sql() => self.options.recreate,
+            DumpKind::Postgres | DumpKind::Mysql => self.options.clean,
+        }
+    }
+
+    fn confirmation_warning(&self) -> String {
+        match self.state.kind {
+            DumpKind::Sqlite => {
+                "The current database file will be replaced. Existing data will be lost.".into()
+            }
+            DumpKind::Postgres if self.is_plain_sql() => format!(
+                "{} will be dropped and created again empty, closing its open sessions. \
+                 Everything in it is lost before the script runs.",
+                self.state.database
+            ),
+            _ => "Existing database objects will be dropped before restoring the backup.".into(),
+        }
+    }
+
     fn is_plain_sql(&self) -> bool {
         let path = self.state.path.trim().to_ascii_lowercase();
         path.ends_with(".sql")
@@ -769,8 +807,20 @@ impl RestoreDialog {
         theme::hint(
             ui,
             "A plain SQL file runs through psql: DROP and CREATE statements come from the \
-             file itself.",
+             file itself. A script without DROP statements fails on objects that already \
+             exist unless the database is recreated first.",
         );
+        let error = theme::palette(ui.ctx()).error;
+        option_group(ui, "Existing objects", |ui| {
+            ui.checkbox(
+                &mut self.options.recreate,
+                RichText::new("Recreate the database first").color(error),
+            )
+            .on_hover_text(
+                "Drops the database (closing its sessions) and creates it empty for the same \
+                 owner, then runs the script",
+            );
+        });
         option_group(ui, "Execution", |ui| {
             ui.checkbox(
                 &mut self.options.single_transaction,
@@ -1102,6 +1152,81 @@ mod tests {
                 dialog.show(ctx, &engine, None);
             });
         }
+    }
+
+    fn restore_harness(
+        engine: &Engine,
+        dialog: RestoreDialog,
+    ) -> egui_kittest::Harness<'_, RestoreDialog> {
+        egui_kittest::Harness::builder()
+            .with_size((1100.0, 900.0))
+            .build_ui_state(
+                |ui, dialog: &mut RestoreDialog| {
+                    dialog.show(ui.ctx(), engine, None);
+                },
+                dialog,
+            )
+    }
+
+    #[test]
+    fn a_plain_sql_restore_offers_to_recreate_the_database_and_confirms_it() {
+        use egui_kittest::kittest::Queryable;
+        let engine = engine();
+        let mut dialog = RestoreDialog::new("c", "Production", "orders", "postgres").unwrap();
+        dialog.state.path = "/tmp/orders.sql".into();
+        let mut h = restore_harness(&engine, dialog);
+        h.run_steps(3);
+        h.get_by_label("Recreate the database first").click();
+        h.run_steps(2);
+        assert!(h.state().options.recreate);
+        h.get_by_label("Restore").click();
+        h.run_steps(2);
+        assert!(
+            h.state().state.job.is_none(),
+            "no restore starts before confirmation"
+        );
+        h.get_by_label("Confirm restore");
+        h.get_by_label_contains("orders will be dropped and created again empty");
+    }
+
+    #[test]
+    fn a_hidden_clean_option_does_not_ask_to_confirm_a_plain_sql_restore() {
+        let mut dialog = RestoreDialog::new("c", "conn", "app", "postgres").unwrap();
+        dialog.options.clean = true;
+        dialog.state.path = "/tmp/app.sql".into();
+        assert!(!dialog.needs_confirmation());
+        dialog.options.recreate = true;
+        assert!(dialog.needs_confirmation());
+        dialog.state.path = "/tmp/app.dump".into();
+        dialog.options.clean = false;
+        assert!(
+            !dialog.needs_confirmation(),
+            "recreate only applies to .sql"
+        );
+    }
+
+    #[test]
+    fn the_tool_log_is_selectable_text_and_can_be_copied() {
+        use egui_kittest::kittest::Queryable;
+        let engine = engine();
+        let mut dialog = RestoreDialog::new("c", "conn", "app", "postgres").unwrap();
+        dialog.state.path = "/tmp/app.sql".into();
+        dialog.state.log = vec!["SET".into(), "ERROR: relation exists".into()];
+        let mut h = restore_harness(&engine, dialog);
+        h.run_steps(3);
+        // A read-only text field, so the user can select part of it with the mouse.
+        h.get_by_value("SET\nERROR: relation exists");
+        h.get_by_label("Copy log").click();
+        let mut copied = None;
+        for _ in 0..5 {
+            h.step();
+            for command in &h.output().platform_output.commands {
+                if let egui::OutputCommand::CopyText(text) = command {
+                    copied = Some(text.clone());
+                }
+            }
+        }
+        assert_eq!(copied.as_deref(), Some("SET\nERROR: relation exists"));
     }
 
     #[test]

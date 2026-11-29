@@ -172,6 +172,10 @@ pub struct RestoreOptions {
     pub if_exists: bool,
     /// Create the database before restoring (`--create`).
     pub create: bool,
+    /// PostgreSQL plain SQL: drop the target database and create it empty before the
+    /// script runs.
+    #[serde(default)]
+    pub recreate: bool,
     /// Parallel jobs.
     pub jobs: Option<u8>,
     /// Restore in a single transaction.
@@ -198,6 +202,7 @@ impl Default for RestoreOptions {
             clean: false,
             if_exists: false,
             create: false,
+            recreate: false,
             jobs: None,
             single_transaction: true,
             schema_only: false,
@@ -431,12 +436,6 @@ fn pg_connection_args(conn: &ToolConnection, database: &str) -> Vec<String> {
     // A missing password must fail, not wait for a prompt on a terminal the app does not
     // have; a `.pgpass` file still works.
     let mut args = vec!["--no-password".into(), "--host".into(), conn.host.clone()];
-    if let Some(addr) = &conn.host_addr
-        && !addr.is_empty()
-    {
-        args.push("--hostaddr".into());
-        args.push(addr.clone());
-    }
     if conn.port != 0 {
         args.push("--port".into());
         args.push(conn.port.to_string());
@@ -447,12 +446,25 @@ fn pg_connection_args(conn: &ToolConnection, database: &str) -> Vec<String> {
         args.push("--username".into());
         args.push(user.clone());
     }
-    args.push("--dbname".into());
     // libpq expands names containing '=' or a URI scheme as connection strings. Wrap
     // every name in a quoted dbname value so catalog names cannot redirect credentials.
-    let database = database.replace('\\', "\\\\").replace('\'', "\\'");
-    args.push(format!("dbname='{database}'"));
+    let mut conninfo = format!("dbname={}", conninfo_value(database));
+    // The tools have no `--hostaddr` option; libpq reads it from the connection string,
+    // and still verifies TLS against `--host`.
+    if let Some(addr) = &conn.host_addr
+        && !addr.is_empty()
+    {
+        conninfo.push_str(&format!(" hostaddr={}", conninfo_value(addr)));
+    }
+    args.push("--dbname".into());
+    args.push(conninfo);
     args
+}
+
+/// Quotes one value of a libpq connection string.
+fn conninfo_value(value: &str) -> String {
+    let value = value.replace('\\', "\\\\").replace('\'', "\\'");
+    format!("'{value}'")
 }
 
 fn validate_exclusive(opts: &DumpOptions) -> Result<(), ToolError> {
@@ -512,6 +524,50 @@ pub fn restore_command(
         }),
     }
 }
+
+/// A command that must succeed before [`restore_command`] runs, if the options need one:
+/// recreating a PostgreSQL database before a plain SQL script is restored into it.
+///
+/// The script connects to `postgres`, drops the target with `FORCE` (closing its sessions)
+/// and creates it again for the same owner. The database name reaches it as a psql
+/// variable that psql quotes, never as text of the script.
+pub fn prepare_restore_command(
+    driver: &str,
+    conn: &ToolConnection,
+    opts: &RestoreOptions,
+    input: &Path,
+    temp_dir: &Path,
+) -> Option<ToolCommand> {
+    if driver != "postgres" || !opts.recreate || input.is_dir() || !is_sql_file(input) {
+        return None;
+    }
+    let script = ToolFile {
+        path: temp_dir.join("sqlr-recreate.sql"),
+        content: RECREATE_DATABASE_SCRIPT.into(),
+    };
+    let mut args = pg_connection_args(conn, "postgres");
+    args.push("--set=ON_ERROR_STOP=on".into());
+    args.push(format!("--set=sqlr_target={}", conn.database));
+    args.push("--file".into());
+    args.push(script.path.display().to_string());
+    Some(ToolCommand {
+        program: tool_program("psql", &opts.executable),
+        args,
+        env: tool_env(conn),
+        files: vec![script],
+        stdin_file: None,
+        stdout_file: None,
+    })
+}
+
+/// Recreates `:sqlr_target` for its current owner; each statement runs on its own, since
+/// `DROP DATABASE` and `CREATE DATABASE` cannot run inside a transaction.
+const RECREATE_DATABASE_SCRIPT: &str = "\
+SELECT pg_catalog.pg_get_userbyid(datdba) AS sqlr_owner \
+FROM pg_catalog.pg_database WHERE datname = :'sqlr_target' \\gset
+DROP DATABASE :\"sqlr_target\" WITH (FORCE);
+CREATE DATABASE :\"sqlr_target\" OWNER :\"sqlr_owner\";
+";
 
 fn pg_dump_command(conn: &ToolConnection, opts: &DumpOptions, out: &Path) -> ToolCommand {
     let mut args = pg_connection_args(conn, &conn.database);
@@ -1156,12 +1212,146 @@ mod tests {
             Path::new("/tmp"),
         )
         .unwrap();
+        // The libpq tools have no `--hostaddr` option: the address goes into the
+        // connection string next to the database name.
         assert!(cmd.args.windows(2).any(|w| w == ["--host", "db.example"]));
         assert!(
             cmd.args
                 .windows(2)
-                .any(|w| w == ["--hostaddr", "127.0.0.1"])
+                .any(|w| w == ["--dbname", "dbname='app' hostaddr='127.0.0.1'"]),
+            "{:?}",
+            cmd.args
         );
+        assert!(!cmd.args.iter().any(|a| a.starts_with("--hostaddr")));
+    }
+
+    #[test]
+    fn every_pg_tool_dials_the_tunnel_through_the_connection_string() {
+        let conn = ToolConnection {
+            host_addr: Some("127.0.0.1".into()),
+            ..pg()
+        };
+        let restore = |path: &str, opts: RestoreOptions| {
+            restore_command("postgres", &conn, &opts, Path::new(path), Path::new("/tmp")).unwrap()
+        };
+        let recreate = RestoreOptions {
+            recreate: true,
+            ..Default::default()
+        };
+        let commands = [
+            restore("/tmp/app.sql", RestoreOptions::default()),
+            restore("/tmp/app.dump", RestoreOptions::default()),
+            prepare_restore_command(
+                "postgres",
+                &conn,
+                &recreate,
+                Path::new("/tmp/app.sql"),
+                Path::new("/tmp"),
+            )
+            .unwrap(),
+        ];
+        for cmd in commands {
+            let dbname = cmd
+                .args
+                .windows(2)
+                .find(|w| w[0] == "--dbname")
+                .map(|w| w[1].clone())
+                .unwrap();
+            assert!(dbname.ends_with(" hostaddr='127.0.0.1'"), "{dbname}");
+            assert!(!cmd.args.iter().any(|a| a.starts_with("--hostaddr")));
+        }
+    }
+
+    #[test]
+    fn security_a_host_address_cannot_add_connection_parameters() {
+        let conn = ToolConnection {
+            host_addr: Some("127.0.0.1' sslmode='disable".into()),
+            ..pg()
+        };
+        let cmd = dump_command(
+            "postgres",
+            &conn,
+            &DumpOptions::default(),
+            Path::new("/tmp/app.sql"),
+            Path::new("/tmp"),
+        )
+        .unwrap();
+        assert!(cmd.args.windows(2).any(|w| w
+            == [
+                "--dbname",
+                "dbname='app' hostaddr='127.0.0.1\\' sslmode=\\'disable'"
+            ]));
+    }
+
+    #[test]
+    fn recreating_the_database_drops_and_creates_it_from_postgres_before_psql() {
+        let temp = tempfile::tempdir().unwrap();
+        let conn = ToolConnection {
+            database: "app\"; DROP ROLE x; --".into(),
+            ..pg()
+        };
+        let opts = RestoreOptions {
+            recreate: true,
+            ..Default::default()
+        };
+        let cmd = prepare_restore_command(
+            "postgres",
+            &conn,
+            &opts,
+            Path::new("/tmp/app.sql"),
+            temp.path(),
+        )
+        .unwrap();
+        assert_eq!(cmd.program, PathBuf::from("psql"));
+        assert!(
+            cmd.args
+                .windows(2)
+                .any(|w| w == ["--dbname", "dbname='postgres'"])
+        );
+        assert!(cmd.args.iter().any(|a| a == "--set=ON_ERROR_STOP=on"));
+        // The name travels as a psql variable that psql quotes itself: it never enters
+        // the script's text.
+        assert!(
+            cmd.args
+                .iter()
+                .any(|a| a == "--set=sqlr_target=app\"; DROP ROLE x; --")
+        );
+        assert!(!cmd.args.iter().any(|a| a == "--single-transaction"));
+        let script = &cmd.files[0];
+        assert!(script.path.starts_with(temp.path()));
+        assert!(
+            cmd.args
+                .windows(2)
+                .any(|w| w[0] == "--file" && w[1] == script.path.display().to_string())
+        );
+        assert!(!script.content.contains("DROP ROLE"));
+        assert!(
+            script
+                .content
+                .contains("DROP DATABASE :\"sqlr_target\" WITH (FORCE)")
+        );
+        assert!(
+            script
+                .content
+                .contains("CREATE DATABASE :\"sqlr_target\" OWNER :\"sqlr_owner\"")
+        );
+        assert_eq!(cmd.env, tool_env(&conn));
+        assert!(!cmd.display().contains("hunter2"));
+    }
+
+    #[test]
+    fn only_a_postgres_plain_sql_restore_recreates_the_database() {
+        let recreate = RestoreOptions {
+            recreate: true,
+            ..Default::default()
+        };
+        let prepare = |driver: &str, opts: &RestoreOptions, path: &str| {
+            prepare_restore_command(driver, &pg(), opts, Path::new(path), Path::new("/tmp"))
+        };
+        assert!(prepare("postgres", &RestoreOptions::default(), "/tmp/app.sql").is_none());
+        assert!(prepare("postgres", &recreate, "/tmp/app.dump").is_none());
+        assert!(prepare("mysql", &recreate, "/tmp/app.sql").is_none());
+        assert!(prepare("sqlite", &recreate, "/tmp/app.sql").is_none());
     }
 
     #[test]

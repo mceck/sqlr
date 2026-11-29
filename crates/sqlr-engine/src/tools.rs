@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use sqlr_core::{
     DriverError, DumpFormat, DumpOptions, ErrorKind, RestoreOptions, ToolCommand, ToolConnection,
-    dump_command, restore_command,
+    dump_command, prepare_restore_command, restore_command,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -224,6 +224,17 @@ impl Shared {
             Ok(command) => command,
             Err(e) => return JobOutcome::Failed(config_error(e.to_string())),
         };
+        if let Some(prepare) =
+            prepare_restore_command(&endpoint.driver, &endpoint.conn, opts, input, temp_dir)
+        {
+            job.log(format!("$ {}", prepare.display()));
+            job.log(format!("Recreating {}", endpoint.conn.database));
+            match self.run_command(job, &prepare).await {
+                Ok(()) => {}
+                Err(ToolEnd::Cancelled) => return JobOutcome::Cancelled,
+                Err(ToolEnd::Failed(e)) => return JobOutcome::Failed(e),
+            }
+        }
         job.log(format!("$ {}", command.display()));
         job.log(format!("Restoring from {}", input.display()));
         match self.run_command(job, &command).await {

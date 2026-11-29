@@ -350,3 +350,119 @@ fn sqlite_backup_and_restore_use_the_online_backup_api() {
         .unwrap();
     assert_eq!(count, 1);
 }
+
+/// A PostgreSQL connection to the fixed test service.
+#[cfg(unix)]
+fn connected_postgres() -> Engine {
+    let (host, port) = sqlr_testkit::service("POSTGRES");
+    let mut drivers = DriverRegistry::default();
+    drivers.register(sqlr_driver_postgres::PostgresDriver::new());
+    let engine = Engine::new(drivers, Arc::new(|| {}));
+    let cfg = sqlr_core::ConnectionConfig {
+        id: "pg".into(),
+        name: "pg".into(),
+        driver: "postgres".into(),
+        group: None,
+        color: None,
+        values: [
+            ("host".to_string(), host),
+            ("port".to_string(), port.to_string()),
+            ("database".to_string(), "postgres".to_string()),
+            ("user".to_string(), "postgres".to_string()),
+        ]
+        .into(),
+        profile: None,
+        save_secrets: true,
+        agent_access: Default::default(),
+    };
+    let secrets = Secrets([("password".to_string(), "postgres".to_string())].into());
+    engine.connect(cfg, secrets, ConnectionProfile::development());
+    assert!(
+        wait_until(Duration::from_secs(30), || matches!(
+            engine.session_status("pg"),
+            Some(SessionStatus::Connected(_))
+        )),
+        "postgres did not connect: {:?}",
+        engine.session_status("pg")
+    );
+    engine
+}
+
+/// A stand-in `psql` that records each invocation's arguments, one line per run, and fails
+/// the run whose arguments match `fail_on`.
+#[cfg(unix)]
+fn recording_psql(dir: &std::path::Path, fail_on: &str) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let calls = dir.join("calls.log");
+    let path = dir.join("fake-psql");
+    std::fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$*\" in *'{fail_on}'*) echo boom >&2; exit 3;; esac\n",
+            calls.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (path, calls)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_recreating_plain_restore_recreates_the_database_before_running_the_script() {
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    let dir = tempfile::tempdir().unwrap();
+    let engine = connected_postgres();
+    let (psql, calls) = recording_psql(dir.path(), "never-matches");
+    let input = dir.path().join("app.sql");
+    std::fs::write(&input, "SELECT 1;\n").unwrap();
+    let options = sqlr_core::RestoreOptions {
+        recreate: true,
+        executable: psql.display().to_string(),
+        ..Default::default()
+    };
+    let id = engine.run_restore("pg", "app", options, input.clone());
+    let state = wait_outcome(&engine, id);
+    assert!(
+        matches!(state.outcome, Some(JobOutcome::Restored { .. })),
+        "{:?} {:?}",
+        state.outcome,
+        state.log
+    );
+    let calls = std::fs::read_to_string(calls).unwrap();
+    let calls: Vec<&str> = calls.lines().collect();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(calls[0].contains("dbname='postgres'"), "{}", calls[0]);
+    assert!(calls[0].contains("--set=sqlr_target=app"), "{}", calls[0]);
+    assert!(calls[1].contains("dbname='app'"), "{}", calls[1]);
+    assert!(
+        calls[1].ends_with(&input.display().to_string()),
+        "{}",
+        calls[1]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_recreate_stops_before_the_restore() {
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    let dir = tempfile::tempdir().unwrap();
+    let engine = connected_postgres();
+    let (psql, calls) = recording_psql(dir.path(), "sqlr_target");
+    let input = dir.path().join("app.sql");
+    std::fs::write(&input, "SELECT 1;\n").unwrap();
+    let options = sqlr_core::RestoreOptions {
+        recreate: true,
+        executable: psql.display().to_string(),
+        ..Default::default()
+    };
+    let id = engine.run_restore("pg", "app", options, input);
+    let state = wait_outcome(&engine, id);
+    assert!(
+        matches!(state.outcome, Some(JobOutcome::Failed(_))),
+        "{:?}",
+        state.outcome
+    );
+    assert!(state.log.iter().any(|l| l == "boom"), "{:?}", state.log);
+    assert_eq!(std::fs::read_to_string(calls).unwrap().lines().count(), 1);
+}

@@ -47,7 +47,7 @@ The options are:
 
 A clean dump asks for confirmation first, because the resulting script drops every object it recreates.
 
-The dump runs as one Job. A SQLite binary copy also reports pages copied out of the total. The tool's standard output and standard error stream into the Job log, which keeps the last 5,000 lines. The log starts with the full command line, with the password left out. Progress shows bytes written when the tool reports them and log lines otherwise.
+The dump runs as one Job. A SQLite binary copy also reports pages copied out of the total. The tool's standard output and standard error stream into the Job log, which keeps the last 5,000 lines. The dialog shows the log as read-only text the user can select, with a Copy log action for the whole of it. The log starts with the full command line, with the password left out. Progress shows bytes written when the tool reports them and log lines otherwise.
 
 Output is first written to a hidden partial file next to the destination and renamed only when the tool succeeds. A failure or a cancel deletes the partial file, so the destination never holds a truncated dump. Cancel terminates the tool's whole process group, so no child of the dump program keeps running.
 
@@ -57,7 +57,7 @@ The tool is found on `PATH` first, then in the usual install locations: Homebrew
 
 Passwords reach the native tools without appearing on the command line, in the log, or in the display of the command:
 
-- PostgreSQL tools receive the password in their environment. With an SSH tunnel, the host address is passed as a separate numeric address while the host name stays in the connection string, so the tool connects through the tunnel.
+- PostgreSQL tools receive the password in their environment. With an SSH tunnel, the tool's host stays the name the user gave, which TLS verifies, and the tunnel's numeric address goes into the connection string as `hostaddr` next to the quoted database name, so the tool dials through the tunnel. The PostgreSQL programs have no host-address option, so it never appears as one.
 - MySQL tools receive a temporary defaults file with owner-only permissions, deleted when the Job ends. Values inside it are escaped.
 - SQLite needs no credentials.
 
@@ -70,9 +70,11 @@ A Restore starts from the same database nodes, on a Driver that declares native 
 - A PostgreSQL plain SQL script runs through the client program; a custom archive, tar or directory runs through the restore program. A SQL script for MySQL runs through the MySQL client.
 - A SQLite SQL script runs through the SQLite program with bail-on-error. A SQLite binary copy replaces the database file through the online backup interface.
 
-The options are clean, if exists, create, schema only or data only, no owner, no privileges, exit on error on by default, single transaction on by default, parallel jobs from 1 to 64, extra arguments, and the executable path. A create-database restore never uses a single transaction or parallel jobs, because those cannot create a database. A plain PostgreSQL script gets single transaction and on-error-stop instead.
+The options are clean, if exists, create, schema only or data only, no owner, no privileges, exit on error on by default, single transaction on by default, parallel jobs from 1 to 64, extra arguments, and the executable path. A create-database restore never uses a single transaction or parallel jobs, because those cannot create a database. A plain PostgreSQL script gets single transaction and on-error-stop instead, plus recreate the database, off by default.
 
-A restore that replaces a SQLite database file warns that the current contents are replaced, and a clean restore asks for confirmation. Cancelling stops the tool but leaves whatever it already wrote to the target database; the summary says so.
+A plain script takes its drops from the file itself, so a script dumped without clean fails on the first object the target already holds. Recreate the database covers that case: before the script runs, the client program connects to the `postgres` database, reads the target's owner, drops the target with `FORCE`, which closes every session on it including sqlr's own, and creates it again empty for the same owner. The database name reaches that step as a client variable the client quotes itself, never as text of the script. A failed recreate stops the Job before the script runs. The new database takes the server's default encoding and locale. It needs PostgreSQL 13 or later and the right to drop and create the database.
+
+A restore that replaces a SQLite database file warns that the current contents are replaced, and a clean archive restore or a recreating plain restore asks for confirmation; an option hidden for the chosen file never asks. Cancelling stops the tool but leaves whatever it already wrote to the target database; the summary says so.
 
 ### Data transfer
 
