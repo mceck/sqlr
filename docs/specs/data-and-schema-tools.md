@@ -12,6 +12,9 @@ These are the tools that work on whole databases rather than on a single result:
 - A **Batch** is the set of rows written between two commits.
 - A **Rejected row** is a row that a conversion or the target refused. Its position, reason and source values are recorded.
 - A **Dump** writes a database to a file with the database's native dump program. A **Restore** reads such a file back with the native program.
+- The **Archive info** is what sqlr detected in a file to restore: its kind (SQL script, PostgreSQL custom, tar or directory archive, SQLite database file), whether it is gzip-compressed, its size, and for a plain PostgreSQL script the dump program's version and the database the script creates, if any.
+- The **Restore filter** is the line filter a script passes through on its way to the client program: it can leave out ownership statements, privilege statements and MySQL definers.
+- A **Tool diagnosis** is sqlr's reading of a failed Dump or Restore: the error that stopped the tool, an optional hint, and an optional Retry fix that changes one option and starts again.
 - A **Schema snapshot** is the object list of one schema, with each object's definition and dependencies.
 - A **Diff** classifies each object as added, removed or changed between two snapshots, with the changed pieces of a definition.
 - A **Migration script** is SQL generated from a Diff that transforms the target schema into the source schema.
@@ -27,7 +30,7 @@ These are the tools that work on whole databases rather than on a single result:
 A Dump starts from the database node in the Explorer, or from SQLite's `main` schema, when the Driver declares native dump support. The dialog shows the native program it will use and the formats that program supports:
 
 - PostgreSQL: plain SQL, custom archive, directory, tar.
-- MySQL and MariaDB: a SQL script.
+- MySQL and MariaDB: a SQL script. `mysqldump` always gets `--no-tablespaces`, and `--column-statistics=0` and `--set-gtid-purged=OFF` when the program knows them, so a recent `mysqldump` works against MariaDB, MySQL 5.7 and managed servers, and its script restores on another server.
 - SQLite: a SQL script written by its dump command, or a binary copy of the database file taken through its online backup interface.
 
 The user picks the output. A suggested name combines the database and the date, and the extension follows the format: `sql` for a plain script, `dump` for a custom archive, `tar`, `dir` for a directory, `db` for a SQLite binary copy. A directory dump writes into a directory that is new or empty.
@@ -47,11 +50,13 @@ The options are:
 
 A clean dump asks for confirmation first, because the resulting script drops every object it recreates.
 
-The dump runs as one Job. A SQLite binary copy also reports pages copied out of the total. The tool's standard output and standard error stream into the Job log, which keeps the last 5,000 lines. The dialog shows the log as read-only text the user can select, with a Copy log action for the whole of it. The log starts with the full command line, with the password left out. Progress shows bytes written when the tool reports them and log lines otherwise.
+The dump runs as one Job. A SQLite binary copy also reports pages copied out of the total. The tool's standard output and standard error stream into the Job log, which keeps the last 5,000 lines. The dialog shows the log as read-only text the user can select, with a Copy log action for the whole of it. The log starts with the full command line, with the password left out. Progress shows a bar with a percentage when the Job knows its total, bytes written when the tool reports them, and log lines otherwise.
 
 Output is first written to a hidden partial file next to the destination and renamed only when the tool succeeds. A failure or a cancel deletes the partial file, so the destination never holds a truncated dump. Cancel terminates the tool's whole process group, so no child of the dump program keeps running.
 
-The tool is found on `PATH` first, then in the usual install locations: Homebrew and `/usr/local/bin` on macOS, the newest Postgres.app version, versioned PostgreSQL client folders, `/usr/bin`, `/bin`, and the Windows program folders. When none is found the Job fails with an install hint: the PostgreSQL client through Homebrew with `libpq` or Postgres.app, through the system package manager on Linux, the MySQL client through Homebrew, or the SQLite program that ships with the system. The per-Connection executable, when set, is used before discovery.
+The tool is searched on `PATH` and in the usual install locations: Homebrew and `/usr/local/bin` on macOS, Homebrew's versioned `postgresql@N` and `libpq` kegs, every Postgres.app version, the versioned PostgreSQL folders of Linux distributions (`/usr/lib/postgresql/N`, `/usr/pgsql-N`), `/usr/bin`, `/bin`, and the Windows program folders. For PostgreSQL every candidate answers `--version` once (cached by path and modification time) and the newest is used, because a newer client handles older servers and archives while an older one refuses newer ones; equal versions keep the search order. MySQL and SQLite programs keep the search order, with versioned folders sorted by number. The log names the program and the version it uses. When none is found the Job fails with an install hint: the PostgreSQL client through Homebrew with `libpq` or Postgres.app, through the system package manager on Linux, the MySQL client through Homebrew, or the SQLite program that ships with the system. The per-Connection executable, when set, is used as it is.
+
+Every native program runs with `LC_MESSAGES=C`; an inherited `LC_ALL` is removed and kept as `LC_CTYPE`. The client's own messages are then in English and can be recognised, while its character encoding stays the user's.
 
 ### Credentials and the command line
 
@@ -65,16 +70,46 @@ The command display omits the password, and the environment and file contents ne
 
 ### Restore
 
-A Restore starts from the same database nodes, on a Driver that declares native dump support. The input file determines the path:
+A Restore starts from the same database nodes, on a Driver that declares native dump support. The file's content, not its name, determines the path. The engine reads its start: `PGDMP` is a PostgreSQL custom archive, `ustar` at offset 257 a tar archive, `SQLite format 3` a SQLite database file, a directory holding `toc.dat` a PostgreSQL directory archive, and anything else a SQL script. A gzip header marks the file as compressed, and the kind is read again from the decompressed start. When the user picks a file, the dialog asks the engine for its Archive info and shows "Detected: …" with the options that apply; until the answer arrives it goes by the extension. The restore itself detects the kind again when it starts.
 
 - A PostgreSQL plain SQL script runs through the client program; a custom archive, tar or directory runs through the restore program. A SQL script for MySQL runs through the MySQL client.
 - A SQLite SQL script runs through the SQLite program with bail-on-error. A SQLite binary copy replaces the database file through the online backup interface.
+- A plain PostgreSQL script, a MySQL script and every compressed file reach the program through its standard input: the engine reads the file, decompresses gzip on the fly, passes it through the Restore filter and counts the bytes read against the file's size, which gives the Job a percentage. A compressed custom or tar archive goes to the restore program the same way, so it cannot use parallel jobs.
+- The client program runs a plain PostgreSQL script quietly and echoes each failing statement with its SQLSTATE, so the log holds notices and errors rather than one line per statement.
+- Before an uncompressed archive is restored, the engine lists it and takes its number of entries as the Job's total; each item the restore program starts counts as one done.
 
-The options are clean, if exists, create, schema only or data only, no owner, no privileges, exit on error on by default, single transaction on by default, parallel jobs from 1 to 64, extra arguments, and the executable path. A create-database restore never uses a single transaction or parallel jobs, because those cannot create a database. A plain PostgreSQL script gets single transaction and on-error-stop instead, plus recreate the database, off by default.
+The Restore filter works on the layout the dump programs write, where the statements it removes are single lines, and never touches the data rows of a `COPY … FROM stdin` block:
+
+- PostgreSQL Leave out owners drops `ALTER … OWNER TO …;` and `SET SESSION AUTHORIZATION …;` lines. For an archive the restore program's own no-owner option does the same.
+- PostgreSQL Leave out privileges drops `GRANT`, `REVOKE` and `ALTER DEFAULT PRIVILEGES` lines. For an archive the restore program's own option does the same.
+- MySQL Leave out definers removes `DEFINER=user@host` clauses outside `INSERT` lines, so views, triggers and routines belong to the restoring user.
+
+A line of that shape inside a function body is removed too; that is a known limit.
+
+When a plain PostgreSQL script creates a database other than the target, the dialog warns that the script connects to that database and restores into it.
+
+The options are clean, if exists, create, schema only or data only, no owner, no privileges, exit on error on by default, single transaction on by default, parallel jobs from 1 to 64, extra arguments, and the executable path. A create-database restore never uses a single transaction or parallel jobs, because those cannot create a database. A plain PostgreSQL script gets single transaction, on-error-stop, leave out owners, leave out privileges, and recreate the database, off by default. A MySQL script gets leave out definers.
 
 A plain script takes its drops from the file itself, so a script dumped without clean fails on the first object the target already holds. Recreate the database covers that case: before the script runs, the client program connects to the `postgres` database, reads the target's owner, drops the target with `FORCE`, which closes every session on it including sqlr's own, and creates it again empty for the same owner. The database name reaches that step as a client variable the client quotes itself, never as text of the script. A failed recreate stops the Job before the script runs. The new database takes the server's default encoding and locale. It needs PostgreSQL 13 or later and the right to drop and create the database.
 
-A restore that replaces a SQLite database file warns that the current contents are replaced, and a clean archive restore or a recreating plain restore asks for confirmation; an option hidden for the chosen file never asks. Cancelling stops the tool but leaves whatever it already wrote to the target database; the summary says so.
+A restore that replaces a SQLite database file warns that the current contents are replaced, and a clean archive restore or a recreating plain restore asks for confirmation; an option hidden for the chosen file never asks. Cancelling stops the tool but leaves whatever it already wrote to the target database; the summary says so. The Sessions sqlr holds on a recreated database were closed by the server and reconnect on their next statement.
+
+### Failures
+
+A failed Dump or Restore ends with a Tool diagnosis instead of an exit code. Its message is the error line that stopped the tool. The diagnosis relies on SQLSTATE codes, the failing statement and MySQL's numeric error codes, because server messages follow the server's language:
+
+| Failure | Shown | Retry |
+|---|---|---|
+| Objects already exist | the error | Recreate the database first (plain script), or drop existing objects first with IF EXISTS (archive) |
+| A role does not exist, on an ownership or privilege statement | the error | Leave out owners and privileges |
+| An extension needs a superuser or its owner | a hint naming the extension | Continue past errors, with on-error-stop and single transaction off |
+| The client is older than the server, or than the archive or script | a hint naming the client version needed and the executable option | — |
+| A MySQL definer the user cannot set | the error | Leave out definers |
+| MySQL's `PROCESS` privilege | a hint explaining the privilege | — |
+| Password authentication | a hint that the tool uses the Connection's saved password | — |
+| No program found | the install hint | — |
+
+Any other failure shows its last error line. A Retry applies the fix to the options and starts the Job again; a destructive fix still asks for confirmation.
 
 ### Data transfer
 
@@ -342,6 +377,10 @@ The Drivers supply what differs per database: whether databases can be dumped an
 - **Dump after the tool succeeds, through a partial file.** Writing to a hidden partial name and renaming on success means a cancelled or failed dump never leaves a file that looks complete.
 - **Passwords through the environment or a temporary defaults file.** PostgreSQL tools read the password from the environment and MySQL tools from a defaults file; neither form appears on the command line where other users of the machine could read it.
 - **Tool discovery that includes the usual macOS locations.** A GUI app started from the Finder inherits a minimal `PATH`, so a PostgreSQL dump program from Homebrew or Postgres.app is invisible unless those folders are searched explicitly. The per-Connection executable covers the rest.
+- **The newest PostgreSQL client, not the first one found.** PostgreSQL's dump and restore programs read every older server and archive version and refuse newer ones, so the newest installed client is the one that works in the most cases; the first one on `PATH` is often an old system copy.
+- **Archive kind from the content.** Dumps travel under many names (`.sql`, `.dump`, `.backup`, `.gz`), and the programs refuse the wrong kind with a message about the other program. Reading a few bytes is reliable where the extension is a guess.
+- **Scripts through standard input.** Streaming the file lets sqlr filter it, decompress it and measure progress without a temporary copy, which psql's own file option allows none of.
+- **A diagnosis with one Retry instead of automatic retries.** Each fix changes what the restore does to the target (recreating, dropping, skipping ownership or errors), so the user chooses it; sqlr only names the cause and prepares the change.
 - **Transfers through sqlr's own drivers instead of the native tools.** The native loaders understand only their own server and file formats. The driver-based engine crosses databases, file formats, collections and key-value sources with one mapping model, shows a preview and rejects rows individually.
 - **Import and Export as presets of the transfer engine.** One write path means one place for batching, conversions, cancellation and rejected rows; the small dialogs only fix the Endpoints the user already chose.
 - **Type mapping with warnings instead of a refusal.** Some pairs of types have no exact equivalent across databases. Mapping to the nearest type and reporting the loss lets a transfer proceed while the user sees what changed; the DDL stays editable for the cases where the user knows better.

@@ -247,6 +247,20 @@ _Translations_: Endpoint
 Backing up and restoring a database with its native command-line tools.
 _Translations_: Dump e Ripristino
 
+**Archive info**:
+What sqlr detected in a file to restore from its content: its kind, whether it is gzip-compressed, its size, and for a plain PostgreSQL script the dump version and the database it creates.
+_Translations_: Informazioni sull'archivio
+_Avoid_: format (for the detected kind), file type
+
+**Restore filter**:
+The line filter a script passes through on its way to the client program, leaving out ownership, privilege or MySQL definer statements.
+_Translations_: Filtro di ripristino
+
+**Tool diagnosis**:
+sqlr's reading of a failed Dump or Restore: the error that stopped the tool, an optional hint and an optional Retry fix.
+_Translations_: Diagnosi dello strumento
+_Avoid_: error classification
+
 **Schema compare**:
 The diff of two schemas or databases with a generated migration script.
 _Translations_: Confronto degli schemi
