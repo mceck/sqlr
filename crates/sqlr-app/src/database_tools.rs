@@ -23,6 +23,7 @@ enum DumpKind {
     Postgres,
     Mysql,
     Sqlite,
+    Mongo,
 }
 
 impl DumpKind {
@@ -31,6 +32,7 @@ impl DumpKind {
             DumpKind::Postgres => "postgres",
             DumpKind::Mysql => "mysql",
             DumpKind::Sqlite => "sqlite",
+            DumpKind::Mongo => "mongodb",
         }
     }
 
@@ -39,6 +41,7 @@ impl DumpKind {
             "postgres" => Some(DumpKind::Postgres),
             "mysql" => Some(DumpKind::Mysql),
             "sqlite" => Some(DumpKind::Sqlite),
+            "mongodb" => Some(DumpKind::Mongo),
             _ => None,
         }
     }
@@ -53,6 +56,7 @@ impl DumpKind {
             ],
             DumpKind::Mysql => &[DumpFormat::MysqlSql],
             DumpKind::Sqlite => &[DumpFormat::Plain, DumpFormat::SqliteBinary],
+            DumpKind::Mongo => &[DumpFormat::MongoArchive, DumpFormat::MongoDirectory],
         }
     }
 
@@ -64,6 +68,8 @@ impl DumpKind {
             DumpFormat::Directory => "Directory (parallel)",
             DumpFormat::MysqlSql => "SQL script",
             DumpFormat::SqliteBinary => "Copy of the database file",
+            DumpFormat::MongoArchive => "Archive file",
+            DumpFormat::MongoDirectory => "Directory of BSON files",
         }
     }
 }
@@ -456,6 +462,15 @@ impl DumpDialog {
         !response.closed
     }
 
+    /// The extension of the suggested file name: a compressed MongoDB archive is `.gz`.
+    fn suggested_extension(&self) -> &'static str {
+        if self.options.format == DumpFormat::MongoArchive && self.options.mongo_gzip {
+            "archive.gz"
+        } else {
+            self.options.format.extension()
+        }
+    }
+
     fn start(&mut self, engine: &Engine) {
         let path = PathBuf::from(self.state.path.trim());
         let id = engine.run_dump(
@@ -509,7 +524,7 @@ impl DumpDialog {
             });
         });
         if browse {
-            let name = suggested_name(&self.state.database, self.options.format.extension());
+            let name = suggested_name(&self.state.database, self.suggested_extension());
             self.state.ask = Some(FileAsk::save(answer, "Dump to", &name));
         }
         if self.options.format == DumpFormat::Directory {
@@ -529,6 +544,7 @@ impl DumpDialog {
             DumpKind::Postgres => self.postgres_options(ui),
             DumpKind::Mysql => self.mysql_options(ui),
             DumpKind::Sqlite => self.sqlite_options(ui),
+            DumpKind::Mongo => self.mongo_options(ui),
         }
         self.advanced(ui);
         self.state.log_ui(ui);
@@ -627,6 +643,12 @@ impl DumpDialog {
         });
         option_group(ui, "Encoding", |ui| {
             encoding_field(ui, &mut self.options.encoding);
+        });
+    }
+
+    fn mongo_options(&mut self, ui: &mut egui::Ui) {
+        option_group(ui, "Output", |ui| {
+            ui.checkbox(&mut self.options.mongo_gzip, "Compress with gzip");
         });
     }
 
@@ -777,8 +799,8 @@ impl RestoreDialog {
         if let Some(info) = self.detected() {
             return info.kind;
         }
-        let path = self.state.path.trim().to_ascii_lowercase();
-        let path = path.strip_suffix(".gz").unwrap_or(&path);
+        let full = self.state.path.trim().to_ascii_lowercase();
+        let path = full.strip_suffix(".gz").unwrap_or(&full);
         match self.state.kind {
             DumpKind::Mysql => ArchiveKind::Sql,
             DumpKind::Sqlite if path.ends_with(".sql") => ArchiveKind::Sql,
@@ -786,6 +808,10 @@ impl RestoreDialog {
             DumpKind::Postgres if path.ends_with(".sql") => ArchiveKind::Sql,
             DumpKind::Postgres if path.ends_with(".tar") => ArchiveKind::PgTar,
             DumpKind::Postgres => ArchiveKind::PgCustom,
+            DumpKind::Mongo if path.ends_with(".archive") || full.ends_with(".gz") => {
+                ArchiveKind::MongoArchive
+            }
+            DumpKind::Mongo => ArchiveKind::MongoDirectory,
         }
     }
 
@@ -892,6 +918,7 @@ impl RestoreDialog {
                     DumpKind::Postgres => &["sql", "dump", "tar", "backup", "gz"],
                     DumpKind::Mysql => &["sql", "gz"],
                     DumpKind::Sqlite => &["sql", "db", "sqlite", "sqlite3", "gz"],
+                    DumpKind::Mongo => &["archive", "gz"],
                 };
                 self.state.ask = Some(FileAsk::open(answer, "Restore from", extensions));
             }
@@ -912,6 +939,10 @@ impl RestoreDialog {
                  not; the kind is read from the file."
             }
             DumpKind::Mysql => "Accepts SQL scripts, gzip-compressed or not.",
+            DumpKind::Mongo => {
+                "Accepts mongodump archives, gzip-compressed or not, and dump directories; \
+                 every collection is restored into this database."
+            }
             DumpKind::Sqlite => {
                 "Accepts SQL scripts, gzip-compressed or not, and SQLite database files."
             }
@@ -935,6 +966,11 @@ impl RestoreDialog {
                 theme::section_title(ui, "Restore options");
                 ui.add_space(Spacing::S);
                 self.mysql_options(ui);
+            }
+            DumpKind::Mongo => {
+                theme::section_title(ui, "Restore options");
+                ui.add_space(Spacing::S);
+                self.mongo_options(ui);
             }
             DumpKind::Sqlite => {}
         }
@@ -995,6 +1031,31 @@ impl RestoreDialog {
         }
     }
 
+    fn mongo_options(&mut self, ui: &mut egui::Ui) {
+        let error = theme::palette(ui.ctx()).error;
+        option_group(ui, "Existing data", |ui| {
+            ui.checkbox(
+                &mut self.options.clean,
+                RichText::new("Drop each collection before restoring it").color(error),
+            )
+            .on_hover_text("The backup replaces the collections of the same name");
+        });
+        option_group(ui, "Indexes", |ui| {
+            ui.checkbox(&mut self.options.mongo_no_indexes, "Leave out indexes")
+                .on_hover_text("Restores the documents only; build the indexes later");
+        });
+        option_group(ui, "Execution", |ui| {
+            ui.checkbox(&mut self.options.exit_on_error, "Stop at the first error");
+            ui.horizontal(|ui| {
+                ui.label("Parallel collections");
+                let mut jobs = self.options.jobs.unwrap_or(4);
+                if ui.add(DragValue::new(&mut jobs).range(1..=64)).changed() {
+                    self.options.jobs = Some(jobs);
+                }
+            });
+        });
+    }
+
     fn mysql_options(&mut self, ui: &mut egui::Ui) {
         option_group(ui, "Definers", |ui| {
             ui.checkbox(&mut self.options.mysql_no_definers, "Leave out definers")
@@ -1012,7 +1073,7 @@ impl RestoreDialog {
         match self.state.kind {
             DumpKind::Sqlite => true,
             DumpKind::Postgres if self.is_plain_sql() => self.options.recreate,
-            DumpKind::Postgres | DumpKind::Mysql => self.options.clean,
+            DumpKind::Postgres | DumpKind::Mysql | DumpKind::Mongo => self.options.clean,
         }
     }
 
@@ -1026,6 +1087,9 @@ impl RestoreDialog {
                  Everything in it is lost before the script runs.",
                 self.state.database
             ),
+            DumpKind::Mongo => "Each collection in the backup is dropped from the database \
+                 before it is restored. Its current documents are lost."
+                .into(),
             _ => "Existing database objects will be dropped before restoring the backup.".into(),
         }
     }
@@ -1284,11 +1348,12 @@ mod tests {
     }
 
     #[test]
-    fn the_relational_drivers_offer_the_dialogs() {
+    fn the_drivers_with_native_tools_offer_the_dialogs() {
         assert!(DumpDialog::new("c", "conn", "app", "postgres").is_some());
         assert!(DumpDialog::new("c", "conn", "app", "mysql").is_some());
         assert!(DumpDialog::new("c", "conn", "app", "sqlite").is_some());
-        assert!(DumpDialog::new("c", "conn", "app", "mongodb").is_none());
+        assert!(DumpDialog::new("c", "conn", "app", "mongodb").is_some());
+        assert!(DumpDialog::new("c", "conn", "app", "elasticsearch").is_none());
         assert!(RestoreDialog::new("c", "conn", "app", "postgres").is_some());
         assert!(RestoreDialog::new("c", "conn", "app", "redis").is_none());
     }
@@ -1679,6 +1744,57 @@ mod tests {
         assert_eq!(state.fraction(), Some(0.75));
         state.total = None;
         assert_eq!(state.fraction(), None);
+    }
+
+    #[test]
+    fn a_mongo_dump_writes_a_gzip_archive_by_default() {
+        use egui_kittest::kittest::Queryable;
+        let engine = engine();
+        let dialog = DumpDialog::new("c", "conn", "shop", "mongodb").unwrap();
+        assert_eq!(dialog.options.format, DumpFormat::MongoArchive);
+        assert_eq!(dialog.suggested_extension(), "archive.gz");
+        let mut h = egui_kittest::Harness::builder()
+            .with_size((1100.0, 900.0))
+            .build_ui_state(
+                |ui, dialog: &mut DumpDialog| {
+                    dialog.show(ui.ctx(), &engine, None);
+                },
+                dialog,
+            );
+        h.run_steps(3);
+        h.get_by_label("Compress with gzip").click();
+        h.run_steps(2);
+        assert!(!h.state().options.mongo_gzip);
+        assert_eq!(h.state().suggested_extension(), "archive");
+    }
+
+    #[test]
+    fn a_mongo_restore_offers_drop_and_indexes_and_confirms_a_drop() {
+        use egui_kittest::kittest::Queryable;
+        let engine = engine();
+        let mut dialog = RestoreDialog::new("c", "conn", "shop", "mongodb").unwrap();
+        dialog.state.path = "/tmp/shop.archive.gz".into();
+        assert_eq!(dialog.archive_kind(), ArchiveKind::MongoArchive);
+        let mut h = restore_harness(&engine, dialog);
+        h.run_steps(3);
+        h.get_by_label("Leave out indexes").click();
+        h.get_by_label("Drop each collection before restoring it")
+            .click();
+        h.run_steps(2);
+        assert!(h.state().options.mongo_no_indexes);
+        assert!(h.state().options.clean);
+        h.get_by_label("Restore").click();
+        h.run_steps(2);
+        assert!(h.state().state.job.is_none());
+        h.get_by_label("Confirm restore");
+        h.get_by_label_contains("collection in the backup is dropped");
+    }
+
+    #[test]
+    fn a_mongo_folder_is_a_dump_directory_until_the_probe_answers() {
+        let mut dialog = RestoreDialog::new("c", "conn", "shop", "mongodb").unwrap();
+        dialog.state.path = "/backups/shop-dump".into();
+        assert_eq!(dialog.archive_kind(), ArchiveKind::MongoDirectory);
     }
 
     #[test]

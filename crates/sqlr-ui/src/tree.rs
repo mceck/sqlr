@@ -2068,7 +2068,7 @@ fn node_row(
                 });
             }
             let tools = source.database_tools(conn);
-            if tools.dump
+            if tools.schema
                 && matches!(node.kind, NodeKind::Schema | NodeKind::Database)
                 && icons::menu_item(ui, icons::TABLE, "ER diagram").clicked()
             {
@@ -2078,7 +2078,7 @@ fn node_row(
                 });
                 ui.close();
             }
-            if tools.dump
+            if tools.schema
                 && matches!(node.kind, NodeKind::Schema | NodeKind::Database)
                 && icons::menu_item(ui, icons::EXPORT, "Compare with…").clicked()
             {

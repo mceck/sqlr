@@ -23,6 +23,8 @@ pub enum ToolFix {
     RecreateDatabase,
     /// Drop existing objects first, with IF EXISTS (an archive).
     DropExisting,
+    /// Drop each MongoDB collection before restoring it.
+    DropCollections,
     /// Leave out owners and privileges.
     LeaveOutOwnership,
     /// Leave out MySQL definers.
@@ -37,6 +39,7 @@ impl ToolFix {
         match self {
             ToolFix::RecreateDatabase => "Recreate the database first",
             ToolFix::DropExisting => "Drop existing objects first",
+            ToolFix::DropCollections => "Drop existing collections first",
             ToolFix::LeaveOutOwnership => "Leave out owners and privileges",
             ToolFix::LeaveOutDefiners => "Leave out definers",
             ToolFix::ContinuePastErrors => "Continue past errors",
@@ -45,7 +48,10 @@ impl ToolFix {
 
     /// Whether the fix destroys data in the target, so the restore asks for confirmation.
     pub fn destructive(self) -> bool {
-        matches!(self, ToolFix::RecreateDatabase | ToolFix::DropExisting)
+        matches!(
+            self,
+            ToolFix::RecreateDatabase | ToolFix::DropExisting | ToolFix::DropCollections
+        )
     }
 
     /// Changes `opts` so the next run applies the fix.
@@ -56,6 +62,7 @@ impl ToolFix {
                 opts.clean = true;
                 opts.if_exists = true;
             }
+            ToolFix::DropCollections => opts.clean = true,
             ToolFix::LeaveOutOwnership => {
                 opts.no_owner = true;
                 opts.no_privileges = true;
@@ -95,6 +102,7 @@ pub fn diagnose_tool_failure(driver: &str, job: ToolJob, log: &[String]) -> Opti
     let (hint, fix) = match driver {
         "postgres" => postgres(&failure, job),
         "mysql" => mysql(&failure, job),
+        "mongodb" => mongodb(&failure, job),
         _ => (None, None),
     };
     Some(ToolDiagnosis {
@@ -243,6 +251,33 @@ fn mysql(f: &Failure<'_>, job: ToolJob) -> (Option<String>, Option<ToolFix>) {
     (None, None)
 }
 
+fn mongodb(f: &Failure<'_>, job: ToolJob) -> (Option<String>, Option<ToolFix>) {
+    if f.lower.contains("authenticationfailed") || f.lower.contains("authentication failed") {
+        return (Some(PASSWORD_HINT.into()), None);
+    }
+    if f.line.contains("E11000") && matches!(job, ToolJob::Restore(_)) {
+        return (None, Some(ToolFix::DropCollections));
+    }
+    if [
+        "server selection error",
+        "no reachable servers",
+        "connection refused",
+    ]
+    .iter()
+    .any(|p| f.lower.contains(p))
+    {
+        return (
+            Some(
+                "The tool could not reach the server. Check the host and port, the replica \
+                 set name and, for a Connection through SSH, that the tunnel is up."
+                    .into(),
+            ),
+            None,
+        );
+    }
+    (None, None)
+}
+
 /// Whether a log line reports an error: a server error with its SQLSTATE (any language),
 /// a client's `error:` line, or a MySQL error.
 fn is_error_line(line: &str) -> bool {
@@ -261,6 +296,8 @@ fn is_error_line(line: &str) -> bool {
         || lower.starts_with("mysqldump: got error")
         || lower.starts_with("mysqldump: error")
         || lower.starts_with("invalid command \\")
+        || line.starts_with("Failed: ")
+        || line.contains("\tFailed: ")
         || lower.contains(": invalid command \\")
 }
 
@@ -553,6 +590,41 @@ mod tests {
         )
         .unwrap();
         assert!(stats.hint.unwrap().contains("--column-statistics=0"));
+    }
+
+    #[test]
+    fn mongodb_failures_explain_themselves() {
+        let dup = restore(
+            "mongodb",
+            ArchiveKind::MongoArchive,
+            "2026-11-29T15:42:21.440+0000\tfinished restoring `copy.items` (0 documents, 2 failures)\n\
+             2026-11-29T15:42:21.440+0000\tFailed: copy.items: error restoring from archive on stdin: bulk write exception: write errors: [E11000 duplicate key error collection: copy.items index: _id_ dup key: { _id: ObjectId('6b0c47d0a4223f67eede0de8') }]\n\
+             2026-11-29T15:42:21.440+0000\t0 document(s) restored successfully. 2 document(s) failed to restore.\n",
+        );
+        assert!(
+            dup.message.contains("Failed: copy.items"),
+            "{}",
+            dup.message
+        );
+        assert_eq!(dup.fix, Some(ToolFix::DropCollections));
+        assert!(ToolFix::DropCollections.destructive());
+        let auth = diagnose_tool_failure(
+            "mongodb",
+            ToolJob::Dump,
+            &log("2026-11-29T15:42:22.727+0000\tFailed: can't create session: failed to connect to mongodb://[**REDACTED**]@127.0.0.1:27017/?authSource=admin: connection() error occurred during connection handshake: auth error: sasl conversation error: unable to authenticate using mechanism \"SCRAM-SHA-1\": (AuthenticationFailed) Authentication failed.\n"),
+        )
+        .unwrap();
+        assert!(auth.hint.unwrap().contains("saved password"));
+        let unreachable = diagnose_tool_failure(
+            "mongodb",
+            ToolJob::Dump,
+            &log("2026-11-29T15:42:22.716+0000\tFailed: can't create session: failed to connect to mongodb://127.0.0.1:1/: server selection error: context deadline exceeded\n"),
+        )
+        .unwrap();
+        assert!(unreachable.hint.unwrap().contains("SSH"));
+        let mut opts = RestoreOptions::default();
+        ToolFix::DropCollections.apply(&mut opts);
+        assert!(opts.clean);
     }
 
     #[test]

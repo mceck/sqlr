@@ -31,6 +31,8 @@ struct StubSource {
     key_value: bool,
     /// PostgreSQL offers native dump and restore.
     database_tools: bool,
+    /// Dump and restore without the relational schema tools (a document database).
+    document_tools: bool,
     /// The "local" connection's state.
     local_badge: ConnBadge,
     /// The "local" connection's agent access.
@@ -58,6 +60,7 @@ impl StubSource {
             objects: false,
             key_value: false,
             database_tools: false,
+            document_tools: false,
             local_badge: ConnBadge::Disconnected,
             local_access: sqlr_core::AgentAccess::None,
             ddl: false,
@@ -159,6 +162,11 @@ impl SchemaSource for StubSource {
     fn database_tools(&self, conn: &str) -> DatabaseTools {
         if conn == "prod" && self.database_tools {
             DatabaseTools::both()
+        } else if conn == "prod" && self.document_tools {
+            DatabaseTools {
+                schema: false,
+                ..DatabaseTools::both()
+            }
         } else {
             DatabaseTools::default()
         }
@@ -403,6 +411,24 @@ fn database_tools_appear_on_database_nodes_and_live_connections() {
         conn: "prod".into(),
         database: "app".into()
     }));
+}
+
+#[test]
+fn a_document_database_offers_dump_but_not_the_relational_schema_tools() {
+    let mut h = harness(StubSource {
+        document_tools: true,
+        ..StubSource::new()
+    });
+    open_folder(&mut h, "prod");
+    h.state_mut()
+        .state
+        .set_expanded("prod", &NodePath::root(), true);
+    h.run_steps(100);
+    h.get_by_label("other").click_secondary();
+    h.run_steps(2);
+    h.get_by_label("Dump database…");
+    assert!(h.query_by_label("ER diagram").is_none());
+    assert!(h.query_by_label("Compare with…").is_none());
 }
 
 #[test]

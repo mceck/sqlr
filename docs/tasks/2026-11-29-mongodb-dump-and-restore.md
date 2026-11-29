@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 ---
 
 # Dump and Restore for MongoDB, and for MySQL databases in the explorer
@@ -70,6 +70,8 @@ Dump and Restore exist for PostgreSQL, MySQL, MariaDB and SQLite, but in practic
   - a duplicate key (`E11000`) on a restore gives the Drop existing collections first fix;
   - a server selection or connection failure gives a hint to check the host, the replica set and the SSH tunnel.
 
+- **Schema tools.** `DatabaseTools` gains `schema`, true for relational Drivers with `dump`. ER diagram and Compare with… follow it, so MongoDB's `dump` capability does not bring the relational tools along.
+
 ## Testing Decisions
 
 - **Core**:
@@ -83,7 +85,7 @@ Dump and Restore exist for PostgreSQL, MySQL, MariaDB and SQLite, but in practic
 - **Engine, stand-in programs** (prior art: `crates/sqlr-engine/tests/tools.rs`):
   - a dump writes the configuration file with owner-only permissions, and its command line holds no password;
   - a restore streams a compressed archive through standard input with the rename arguments.
-- **Engine, real tools** (containers profile, skipped when the MongoDB Database Tools are not installed): a dump and restore round trip of a database with an index into another database.
+- **Engine, real tools**: the round trip of a database with an index into another database was verified by hand with the MongoDB Database Tools 100.20.1 inside the `mongo:7` test container. That covered the rename patterns, the whole-file gzip of `--archive --gzip`, a `--gzip` directory, `--config` with the connection string and password, and the `Failed:` lines the diagnosis reads. No automated test runs the real tools, because they are not installed on the development machine.
 - **UI** (`egui_kittest`):
   - the MongoDB dump and restore dialogs and their options;
   - the MySQL schema node menu offering Dump and Restore.

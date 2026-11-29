@@ -116,7 +116,7 @@ impl Shared {
             ));
         }
         if let Ok(meta) = tokio::fs::symlink_metadata(target).await {
-            if opts.format == DumpFormat::Directory {
+            if opts.format.is_directory() {
                 if !meta.is_dir() {
                     return JobOutcome::Failed(config_error(
                         "The dump's target exists and is not a directory",
@@ -190,7 +190,7 @@ impl Shared {
                         endpoint.driver
                     )));
                 }
-                if let Err(e) = clear_target(target, opts.format == DumpFormat::Directory).await {
+                if let Err(e) = clear_target(target, opts.format.is_directory()).await {
                     remove_path(&partial).await;
                     return JobOutcome::Failed(io_error("replace the dump's target", &e));
                 }
@@ -447,11 +447,16 @@ impl Shared {
             user: field("user"),
             database: database.to_string(),
             password: secrets.0.get("password").cloned(),
-            ssl_mode: field("ssl_mode"),
-            ssl_ca: field("ssl_root_cert").or_else(|| field("ssl_ca")),
+            ssl_mode: field("ssl_mode").or_else(|| field("tls")),
+            ssl_ca: field("ssl_root_cert")
+                .or_else(|| field("ssl_ca"))
+                .or_else(|| field("tls_ca")),
             ssl_cert: field("ssl_cert"),
             ssl_key: field("ssl_key"),
             path: field("path").map(PathBuf::from),
+            auth_source: field("auth_source"),
+            replica_set: field("replica_set"),
+            direct_connection: field("direct_connection").as_deref() != Some("false"),
         };
         Ok(Endpoint {
             driver: entry.cfg.driver.clone(),
@@ -696,6 +701,11 @@ fn output_bytes(args: &[String]) -> u64 {
         let path = if let Some(path) = arg.strip_prefix("--file=") {
             Some(path)
         } else if let Some(path) = arg.strip_prefix("--result-file=") {
+            Some(path)
+        } else if let Some(path) = arg
+            .strip_prefix("--archive=")
+            .or_else(|| arg.strip_prefix("--out="))
+        {
             Some(path)
         } else if arg == "--file" || arg == "--result-file" {
             args.get(i + 1).map(String::as_str)
@@ -1008,14 +1018,16 @@ fn probe_archive_blocking(path: &Path) -> io::Result<ArchiveInfo> {
     use std::io::Read;
     let meta = std::fs::metadata(path)?;
     if meta.is_dir() {
-        return if path.join("toc.dat").is_file() {
-            Ok(directory_archive_info())
-        } else {
-            Err(io::Error::new(
+        if path.join("toc.dat").is_file() {
+            return Ok(directory_archive_info(ArchiveKind::PgDirectory, false));
+        }
+        return mongo_directory(path).ok_or_else(|| {
+            io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "the directory holds no PostgreSQL archive (toc.dat)",
-            ))
-        };
+                "the directory holds neither a PostgreSQL archive (toc.dat) nor MongoDB \
+                 BSON files",
+            )
+        });
     }
     let read_start = |reader: &mut dyn Read| -> io::Result<Vec<u8>> {
         let mut buf = Vec::with_capacity(ARCHIVE_SNIFF_BYTES);
@@ -1031,6 +1043,39 @@ fn probe_archive_blocking(path: &Path) -> io::Result<ArchiveInfo> {
         return Ok(archive_info(&inner, true, meta.len()));
     }
     Ok(archive_info(&start, false, meta.len()))
+}
+
+/// A `mongodump --out` directory: `.bson` files directly (one database's folder) or in
+/// one level of database folders; compressed when they are `.bson.gz`.
+fn mongo_directory(path: &Path) -> Option<ArchiveInfo> {
+    let bson_in = |dir: &Path| -> Option<bool> {
+        let mut found = None;
+        for entry in std::fs::read_dir(dir).ok()?.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".bson.gz") {
+                return Some(true);
+            }
+            if name.ends_with(".bson") {
+                found = Some(false);
+            }
+        }
+        found
+    };
+    if let Some(compressed) = bson_in(path) {
+        return Some(directory_archive_info(
+            ArchiveKind::MongoDatabaseDirectory,
+            compressed,
+        ));
+    }
+    let mut found = None;
+    for entry in std::fs::read_dir(path).ok()?.flatten() {
+        if entry.path().is_dir()
+            && let Some(compressed) = bson_in(&entry.path())
+        {
+            found = Some(found.unwrap_or(false) || compressed);
+        }
+    }
+    found.map(|compressed| directory_archive_info(ArchiveKind::MongoDirectory, compressed))
 }
 
 /// Streams `input` into a tool's standard input: decompressed when gzip, filtered line by
@@ -1194,6 +1239,11 @@ fn missing_tool(program: &Path) -> DriverError {
              dialog."
         }
         "sqlite3" => "Install the sqlite3 command-line tool or give its path in the dialog.",
+        "mongodump" | "mongorestore" => {
+            "Install the MongoDB Database Tools (macOS: brew install \
+             mongodb-database-tools; Debian/Ubuntu: the mongodb-database-tools package) or \
+             give the executable's path in the dialog."
+        }
         _ => "Install the tool or give its path in the dialog.",
     };
     DriverError::new(ErrorKind::Other, format!("{name} was not found. {hint}"))
@@ -1272,6 +1322,23 @@ mod tests {
         assert_eq!(info.kind, ArchiveKind::PgCustom);
         assert!(info.compressed);
         assert_eq!(info.size, std::fs::metadata(&path).unwrap().len());
+    }
+
+    #[tokio::test]
+    async fn a_mongodump_directory_is_recognised_at_both_levels() {
+        let dir = tempfile::tempdir().unwrap();
+        let shop = dir.path().join("shop");
+        std::fs::create_dir(&shop).unwrap();
+        std::fs::write(shop.join("items.bson.gz"), b"").unwrap();
+        std::fs::write(shop.join("items.metadata.json.gz"), b"").unwrap();
+        let root = probe_archive(dir.path().to_path_buf()).await.unwrap();
+        assert_eq!(root.kind, ArchiveKind::MongoDirectory);
+        assert!(root.compressed);
+        std::fs::remove_file(shop.join("items.bson.gz")).unwrap();
+        std::fs::write(shop.join("items.bson"), b"").unwrap();
+        let database = probe_archive(shop).await.unwrap();
+        assert_eq!(database.kind, ArchiveKind::MongoDatabaseDirectory);
+        assert!(!database.compressed);
     }
 
     #[tokio::test]

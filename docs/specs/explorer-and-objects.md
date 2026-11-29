@@ -87,7 +87,7 @@ Details per Driver are in [Drivers](drivers.md).
 - **Open data**: tables, views and materialized views. On a relational Connection it opens an Editor tab titled with the object (and its database when it is not the Connection's own) running the Dialect's `SELECT * FROM …` without a row limit; results page as usual, and the object becomes a Recent object in the Palette. Document and key-value Nodes open their own views (see [Results and editing](results-and-editing.md)).
 - **Open DDL**: when the Connection is connected, its Driver has object editing and the Node stands for an object.
 - **Import/Export ▸**: **Export data…** on tables and views (Redis: on databases, prefix groups and keys); **Import data…**, **Generate data…** and **Transfer data…** on relational tables (see [Data and schema tools](data-and-schema-tools.md)).
-- **ER diagram** and **Compare with…** on schema and database Nodes, when the Driver declares `dump`.
+- **ER diagram** and **Compare with…** on schema and database Nodes, when a relational Driver declares `dump`; a document Driver with `dump` (MongoDB) offers Dump and Restore only.
 - **Dump database…** and **Restore database…** on database Nodes, when the Driver declares `dump`. MySQL and MariaDB show each database as a top-level schema Node, which counts as a database Node here.
 - **New query** on a database Node (an Editor tab bound to that database), or **Open key browser** on a Redis database.
 - **Refresh** and **Copy name** (the bare name) on every Node.

@@ -236,6 +236,7 @@ impl SchemaSource for TreeSnapshot<'_> {
             .map(|m| DatabaseTools {
                 dump: m.capabilities.dump,
                 restore: m.capabilities.dump,
+                schema: m.capabilities.dump && m.family == sqlr_core::Family::Relational,
             })
             .unwrap_or_default()
     }

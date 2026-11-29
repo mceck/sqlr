@@ -13,10 +13,12 @@ use crate::node::{Node, NodeKind};
 mod archive;
 mod diagnosis;
 mod filter;
+mod mongo;
 
 pub use archive::*;
 pub use diagnosis::*;
 pub use filter::*;
+pub use mongo::mongo_uri;
 
 /// Why a dump or restore command cannot be built.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -65,14 +67,17 @@ pub struct DatabaseTools {
     pub dump: bool,
     /// Whether a database can be restored.
     pub restore: bool,
+    /// Whether its schemas get the relational tools: ER diagram and Schema compare.
+    pub schema: bool,
 }
 
 impl DatabaseTools {
-    /// A driver whose databases can be both dumped and restored.
+    /// A relational driver whose databases can be dumped and restored.
     pub fn both() -> Self {
         Self {
             dump: true,
             restore: true,
+            schema: true,
         }
     }
 }
@@ -82,9 +87,12 @@ impl DatabaseTools {
 pub fn is_database_node(driver: &str, node: &Node) -> bool {
     match node.kind {
         NodeKind::Database => true,
-        NodeKind::Schema => {
-            driver == "sqlite" && node.path.segments().len() == 1 && node.name == "main"
-        }
+        // MySQL shows each database as a top-level schema.
+        NodeKind::Schema if node.path.segments().len() == 1 => match driver {
+            "sqlite" => node.name == "main",
+            "mysql" => true,
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -104,6 +112,10 @@ pub enum DumpFormat {
     MysqlSql,
     /// SQLite's `.backup`: a copy of the database file.
     SqliteBinary,
+    /// `mongodump --archive`: one archive file.
+    MongoArchive,
+    /// `mongodump --out`: a directory of BSON files.
+    MongoDirectory,
 }
 
 impl DumpFormat {
@@ -113,9 +125,15 @@ impl DumpFormat {
             DumpFormat::Plain | DumpFormat::MysqlSql => "sql",
             DumpFormat::Custom => "dump",
             DumpFormat::Tar => "tar",
-            DumpFormat::Directory => "dir",
+            DumpFormat::Directory | DumpFormat::MongoDirectory => "dir",
             DumpFormat::SqliteBinary => "db",
+            DumpFormat::MongoArchive => "archive",
         }
+    }
+
+    /// Whether the dump is a directory rather than a file.
+    pub fn is_directory(self) -> bool {
+        matches!(self, DumpFormat::Directory | DumpFormat::MongoDirectory)
     }
 }
 
@@ -152,6 +170,9 @@ pub struct DumpOptions {
     pub mysql_triggers: bool,
     /// MySQL: `--single-transaction` (InnoDB's consistent snapshot).
     pub mysql_single_transaction: bool,
+    /// MongoDB: compress with gzip (`--gzip`).
+    #[serde(default = "default_true")]
+    pub mongo_gzip: bool,
     /// Extra command-line arguments, split on whitespace with quotes honoured.
     pub extra_args: String,
     /// An explicit tool binary; empty searches `PATH` and the usual install locations.
@@ -176,10 +197,15 @@ impl Default for DumpOptions {
             mysql_events: true,
             mysql_triggers: true,
             mysql_single_transaction: true,
+            mongo_gzip: true,
             extra_args: String::new(),
             executable: String::new(),
         }
     }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// How a restore reads an archive and what it does to the target.
@@ -212,6 +238,9 @@ pub struct RestoreOptions {
     /// MySQL: leave `DEFINER=` clauses out of the script.
     #[serde(default)]
     pub mysql_no_definers: bool,
+    /// MongoDB: restore the data without its indexes (`--noIndexRestore`).
+    #[serde(default)]
+    pub mongo_no_indexes: bool,
     /// Extra command-line arguments, split on whitespace with quotes honoured.
     pub extra_args: String,
     /// An explicit tool binary; empty searches `PATH` and the usual install locations.
@@ -233,6 +262,7 @@ impl Default for RestoreOptions {
             no_privileges: false,
             exit_on_error: true,
             mysql_no_definers: false,
+            mongo_no_indexes: false,
             extra_args: String::new(),
             executable: String::new(),
         }
@@ -265,6 +295,12 @@ pub struct ToolConnection {
     pub ssl_key: Option<String>,
     /// SQLite's database file.
     pub path: Option<PathBuf>,
+    /// MongoDB: the database that holds the user's credentials.
+    pub auth_source: Option<String>,
+    /// MongoDB: the replica set name.
+    pub replica_set: Option<String>,
+    /// MongoDB: connect to the one host directly (no replica set discovery).
+    pub direct_connection: bool,
 }
 
 impl fmt::Debug for ToolConnection {
@@ -278,6 +314,8 @@ impl fmt::Debug for ToolConnection {
             .field("password", &self.password.as_ref().map(|_| "***"))
             .field("ssl_mode", &self.ssl_mode)
             .field("path", &self.path)
+            .field("auth_source", &self.auth_source)
+            .field("replica_set", &self.replica_set)
             .finish_non_exhaustive()
     }
 }
@@ -570,6 +608,7 @@ pub fn dump_command(
         "postgres" => Ok(pg_dump_command(conn, opts, out)),
         "mysql" => Ok(mysql_dump_command(conn, opts, out, temp_dir, features)),
         "sqlite" => sqlite_dump_command(conn, opts, out),
+        "mongodb" => Ok(mongo::mongo_dump_command(conn, opts, out, temp_dir)),
         other => Err(ToolError::DumpUnsupported {
             driver: other.to_string(),
         }),
@@ -598,7 +637,7 @@ pub fn restore_command(
             ArchiveKind::PgCustom | ArchiveKind::PgTar | ArchiveKind::PgDirectory => {
                 Ok(pg_restore_command(conn, opts, input))
             }
-            ArchiveKind::SqliteDatabase => Err(wrong()),
+            _ => Err(wrong()),
         },
         "mysql" => match input.kind {
             ArchiveKind::Sql => Ok(mysql_restore_command(conn, opts, input, temp_dir)),
@@ -610,6 +649,7 @@ pub fn restore_command(
             }
             _ => Err(wrong()),
         },
+        "mongodb" => mongo::mongo_restore_command(conn, opts, input, temp_dir),
         other => Err(ToolError::RestoreUnsupported {
             driver: other.to_string(),
         }),
@@ -2212,6 +2252,25 @@ mod tests {
         };
         assert!(is_database_node("sqlite", &main));
         assert!(!is_database_node("postgres", &main));
+    }
+
+    #[test]
+    fn a_mysql_top_level_schema_is_a_database_node() {
+        let shop = Node {
+            path: crate::node::NodePath::root().child("shop"),
+            name: "shop".into(),
+            kind: NodeKind::Schema,
+            has_children: true,
+            detail: None,
+        };
+        assert!(is_database_node("mysql", &shop));
+        assert!(!is_database_node("postgres", &shop));
+        assert!(!is_database_node("sqlite", &shop));
+        let nested = Node {
+            path: crate::node::NodePath::root().child("db").child("public"),
+            ..shop
+        };
+        assert!(!is_database_node("mysql", &nested));
     }
 
     #[test]

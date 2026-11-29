@@ -39,6 +39,7 @@ pub(crate) fn manifest() -> DriverManifest {
             server_cancel: true,
             editable_results: true,
             ssh: true,
+            dump: true,
             ..Default::default()
         },
         fields: vec![

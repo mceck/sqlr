@@ -17,6 +17,12 @@ pub enum ArchiveKind {
     PgDirectory,
     /// A SQLite database file.
     SqliteDatabase,
+    /// A `mongodump --archive` file.
+    MongoArchive,
+    /// A `mongodump --out` directory: one folder per database.
+    MongoDirectory,
+    /// One database's folder of a `mongodump --out` directory.
+    MongoDatabaseDirectory,
 }
 
 impl ArchiveKind {
@@ -28,6 +34,9 @@ impl ArchiveKind {
             ArchiveKind::PgTar => "PostgreSQL tar archive",
             ArchiveKind::PgDirectory => "PostgreSQL directory archive",
             ArchiveKind::SqliteDatabase => "SQLite database file",
+            ArchiveKind::MongoArchive => "MongoDB archive",
+            ArchiveKind::MongoDirectory => "MongoDB dump directory",
+            ArchiveKind::MongoDatabaseDirectory => "MongoDB database directory",
         }
     }
 }
@@ -61,6 +70,9 @@ impl ArchiveInfo {
     }
 }
 
+/// The magic number every `mongodump --archive` file starts with.
+const MONGO_ARCHIVE_MAGIC: [u8; 4] = [0x6d, 0xe2, 0x99, 0x81];
+
 /// Whether `header` starts with the gzip magic number.
 pub fn is_gzip(header: &[u8]) -> bool {
     header.starts_with(&[0x1f, 0x8b])
@@ -75,6 +87,8 @@ pub fn sniff_archive_kind(header: &[u8]) -> ArchiveKind {
         ArchiveKind::PgTar
     } else if header.starts_with(b"SQLite format 3\0") {
         ArchiveKind::SqliteDatabase
+    } else if header.starts_with(&MONGO_ARCHIVE_MAGIC) {
+        ArchiveKind::MongoArchive
     } else {
         ArchiveKind::Sql
     }
@@ -103,11 +117,12 @@ pub fn archive_info(header: &[u8], compressed: bool, size: u64) -> ArchiveInfo {
     }
 }
 
-/// The Archive info of a PostgreSQL directory archive.
-pub fn directory_archive_info() -> ArchiveInfo {
+/// The Archive info of a directory: a PostgreSQL directory archive or a MongoDB dump
+/// directory, `compressed` when its files are gzip-compressed (`.bson.gz`).
+pub fn directory_archive_info(kind: ArchiveKind, compressed: bool) -> ArchiveInfo {
     ArchiveInfo {
-        kind: ArchiveKind::PgDirectory,
-        compressed: false,
+        kind,
+        compressed,
         size: 0,
         dumped_by: None,
         creates_database: None,
@@ -185,6 +200,10 @@ mod tests {
             ArchiveKind::Sql
         );
         assert_eq!(sniff_archive_kind(b""), ArchiveKind::Sql);
+        assert_eq!(
+            sniff_archive_kind(&[0x6d, 0xe2, 0x99, 0x81, 0x68, 0, 0, 0]),
+            ArchiveKind::MongoArchive
+        );
         // A short file is never mistaken for a tar archive.
         assert_eq!(sniff_archive_kind(b"SELECT 1;"), ArchiveKind::Sql);
     }
@@ -238,7 +257,8 @@ mod tests {
         assert_eq!(info.kind, ArchiveKind::PgCustom);
         assert_eq!(info.creates_database, None);
         assert_eq!(info.describe(), "PostgreSQL custom archive");
-        assert_eq!(directory_archive_info().kind, ArchiveKind::PgDirectory);
+        let directory = directory_archive_info(ArchiveKind::MongoDirectory, true);
+        assert_eq!(directory.describe(), "MongoDB dump directory (gzip)");
     }
 
     #[test]

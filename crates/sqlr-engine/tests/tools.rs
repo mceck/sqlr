@@ -797,3 +797,142 @@ fn a_session_on_a_recreated_database_runs_its_next_statement() {
     assert_restored(&restore_real(&engine, &target, options, plain));
     count_rows(&engine, "on_target", "SELECT count(*) FROM kept");
 }
+
+/// A MongoDB connection `m` to the fixed test service, with a password the tools must
+/// read from their configuration file.
+#[cfg(unix)]
+fn connected_mongo() -> Engine {
+    let (host, port) = sqlr_testkit::service("MONGO");
+    let mut drivers = DriverRegistry::default();
+    drivers.register(crate::support::mongo_sidecar());
+    let engine = Engine::new(drivers, Arc::new(|| {}));
+    let cfg = sqlr_core::ConnectionConfig {
+        values: [
+            ("host".to_string(), host),
+            ("port".to_string(), port.to_string()),
+            ("database".to_string(), "test".to_string()),
+        ]
+        .into(),
+        ..crate::support::config("m", "mongodb")
+    };
+    engine.connect(cfg, Secrets::default(), ConnectionProfile::development());
+    assert!(
+        wait_until(Duration::from_secs(60), || matches!(
+            engine.session_status("m"),
+            Some(SessionStatus::Connected(_))
+        )),
+        "mongo did not connect: {:?}",
+        engine.session_status("m")
+    );
+    engine
+}
+
+/// A stand-in MongoDB tool: records its arguments, copies its `--config` file and that
+/// file's permissions, writes `dump` to an `--archive=` path and saves its standard input.
+#[cfg(unix)]
+fn recording_mongo_tool(dir: &std::path::Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join("fake-mongo-tool");
+    let d = dir.display();
+    std::fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\necho \"$*\" > '{d}/args'\n\
+             for a in \"$@\"; do case \"$a\" in\n\
+             --config=*) f=\"${{a#--config=}}\"; cp \"$f\" '{d}/config.copy';\
+             (stat -f %Lp \"$f\" 2>/dev/null || stat -c %a \"$f\") > '{d}/config.perms';;\n\
+             --archive=*) echo dump > \"${{a#--archive=}}\";;\n\
+             --archive) cat > '{d}/stdin.out';;\n\
+             esac; done\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn a_mongo_dump_reads_its_credentials_from_a_private_config_file() {
+    sqlr_testkit::skip_container_tests!("MONGO");
+    let dir = tempfile::tempdir().unwrap();
+    let engine = connected_mongo();
+    let tool = recording_mongo_tool(dir.path());
+    let target = dir.path().join("shop.archive");
+    let options = DumpOptions {
+        format: sqlr_core::DumpFormat::MongoArchive,
+        executable: tool.display().to_string(),
+        ..Default::default()
+    };
+    let id = engine.run_dump("m", "shop", options, target.clone());
+    let state = wait_outcome(&engine, id);
+    assert!(
+        matches!(state.outcome, Some(JobOutcome::Dumped { .. })),
+        "{:?} {:?}",
+        state.outcome,
+        state.log
+    );
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "dump\n");
+    let args = std::fs::read_to_string(dir.path().join("args")).unwrap();
+    assert!(
+        args.contains("--db=shop") && args.contains("--gzip"),
+        "{args}"
+    );
+    assert!(!args.contains("mongodb://"), "{args}");
+    let config = std::fs::read_to_string(dir.path().join("config.copy")).unwrap();
+    assert!(config.starts_with("uri: \"mongodb://"), "{config}");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("config.perms"))
+            .unwrap()
+            .trim(),
+        "600"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_mongo_archive_restore_streams_into_the_target_database() {
+    sqlr_testkit::skip_container_tests!("MONGO");
+    let dir = tempfile::tempdir().unwrap();
+    let engine = connected_mongo();
+    let tool = recording_mongo_tool(dir.path());
+    // A whole-file gzip around the archive, as `mongodump --archive --gzip` writes it.
+    let input = dir.path().join("shop.archive.gz");
+    {
+        use std::io::Write;
+        let mut gz = flate2::write::GzEncoder::new(
+            std::fs::File::create(&input).unwrap(),
+            flate2::Compression::default(),
+        );
+        gz.write_all(&[0x6d, 0xe2, 0x99, 0x81, b'r', b'e', b's', b't'])
+            .unwrap();
+        gz.finish().unwrap();
+    }
+    let options = sqlr_core::RestoreOptions {
+        executable: tool.display().to_string(),
+        ..Default::default()
+    };
+    let id = engine.run_restore("m", "copy", options, input);
+    let state = wait_outcome(&engine, id);
+    assert!(
+        matches!(state.outcome, Some(JobOutcome::Restored { .. })),
+        "{:?} {:?}",
+        state.outcome,
+        state.log
+    );
+    assert!(
+        state
+            .log
+            .iter()
+            .any(|l| l == "Detected: MongoDB archive (gzip)"),
+        "{:?}",
+        state.log
+    );
+    let args = std::fs::read_to_string(dir.path().join("args")).unwrap();
+    assert!(args.contains("--nsTo=copy.$coll$"), "{args}");
+    assert!(!args.contains("--gzip"), "sqlr decompresses: {args}");
+    assert_eq!(
+        std::fs::read(dir.path().join("stdin.out")).unwrap(),
+        [0x6d, 0xe2, 0x99, 0x81, b'r', b'e', b's', b't']
+    );
+}
