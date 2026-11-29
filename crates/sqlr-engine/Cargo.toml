@@ -35,6 +35,7 @@ calamine = { version = "0.37", default-features = false }
 rust_xlsxwriter = { version = "0.101", default-features = false, features = ["constant_memory"] }
 parquet = { version = "60", default-features = false, features = ["snap", "flate2-rust_backend", "zstd"] }
 encoding_rs = "0.8.42"
+flate2 = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -43,7 +44,6 @@ libc = "0.2"
 sqlr-driver-clickhouse = { path = "../sqlr-driver-clickhouse" }
 minisign = "0.7"
 tar = "0.4"
-flate2 = "1"
 sqlr-driver-elastic = { path = "../sqlr-driver-elastic" }
 sqlr-driver-mongo = { path = "../../drivers/sqlr-driver-mongo" }
 sqlr-driver-mssql = { path = "../sqlr-driver-mssql" }

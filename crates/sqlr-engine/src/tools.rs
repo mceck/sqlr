@@ -13,8 +13,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use sqlr_core::{
-    DriverError, DumpFormat, DumpOptions, ErrorKind, RestoreOptions, ToolCommand, ToolConnection,
-    dump_command, prepare_restore_command, restore_command,
+    ARCHIVE_SNIFF_BYTES, ArchiveInfo, ArchiveKind, DriverError, DumpFormat, DumpOptions, ErrorKind,
+    RestoreInput, RestoreOptions, ToolCommand, ToolConnection, ToolFeatures, ToolInput, ToolJob,
+    archive_info, archive_list_command, count_archive_entries, diagnose_tool_failure,
+    directory_archive_info, dump_command, is_gzip, is_restore_item_line, parse_tool_version,
+    prepare_restore_command, restore_command,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -156,8 +159,19 @@ impl Shared {
         if endpoint.driver == "sqlite" && opts.format == DumpFormat::SqliteBinary {
             return self.sqlite_backup(job, endpoint, target, &partial).await;
         }
-        let command = match dump_command(&endpoint.driver, &endpoint.conn, opts, &partial, temp_dir)
-        {
+        let features = if endpoint.driver == "mysql" {
+            mysqldump_features(&opts.executable).await
+        } else {
+            ToolFeatures::default()
+        };
+        let command = match dump_command(
+            &endpoint.driver,
+            &endpoint.conn,
+            opts,
+            &partial,
+            temp_dir,
+            &features,
+        ) {
             Ok(command) => command,
             Err(e) => return JobOutcome::Failed(config_error(e.to_string())),
         };
@@ -193,9 +207,29 @@ impl Shared {
                 remove_path(&partial).await;
                 JobOutcome::Cancelled
             }
-            Err(ToolEnd::Failed(e)) => {
+            Err(end) => {
                 remove_path(&partial).await;
-                JobOutcome::Failed(e)
+                self.ended(job, &endpoint.driver, ToolJob::Dump, end)
+            }
+        }
+    }
+
+    /// The outcome of a tool that did not succeed: a non-zero exit becomes the Tool
+    /// diagnosis of the Job's log, when the log shows an error.
+    fn ended(&self, job: &JobControl, driver: &str, kind: ToolJob, end: ToolEnd) -> JobOutcome {
+        match end {
+            ToolEnd::Cancelled => JobOutcome::Cancelled,
+            ToolEnd::Failed(e) => JobOutcome::Failed(e),
+            ToolEnd::Exited(e) => {
+                let log = self.jobs.state(job.id).map(|s| s.log).unwrap_or_default();
+                match diagnose_tool_failure(driver, kind, &log) {
+                    Some(diagnosis) => {
+                        let mut error = config_error(diagnosis.message);
+                        error.hint = diagnosis.hint;
+                        JobOutcome::Failed(error)
+                    }
+                    None => JobOutcome::Failed(e),
+                }
             }
         }
     }
@@ -216,36 +250,53 @@ impl Shared {
         if !input.exists() {
             return JobOutcome::Failed(config_error(format!("{} does not exist", input.display())));
         }
-        if endpoint.driver == "sqlite" && !sqlr_core::is_sql_file(input) {
+        let info = match probe_archive(input.to_path_buf()).await {
+            Ok(info) => info,
+            Err(e) => return JobOutcome::Failed(io_error("read the backup", &e)),
+        };
+        job.log(format!("Detected: {}", info.describe()));
+        if endpoint.driver == "sqlite"
+            && info.kind == ArchiveKind::SqliteDatabase
+            && !info.compressed
+        {
             return self.sqlite_restore(job, endpoint, input).await;
         }
-        let command = match restore_command(&endpoint.driver, &endpoint.conn, opts, input, temp_dir)
-        {
-            Ok(command) => command,
-            Err(e) => return JobOutcome::Failed(config_error(e.to_string())),
+        let input = RestoreInput {
+            path: input,
+            kind: info.kind,
+            compressed: info.compressed,
         };
+        let kind = ToolJob::Restore(info.kind);
+        let command =
+            match restore_command(&endpoint.driver, &endpoint.conn, opts, &input, temp_dir) {
+                Ok(command) => command,
+                Err(e) => return JobOutcome::Failed(config_error(e.to_string())),
+            };
         if let Some(prepare) =
-            prepare_restore_command(&endpoint.driver, &endpoint.conn, opts, input, temp_dir)
+            prepare_restore_command(&endpoint.driver, &endpoint.conn, opts, &input, temp_dir)
         {
             job.log(format!("$ {}", prepare.display()));
             job.log(format!("Recreating {}", endpoint.conn.database));
-            match self.run_command(job, &prepare).await {
-                Ok(()) => {}
-                Err(ToolEnd::Cancelled) => return JobOutcome::Cancelled,
-                Err(ToolEnd::Failed(e)) => return JobOutcome::Failed(e),
+            if let Err(end) = self.run_command(job, &prepare).await {
+                return self.ended(job, &endpoint.driver, kind, end);
+            }
+        }
+        if let Some(list) = archive_list_command(opts, &input) {
+            // Best effort: without a total the restore still reports its items.
+            if let Ok(listing) = capture_output(&list).await {
+                job.set_total(count_archive_entries(&listing));
             }
         }
         job.log(format!("$ {}", command.display()));
-        job.log(format!("Restoring from {}", input.display()));
+        job.log(format!("Restoring from {}", input.path.display()));
         match self.run_command(job, &command).await {
             Ok(()) => {
                 job.log("Restore complete");
                 JobOutcome::Restored {
-                    path: input.to_path_buf(),
+                    path: input.path.to_path_buf(),
                 }
             }
-            Err(ToolEnd::Cancelled) => JobOutcome::Cancelled,
-            Err(ToolEnd::Failed(e)) => JobOutcome::Failed(e),
+            Err(end) => self.ended(job, &endpoint.driver, kind, end),
         }
     }
 
@@ -282,7 +333,7 @@ impl Shared {
                 remove_path(partial).await;
                 JobOutcome::Cancelled
             }
-            Err(ToolEnd::Failed(e)) => {
+            Err(ToolEnd::Failed(e) | ToolEnd::Exited(e)) => {
                 remove_path(partial).await;
                 JobOutcome::Failed(e)
             }
@@ -339,7 +390,7 @@ impl Shared {
                 }
             }
             Err(ToolEnd::Cancelled) => JobOutcome::Cancelled,
-            Err(ToolEnd::Failed(e)) => JobOutcome::Failed(e),
+            Err(ToolEnd::Failed(e) | ToolEnd::Exited(e)) => JobOutcome::Failed(e),
         }
     }
 
@@ -412,20 +463,25 @@ impl Shared {
     /// Runs an external command, streaming its output into the job's log and killing it
     /// when the job is cancelled.
     async fn run_command(&self, job: &JobControl, command: &ToolCommand) -> Result<(), ToolEnd> {
-        let program = resolve_program(&command.program)?;
+        let (program, version) = resolve_tool(&command.program).await?;
+        job.log(match &version {
+            Some(version) => format!("Using {} ({version})", program.display()),
+            None => format!("Using {}", program.display()),
+        });
         write_tool_files(command)?;
         let mut child = Command::new(&program);
         child
             .kill_on_drop(true)
             .args(&command.args)
-            .stdin(if command.stdin_file.is_some() {
+            .stdin(if command.stdin.is_some() {
                 std::process::Stdio::piped()
             } else {
                 std::process::Stdio::null()
             })
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .envs(command.env.iter().map(|(k, v)| (k, v)));
+            .stderr(std::process::Stdio::piped());
+        english_messages(&mut child);
+        child.envs(command.env.iter().map(|(k, v)| (k, v)));
         // Its own process group, so a cancel takes the tool's children down with it.
         #[cfg(unix)]
         child.process_group(0);
@@ -437,21 +493,14 @@ impl Shared {
             })
         })?;
 
-        if let Some(path) = &command.stdin_file {
-            let path = path.clone();
-            let mut stdin = child.stdin.take().expect("piped stdin");
-            let job = job.clone();
-            tokio::spawn(async move {
-                let result = async {
-                    let mut file = tokio::fs::File::open(&path).await?;
-                    tokio::io::copy(&mut file, &mut stdin).await?;
-                    stdin.shutdown().await
-                }
-                .await;
-                if let Err(e) = result {
-                    job.log(format!("Could not feed {}: {e}", path.display()));
-                }
-            });
+        // Bytes read from the file streamed to standard input, against its size.
+        let fed = Arc::new(AtomicU64::new(0));
+        if let Some(input) = &command.stdin {
+            if let Ok(meta) = tokio::fs::metadata(&input.path).await {
+                job.set_total(meta.len());
+            }
+            let stdin = child.stdin.take().expect("piped stdin");
+            tokio::spawn(feed_stdin(input.clone(), stdin, fed.clone(), job.clone()));
         }
 
         let (tx, mut rx) = mpsc::channel::<OutputLine>(LOG_CHANNEL);
@@ -512,6 +561,17 @@ impl Shared {
         let mut ticker = tokio::time::interval(CANCEL_TICK);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut lines = 0u64;
+        // Lines that count as progress: every line, or pg_restore's item lines.
+        let counts = |line: &str| !command.counts_restore_items || is_restore_item_line(line);
+        let measured = |bytes: &AtomicU64| {
+            if command.stdin.is_some() {
+                fed.load(Ordering::Relaxed)
+            } else if command.stdout_file.is_some() {
+                bytes.load(Ordering::Relaxed)
+            } else {
+                output_bytes(&command.args)
+            }
+        };
         loop {
             tokio::select! {
                 status = child.wait() => {
@@ -520,7 +580,7 @@ impl Shared {
                         Err(e) => return Err(ToolEnd::Failed(io_error("wait for the tool", &e))),
                     };
                     while let Some(line) = rx.recv().await {
-                        lines += 1;
+                        lines += u64::from(counts(&line.text));
                         job.log(line.text);
                     }
                     if let Some(task) = stdout_task.take()
@@ -531,7 +591,7 @@ impl Shared {
                             &e,
                         )));
                     }
-                    job.progress(JobProgress { rows: lines, bytes: bytes.load(Ordering::Relaxed) });
+                    job.progress(JobProgress { rows: lines, bytes: measured(&bytes) });
                     self.repaint();
                     return if status.success() {
                         Ok(())
@@ -539,18 +599,15 @@ impl Shared {
                         let code = status
                             .code()
                             .map_or_else(|| "a signal".to_string(), |c| format!("code {c}"));
-                        Err(ToolEnd::Failed(config_error(format!(
+                        Err(ToolEnd::Exited(config_error(format!(
                             "The tool exited with {code}; see the log for its output"
                         ))))
                     };
                 }
                 Some(line) = rx.recv() => {
-                    lines += 1;
+                    lines += u64::from(counts(&line.text));
                     job.log(line.text);
-                    job.progress(JobProgress {
-                        rows: lines,
-                        bytes: bytes.load(Ordering::Relaxed),
-                    });
+                    job.progress(JobProgress { rows: lines, bytes: measured(&bytes) });
                     self.repaint();
                 }
                 _ = ticker.tick() => {
@@ -562,12 +619,7 @@ impl Shared {
                         }
                         return Err(ToolEnd::Cancelled);
                     }
-                    let written = if command.stdout_file.is_some() {
-                        bytes.load(Ordering::Relaxed)
-                    } else {
-                        output_bytes(&command.args)
-                    };
-                    job.progress(JobProgress { rows: lines, bytes: written });
+                    job.progress(JobProgress { rows: lines, bytes: measured(&bytes) });
                     self.repaint();
                 }
             }
@@ -632,7 +684,10 @@ fn copy_sqlite(job: &JobControl, src: &Path, dst: &Path) -> Result<(), ToolEnd> 
 /// How a child process ended, from [`Shared::run_command`]'s point of view.
 enum ToolEnd {
     Cancelled,
+    /// It could not run.
     Failed(DriverError),
+    /// It ran and exited with a failure; its log tells why.
+    Exited(DriverError),
 }
 
 /// The bytes written so far, from a tool's `--result-file`/`--file` argument.
@@ -709,12 +764,23 @@ fn write_tool_files(command: &ToolCommand) -> Result<(), ToolEnd> {
     Ok(())
 }
 
-/// The tool binary: an explicit path is used as it is, a bare name is searched (PATH, then
-/// the usual install locations).
-fn resolve_program(program: &Path) -> Result<PathBuf, ToolEnd> {
+/// How long a program may take to answer `--version` or `--help`.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The program to run and, for a PostgreSQL program, its version line. An explicit path is
+/// used as it is; a bare name is searched (PATH, then the usual install locations), and for
+/// PostgreSQL the newest installed version wins, since a newer client reads older servers
+/// and archives while an older one refuses newer ones.
+async fn resolve_tool(program: &Path) -> Result<(PathBuf, Option<String>), ToolEnd> {
+    let name = program.to_string_lossy().into_owned();
     if program.components().count() > 1 || program.is_absolute() {
         return if program.is_file() {
-            Ok(program.to_path_buf())
+            let version = if is_postgres_tool(program) {
+                tool_version(program).await
+            } else {
+                None
+            };
+            Ok((program.to_path_buf(), version))
         } else {
             Err(ToolEnd::Failed(config_error(format!(
                 "{} does not exist",
@@ -722,25 +788,128 @@ fn resolve_program(program: &Path) -> Result<PathBuf, ToolEnd> {
             ))))
         };
     }
-    let name = program.to_string_lossy();
-    find_tool(&name).ok_or_else(|| ToolEnd::Failed(missing_tool(program)))
+    let candidates = tool_candidates(&name);
+    let Some(first) = candidates.first().cloned() else {
+        return Err(ToolEnd::Failed(missing_tool(program)));
+    };
+    if !is_postgres_tool(program) {
+        return Ok((first, None));
+    }
+    Ok(newest_tool(candidates)
+        .await
+        .map_or((first, None), |(path, line)| (path, Some(line))))
 }
 
-/// Finds `name` on `PATH`, then in the usual PostgreSQL/MySQL/SQLite install locations.
-pub(crate) fn find_tool(name: &str) -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path) {
-            if let Some(candidate) = in_dir(&dir, name) {
-                return Some(candidate);
+/// The candidate with the newest `--version`, with its version line; equal versions keep
+/// the search order. `None` when no candidate answers with a version.
+async fn newest_tool(candidates: Vec<PathBuf>) -> Option<(PathBuf, String)> {
+    let mut best: Option<(Vec<u32>, PathBuf, String)> = None;
+    for candidate in candidates {
+        let Some(line) = tool_version(&candidate).await else {
+            continue;
+        };
+        let Some(version) = parse_tool_version(&line) else {
+            continue;
+        };
+        if best.as_ref().is_none_or(|(newest, _, _)| version > *newest) {
+            best = Some((version, candidate, line));
+        }
+    }
+    best.map(|(_, path, line)| (path, line))
+}
+
+fn is_postgres_tool(program: &Path) -> bool {
+    let stem = program
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    matches!(stem.as_str(), "pg_dump" | "pg_restore" | "psql")
+}
+
+/// What a program prints for `--version` or `--help`, cached by path and modification time
+/// so each installed program is asked once.
+async fn program_answer(program: &Path, arg: &'static str) -> Option<String> {
+    type Answers = parking_lot::Mutex<
+        std::collections::HashMap<
+            (PathBuf, Option<std::time::SystemTime>, &'static str),
+            Option<String>,
+        >,
+    >;
+    static ANSWERS: std::sync::OnceLock<Answers> = std::sync::OnceLock::new();
+    let modified = std::fs::metadata(program).and_then(|m| m.modified()).ok();
+    let key = (program.to_path_buf(), modified, arg);
+    let answers = ANSWERS.get_or_init(Default::default);
+    if let Some(answer) = answers.lock().get(&key) {
+        return answer.clone();
+    }
+    let mut command = Command::new(program);
+    command
+        .arg(arg)
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    english_messages(&mut command);
+    let answer = match tokio::time::timeout(PROBE_TIMEOUT, command.output()).await {
+        Ok(Ok(output)) => Some(String::from_utf8_lossy(&output.stdout).into_owned()),
+        _ => None,
+    };
+    answers.lock().insert(key, answer.clone());
+    answer
+}
+
+/// The first line of a program's `--version` answer.
+async fn tool_version(program: &Path) -> Option<String> {
+    let answer = program_answer(program, "--version").await?;
+    let line = answer.lines().next()?.trim();
+    (!line.is_empty()).then(|| line.to_string())
+}
+
+/// What the `mysqldump` a dump will use supports.
+async fn mysqldump_features(executable: &str) -> ToolFeatures {
+    let program = if executable.trim().is_empty() {
+        PathBuf::from("mysqldump")
+    } else {
+        PathBuf::from(executable.trim())
+    };
+    let Ok((program, _)) = resolve_tool(&program).await else {
+        return ToolFeatures::default();
+    };
+    match program_answer(&program, "--help").await {
+        Some(help) => ToolFeatures::from_mysqldump_help(&help),
+        None => ToolFeatures::default(),
+    }
+}
+
+/// Client messages in English, so the Tool diagnosis can read them; an inherited
+/// `LC_ALL` would override that, so its value moves to `LC_CTYPE` and keeps the encoding.
+fn english_messages(command: &mut Command) {
+    if let Ok(all) = std::env::var("LC_ALL")
+        && !all.is_empty()
+    {
+        command.env("LC_CTYPE", all);
+    }
+    command.env_remove("LC_ALL").env("LC_MESSAGES", "C");
+}
+
+/// Every installed copy of `name`, in search order: PATH, then the usual install locations.
+pub(crate) fn tool_candidates(name: &str) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    dirs.extend(known_tool_dirs());
+    let mut found: Vec<PathBuf> = Vec::new();
+    for dir in dirs {
+        if let Some(candidate) = in_dir(&dir, name) {
+            let real = std::fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
+            let seen = found
+                .iter()
+                .any(|f| std::fs::canonicalize(f).unwrap_or_else(|_| f.clone()) == real);
+            if !seen {
+                found.push(candidate);
             }
         }
     }
-    for dir in known_tool_dirs() {
-        if let Some(candidate) = in_dir(&dir, name) {
-            return Some(candidate);
-        }
-    }
-    None
+    found
 }
 
 fn in_dir(dir: &Path, name: &str) -> Option<PathBuf> {
@@ -765,45 +934,204 @@ fn known_tool_dirs() -> Vec<PathBuf> {
         PathBuf::from("/usr/bin"),
         PathBuf::from("/bin"),
         PathBuf::from("/opt/homebrew/opt/libpq/bin"),
+        PathBuf::from("/usr/local/opt/libpq/bin"),
         PathBuf::from("/opt/homebrew/opt/mysql-client/bin"),
-        PathBuf::from("/usr/lib/postgresql"),
+        PathBuf::from("/usr/local/opt/mysql-client/bin"),
         PathBuf::from("/Applications/Postgres.app/Contents/Versions/latest/bin"),
     ];
-    // Every installed Postgres.app version, newest first.
-    let versions = Path::new("/Applications/Postgres.app/Contents/Versions");
-    if let Ok(entries) = std::fs::read_dir(versions) {
-        let mut found: Vec<PathBuf> = entries
-            .flatten()
-            .map(|entry| entry.path().join("bin"))
-            .filter(|path| path.is_dir())
-            .collect();
-        found.sort_by(|a, b| b.cmp(a));
-        dirs.splice(0..0, found);
+    // Versioned installs, newest first: Postgres.app, Homebrew kegs, Linux packages.
+    dirs.extend(versioned_dirs(
+        Path::new("/Applications/Postgres.app/Contents/Versions"),
+        "",
+        "bin",
+    ));
+    for root in ["/opt/homebrew/opt", "/usr/local/opt"] {
+        dirs.extend(versioned_dirs(Path::new(root), "postgresql@", "bin"));
+        dirs.extend(versioned_dirs(Path::new(root), "mysql-client@", "bin"));
     }
-    // PostgreSQL's versioned bin directories on Linux.
-    if let Ok(entries) = std::fs::read_dir("/usr/lib/postgresql") {
-        let mut found: Vec<PathBuf> = entries
-            .flatten()
-            .map(|entry| entry.path().join("bin"))
-            .filter(|path| path.is_dir())
-            .collect();
-        found.sort_by(|a, b| b.cmp(a));
-        dirs.splice(0..0, found);
-    }
+    dirs.extend(versioned_dirs(Path::new("/usr/lib/postgresql"), "", "bin"));
+    dirs.extend(versioned_dirs(Path::new("/usr"), "pgsql-", "bin"));
     #[cfg(windows)]
-    {
-        for root in [r"C:\Program Files\PostgreSQL", r"C:\Program Files\MySQL"] {
-            if let Ok(entries) = std::fs::read_dir(root) {
-                dirs.extend(
-                    entries
-                        .flatten()
-                        .map(|entry| entry.path().join("bin"))
-                        .filter(|path| path.is_dir()),
-                );
-            }
-        }
+    for root in [r"C:\Program Files\PostgreSQL", r"C:\Program Files\MySQL"] {
+        dirs.extend(versioned_dirs(Path::new(root), "", "bin"));
     }
     dirs
+}
+
+/// The `bin` folders of `root/<prefix><version>`, newest version first, compared as
+/// numbers so 17 comes before 9.6.
+fn versioned_dirs(root: &Path, prefix: &str, bin: &str) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(Vec<u32>, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let version = parse_tool_version(name.strip_prefix(prefix)?)?;
+            let dir = entry.path().join(bin);
+            dir.is_dir().then_some((version, dir))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.into_iter().map(|(_, dir)| dir).collect()
+}
+
+/// Runs a short command and returns its standard output (`pg_restore --list`).
+async fn capture_output(command: &ToolCommand) -> Result<String, ToolEnd> {
+    let (program, _) = resolve_tool(&command.program).await?;
+    let mut child = Command::new(&program);
+    child
+        .args(&command.args)
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    english_messages(&mut child);
+    match tokio::time::timeout(Duration::from_secs(60), child.output()).await {
+        Ok(Ok(output)) if output.status.success() => {
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        }
+        Ok(Ok(_)) => Err(ToolEnd::Failed(config_error("the listing failed"))),
+        Ok(Err(e)) => Err(ToolEnd::Failed(io_error("list the archive", &e))),
+        Err(_) => Err(ToolEnd::Failed(config_error("the listing timed out"))),
+    }
+}
+
+/// The Archive info of a file or directory to restore, read on a blocking thread.
+pub(crate) async fn probe_archive(path: PathBuf) -> io::Result<ArchiveInfo> {
+    tokio::task::spawn_blocking(move || probe_archive_blocking(&path))
+        .await
+        .map_err(io::Error::other)?
+}
+
+fn probe_archive_blocking(path: &Path) -> io::Result<ArchiveInfo> {
+    use std::io::Read;
+    let meta = std::fs::metadata(path)?;
+    if meta.is_dir() {
+        return if path.join("toc.dat").is_file() {
+            Ok(directory_archive_info())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the directory holds no PostgreSQL archive (toc.dat)",
+            ))
+        };
+    }
+    let read_start = |reader: &mut dyn Read| -> io::Result<Vec<u8>> {
+        let mut buf = Vec::with_capacity(ARCHIVE_SNIFF_BYTES);
+        reader
+            .take(ARCHIVE_SNIFF_BYTES as u64)
+            .read_to_end(&mut buf)?;
+        Ok(buf)
+    };
+    let start = read_start(&mut std::fs::File::open(path)?)?;
+    if is_gzip(&start) {
+        let mut decoder = flate2::read::MultiGzDecoder::new(std::fs::File::open(path)?);
+        let inner = read_start(&mut decoder)?;
+        return Ok(archive_info(&inner, true, meta.len()));
+    }
+    Ok(archive_info(&start, false, meta.len()))
+}
+
+/// Streams `input` into a tool's standard input: decompressed when gzip, filtered line by
+/// line, counting the bytes read from disk in `fed`. A tool that stops reading (it failed
+/// and exited) ends the stream quietly; its own output says why.
+async fn feed_stdin(
+    input: ToolInput,
+    mut stdin: tokio::process::ChildStdin,
+    fed: Arc<AtomicU64>,
+    job: JobControl,
+) {
+    const CHUNK: usize = 256 * 1024;
+    let (tx, mut rx) = mpsc::channel::<io::Result<Vec<u8>>>(4);
+    let path = input.path.clone();
+    let reader = tokio::task::spawn_blocking(move || {
+        use std::io::BufRead;
+        let file = match std::fs::File::open(&input.path) {
+            Ok(file) => file,
+            Err(e) => {
+                let _ = tx.blocking_send(Err(e));
+                return;
+            }
+        };
+        let counted = CountingReader {
+            inner: file,
+            count: fed,
+        };
+        let mut lines: Box<dyn BufRead> = if input.gzip {
+            Box::new(std::io::BufReader::with_capacity(
+                CHUNK,
+                flate2::read::MultiGzDecoder::new(counted),
+            ))
+        } else {
+            Box::new(std::io::BufReader::with_capacity(CHUNK, counted))
+        };
+        let mut run = input.filter.start();
+        let mut line = Vec::new();
+        let mut out = Vec::with_capacity(CHUNK);
+        loop {
+            line.clear();
+            match lines.read_until(b'\n', &mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    if let Some(kept) = run.apply(&line) {
+                        out.extend_from_slice(&kept);
+                    }
+                    if out.len() >= CHUNK
+                        && tx
+                            .blocking_send(Ok(std::mem::replace(
+                                &mut out,
+                                Vec::with_capacity(CHUNK),
+                            )))
+                            .is_err()
+                    {
+                        return;
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.blocking_send(Err(e));
+                    return;
+                }
+            }
+        }
+        if !out.is_empty() {
+            let _ = tx.blocking_send(Ok(out));
+        }
+    });
+    let mut failed = None;
+    while let Some(chunk) = rx.recv().await {
+        let written = match chunk {
+            Ok(chunk) => stdin.write_all(&chunk).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = written {
+            failed = Some(e);
+            break;
+        }
+    }
+    drop(rx);
+    let _ = reader.await;
+    match failed {
+        None => {
+            let _ = stdin.shutdown().await;
+        }
+        Some(e) if e.kind() == io::ErrorKind::BrokenPipe => {}
+        Some(e) => job.log(format!("Could not feed {}: {e}", path.display())),
+    }
+}
+
+/// A reader that counts the bytes it reads.
+struct CountingReader<R> {
+    inner: R,
+    count: Arc<AtomicU64>,
+}
+
+impl<R: std::io::Read> std::io::Read for CountingReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.count.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(n)
+    }
 }
 
 fn partial_path(target: &Path) -> PathBuf {
@@ -869,4 +1197,89 @@ fn missing_tool(program: &Path) -> DriverError {
         _ => "Install the tool or give its path in the dialog.",
     };
     DriverError::new(ErrorKind::Other, format!("{name} was not found. {hint}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    fn fake_version(dir: &Path, name: &str, answer: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\necho '{answer}'\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_newest_postgres_client_wins_and_ties_keep_the_search_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = fake_version(dir.path(), "old", "pg_dump (PostgreSQL) 9.6.24");
+        let new = fake_version(dir.path(), "new", "pg_dump (PostgreSQL) 17.2");
+        let same = fake_version(dir.path(), "same", "pg_dump (PostgreSQL) 17.2");
+        let broken = fake_version(dir.path(), "broken", "not a version");
+        let (path, line) = newest_tool(vec![old, broken, new.clone(), same])
+            .await
+            .unwrap();
+        assert_eq!(path, new);
+        assert_eq!(line, "pg_dump (PostgreSQL) 17.2");
+        let lone = fake_version(dir.path(), "lone", "nothing");
+        assert_eq!(newest_tool(vec![lone]).await, None);
+    }
+
+    #[test]
+    fn versioned_folders_are_ordered_as_numbers() {
+        let root = tempfile::tempdir().unwrap();
+        for name in [
+            "postgresql@9.6",
+            "postgresql@17",
+            "postgresql@16",
+            "other",
+            "postgresql@x",
+        ] {
+            std::fs::create_dir_all(root.path().join(name).join("bin")).unwrap();
+        }
+        let dirs = versioned_dirs(root.path(), "postgresql@", "bin");
+        let names: Vec<String> = dirs
+            .iter()
+            .map(|d| {
+                d.parent()
+                    .unwrap()
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(names, ["postgresql@17", "postgresql@16", "postgresql@9.6"]);
+    }
+
+    #[tokio::test]
+    async fn a_gzip_custom_archive_is_detected_inside_its_compression() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.sql.gz");
+        let mut gz = flate2::write::GzEncoder::new(
+            std::fs::File::create(&path).unwrap(),
+            flate2::Compression::default(),
+        );
+        gz.write_all(b"PGDMP\x01\x10\x00rest of the archive")
+            .unwrap();
+        gz.finish().unwrap();
+        let info = probe_archive(path.clone()).await.unwrap();
+        assert_eq!(info.kind, ArchiveKind::PgCustom);
+        assert!(info.compressed);
+        assert_eq!(info.size, std::fs::metadata(&path).unwrap().len());
+    }
+
+    #[tokio::test]
+    async fn a_directory_is_an_archive_only_with_its_table_of_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(probe_archive(dir.path().to_path_buf()).await.is_err());
+        std::fs::write(dir.path().join("toc.dat"), b"PGDMP").unwrap();
+        let info = probe_archive(dir.path().to_path_buf()).await.unwrap();
+        assert_eq!(info.kind, ArchiveKind::PgDirectory);
+    }
 }

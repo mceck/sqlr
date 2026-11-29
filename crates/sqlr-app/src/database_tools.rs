@@ -4,9 +4,13 @@
 //! The engine runs the tools; this module only collects the options and a path.
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use egui::{ComboBox, DragValue, RichText, TextEdit, vec2};
-use sqlr_core::{DumpFormat, DumpOptions, NodePath, RestoreOptions};
+use sqlr_core::{
+    ArchiveInfo, ArchiveKind, DumpFormat, DumpOptions, NodePath, RestoreOptions, ToolFix, ToolJob,
+    diagnose_tool_failure,
+};
 use sqlr_engine::{Engine, JobId, JobOutcome, JobProgress};
 use sqlr_ui::theme::{self, Spacing};
 
@@ -22,6 +26,14 @@ enum DumpKind {
 }
 
 impl DumpKind {
+    fn driver(self) -> &'static str {
+        match self {
+            DumpKind::Postgres => "postgres",
+            DumpKind::Mysql => "mysql",
+            DumpKind::Sqlite => "sqlite",
+        }
+    }
+
     fn of(driver: &str) -> Option<Self> {
         match driver {
             "postgres" => Some(DumpKind::Postgres),
@@ -66,6 +78,8 @@ struct ToolDialog {
     ask: Option<FileAsk>,
     job: Option<JobId>,
     progress: JobProgress,
+    /// What `progress` counts toward, when the job knows.
+    total: Option<u64>,
     log: Vec<String>,
     outcome: Option<Result<String, JobFailure>>,
 }
@@ -81,6 +95,7 @@ impl ToolDialog {
             ask: None,
             job: None,
             progress: JobProgress::default(),
+            total: None,
             log: Vec::new(),
             outcome: None,
         }
@@ -97,6 +112,7 @@ impl ToolDialog {
             return;
         };
         self.progress = state.progress;
+        self.total = state.total;
         self.log = state.log.clone();
         let Some(outcome) = state.outcome else {
             return;
@@ -128,12 +144,42 @@ impl ToolDialog {
     }
 
     fn progress_text(&self) -> String {
-        if self.progress.bytes > 0 {
+        let done = if self.progress.bytes > 0 {
             format!("{} processed", human_bytes(self.progress.bytes))
         } else if self.progress.rows > 0 {
             format!("{} log lines", self.progress.rows)
         } else {
             "working…".into()
+        };
+        match self.fraction() {
+            Some(fraction) => format!("{:.0}% · {done}", fraction * 100.0),
+            None => done,
+        }
+    }
+
+    /// How far the job is, when it knows its total: bytes when it reports bytes, its
+    /// counted lines (archive items, SQLite pages) otherwise.
+    fn fraction(&self) -> Option<f32> {
+        let total = self.total.filter(|t| *t > 0)?;
+        let done = if self.progress.bytes > 0 {
+            self.progress.bytes
+        } else {
+            self.progress.rows
+        };
+        Some((done as f64 / total as f64).min(1.0) as f32)
+    }
+
+    fn progress_ui(&self, ui: &mut egui::Ui) {
+        if !self.running() {
+            return;
+        }
+        if let Some(fraction) = self.fraction() {
+            ui.add_space(Spacing::S);
+            ui.add(
+                egui::ProgressBar::new(fraction)
+                    .show_percentage()
+                    .desired_width(ui.available_width()),
+            );
         }
     }
 
@@ -220,6 +266,11 @@ impl ToolDialog {
             }
             Err(failure) => {
                 ui.colored_label(theme::palette(ui.ctx()).error, failure.to_string());
+                if let JobFailure::Failed(error) = failure
+                    && let Some(hint) = &error.hint
+                {
+                    theme::hint(ui, hint);
+                }
             }
         }
     }
@@ -625,6 +676,25 @@ pub(crate) struct RestoreDialog {
     state: ToolDialog,
     options: RestoreOptions,
     confirming: bool,
+    /// What the engine found in the chosen file.
+    archive: Option<ProbedArchive>,
+    /// A Retry fix the user clicked, applied on the next frame.
+    retry: Option<ToolFix>,
+    /// The path being typed and when it last changed: the probe waits until it settles.
+    typed: Option<(String, Instant)>,
+}
+
+/// How long the path must stay unchanged before the engine probes it, so typing a path
+/// does not start a probe per keystroke.
+const PROBE_SETTLE: Duration = Duration::from_millis(300);
+
+/// The engine's answer about one path: the probe job while it runs, then the Archive info
+/// or why the file could not be read.
+struct ProbedArchive {
+    path: String,
+    job: Option<JobId>,
+    info: Option<ArchiveInfo>,
+    error: Option<String>,
 }
 
 impl RestoreDialog {
@@ -634,7 +704,89 @@ impl RestoreDialog {
             state: ToolDialog::new(conn, conn_name, database, kind),
             options: RestoreOptions::default(),
             confirming: false,
+            archive: None,
+            retry: None,
+            typed: None,
         })
+    }
+
+    /// Asks the engine what the chosen file holds whenever the path changes, and collects
+    /// the answer.
+    fn poll_archive(&mut self, ctx: &egui::Context, engine: &Engine) {
+        let path = self.state.path.trim();
+        if path.is_empty() {
+            if let Some(job) = self.archive.take().and_then(|a| a.job) {
+                engine.forget_job(job);
+            }
+            self.typed = None;
+            return;
+        }
+        if self.archive.as_ref().is_none_or(|a| a.path != path) {
+            let now = Instant::now();
+            match &self.typed {
+                Some((typed, since)) if typed == path => {
+                    if now.duration_since(*since) < PROBE_SETTLE {
+                        ctx.request_repaint_after(PROBE_SETTLE);
+                        return;
+                    }
+                }
+                _ => {
+                    self.typed = Some((path.to_string(), now));
+                    ctx.request_repaint_after(PROBE_SETTLE);
+                    return;
+                }
+            }
+            if let Some(job) = self.archive.take().and_then(|a| a.job) {
+                engine.forget_job(job);
+            }
+            self.archive = Some(ProbedArchive {
+                path: path.to_string(),
+                job: Some(engine.probe_archive(PathBuf::from(path))),
+                info: None,
+                error: None,
+            });
+        }
+        let Some(archive) = &mut self.archive else {
+            return;
+        };
+        let Some(id) = archive.job else {
+            return;
+        };
+        let Some(outcome) = engine.job(id).and_then(|state| state.outcome) else {
+            return;
+        };
+        engine.forget_job(id);
+        archive.job = None;
+        match outcome {
+            JobOutcome::ArchiveProbed(info) => archive.info = Some(info),
+            JobOutcome::Failed(e) => archive.error = Some(e.message),
+            _ => {}
+        }
+    }
+
+    /// The Archive info of the current path, once the engine answered.
+    fn detected(&self) -> Option<&ArchiveInfo> {
+        self.archive
+            .as_ref()
+            .filter(|a| a.path == self.state.path.trim())
+            .and_then(|a| a.info.as_ref())
+    }
+
+    /// The detected kind, or until the engine answers, the kind the extension suggests.
+    fn archive_kind(&self) -> ArchiveKind {
+        if let Some(info) = self.detected() {
+            return info.kind;
+        }
+        let path = self.state.path.trim().to_ascii_lowercase();
+        let path = path.strip_suffix(".gz").unwrap_or(&path);
+        match self.state.kind {
+            DumpKind::Mysql => ArchiveKind::Sql,
+            DumpKind::Sqlite if path.ends_with(".sql") => ArchiveKind::Sql,
+            DumpKind::Sqlite => ArchiveKind::SqliteDatabase,
+            DumpKind::Postgres if path.ends_with(".sql") => ArchiveKind::Sql,
+            DumpKind::Postgres if path.ends_with(".tar") => ArchiveKind::PgTar,
+            DumpKind::Postgres => ArchiveKind::PgCustom,
+        }
     }
 
     pub fn show(&mut self, ctx: &egui::Context, engine: &Engine, answer: Option<&PathBuf>) -> bool {
@@ -647,6 +799,15 @@ impl RestoreDialog {
                     self.state.ask = None;
                     self.state.path = path.display().to_string();
                 }
+            }
+        }
+        self.poll_archive(ctx, engine);
+        if let Some(fix) = self.retry.take() {
+            fix.apply(&mut self.options);
+            if self.needs_confirmation() {
+                self.confirming = true;
+            } else {
+                self.start(engine);
             }
         }
         let title = format!("Restore {}", self.state.database);
@@ -728,9 +889,9 @@ impl RestoreDialog {
                 .clicked()
             {
                 let extensions: &[&str] = match self.state.kind {
-                    DumpKind::Postgres => &["sql", "dump", "tar", "backup"],
-                    DumpKind::Mysql => &["sql"],
-                    DumpKind::Sqlite => &["sql", "db", "sqlite", "sqlite3"],
+                    DumpKind::Postgres => &["sql", "dump", "tar", "backup", "gz"],
+                    DumpKind::Mysql => &["sql", "gz"],
+                    DumpKind::Sqlite => &["sql", "db", "sqlite", "sqlite3", "gz"],
                 };
                 self.state.ask = Some(FileAsk::open(answer, "Restore from", extensions));
             }
@@ -747,30 +908,101 @@ impl RestoreDialog {
         }
         let formats = match self.state.kind {
             DumpKind::Postgres => {
-                "Accepts .sql, .dump, .tar and directory archives; format is detected automatically."
+                "Accepts SQL scripts, custom, tar and directory archives, gzip-compressed or \
+                 not; the kind is read from the file."
             }
-            DumpKind::Mysql => "Accepts SQL scripts (.sql).",
+            DumpKind::Mysql => "Accepts SQL scripts, gzip-compressed or not.",
             DumpKind::Sqlite => {
-                "Accepts SQL scripts (.sql) and SQLite database files (.db, .sqlite, .sqlite3)."
+                "Accepts SQL scripts, gzip-compressed or not, and SQLite database files."
             }
         };
-        theme::hint(ui, formats);
+        self.detected_ui(ui, formats);
         if self.state.kind == DumpKind::Sqlite {
             ui.colored_label(theme::palette(ui.ctx()).error, "Restoring a database file replaces the entire connected database. You will confirm before it runs.");
         }
         ui.add_space(Spacing::L);
-        if self.state.kind == DumpKind::Postgres {
-            theme::section_title(ui, "Restore options");
-            ui.add_space(Spacing::S);
-            if self.is_plain_sql() {
-                self.psql_options(ui);
-            } else {
-                self.postgres_options(ui);
+        match self.state.kind {
+            DumpKind::Postgres => {
+                theme::section_title(ui, "Restore options");
+                ui.add_space(Spacing::S);
+                if self.is_plain_sql() {
+                    self.psql_options(ui);
+                } else {
+                    self.postgres_options(ui);
+                }
             }
+            DumpKind::Mysql => {
+                theme::section_title(ui, "Restore options");
+                ui.add_space(Spacing::S);
+                self.mysql_options(ui);
+            }
+            DumpKind::Sqlite => {}
         }
         self.advanced(ui);
+        self.state.progress_ui(ui);
         self.state.log_ui(ui);
         self.state.outcome_ui(ui);
+        self.retry_ui(ui);
+    }
+
+    /// "Detected: …" once the engine answered, the formats hint before, and the warning for
+    /// a script that creates another database.
+    fn detected_ui(&self, ui: &mut egui::Ui, formats: &str) {
+        let archive = self
+            .archive
+            .as_ref()
+            .filter(|a| a.path == self.state.path.trim());
+        match (self.detected(), archive.and_then(|a| a.error.as_deref())) {
+            (Some(info), _) => {
+                let size = if info.size > 0 {
+                    format!(" · {}", human_bytes(info.size))
+                } else {
+                    String::new()
+                };
+                theme::hint(ui, &format!("Detected: {}{size}", info.describe()));
+                if let Some(name) = &info.creates_database
+                    && *name != self.state.database
+                {
+                    ui.colored_label(
+                        theme::palette(ui.ctx()).warning,
+                        format!(
+                            "This script creates the database {name} and connects to it: it \
+                             restores into {name}, not into {}.",
+                            self.state.database
+                        ),
+                    );
+                }
+            }
+            (None, Some(error)) => theme::hint(ui, error),
+            (None, None) => theme::hint(ui, formats),
+        }
+    }
+
+    /// The Retry action a known failure offers.
+    fn retry_ui(&mut self, ui: &mut egui::Ui) {
+        if self.state.running() || !matches!(self.state.outcome, Some(Err(JobFailure::Failed(_)))) {
+            return;
+        }
+        let job = ToolJob::Restore(self.archive_kind());
+        let Some(fix) = diagnose_tool_failure(self.state.kind.driver(), job, &self.state.log)
+            .and_then(|d| d.fix)
+        else {
+            return;
+        };
+        ui.add_space(Spacing::S);
+        if ui.button(format!("Retry: {}", fix.label())).clicked() {
+            self.retry = Some(fix);
+        }
+    }
+
+    fn mysql_options(&mut self, ui: &mut egui::Ui) {
+        option_group(ui, "Definers", |ui| {
+            ui.checkbox(&mut self.options.mysql_no_definers, "Leave out definers")
+                .on_hover_text(
+                    "Views, triggers and routines are created for the restoring user instead \
+                     of the account named in the script",
+                );
+        });
     }
 
     /// Whether the restore destroys something the user must confirm first: a SQLite file,
@@ -799,8 +1031,7 @@ impl RestoreDialog {
     }
 
     fn is_plain_sql(&self) -> bool {
-        let path = self.state.path.trim().to_ascii_lowercase();
-        path.ends_with(".sql")
+        self.archive_kind() == ArchiveKind::Sql
     }
 
     fn psql_options(&mut self, ui: &mut egui::Ui) {
@@ -820,6 +1051,12 @@ impl RestoreDialog {
                 "Drops the database (closing its sessions) and creates it empty for the same \
                  owner, then runs the script",
             );
+        });
+        option_group(ui, "Ownership", |ui| {
+            ui.checkbox(&mut self.options.no_owner, "Leave out owners")
+                .on_hover_text("Skips ALTER … OWNER TO, for roles that do not exist here");
+            ui.checkbox(&mut self.options.no_privileges, "Leave out privileges")
+                .on_hover_text("Skips GRANT and REVOKE, for roles that do not exist here");
         });
         option_group(ui, "Execution", |ui| {
             ui.checkbox(
@@ -965,6 +1202,7 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
+    use sqlr_core::{DriverError, ErrorKind};
     use sqlr_engine::DriverRegistry;
 
     fn engine() -> Engine {
@@ -1227,6 +1465,220 @@ mod tests {
             }
         }
         assert_eq!(copied.as_deref(), Some("SET\nERROR: relation exists"));
+    }
+
+    fn probed(path: &str, info: ArchiveInfo) -> ProbedArchive {
+        ProbedArchive {
+            path: path.into(),
+            job: None,
+            info: Some(info),
+            error: None,
+        }
+    }
+
+    fn info(kind: ArchiveKind) -> ArchiveInfo {
+        ArchiveInfo {
+            kind,
+            compressed: false,
+            size: 2048,
+            dumped_by: None,
+            creates_database: None,
+        }
+    }
+
+    #[test]
+    fn the_detected_kind_not_the_extension_picks_the_options() {
+        use egui_kittest::kittest::Queryable;
+        let engine = engine();
+        let mut dialog = RestoreDialog::new("c", "conn", "app", "postgres").unwrap();
+        dialog.state.path = "/tmp/backup.sql".into();
+        dialog.archive = Some(probed("/tmp/backup.sql", info(ArchiveKind::PgCustom)));
+        let mut h = restore_harness(&engine, dialog);
+        h.run_steps(3);
+        h.get_by_label_contains("Detected: PostgreSQL custom archive");
+        h.get_by_label("Drop them before restoring");
+        assert!(h.query_by_label("Recreate the database first").is_none());
+    }
+
+    #[test]
+    fn a_plain_script_offers_leaving_out_owners_and_privileges() {
+        use egui_kittest::kittest::Queryable;
+        let engine = engine();
+        let mut dialog = RestoreDialog::new("c", "conn", "app", "postgres").unwrap();
+        dialog.state.path = "/tmp/backup.sql.gz".into();
+        let mut h = restore_harness(&engine, dialog);
+        h.run_steps(3);
+        h.get_by_label("Leave out owners").click();
+        h.get_by_label("Leave out privileges").click();
+        h.run_steps(2);
+        assert!(h.state().options.no_owner);
+        assert!(h.state().options.no_privileges);
+    }
+
+    #[test]
+    fn a_mysql_restore_offers_leaving_out_definers() {
+        use egui_kittest::kittest::Queryable;
+        let engine = engine();
+        let mut dialog = RestoreDialog::new("c", "conn", "shop", "mysql").unwrap();
+        dialog.state.path = "/tmp/shop.sql".into();
+        let mut h = restore_harness(&engine, dialog);
+        h.run_steps(3);
+        h.get_by_label("Leave out definers").click();
+        h.run_steps(2);
+        assert!(h.state().options.mysql_no_definers);
+    }
+
+    #[test]
+    fn a_script_that_creates_another_database_warns_where_it_restores() {
+        use egui_kittest::kittest::Queryable;
+        let engine = engine();
+        let mut dialog = RestoreDialog::new("c", "conn", "orders", "postgres").unwrap();
+        dialog.state.path = "/tmp/kep.sql".into();
+        dialog.archive = Some(probed(
+            "/tmp/kep.sql",
+            ArchiveInfo {
+                creates_database: Some("kep".into()),
+                ..info(ArchiveKind::Sql)
+            },
+        ));
+        let mut h = restore_harness(&engine, dialog);
+        h.run_steps(3);
+        h.get_by_label_contains("restores into kep, not into orders");
+    }
+
+    #[test]
+    fn a_probe_finds_what_the_chosen_file_holds() {
+        let engine = engine();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("backup.bin");
+        std::fs::write(&path, b"PGDMP\x01\x10rest").unwrap();
+        let mut dialog = RestoreDialog::new("c", "conn", "app", "postgres").unwrap();
+        dialog.state.path = path.display().to_string();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while dialog.detected().is_none() && std::time::Instant::now() < deadline {
+            frame(&engine, |ctx| {
+                dialog.show(ctx, &engine, None);
+            });
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(
+            dialog.detected().map(|i| i.kind),
+            Some(ArchiveKind::PgCustom)
+        );
+        assert!(!dialog.is_plain_sql());
+    }
+
+    #[test]
+    fn the_probe_waits_until_the_typed_path_settles() {
+        let engine = engine();
+        let mut dialog = RestoreDialog::new("c", "conn", "app", "postgres").unwrap();
+        dialog.state.path = "/tmp/backup.du".into();
+        frame(&engine, |ctx| {
+            dialog.show(ctx, &engine, None);
+        });
+        assert!(dialog.archive.is_none(), "no probe while the path is typed");
+        dialog.state.path = "/tmp/backup.dump".into();
+        frame(&engine, |ctx| {
+            dialog.show(ctx, &engine, None);
+        });
+        assert!(dialog.archive.is_none());
+        std::thread::sleep(PROBE_SETTLE + Duration::from_millis(50));
+        frame(&engine, |ctx| {
+            dialog.show(ctx, &engine, None);
+        });
+        assert_eq!(
+            dialog.archive.as_ref().map(|a| a.path.as_str()),
+            Some("/tmp/backup.dump")
+        );
+    }
+
+    #[test]
+    fn a_known_failure_offers_a_retry_that_changes_the_options_and_starts_again() {
+        use egui_kittest::kittest::Queryable;
+        let engine = engine();
+        let mut dialog = RestoreDialog::new("c", "conn", "app", "postgres").unwrap();
+        dialog.state.path = "/tmp/app.sql".into();
+        dialog.state.log = vec![
+            "ERROR:  42704: role \"ghost\" does not exist".into(),
+            "STATEMENT:  ALTER TABLE g OWNER TO ghost;".into(),
+        ];
+        dialog.state.outcome = Some(Err(JobFailure::Failed(DriverError::new(
+            ErrorKind::Other,
+            "ERROR:  42704: role \"ghost\" does not exist",
+        ))));
+        let mut h = restore_harness(&engine, dialog);
+        h.run_steps(3);
+        h.get_by_label("Retry: Leave out owners and privileges")
+            .click();
+        h.run_steps(2);
+        assert!(h.state().options.no_owner && h.state().options.no_privileges);
+        // A new run started: the earlier log and failure are gone (this engine has no
+        // connection, so the new run ends at once with its own error).
+        let state = &h.state().state;
+        assert!(
+            state.job.is_some() || !state.log.iter().any(|l| l.contains("42704")),
+            "the restore started again: {:?}",
+            state.log
+        );
+        assert!(!matches!(
+            &state.outcome,
+            Some(Err(JobFailure::Failed(e))) if e.message.contains("42704")
+        ));
+    }
+
+    #[test]
+    fn a_destructive_retry_asks_for_confirmation_first() {
+        use egui_kittest::kittest::Queryable;
+        let engine = engine();
+        let mut dialog = RestoreDialog::new("c", "conn", "app", "postgres").unwrap();
+        dialog.state.path = "/tmp/app.sql".into();
+        dialog.state.log = vec!["ERROR:  42P07: relation \"t\" already exists".into()];
+        dialog.state.outcome = Some(Err(JobFailure::Failed(DriverError::new(
+            ErrorKind::Other,
+            "ERROR:  42P07: relation \"t\" already exists",
+        ))));
+        let mut h = restore_harness(&engine, dialog);
+        h.run_steps(3);
+        h.get_by_label("Retry: Recreate the database first").click();
+        h.run_steps(2);
+        assert!(h.state().options.recreate);
+        assert!(h.state().state.job.is_none());
+        h.get_by_label("Confirm restore");
+    }
+
+    #[test]
+    fn a_failure_shows_its_hint() {
+        use egui_kittest::kittest::Queryable;
+        let engine = engine();
+        let mut dialog = RestoreDialog::new("c", "conn", "app", "postgres").unwrap();
+        dialog.state.path = "/tmp/app.dump".into();
+        let mut error = DriverError::new(
+            ErrorKind::Other,
+            "pg_restore: error: unsupported version (1.16) in file header",
+        );
+        error.hint = Some("Install a newer PostgreSQL client".into());
+        dialog.state.outcome = Some(Err(JobFailure::Failed(error)));
+        let mut h = restore_harness(&engine, dialog);
+        h.run_steps(3);
+        h.get_by_label("pg_restore: error: unsupported version (1.16) in file header");
+        h.get_by_label("Install a newer PostgreSQL client");
+    }
+
+    #[test]
+    fn progress_shows_a_percentage_when_the_job_knows_its_total() {
+        let mut state = ToolDialog::new("c", "conn", "app", DumpKind::Postgres);
+        state.total = Some(4096);
+        state.progress = JobProgress {
+            bytes: 1024,
+            rows: 3,
+        };
+        assert_eq!(state.fraction(), Some(0.25));
+        assert_eq!(state.progress_text(), "25% · 1.0 KB processed");
+        state.progress = JobProgress { bytes: 0, rows: 3 };
+        state.total = Some(4);
+        assert_eq!(state.fraction(), Some(0.75));
+        state.total = None;
+        assert_eq!(state.fraction(), None);
     }
 
     #[test]

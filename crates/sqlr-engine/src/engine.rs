@@ -163,6 +163,11 @@ pub(crate) enum Command {
         path: PathBuf,
         work: crate::tools::ToolWork,
     },
+    /// Reading what a file to restore holds.
+    ProbeArchive {
+        job: JobControl,
+        path: PathBuf,
+    },
 }
 
 impl Command {
@@ -1447,6 +1452,15 @@ impl Engine {
         id
     }
 
+    /// Reads what the file or directory at `path` holds, as a [`JobKind::ProbeArchive`] job
+    /// ending [`JobOutcome::ArchiveProbed`]: the restore dialog's "Detected: …".
+    pub fn probe_archive(&self, path: PathBuf) -> JobId {
+        let job = self.shared.jobs.create(JobKind::ProbeArchive);
+        let id = job.id;
+        self.send(Command::ProbeArchive { job, path });
+        id
+    }
+
     /// Inserts the rows of the file at `path` into `target` as a job, on the session `key`
     /// in its order: `mapping` pairs each source column with a target column (`None` skips
     /// it); text is converted to the target column's type. One transaction (or one per
@@ -1828,6 +1842,7 @@ impl CommandContext {
             Command::Tool { job, conn, .. } => {
                 ("job", Some(conn.clone()), None, Some(job.id.0), None)
             }
+            Command::ProbeArchive { job, .. } => ("job", None, None, Some(job.id.0), None),
         };
         let driver = conn
             .as_deref()
@@ -2532,6 +2547,17 @@ impl Shared {
             } => {
                 self.run_database_tool(job, conn, database, path, work)
                     .await;
+            }
+            Command::ProbeArchive { job, path } => {
+                let outcome = match crate::tools::probe_archive(path).await {
+                    Ok(info) => JobOutcome::ArchiveProbed(info),
+                    Err(e) => JobOutcome::Failed(DriverError::new(
+                        ErrorKind::Other,
+                        format!("Could not read the backup: {e}"),
+                    )),
+                };
+                self.jobs.finish(job.id, outcome);
+                self.repaint();
             }
         }
     }

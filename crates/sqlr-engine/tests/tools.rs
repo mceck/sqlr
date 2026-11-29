@@ -351,23 +351,30 @@ fn sqlite_backup_and_restore_use_the_online_backup_api() {
     assert_eq!(count, 1);
 }
 
-/// A PostgreSQL connection to the fixed test service.
+/// A PostgreSQL connection `pg` to the fixed test service.
 #[cfg(unix)]
 fn connected_postgres() -> Engine {
-    let (host, port) = sqlr_testkit::service("POSTGRES");
     let mut drivers = DriverRegistry::default();
     drivers.register(sqlr_driver_postgres::PostgresDriver::new());
     let engine = Engine::new(drivers, Arc::new(|| {}));
+    connect_postgres(&engine, "pg", "postgres");
+    engine
+}
+
+/// Connects `id` to `database` on the fixed PostgreSQL service.
+#[cfg(unix)]
+fn connect_postgres(engine: &Engine, id: &str, database: &str) {
+    let (host, port) = sqlr_testkit::service("POSTGRES");
     let cfg = sqlr_core::ConnectionConfig {
-        id: "pg".into(),
-        name: "pg".into(),
+        id: id.into(),
+        name: id.into(),
         driver: "postgres".into(),
         group: None,
         color: None,
         values: [
             ("host".to_string(), host),
             ("port".to_string(), port.to_string()),
-            ("database".to_string(), "postgres".to_string()),
+            ("database".to_string(), database.to_string()),
             ("user".to_string(), "postgres".to_string()),
         ]
         .into(),
@@ -379,17 +386,16 @@ fn connected_postgres() -> Engine {
     engine.connect(cfg, secrets, ConnectionProfile::development());
     assert!(
         wait_until(Duration::from_secs(30), || matches!(
-            engine.session_status("pg"),
+            engine.session_status(id),
             Some(SessionStatus::Connected(_))
         )),
         "postgres did not connect: {:?}",
-        engine.session_status("pg")
+        engine.session_status(id)
     );
-    engine
 }
 
-/// A stand-in `psql` that records each invocation's arguments, one line per run, and fails
-/// the run whose arguments match `fail_on`.
+/// A stand-in `psql` that records each invocation's arguments, one line per run, saves
+/// its standard input to `stdin.out`, and fails the run whose arguments match `fail_on`.
 #[cfg(unix)]
 fn recording_psql(dir: &std::path::Path, fail_on: &str) -> (PathBuf, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
@@ -398,8 +404,9 @@ fn recording_psql(dir: &std::path::Path, fail_on: &str) -> (PathBuf, PathBuf) {
     std::fs::write(
         &path,
         format!(
-            "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$*\" in *'{fail_on}'*) echo boom >&2; exit 3;; esac\n",
-            calls.display()
+            "#!/bin/sh\necho \"$*\" >> '{}'\ncat > '{}'\ncase \"$*\" in *'{fail_on}'*) echo boom >&2; exit 3;; esac\n",
+            calls.display(),
+            dir.join("stdin.out").display()
         ),
     )
     .unwrap();
@@ -421,7 +428,7 @@ fn a_recreating_plain_restore_recreates_the_database_before_running_the_script()
         executable: psql.display().to_string(),
         ..Default::default()
     };
-    let id = engine.run_restore("pg", "app", options, input.clone());
+    let id = engine.run_restore("pg", "app", options, input);
     let state = wait_outcome(&engine, id);
     assert!(
         matches!(state.outcome, Some(JobOutcome::Restored { .. })),
@@ -435,10 +442,10 @@ fn a_recreating_plain_restore_recreates_the_database_before_running_the_script()
     assert!(calls[0].contains("dbname='postgres'"), "{}", calls[0]);
     assert!(calls[0].contains("--set=sqlr_target=app"), "{}", calls[0]);
     assert!(calls[1].contains("dbname='app'"), "{}", calls[1]);
-    assert!(
-        calls[1].ends_with(&input.display().to_string()),
-        "{}",
-        calls[1]
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("stdin.out")).unwrap(),
+        "SELECT 1;\n",
+        "the script reaches psql through its standard input"
     );
 }
 
@@ -465,4 +472,328 @@ fn a_failed_recreate_stops_before_the_restore() {
     );
     assert!(state.log.iter().any(|l| l == "boom"), "{:?}", state.log);
     assert_eq!(std::fs::read_to_string(calls).unwrap().lines().count(), 1);
+}
+
+#[cfg(unix)]
+fn gzip(path: &std::path::Path, text: &str) {
+    use std::io::Write;
+    let mut gz = flate2::write::GzEncoder::new(
+        std::fs::File::create(path).unwrap(),
+        flate2::Compression::default(),
+    );
+    gz.write_all(text.as_bytes()).unwrap();
+    gz.finish().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_gzip_script_is_decompressed_filtered_and_measured_on_its_way_to_psql() {
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    let dir = tempfile::tempdir().unwrap();
+    let engine = connected_postgres();
+    let (psql, _) = recording_psql(dir.path(), "never-matches");
+    // A `.dump` name: the content, not the name, makes it a compressed script.
+    let input = dir.path().join("app.dump");
+    gzip(
+        &input,
+        "CREATE TABLE t (id int);\nALTER TABLE t OWNER TO ghost;\nGRANT ALL ON t TO ghost;\n\
+         COPY t (id) FROM stdin;\n1\n\\.\n",
+    );
+    let options = sqlr_core::RestoreOptions {
+        no_owner: true,
+        executable: psql.display().to_string(),
+        ..Default::default()
+    };
+    let id = engine.run_restore("pg", "app", options, input.clone());
+    let state = wait_outcome(&engine, id);
+    assert!(
+        matches!(state.outcome, Some(JobOutcome::Restored { .. })),
+        "{:?} {:?}",
+        state.outcome,
+        state.log
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("stdin.out")).unwrap(),
+        "CREATE TABLE t (id int);\nGRANT ALL ON t TO ghost;\nCOPY t (id) FROM stdin;\n1\n\\.\n"
+    );
+    assert!(
+        state.log.iter().any(|l| l == "Detected: SQL script (gzip)"),
+        "{:?}",
+        state.log
+    );
+    let size = std::fs::metadata(&input).unwrap().len();
+    assert_eq!(state.total, Some(size));
+    assert_eq!(state.progress.bytes, size);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_restore_reports_the_error_that_stopped_it() {
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let engine = connected_postgres();
+    let psql = dir.path().join("fake-psql");
+    std::fs::write(
+        &psql,
+        "#!/bin/sh\ncat > /dev/null\n\
+         echo 'ERROR:  42P07: relation \"PuckDraft\" already exists' >&2\n\
+         echo 'STATEMENT:  CREATE TABLE public.\"PuckDraft\" (id integer);' >&2\nexit 3\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&psql, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let input = dir.path().join("app.sql");
+    std::fs::write(&input, "CREATE TABLE \"PuckDraft\" (id integer);\n").unwrap();
+    let options = sqlr_core::RestoreOptions {
+        executable: psql.display().to_string(),
+        ..Default::default()
+    };
+    let id = engine.run_restore("pg", "app", options, input);
+    let state = wait_outcome(&engine, id);
+    let Some(JobOutcome::Failed(error)) = state.outcome else {
+        panic!("expected a failure, got {:?}", state.outcome);
+    };
+    assert_eq!(
+        error.message,
+        "ERROR:  42P07: relation \"PuckDraft\" already exists"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_probe_reports_what_a_backup_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut drivers = DriverRegistry::default();
+    drivers.register(sqlr_driver_sqlite::SqliteDriver::new());
+    let engine = Engine::new(drivers, Arc::new(|| {}));
+    let path = dir.path().join("backup.sql.gz");
+    gzip(
+        &path,
+        "-- Dumped by pg_dump version 18.6\nCREATE DATABASE kep WITH TEMPLATE = template0;\n",
+    );
+    let id = engine.probe_archive(path);
+    let state = wait_outcome(&engine, id);
+    let Some(JobOutcome::ArchiveProbed(info)) = state.outcome else {
+        panic!("expected a probe, got {:?}", state.outcome);
+    };
+    assert_eq!(info.kind, sqlr_core::ArchiveKind::Sql);
+    assert!(info.compressed);
+    assert_eq!(info.dumped_by.as_deref(), Some("18.6"));
+    assert_eq!(info.creates_database.as_deref(), Some("kep"));
+}
+
+/// Whether the real PostgreSQL client programs are installed.
+#[cfg(unix)]
+fn real_pg_tools() -> bool {
+    for tool in ["psql", "pg_dump", "pg_restore"] {
+        let found = std::process::Command::new(tool)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !found {
+            eprintln!("skipped: {tool} is not installed");
+            return false;
+        }
+    }
+    true
+}
+
+/// Runs SQL on the test server with the real psql, as the superuser.
+#[cfg(unix)]
+fn admin_sql(database: &str, sql: &str) {
+    let (host, port) = sqlr_testkit::service("POSTGRES");
+    let out = std::process::Command::new("psql")
+        .args(["--no-password", "--quiet", "--set=ON_ERROR_STOP=on"])
+        .args(["--host", &host, "--port", &port.to_string()])
+        .args([
+            "--username",
+            "postgres",
+            "--dbname",
+            database,
+            "--command",
+            sql,
+        ])
+        .env("PGPASSWORD", "postgres")
+        .env("PGSSLMODE", "disable")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{sql}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A fresh database on the test server, named after the test.
+#[cfg(unix)]
+fn fresh_database(name: &str) -> String {
+    let name = format!("sqlr_rt_{name}_{}", std::process::id());
+    admin_sql(
+        "postgres",
+        &format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"),
+    );
+    admin_sql("postgres", &format!("CREATE DATABASE \"{name}\""));
+    name
+}
+
+#[cfg(unix)]
+fn dump_real(engine: &Engine, database: &str, format: sqlr_core::DumpFormat, out: PathBuf) {
+    let options = DumpOptions {
+        format,
+        ..Default::default()
+    };
+    let id = engine.run_dump("pg", database, options, out);
+    let state = wait_outcome(engine, id);
+    assert!(
+        matches!(state.outcome, Some(JobOutcome::Dumped { .. })),
+        "{:?} {:?}",
+        state.outcome,
+        state.log
+    );
+}
+
+#[cfg(unix)]
+fn restore_real(
+    engine: &Engine,
+    database: &str,
+    options: sqlr_core::RestoreOptions,
+    input: PathBuf,
+) -> JobState {
+    let id = engine.run_restore("pg", database, options, input);
+    wait_outcome(engine, id)
+}
+
+#[cfg(unix)]
+fn assert_restored(state: &JobState) {
+    assert!(
+        matches!(state.outcome, Some(JobOutcome::Restored { .. })),
+        "{:?} {:?}",
+        state.outcome,
+        state.log
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn real_restores_get_past_missing_roles_compression_and_misleading_names() {
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    if !real_pg_tools() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let engine = connected_postgres();
+    let source = fresh_database("source");
+    let role = format!("sqlr_rt_owner_{}", std::process::id());
+    admin_sql("postgres", &format!("DROP ROLE IF EXISTS \"{role}\""));
+    admin_sql("postgres", &format!("CREATE ROLE \"{role}\""));
+    admin_sql(
+        &source,
+        &format!(
+            "CREATE TABLE notes (id int); INSERT INTO notes VALUES (1), (2); \
+             ALTER TABLE notes OWNER TO \"{role}\"; GRANT SELECT ON notes TO \"{role}\";"
+        ),
+    );
+    let plain = dir.path().join("source.sql");
+    dump_real(
+        &engine,
+        &source,
+        sqlr_core::DumpFormat::Plain,
+        plain.clone(),
+    );
+    let custom = dir.path().join("custom.dump");
+    dump_real(
+        &engine,
+        &source,
+        sqlr_core::DumpFormat::Custom,
+        custom.clone(),
+    );
+    admin_sql(&source, "DROP TABLE notes");
+    admin_sql("postgres", &format!("DROP ROLE \"{role}\""));
+
+    // The owner no longer exists: the plain restore fails and the diagnosis says why.
+    let target = fresh_database("missing_role");
+    let failed = restore_real(&engine, &target, Default::default(), plain.clone());
+    let Some(JobOutcome::Failed(error)) = &failed.outcome else {
+        panic!("expected a failure, got {:?}", failed.outcome);
+    };
+    assert!(error.message.contains("42704"), "{}", error.message);
+    let diagnosis = sqlr_core::diagnose_tool_failure(
+        "postgres",
+        sqlr_core::ToolJob::Restore(sqlr_core::ArchiveKind::Sql),
+        &failed.log,
+    )
+    .unwrap();
+    assert_eq!(diagnosis.fix, Some(sqlr_core::ToolFix::LeaveOutOwnership));
+    let mut options = sqlr_core::RestoreOptions::default();
+    sqlr_core::ToolFix::LeaveOutOwnership.apply(&mut options);
+    assert_restored(&restore_real(
+        &engine,
+        &target,
+        options.clone(),
+        plain.clone(),
+    ));
+
+    // The same script, gzip-compressed, into another database.
+    let compressed = dir.path().join("source.sql.gz");
+    gzip(&compressed, &std::fs::read_to_string(&plain).unwrap());
+    let target = fresh_database("gzip");
+    assert_restored(&restore_real(&engine, &target, options.clone(), compressed));
+
+    // A custom archive named `.sql` goes to pg_restore, with an item total.
+    let misnamed = dir.path().join("really-custom.sql");
+    std::fs::copy(&custom, &misnamed).unwrap();
+    let target = fresh_database("misnamed");
+    let state = restore_real(&engine, &target, options, misnamed);
+    assert_restored(&state);
+    assert!(state.total.is_some_and(|t| t >= 2), "{:?}", state.total);
+    assert!(state.progress.rows >= 2, "{:?}", state.progress);
+}
+
+#[cfg(unix)]
+fn count_rows(engine: &Engine, conn: &str, sql: &str) {
+    let q = engine.execute(conn, sql.into(), 100);
+    assert!(
+        wait_until(Duration::from_secs(30), || engine.result(q).is_some_and(
+            |r| r.read().status != sqlr_engine::QueryStatus::Running
+        )),
+        "the statement never ended"
+    );
+    let status = engine.result(q).unwrap().read().status.clone();
+    assert!(
+        matches!(status, sqlr_engine::QueryStatus::Ready { .. }),
+        "{status:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_session_on_a_recreated_database_runs_its_next_statement() {
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    if !real_pg_tools() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let engine = connected_postgres();
+    let target = fresh_database("recreated");
+    admin_sql(
+        &target,
+        "CREATE TABLE kept (id int); INSERT INTO kept VALUES (7);",
+    );
+    let plain = dir.path().join("target.sql");
+    dump_real(
+        &engine,
+        &target,
+        sqlr_core::DumpFormat::Plain,
+        plain.clone(),
+    );
+
+    // A second Connection holds a session on the target, as an open tab would.
+    connect_postgres(&engine, "on_target", &target);
+    count_rows(&engine, "on_target", "SELECT count(*) FROM kept");
+    let options = sqlr_core::RestoreOptions {
+        recreate: true,
+        ..Default::default()
+    };
+    assert_restored(&restore_real(&engine, &target, options, plain));
+    count_rows(&engine, "on_target", "SELECT count(*) FROM kept");
 }

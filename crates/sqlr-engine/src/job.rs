@@ -57,6 +57,8 @@ pub enum JobKind {
     Dump,
     /// A native database restore (`Engine::run_restore`).
     Restore,
+    /// Reading what a file to restore holds (`Engine::probe_archive`).
+    ProbeArchive,
 }
 
 /// How a changeset ended. On a failure nothing stays applied: `applied` is 0 and `failed`
@@ -144,6 +146,8 @@ pub enum JobOutcome {
     Restored {
         path: PathBuf,
     },
+    /// What a file to restore holds (`Engine::probe_archive`).
+    ArchiveProbed(sqlr_core::ArchiveInfo),
     Failed(DriverError),
     Cancelled,
 }
