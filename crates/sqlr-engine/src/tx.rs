@@ -112,6 +112,17 @@ impl TxRules {
 
 pub(crate) const FAILED_COMMIT_NOTE: &str = "The failed transaction was rolled back";
 
+/// A statement the server refuses inside a transaction ran without one.
+pub(crate) const OUTSIDE_NOTE: &str = "Ran outside a transaction: the server does not allow this statement inside one, so it took effect at once";
+
+/// A Clean transaction ended before a statement the server refuses inside one.
+pub(crate) const CLEAN_ROLLBACK_NOTE: &str =
+    "The open transaction had no changes and was rolled back";
+
+/// A statement the server refuses inside a transaction, with writes or savepoints pending.
+pub(crate) const OUTSIDE_REFUSED: &str =
+    "This statement cannot run inside a transaction; commit or roll back first";
+
 /// A statement as the transaction state machine sees it.
 pub(crate) struct Stmt {
     pub class: StatementClass,
@@ -217,15 +228,20 @@ impl TxState {
 
     /// Whether the engine must run `begin_sql()` before `stmt`.
     ///
-    /// `BEGIN`, `COMMIT` and `ROLLBACK` never open a transaction. A typed `SAVEPOINT` does,
-    /// in Manual and in Smart mode: a savepoint only means something inside a transaction,
-    /// and the engine must track the one it lives in. `ROLLBACK TO` and `RELEASE` do not:
-    /// with no transaction open they name no savepoint, and opening one only to fail would
-    /// leave a failed transaction behind, so the server reports the error instead.
+    /// `BEGIN`, `COMMIT` and `ROLLBACK` never open a transaction, and neither does a
+    /// statement the server refuses inside one ([`TransactionImpact::Outside`]). A typed
+    /// `SAVEPOINT` does, in Manual and in Smart mode: a savepoint only means something
+    /// inside a transaction, and the engine must track the one it lives in. `ROLLBACK TO`
+    /// and `RELEASE` do not: with no transaction open they name no savepoint, and opening
+    /// one only to fail would leave a failed transaction behind, so the server reports the
+    /// error instead.
     pub(crate) fn needs_begin(&self, stmt: &Stmt, rules: TxRules) -> bool {
         if self.is_open()
             || stmt.commits_before(rules)
-            || matches!(stmt.impact, TransactionImpact::Autocommit(_))
+            || matches!(
+                stmt.impact,
+                TransactionImpact::Autocommit(_) | TransactionImpact::Outside
+            )
         {
             return false;
         }

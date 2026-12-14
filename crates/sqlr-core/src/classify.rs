@@ -58,6 +58,84 @@ pub enum TransactionImpact {
     Commits(&'static str),
     /// `SET autocommit = value`; `true` commits when autocommit was off.
     Autocommit(bool),
+    /// The server refuses the statement inside a transaction (PostgreSQL's `CREATE
+    /// DATABASE` or `VACUUM`): no commit mode begins one for it.
+    Outside,
+}
+
+/// The words of `sql`'s first statement, without comments, string literals and quoted
+/// identifiers, each with its parenthesis depth.
+pub fn statement_words<'a>(syntax: &SqlSyntax, sql: &'a str) -> Vec<(u32, &'a str)> {
+    let mut tokens = Vec::new();
+    syntax.lex(sql, LexState::Normal, &mut tokens);
+    let mut depth = 0u32;
+    let mut words = Vec::new();
+    for t in tokens.iter().take_while(|t| t.kind != TokenKind::Semicolon) {
+        let text = &sql[t.start..t.end];
+        match t.kind {
+            TokenKind::Keyword | TokenKind::Ident | TokenKind::Function => {
+                words.push((depth, text));
+            }
+            TokenKind::Punct if text == "(" => depth += 1,
+            TokenKind::Punct if text == ")" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    words
+}
+
+/// PostgreSQL refuses these statements inside a transaction block ("cannot run inside a
+/// transaction block"): databases, tablespaces, `ALTER SYSTEM`, `VACUUM`, a `CLUSTER` or a
+/// `REINDEX` of more than one table, concurrent index builds and partition detaches,
+/// `DISCARD ALL` and the subscription commands that manage a replication slot.
+pub fn postgres_transaction_impact(syntax: &SqlSyntax, sql: &str) -> TransactionImpact {
+    let words = statement_words(syntax, sql);
+    let top: Vec<&str> = words
+        .iter()
+        .filter(|(depth, _)| *depth == 0)
+        .map(|(_, word)| *word)
+        .collect();
+    let is = |i: usize, word: &str| top.get(i).is_some_and(|w| w.eq_ignore_ascii_case(word));
+    let has = |word: &str| top.iter().any(|w| w.eq_ignore_ascii_case(word));
+    let anywhere = |word: &str| words.iter().any(|(_, w)| w.eq_ignore_ascii_case(word));
+    let follows = |first: &str, second: &str| {
+        top.windows(2)
+            .any(|w| w[0].eq_ignore_ascii_case(first) && w[1].eq_ignore_ascii_case(second))
+    };
+    let databases = |i: usize| is(i, "DATABASE") || is(i, "TABLESPACE") || is(i, "SUBSCRIPTION");
+    let outside = if is(0, "CREATE") {
+        let index = if is(1, "UNIQUE") { 2 } else { 1 };
+        databases(1) || (is(index, "INDEX") && is(index + 1, "CONCURRENTLY"))
+    } else if is(0, "DROP") {
+        databases(1) || (is(1, "INDEX") && is(2, "CONCURRENTLY"))
+    } else if is(0, "ALTER") {
+        (is(1, "DATABASE") && follows("SET", "TABLESPACE"))
+            || is(1, "SYSTEM")
+            || (is(1, "SUBSCRIPTION") && has("PUBLICATION"))
+            || (is(1, "TABLE") && has("DETACH") && has("CONCURRENTLY"))
+    } else if is(0, "VACUUM") {
+        true
+    } else if is(0, "CLUSTER") {
+        // `CLUSTER` alone reclusters every table already clustered.
+        top[1..].iter().all(|w| w.eq_ignore_ascii_case("VERBOSE"))
+    } else if is(0, "REINDEX") {
+        let kind = top[1..]
+            .iter()
+            .find(|w| !w.eq_ignore_ascii_case("VERBOSE"))
+            .copied()
+            .unwrap_or("");
+        anywhere("CONCURRENTLY")
+            || ["DATABASE", "SYSTEM", "SCHEMA"]
+                .iter()
+                .any(|k| kind.eq_ignore_ascii_case(k))
+    } else {
+        is(0, "DISCARD") && is(1, "ALL")
+    };
+    if outside {
+        TransactionImpact::Outside
+    } else {
+        TransactionImpact::None
+    }
 }
 
 /// The warning for a server that commits an open transaction before DDL.
@@ -1000,6 +1078,83 @@ mod tests {
         assert_eq!(
             mysql_transaction_impact(&s, "SET sql_mode = 'x'"),
             TransactionImpact::None
+        );
+    }
+
+    #[test]
+    fn postgres_refuses_some_statements_inside_a_transaction() {
+        let s = SqlSyntax::ansi();
+        // Each one fails after BEGIN on PostgreSQL 17 with "cannot run inside a
+        // transaction block".
+        for sql in [
+            "CREATE DATABASE app",
+            "create database \"App\" TEMPLATE template0",
+            "/* new */ CREATE DATABASE app;",
+            "DROP DATABASE IF EXISTS app",
+            "CREATE TABLESPACE ts LOCATION '/tmp'",
+            "DROP TABLESPACE ts",
+            "ALTER DATABASE app SET TABLESPACE pg_default",
+            "ALTER SYSTEM SET work_mem = '4MB'",
+            "VACUUM",
+            "VACUUM (ANALYZE) t",
+            "vacuum full t",
+            "CLUSTER",
+            "CLUSTER VERBOSE",
+            "CLUSTER (VERBOSE)",
+            "REINDEX DATABASE app",
+            "REINDEX SYSTEM app",
+            "REINDEX SCHEMA public",
+            "REINDEX (VERBOSE) SCHEMA public",
+            "REINDEX TABLE CONCURRENTLY t",
+            "REINDEX (CONCURRENTLY) TABLE t",
+            "CREATE INDEX CONCURRENTLY i ON t (a)",
+            "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS i ON t (a)",
+            "DROP INDEX CONCURRENTLY IF EXISTS i",
+            "ALTER TABLE p DETACH PARTITION p1 CONCURRENTLY",
+            "DISCARD ALL",
+            "CREATE SUBSCRIPTION s CONNECTION 'dbname=x' PUBLICATION p",
+            "DROP SUBSCRIPTION s",
+            "ALTER SUBSCRIPTION s REFRESH PUBLICATION",
+        ] {
+            assert_eq!(
+                postgres_transaction_impact(&s, sql),
+                TransactionImpact::Outside,
+                "{sql}"
+            );
+        }
+        // These run inside a transaction like any statement.
+        for sql in [
+            "CREATE TABLE app (a int)",
+            "CREATE INDEX i ON t (a)",
+            "DROP INDEX i",
+            "ALTER DATABASE app SET work_mem = '4MB'",
+            "ALTER TABLE p DETACH PARTITION p1",
+            "ANALYZE t",
+            "CLUSTER t USING t_pkey",
+            "CLUSTER VERBOSE t",
+            "REINDEX TABLE t",
+            "REFRESH MATERIALIZED VIEW CONCURRENTLY mv",
+            "DISCARD PLANS",
+            "SELECT 'CREATE DATABASE app'",
+            "-- VACUUM\nSELECT 1",
+            "SELECT 1; VACUUM",
+            "INSERT INTO t VALUES ('concurrently')",
+            "",
+        ] {
+            assert_eq!(
+                postgres_transaction_impact(&s, sql),
+                TransactionImpact::None,
+                "{sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn statement_words_are_the_first_statements_words_with_their_depth() {
+        let s = SqlSyntax::ansi();
+        assert_eq!(
+            statement_words(&s, "/* x */ REINDEX (CONCURRENTLY) TABLE 'y' t; VACUUM"),
+            vec![(0, "REINDEX"), (1, "CONCURRENTLY"), (0, "TABLE"), (0, "t")]
         );
     }
 

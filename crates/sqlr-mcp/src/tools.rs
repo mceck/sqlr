@@ -880,12 +880,7 @@ async fn run_sql_query(
     let class = syntax.classify(statement);
     check_read_only(connection, &class)?;
     if check_approval(connection, &class)
-        || policy::ends_manual_transaction(
-            &connection.profile,
-            &syntax,
-            dialect.ddl_commits_transaction(),
-            &statements,
-        )
+        || policy::ends_manual_transaction(&connection.profile, dialect.as_ref(), &statements)
     {
         approve(state, ctx, Some(connection), database, &class, statement).await?;
     }
@@ -2537,9 +2532,9 @@ async fn run_query_tab(
     for class in &classes {
         check_read_only(&connection, class)?;
     }
-    let ddl_commits = connection_dialect(state, &connection)?.ddl_commits_transaction();
+    let dialect = connection_dialect(state, &connection)?;
     let ends_transaction =
-        policy::ends_manual_transaction(&connection.profile, &syntax, ddl_commits, &statements);
+        policy::ends_manual_transaction(&connection.profile, dialect.as_ref(), &statements);
     if let Some(class) = classes
         .iter()
         .filter(|class| check_approval(&connection, class))

@@ -94,6 +94,30 @@ impl Dialect for MsDialect {
         true
     }
 
+    /// The statements SQL Server refuses in an explicit transaction: databases (not their
+    /// scoped configuration, credentials, audit specifications or encryption keys),
+    /// full-text catalogs and indexes, `BACKUP`, `RESTORE` and `RECONFIGURE`.
+    fn transaction_impact(&self, sql: &str) -> sqlr_core::TransactionImpact {
+        let syntax = self.syntax();
+        let words = sqlr_core::statement_words(&syntax, sql);
+        let is = |i: usize, word: &str| {
+            words
+                .get(i)
+                .is_some_and(|(_, w)| w.eq_ignore_ascii_case(word))
+        };
+        let outside = if is(0, "CREATE") || is(0, "ALTER") || is(0, "DROP") {
+            (is(1, "DATABASE") && !(is(2, "SCOPED") || is(2, "AUDIT") || is(2, "ENCRYPTION")))
+                || is(1, "FULLTEXT")
+        } else {
+            is(0, "BACKUP") || is(0, "RESTORE") || is(0, "RECONFIGURE")
+        };
+        if outside {
+            sqlr_core::TransactionImpact::Outside
+        } else {
+            sqlr_core::TransactionImpact::None
+        }
+    }
+
     fn statement_class(&self, sql: &str) -> Option<sqlr_core::StatementClass> {
         use sqlr_core::{StatementClass, TxVerb};
         let syntax = self.syntax();
@@ -337,6 +361,35 @@ mod tests {
             on,
             ["EXEC sp_MSforeachtable 'ALTER TABLE ? WITH CHECK CHECK CONSTRAINT ALL'"]
         );
+    }
+
+    #[test]
+    fn statements_refused_inside_a_transaction_run_outside_one() {
+        use sqlr_core::TransactionImpact::{None as Inside, Outside};
+        let d = MsDialect;
+        for sql in [
+            "CREATE DATABASE app",
+            "ALTER DATABASE app SET RECOVERY SIMPLE",
+            "DROP DATABASE app",
+            "CREATE FULLTEXT CATALOG ft",
+            "DROP FULLTEXT INDEX ON t",
+            "BACKUP DATABASE app TO DISK = 'app.bak'",
+            "RESTORE DATABASE app FROM DISK = 'app.bak'",
+            "RECONFIGURE",
+            "/* x */ create database [App]",
+        ] {
+            assert_eq!(d.transaction_impact(sql), Outside, "{sql}");
+        }
+        for sql in [
+            "CREATE TABLE app (a int)",
+            "CREATE DATABASE SCOPED CREDENTIAL c WITH IDENTITY = 'x'",
+            "ALTER DATABASE SCOPED CONFIGURATION SET MAXDOP = 1",
+            "DROP DATABASE AUDIT SPECIFICATION s",
+            "CREATE DATABASE ENCRYPTION KEY WITH ALGORITHM = AES_256 ENCRYPTION BY SERVER CERTIFICATE c",
+            "SELECT 'BACKUP'",
+        ] {
+            assert_eq!(d.transaction_impact(sql), Inside, "{sql}");
+        }
     }
 
     #[test]

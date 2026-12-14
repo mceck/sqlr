@@ -1261,3 +1261,78 @@ fn a_statement_mysql_could_not_parse_commits_nothing() {
         texts(&engine, q)
     );
 }
+
+/// A PostgreSQL-like fake: an error aborts the transaction, and `CREATE DATABASE`,
+/// `VACUUM` and the like cannot run inside one.
+fn pg_like() -> FakeScript {
+    FakeScript {
+        error_aborts_transaction: true,
+        ..writes()
+    }
+}
+
+const OUTSIDE_NOTE: &str = "Ran outside a transaction: the server does not allow this statement inside one, so it took effect at once";
+
+#[test]
+fn a_statement_the_server_refuses_in_a_transaction_runs_without_begin() {
+    for mode in [CommitMode::Smart, CommitMode::Manual] {
+        let (engine, fake, key) = setup(pg_like(), profile(mode));
+        let q = engine.execute_in(&key, None, "CREATE DATABASE app".into(), 100);
+        let st = settled(&engine, q);
+        assert!(matches!(st, QueryStatus::Ready { .. }), "{mode:?}: {st:?}");
+        assert_eq!(fake.executed(), ["CREATE DATABASE app"], "{mode:?}");
+        assert_eq!(phase(&engine, &key), TxPhase::Idle, "{mode:?}");
+        assert!(
+            texts(&engine, q).iter().any(|t| t == OUTSIDE_NOTE),
+            "{mode:?}: {:?}",
+            texts(&engine, q)
+        );
+        // The next write still opens the commit mode's transaction.
+        ok(&engine, &key, "insert into t values (1)");
+        assert_eq!(phase(&engine, &key), TxPhase::Open, "{mode:?}");
+    }
+    // Auto mode never begins one, and says nothing about it.
+    let (engine, fake, key) = setup(pg_like(), profile(CommitMode::Auto));
+    let q = engine.execute_in(&key, None, "VACUUM".into(), 100);
+    assert!(matches!(settled(&engine, q), QueryStatus::Ready { .. }));
+    assert_eq!(fake.executed(), ["VACUUM"]);
+    assert!(!texts(&engine, q).iter().any(|t| t == OUTSIDE_NOTE));
+}
+
+#[test]
+fn a_clean_transaction_ends_before_a_statement_that_cannot_run_inside_one() {
+    let (engine, fake, key) = setup(pg_like(), profile(CommitMode::Manual));
+    ok(&engine, &key, "select 1");
+    assert_eq!(phase(&engine, &key), TxPhase::Open);
+    let q = engine.execute_in(&key, None, "VACUUM".into(), 100);
+    let st = settled(&engine, q);
+    assert!(matches!(st, QueryStatus::Ready { .. }), "{st:?}");
+    assert_eq!(fake.executed(), ["BEGIN", "select 1", "ROLLBACK", "VACUUM"]);
+    assert_eq!(phase(&engine, &key), TxPhase::Idle);
+    let texts = texts(&engine, q);
+    assert!(
+        texts
+            .iter()
+            .any(|t| t == "The open transaction had no changes and was rolled back"),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn a_transaction_with_writes_refuses_a_statement_that_cannot_run_inside_one() {
+    let (engine, fake, key) = setup(pg_like(), profile(CommitMode::Smart));
+    ok(&engine, &key, "insert into t values (1)");
+    let before = fake.executed();
+    let q = engine.execute_in(&key, None, "DROP DATABASE app".into(), 100);
+    let QueryStatus::Failed(e) = settled(&engine, q) else {
+        panic!("ran inside the open transaction")
+    };
+    assert_eq!(
+        e.message,
+        "This statement cannot run inside a transaction; commit or roll back first"
+    );
+    assert_eq!(fake.executed(), before, "nothing reached the server");
+    let tx = engine.transaction(&key).unwrap();
+    assert!(tx.needs_decision(), "the pending write is untouched");
+    assert_eq!((tx.phase, tx.statements), (TxPhase::Open, 1));
+}

@@ -32,8 +32,8 @@ use crate::ssh::{self, ConnectReport, SshContext, TunnelSlot};
 use crate::store::{ProfilesState, SharedSecretStore};
 use crate::transfer::{ExportSource, ImportOptions, TransferRun, Work};
 use crate::tx::{
-    MessageLevel, READ_ONLY, RunMessage, STMT_SAVEPOINT, Stmt, TxOp, TxPhase, TxRules, TxState,
-    run_sql,
+    CLEAN_ROLLBACK_NOTE, FAILED_COMMIT_NOTE, MessageLevel, OUTSIDE_NOTE, OUTSIDE_REFUSED,
+    READ_ONLY, RunMessage, STMT_SAVEPOINT, Stmt, TxOp, TxPhase, TxRules, TxState, run_sql,
 };
 
 pub type Repaint = Arc<dyn Fn() + Send + Sync>;
@@ -3084,7 +3084,10 @@ impl Shared {
         }
         let script_class = syntax.classify_script(sql);
         let rules = TxRules::from_dialect(dialect);
-        let (read_only, begin, elsewhere, was_open) = {
+        // The server refuses this statement inside a transaction (PostgreSQL's `CREATE
+        // DATABASE`, `VACUUM`).
+        let outside = stmt.impact == sqlr_core::TransactionImpact::Outside;
+        let (read_only, begin, elsewhere, was_open, pending, mode) = {
             let mut inner = self.inner.lock();
             let outside_tx = inner.results.get(&q).is_some_and(|e| e.outside_tx)
                 && stmt.class == sqlr_core::StatementClass::Read;
@@ -3102,9 +3105,18 @@ impl Shared {
                         !outside_tx && s.tx.needs_begin(&stmt, rules),
                         elsewhere,
                         s.tx.is_open(),
+                        s.tx.needs_decision(),
+                        s.tx.mode,
                     )
                 }
-                None => (false, false, None, false),
+                None => (
+                    false,
+                    false,
+                    None,
+                    false,
+                    false,
+                    sqlr_core::CommitMode::Auto,
+                ),
             }
         };
         if read_only && (script_class.modifies() || syntax.begins_read_write(sql)) {
@@ -3117,6 +3129,12 @@ impl Shared {
                 ErrorKind::Other,
                 format!("A transaction is open on {db}; commit or roll back first"),
             );
+            self.finish(q, QueryStatus::Failed(e));
+            return false;
+        }
+        // Running it would need the person's decision on the pending writes first.
+        if outside && pending {
+            let e = DriverError::new(ErrorKind::Other, OUTSIDE_REFUSED);
             self.finish(q, QueryStatus::Failed(e));
             return false;
         }
@@ -3141,6 +3159,31 @@ impl Shared {
                 self.finish_with(q, status, lost.into_iter().collect());
                 return false;
             }
+        }
+        // A Clean or Failed transaction ends silently, as it does before a switch of
+        // Connection: nothing in it needs a decision.
+        if outside && was_open {
+            let failed = self
+                .inner
+                .lock()
+                .session(key, io)
+                .is_some_and(|s| s.tx.phase == TxPhase::Failed);
+            if let Err(e) = run_sql(conn, "ROLLBACK").await {
+                let lost = self.on_error(key, io, &e);
+                let status = self.failure_status(q, e);
+                self.finish_with(q, status, lost.into_iter().collect());
+                return false;
+            }
+            if let Some(s) = self.inner.lock().session(key, io) {
+                s.tx.close(now_ms());
+                s.tx_conn = None;
+            }
+            let note = if failed {
+                RunMessage::new(MessageLevel::Warning, FAILED_COMMIT_NOTE)
+            } else {
+                RunMessage::new(MessageLevel::Info, CLEAN_ROLLBACK_NOTE)
+            };
+            self.add_message(q, note);
         }
         if begin {
             match run_sql(conn, dialect.begin_sql()).await {
@@ -3194,6 +3237,9 @@ impl Shared {
             self.refresh_loaded_nodes(&key.conn);
         }
         let mut notes = Vec::new();
+        if outside && outcome.is_ok() && mode != sqlr_core::CommitMode::Auto {
+            notes.push(RunMessage::new(MessageLevel::Info, OUTSIDE_NOTE));
+        }
         let undone = match &outcome {
             Err(e) if e.kind != ErrorKind::Connection && (guard || first) => {
                 self.undo_failed_statement(key, io, conn, guard).await

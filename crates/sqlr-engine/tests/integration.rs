@@ -17,6 +17,7 @@ mod nosql_transfer;
 mod objects;
 mod operations;
 mod oracle_apply;
+mod outside_tx;
 mod script;
 mod session_recovery;
 mod ssh;

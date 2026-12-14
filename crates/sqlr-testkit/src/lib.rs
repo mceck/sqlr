@@ -253,7 +253,8 @@ pub struct FakeScript {
     pub hang_matching: Option<String>,
     /// The dialect's `ddl_commits_transaction()` (MySQL-like).
     pub ddl_commits_transaction: bool,
-    /// The dialect's `error_aborts_transaction()` (PostgreSQL-like).
+    /// The dialect's `error_aborts_transaction()` (PostgreSQL-like); the dialect then also
+    /// refuses PostgreSQL's statements that cannot run inside a transaction.
     pub error_aborts_transaction: bool,
     /// The dialect's `read_only_sql` returns `SET READ ONLY` / `SET READ WRITE`.
     pub read_only_sql: bool,
@@ -1628,6 +1629,9 @@ impl Dialect for FakeDialect {
     fn transaction_impact(&self, sql: &str) -> sqlr_core::TransactionImpact {
         if self.ddl_commits_transaction {
             sqlr_core::mysql_transaction_impact(&sqlr_core::SqlSyntax::ansi(), sql)
+        } else if self.error_aborts_transaction {
+            // The fake models PostgreSQL's quirks whenever an error aborts its transaction.
+            sqlr_core::postgres_transaction_impact(&sqlr_core::SqlSyntax::ansi(), sql)
         } else {
             sqlr_core::TransactionImpact::None
         }

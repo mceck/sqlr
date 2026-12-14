@@ -2,8 +2,8 @@
 
 use serde_json::{Value, json};
 use sqlr_core::{
-    CommitMode, ConnectionProfile, DriverManifest, ErrorKind, FieldType, LexState, SettingKind,
-    SettingValue, SqlSyntax, StatementClass,
+    CommitMode, ConnectionProfile, Dialect, DriverManifest, ErrorKind, FieldType, LexState,
+    SettingKind, SettingValue, SqlSyntax, StatementClass, TransactionImpact,
 };
 
 use crate::error::{ToolError, ToolResult};
@@ -32,18 +32,22 @@ pub fn approval_needed(profile: &ConnectionProfile, class: &StatementClass) -> b
 }
 
 /// Whether `statements` end the transaction on their own (`COMMIT`, `ROLLBACK`, or DDL on a
-/// server that commits before it) under a profile that commits manually (Manual or Smart).
-/// Such a statement always waits for the person's approval, whatever the write confirmations.
+/// server that commits before it), or take effect at once because the server cannot run
+/// them inside a transaction (PostgreSQL's `CREATE DATABASE`), under a profile that commits
+/// manually (Manual or Smart). Such a statement always waits for the person's approval,
+/// whatever the write confirmations.
 pub fn ends_manual_transaction(
     profile: &ConnectionProfile,
-    syntax: &SqlSyntax,
-    ddl_commits: bool,
+    dialect: &dyn Dialect,
     statements: &[String],
 ) -> bool {
+    let syntax = dialect.syntax();
+    let ddl_commits = dialect.ddl_commits_transaction();
     profile.commit_mode != CommitMode::Auto
-        && statements
-            .iter()
-            .any(|s| syntax.ends_transaction(s, ddl_commits))
+        && statements.iter().any(|s| {
+            syntax.ends_transaction(s, ddl_commits)
+                || dialect.transaction_impact(s) == TransactionImpact::Outside
+        })
 }
 
 /// How a target profile is looser than the current one.
@@ -346,24 +350,39 @@ mod tests {
         }
     }
 
+    /// The fake driver's Dialect: MySQL-like (`ddl_commits`) or PostgreSQL-like.
+    fn dialect(ddl_commits: bool) -> std::sync::Arc<dyn sqlr_core::Dialect> {
+        use sqlr_core::Driver;
+        sqlr_testkit::FakeDriver::new(sqlr_testkit::FakeScript {
+            ddl_commits_transaction: ddl_commits,
+            error_aborts_transaction: !ddl_commits,
+            ..Default::default()
+        })
+        .dialect()
+        .unwrap()
+    }
+
     #[test]
     fn manual_commit_profiles_gate_statements_that_end_the_transaction() {
-        let syntax = SqlSyntax::ansi();
+        let (pg, mysql) = (dialect(false), dialect(true));
         let mut p = profile(false, false, false);
         let commit = ["COMMIT".to_string()];
-        assert!(!ends_manual_transaction(&p, &syntax, false, &commit));
+        let outside = ["CREATE DATABASE app".to_string()];
+        assert!(!ends_manual_transaction(&p, pg.as_ref(), &commit));
+        assert!(!ends_manual_transaction(&p, pg.as_ref(), &outside));
         for mode in [CommitMode::Manual, CommitMode::Smart] {
             p.commit_mode = mode;
-            assert!(ends_manual_transaction(&p, &syntax, false, &commit));
+            assert!(ends_manual_transaction(&p, pg.as_ref(), &commit));
             assert!(!ends_manual_transaction(
                 &p,
-                &syntax,
-                false,
+                pg.as_ref(),
                 &["SELECT 1".to_string()]
             ));
             let ddl = ["CREATE TABLE t (a int)".to_string()];
-            assert!(!ends_manual_transaction(&p, &syntax, false, &ddl));
-            assert!(ends_manual_transaction(&p, &syntax, true, &ddl));
+            assert!(!ends_manual_transaction(&p, pg.as_ref(), &ddl));
+            assert!(ends_manual_transaction(&p, mysql.as_ref(), &ddl));
+            // It takes effect at once, without the person's commit.
+            assert!(ends_manual_transaction(&p, pg.as_ref(), &outside));
         }
     }
 

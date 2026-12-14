@@ -122,6 +122,12 @@ impl Dialect for PgDialect {
         true
     }
 
+    /// `CREATE DATABASE`, `VACUUM` and the other statements PostgreSQL refuses inside a
+    /// transaction block.
+    fn transaction_impact(&self, sql: &str) -> sqlr_core::TransactionImpact {
+        sqlr_core::postgres_transaction_impact(&self.syntax(), sql)
+    }
+
     /// Text holding a backslash uses an escape string (`E'…'`, backslashes doubled), which
     /// reads the same whatever `standard_conforming_strings` is; other text is quoted.
     fn string_literal(&self, text: &str) -> String {
@@ -214,6 +220,24 @@ mod tests {
         let (off, on) = PgDialect.constraints_toggle_sql().unwrap();
         assert_eq!(off, ["SET session_replication_role = replica"]);
         assert_eq!(on, ["SET session_replication_role = DEFAULT"]);
+    }
+
+    #[test]
+    fn statements_refused_inside_a_transaction_run_outside_one() {
+        use sqlr_core::TransactionImpact::{None as Inside, Outside};
+        for sql in [
+            "CREATE DATABASE app",
+            "DROP DATABASE app",
+            "VACUUM ANALYZE t",
+            "CREATE INDEX CONCURRENTLY i ON t (a)",
+            "REINDEX TABLE CONCURRENTLY t",
+            "ALTER SYSTEM SET work_mem = '4MB'",
+        ] {
+            assert_eq!(PgDialect.transaction_impact(sql), Outside, "{sql}");
+        }
+        for sql in ["CREATE TABLE app (a int)", "SELECT 'VACUUM'", "ANALYZE t"] {
+            assert_eq!(PgDialect.transaction_impact(sql), Inside, "{sql}");
+        }
     }
 
     #[test]
