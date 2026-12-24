@@ -709,6 +709,11 @@ impl GridState {
         changed
     }
 
+    /// Whether the selection is of whole rows, of a table with `cols` columns.
+    fn whole_rows_selected(&self, cols: usize) -> bool {
+        self.selected.is_some() && self.all_selections().all(|s| s.cols().count() == cols)
+    }
+
     /// Marks every selected row deleted, newest first so inserted rows can go too.
     fn delete_selected(&mut self) {
         let selected = self.selected_rows();
@@ -1363,6 +1368,7 @@ fn keyboard(
     });
     let page = state.last_visible_rows.len().max(1) as isize;
     let keymap = crate::keymap::ui_keymap(ui.ctx());
+    let whole_rows = state.whole_rows_selected(cols);
     let (step, extend, all, edit, typed, copy, paste, delete) = ui.input_mut(|i| {
         let mut step = None;
         let mut extend = false;
@@ -1418,7 +1424,11 @@ fn keyboard(
         if paste.is_some() {
             i.events.retain(|e| !matches!(e, Event::Paste(_)));
         }
-        let delete = keymap.consume(i, sqlr_core::ActionId::DeleteRows);
+        // The bare keys too, when whole rows are selected; on cells they would surprise.
+        let delete = keymap.consume(i, sqlr_core::ActionId::DeleteRows)
+            || (whole_rows
+                && (i.consume_key(Modifiers::NONE, Key::Delete)
+                    || i.consume_key(Modifiers::NONE, Key::Backspace)));
         (step, extend, all, edit, typed, copy, paste, delete)
     });
     let (undo, redo) = ui.input_mut(|i| {

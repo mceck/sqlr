@@ -662,6 +662,54 @@ fn command_delete_marks_the_selected_rows_deleted() {
 }
 
 #[test]
+fn delete_and_backspace_mark_whole_selected_rows_deleted() {
+    for key in [Key::Delete, Key::Backspace] {
+        let mut h = harness_with(sequential(5), false, Some(editable()));
+        click(&mut h, "Row 2");
+        press(&mut h, Modifiers::SHIFT, Key::ArrowDown);
+        press(&mut h, Modifiers::NONE, key);
+        assert!(
+            h.state()
+                .actions
+                .contains(&GridAction::DeleteRows(vec![1, 2])),
+            "{key:?}"
+        );
+        assert_eq!(struck(&h, "name 2"), Some(true));
+        press(&mut h, Modifiers::COMMAND, Key::Z);
+        assert_eq!(struck(&h, "name 2"), Some(false));
+    }
+}
+
+#[test]
+fn delete_leaves_the_rows_of_selected_cells_and_the_text_of_a_cell_editor() {
+    let mut h = harness_with(sequential(5), false, Some(editable()));
+    click(&mut h, "name 1");
+    press(&mut h, Modifiers::NONE, Key::Delete);
+    assert_eq!(h.state().state.edits.as_ref().unwrap().pending(), 0);
+    // With the row selected, a cell of it is edited: Backspace is for its text.
+    click(&mut h, "Row 2");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    press(&mut h, Modifiers::NONE, Key::Backspace);
+    press(&mut h, Modifiers::NONE, Key::Delete);
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    assert_eq!(h.state().state.edits.as_ref().unwrap().pending(), 0);
+    assert_eq!(struck(&h, "name 1"), Some(false));
+}
+
+#[test]
+fn delete_does_nothing_on_a_read_only_result() {
+    let mut h = harness_with(sequential(5), false, None);
+    click(&mut h, "Row 2");
+    press(&mut h, Modifiers::NONE, Key::Delete);
+    assert!(
+        !h.state()
+            .actions
+            .iter()
+            .any(|a| matches!(a, GridAction::DeleteRows(_)))
+    );
+}
+
+#[test]
 fn command_delete_marks_a_multi_row_selection_deleted() {
     let mut h = harness_with(sequential(5), false, Some(editable()));
     click(&mut h, "Row 1");
