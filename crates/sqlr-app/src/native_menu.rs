@@ -25,6 +25,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSAttributedString, NSData, NSDictionary, NSString};
 
+use crate::availability::Availability;
 use crate::data_tools::DataTool;
 use crate::palette::AppCommand;
 
@@ -40,6 +41,8 @@ pub struct NativeMenu {
     soft_wrap: CheckMenuItem,
     /// Commands sent by the AppKit callback, drained by the app once per frame.
     pending: Arc<Mutex<Vec<AppCommand>>>,
+    /// The items a command of which can have nothing to act on.
+    gated: Vec<(MenuItem, AppCommand)>,
 }
 
 impl NativeMenu {
@@ -84,11 +87,13 @@ impl NativeMenu {
         let new_tab = MenuItem::new("New query tab", true, Some(cmd(Code::KeyT)));
         let new_tab_on_connection = item("New query tab on the current connection");
         let close_tab = MenuItem::new("Close tab", true, Some(cmd(Code::KeyW)));
+        let reopen_tab = item("Reopen closed tab");
         let new_connection = MenuItem::new("New connection…", true, None);
         let profiles = MenuItem::new("Connection profiles…", true, None);
         let import_connections = MenuItem::new("Import connections…", true, None);
         let export_connections = MenuItem::new("Export connections…", true, None);
         let operations = MenuItem::new("Operations", true, None);
+        let refresh = item("Refresh");
         let file = Submenu::with_items(
             "File",
             true,
@@ -96,6 +101,7 @@ impl NativeMenu {
                 &new_tab,
                 &new_tab_on_connection,
                 &close_tab,
+                &reopen_tab,
                 &PredefinedMenuItem::separator(),
                 &new_connection,
                 &profiles,
@@ -164,6 +170,7 @@ impl NativeMenu {
                 &terminal_item,
                 &soft_wrap_item,
                 &PredefinedMenuItem::separator(),
+                &refresh,
                 &operations,
             ],
         )?;
@@ -275,6 +282,8 @@ impl NativeMenu {
             (quit.id().clone(), AppCommand::Quit),
             (new_tab.id().clone(), AppCommand::NewTab),
             (close_tab.id().clone(), AppCommand::CloseTab),
+            (reopen_tab.id().clone(), AppCommand::ReopenClosedTab),
+            (refresh.id().clone(), AppCommand::Refresh),
             (new_connection.id().clone(), AppCommand::NewConnection),
             (profiles.id().clone(), AppCommand::Profiles),
             (
@@ -336,6 +345,8 @@ impl NativeMenu {
             (settings, A::Settings),
             (new_tab, A::NewTab),
             (close_tab, A::CloseTab),
+            (reopen_tab, A::ReopenClosedTab),
+            (refresh, A::Refresh),
             (operations, A::ShowOperations),
             (run, A::RunStatement),
             (run_script, A::RunScript),
@@ -346,6 +357,24 @@ impl NativeMenu {
             (copy, A::Copy),
             (paste, A::Paste),
         ];
+        let mut gated: Vec<_> = key_items
+            .iter()
+            .map(|(item, _)| item)
+            .chain([
+                &stop,
+                &transfer,
+                &compare,
+                &export_result,
+                &export_connections,
+            ])
+            .filter_map(|item| {
+                let (_, command) = actions.iter().find(|(id, _)| id == item.id())?;
+                Some((item.clone(), command.clone()))
+            })
+            .collect();
+        // Only the commands that can have nothing to act on are looked at every frame.
+        let nothing = Availability::default();
+        gated.retain(|(_, command)| nothing.blocked(command).is_some());
         MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
             if let Some((_, command)) = actions.iter().find(|(id, _)| id == event.id()) {
                 queue.lock().push(command.clone());
@@ -378,7 +407,18 @@ impl NativeMenu {
             terminal: terminal_item,
             soft_wrap: soft_wrap_item,
             pending,
+            gated,
         })
+    }
+
+    /// Turns off the items that have nothing to act on.
+    pub(crate) fn sync_enabled(&self, now: &Availability) {
+        for (item, command) in &self.gated {
+            let enabled = now.blocked(command).is_none();
+            if item.is_enabled() != enabled {
+                item.set_enabled(enabled);
+            }
+        }
     }
 
     /// The commands the menu produced since the last frame.

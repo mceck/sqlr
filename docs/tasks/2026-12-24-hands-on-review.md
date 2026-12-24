@@ -283,3 +283,7 @@ Ticked when fixed.
 - [x] `CALL` and `CREATE` said "0 rows affected"; a server's notice went unnoticed behind the Messages pane.
 - [x] A short binary value ended with "…" as if it were cut.
 - [x] Dock tabs had no accessible name.
+- [x] Menu commands with nothing to act on (Commit, Run, Export connections…) looked enabled and did nothing.
+- [x] The tab menu had "Close tab" last, no way to rename a tab, and splitting only by dragging. "Reopen closed tab" was in no menu.
+- [x] The only schema of a connection stayed closed; the demo's connection too.
+- [x] In a narrow tab "Export…" was drawn over "No pending changes".

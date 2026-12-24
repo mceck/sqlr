@@ -1000,6 +1000,27 @@ mod tests {
         h.run_steps(2);
         // The welcome screen offers the import too.
         assert_eq!(h.get_all_by_label("Import connections…").count(), 2);
+        // Nothing to export yet: the entry is off.
+        h.get_by_label("Export connections…").click();
+        h.run_steps(3);
+        assert!(h.state().client_migration.is_none());
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        let demo = sqlr_core::ConnectionConfig {
+            id: "c1".into(),
+            name: "db".into(),
+            driver: "fake".into(),
+            group: None,
+            color: None,
+            values: Default::default(),
+            profile: None,
+            save_secrets: false,
+            agent_access: Default::default(),
+        };
+        h.state_mut().connections.push(demo);
+        h.run_steps(2);
+        h.get_by_label("File").click();
+        h.run_steps(2);
         h.get_by_label("Export connections…").click();
         h.run_steps(3);
         assert!(

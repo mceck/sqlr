@@ -141,6 +141,8 @@ pub struct AppPalette {
     targets: Vec<PaletteTarget>,
     /// The revision `items` were built for.
     built: Option<u64>,
+    /// What the commands can act on, read when the palette is drawn.
+    now: crate::availability::Availability,
 }
 
 /// The title of a tab showing a relation's data: its name, with its database when it is
@@ -300,6 +302,7 @@ impl SqlrApp {
             return;
         };
         let active_conn = self.active_tab().and_then(|t| t.conn.clone());
+        self.palette.now = self.availability();
         let revision = self.palette_revision(mode, active_conn.as_deref());
         if self.palette.built != Some(revision) {
             if mode == PaletteMode::Objects {
@@ -393,6 +396,7 @@ impl SqlrApp {
                     .hash(&mut h);
             }
             self.palette.state.query.trim().is_empty().hash(&mut h);
+            self.palette.now.hash(&mut h);
         }
         h.finish()
     }
@@ -632,6 +636,11 @@ impl SqlrApp {
                     {
                         continue;
                     }
+                    // What it waits for, where the others name their target.
+                    let detail = match self.palette.now.blocked(&c) {
+                        Some(why) if detail.is_empty() => why.to_string(),
+                        _ => detail,
+                    };
                     let shortcut = c.action_id().and_then(|a| self.keymap.keymap.label(a, mac));
                     command_meta.push((c.icon(), shortcut));
                     push(
@@ -779,6 +788,13 @@ impl SqlrApp {
     }
 
     pub(crate) fn run_command(&mut self, command: AppCommand, ctx: &egui::Context) {
+        if let Some(why) = self.availability().blocked(&command) {
+            // These two are pressed again and again: with nothing left to do they are quiet.
+            if !matches!(command, AppCommand::CloseTab | AppCommand::Stop) {
+                self.notify_as(ToastKind::Info, why);
+            }
+            return;
+        }
         match command {
             AppCommand::NewTab => {
                 // Like the tab bar's "+".

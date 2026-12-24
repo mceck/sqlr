@@ -422,6 +422,26 @@ fn double_click_opens_what_has_an_editor_but_no_data() {
     );
 }
 
+/// With one schema there is nothing to choose: it opens with its connection, once.
+#[test]
+fn the_only_schema_opens_with_its_connection() {
+    let mut source = StubSource::new();
+    source.prod_root.retain(|n| n.name == "public");
+    let mut h = harness(source);
+    open_folder(&mut h, "prod");
+    h.get_by_label("Expand prod-db").click();
+    h.run_steps(4);
+    h.get_by_label("orders");
+    // Closed by hand, it stays closed when its connection is opened again.
+    h.get_by_label("Collapse public").click();
+    h.run_steps(2);
+    h.get_by_label("Collapse prod-db").click();
+    h.run_steps(2);
+    h.get_by_label("Expand prod-db").click();
+    h.run_steps(4);
+    h.get_by_label("Expand public");
+}
+
 #[test]
 fn a_long_name_stays_inside_the_tree() {
     let mut h = harness(with_functions());

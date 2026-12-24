@@ -211,6 +211,17 @@ impl SchemaSource for TreeSnapshot<'_> {
         }
     }
 
+    fn is_system(&self, conn: &str, node: &Node) -> bool {
+        node.kind == NodeKind::Schema
+            && self
+                .conns
+                .iter()
+                .find(|c| c.id == conn)
+                .and_then(|c| self.engine.drivers().get(&c.driver))
+                .and_then(|d| d.dialect())
+                .is_some_and(|dialect| dialect.is_system_schema(&node.name))
+    }
+
     fn ddl(&self, conn: &str, node: &Node) -> bool {
         self.editing.contains_key(conn)
             && self.connected(conn)

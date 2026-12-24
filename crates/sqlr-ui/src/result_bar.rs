@@ -57,6 +57,28 @@ pub fn result_bar_frame(ctx: &egui::Context) -> egui::Frame {
         })
 }
 
+/// The width under which the bar keeps only the icons of its buttons: what it takes with
+/// pending changes, so "Add row" does not move when they appear.
+const FULL_WIDTH: f32 = 660.0;
+/// What the link and Export beside a read-only reason take.
+const READ_ONLY_ACTIONS: f32 = 230.0;
+
+/// A button of the bar; in a narrow one its icon alone, with the label as its name.
+fn bar_button(
+    ui: &mut egui::Ui,
+    compact: bool,
+    enabled: bool,
+    icon: &str,
+    color: Option<egui::Color32>,
+    label: &str,
+) -> egui::Response {
+    if compact {
+        icons::toolbar_button(ui, enabled, icon, color, false, label).on_hover_text(label)
+    } else {
+        icons::button(ui, enabled, icon, color, label)
+    }
+}
+
 /// "Add row", the pending changes with their actions, and Export on the right. The buttons
 /// are disabled while a changeset is being applied or when nothing is pending. A read-only
 /// result shows the reason instead of the edit actions.
@@ -65,15 +87,20 @@ pub fn result_bar(ui: &mut egui::Ui, view: &ResultBarView<'_>) -> Option<ResultB
     let mut action = None;
     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = Spacing::S;
+        let compact = view.read_only.is_none() && ui.available_width() < FULL_WIDTH;
         if let Some(reason) = view.read_only {
             icons::paint(ui, icons::READ_ONLY, palette.text_muted);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(format!("Read-only: {reason}")).color(palette.text_muted),
+            // The actions keep their place; a long reason is cut and shown whole on hover.
+            ui.scope(|ui| {
+                ui.set_max_width((ui.available_width() - READ_ONLY_ACTIONS).max(80.0));
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("Read-only: {reason}")).color(palette.text_muted),
+                    )
+                    .truncate(),
                 )
-                .truncate(),
-            )
-            .on_hover_text(reason);
+                .on_hover_text(reason);
+            });
             if view.can_add_key {
                 if ui.link("Add a key…").clicked() {
                     action = Some(ResultBarAction::AddKey);
@@ -82,11 +109,14 @@ pub fn result_bar(ui: &mut egui::Ui, view: &ResultBarView<'_>) -> Option<ResultB
                 action = Some(ResultBarAction::OpenTable);
             }
         } else {
-            ui.label(RichText::new("Table data").color(palette.text_muted));
+            if !compact {
+                ui.label(RichText::new("Table data").color(palette.text_muted));
+            }
             // Before the pending changes, so it stays under the pointer when they appear.
             if view.editable {
-                let add = icons::button(
+                let add = bar_button(
                     ui,
+                    compact,
                     !view.applying,
                     icons::ADD,
                     Some(palette.success),
@@ -146,7 +176,7 @@ pub fn result_bar(ui: &mut egui::Ui, view: &ResultBarView<'_>) -> Option<ResultB
                             "Drop the pending changes",
                         ),
                     ] {
-                        if icons::button(ui, enabled, icon, color, label)
+                        if bar_button(ui, compact, enabled, icon, color, label)
                             .on_hover_text(tooltip)
                             .clicked()
                         {
@@ -158,7 +188,7 @@ pub fn result_bar(ui: &mut egui::Ui, view: &ResultBarView<'_>) -> Option<ResultB
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = Spacing::S;
-            let export = icons::button(ui, view.exportable, icons::EXPORT, None, "Export…");
+            let export = bar_button(ui, compact, view.exportable, icons::EXPORT, None, "Export…");
             if export.clicked() {
                 action = Some(ResultBarAction::Export);
             }

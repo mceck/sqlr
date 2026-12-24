@@ -197,6 +197,8 @@ pub struct SqlrApp {
     pub(crate) next_tab: u64,
     /// Closed tabs Reopen closed tab opens again, most recent last (this session only).
     pub(crate) closed_tabs: Vec<crate::closed_tabs::ClosedTab>,
+    /// The tab whose name is being changed.
+    pub(crate) tab_rename: Option<crate::tab_layout::TabRename>,
     /// The active tab of each group whose title was brought into sight.
     revealed_tabs: std::collections::HashSet<u64>,
     /// Keeps the open tabs on disk for the next start.
@@ -395,10 +397,11 @@ impl SqlrApp {
             profiles_seen: 0,
             dialects: HashMap::new(),
             tree: TreeState::default(),
-            dock: DockState::new(Vec::new()).with_translations(dock_texts()),
+            dock: DockState::new(Vec::new()),
             next_tab: 0,
             closed_tabs: Vec::new(),
             revealed_tabs: Default::default(),
+            tab_rename: None,
             open_tabs,
             show_value_panel: false,
             choose_connection: false,
@@ -647,6 +650,7 @@ impl SqlrApp {
         self.drivers_frame(ui.ctx());
         self.demo_ui();
         self.library_dialogs(ui.ctx());
+        self.tab_rename_ui(ui.ctx());
         self.objects_ui(ui.ctx());
         self.admin_ui(ui.ctx());
         self.changes_dialog_ui(ui.ctx());
@@ -912,7 +916,9 @@ impl SqlrApp {
             };
             self.run_command(command, ctx);
         }
+        let now = self.availability();
         if let Some(menu) = &self.native_menu {
+            menu.sync_enabled(&now);
             menu.sync_keymap(&self.keymap.keymap);
             menu.sync(
                 self.show_value_panel,
@@ -1188,6 +1194,8 @@ impl SqlrApp {
         DockArea::new(&mut self.dock)
             .style(theme::dock_style(ui.ctx()))
             .show_add_buttons(true)
+            // `Viewer::on_tab_button` has its own menu, with every entry of ours.
+            .tab_context_menus(false)
             .show_leaf_collapse_buttons(false)
             // It sits beside "+" and closes every tab; the tab menu has it by name.
             .show_leaf_close_all_buttons(false)
@@ -1210,6 +1218,13 @@ impl SqlrApp {
                 TabCommand::CloseTabsLeft(key) => self.close_tabs_left(key),
                 TabCommand::CloseTabsRight(key) => self.close_tabs_right(key),
                 TabCommand::CloseAllTabs(key) => self.close_all_tabs(key),
+                TabCommand::CloseOtherTabs(key) => {
+                    self.close_tabs_left(key);
+                    self.close_tabs_right(key);
+                }
+                TabCommand::RenameTab(key) => self.start_tab_rename(key),
+                TabCommand::SplitTab(key, side) => self.split_tab(key, side),
+                TabCommand::DetachTab(key) => self.detach_tab(key),
                 TabCommand::RevealConnection(key) => self.reveal_tab_connection(key),
                 TabCommand::ChangeDatabase { tab, database } => {
                     if let Some(tab) = tab_mut(&mut self.dock, tab) {
@@ -2087,13 +2102,6 @@ pub(crate) fn profile_of(
 }
 
 /// The tab with `key`; a free function so callers can hold other fields of the app.
-fn dock_texts() -> egui_dock::Translations {
-    let mut texts = egui_dock::Translations::english();
-    texts.tab_context_menu.close_button = "Close tab".into();
-    texts.tab_context_menu.eject_button = "Move to its own window".into();
-    texts
-}
-
 pub(crate) fn tab_mut(dock: &mut DockState<QueryTab>, key: u64) -> Option<&mut QueryTab> {
     dock.iter_all_tabs_mut()
         .find(|(_, t)| t.key == key)

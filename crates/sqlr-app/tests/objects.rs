@@ -217,8 +217,7 @@ fn click_in_modal(h: &mut Harness<'static, SqlrApp>, label: &str) {
 
 fn expand_to_orders(h: &mut Harness<'static, SqlrApp>) {
     h.get_by_label("Expand fake-conn").click();
-    wait_for_label(h, "Expand s");
-    h.get_by_label("Expand s").click();
+    wait_for_label(h, "Collapse s");
     wait_for_label(h, "Expand tables");
     h.get_by_label("Expand tables").click();
     wait_for_label(h, "orders");

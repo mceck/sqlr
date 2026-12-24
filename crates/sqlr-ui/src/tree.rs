@@ -101,6 +101,10 @@ pub trait SchemaSource {
             Children::Loading | Children::NotLoaded
         )
     }
+    /// Whether `node` is a schema or database of the server's own.
+    fn is_system(&self, _conn: &str, _node: &Node) -> bool {
+        false
+    }
     /// Whether "Open DDL" can show the `CREATE` statement of `node`'s object.
     fn ddl(&self, _conn: &str, _node: &Node) -> bool {
         false
@@ -172,6 +176,11 @@ pub struct TreeState {
     expanded: HashMap<String, HashSet<NodePath>>,
     /// The node to scroll to once its row is there.
     reveal: Option<(String, NodePath)>,
+    /// Connections and databases opened for the first time, whose only schema opens with
+    /// them as soon as it is known.
+    following: Vec<(String, NodePath)>,
+    /// Those already followed: closing the schema by hand is not undone.
+    followed: HashSet<(String, NodePath)>,
     /// The last click was on a row, so the arrow keys walk the tree.
     keyboard: bool,
 }
@@ -204,6 +213,45 @@ impl TreeState {
                 .insert(path.clone());
         } else if let Some(set) = self.expanded.get_mut(conn) {
             set.remove(path);
+        }
+    }
+
+    /// Opens the connection's row, and its only schema once that is known.
+    pub fn open_connection(&mut self, conn: &str) {
+        self.set_expanded(conn, &NodePath::root(), true);
+        self.follow(conn, NodePath::root());
+    }
+
+    fn follow(&mut self, conn: &str, path: NodePath) {
+        if self.followed.insert((conn.to_string(), path.clone())) {
+            self.following.push((conn.to_string(), path));
+        }
+    }
+
+    /// Opens the single schema (or database) inside what was just opened: with nothing to
+    /// choose, a second click would only be in the way. The server's own ones do not count.
+    fn open_only_schemas(&mut self, source: &dyn SchemaSource, actions: &mut Vec<TreeAction>) {
+        for (conn, path) in std::mem::take(&mut self.following) {
+            let nodes = match source.children(&conn, &path) {
+                Children::Ready(nodes) => nodes,
+                Children::Failed(_) => continue,
+                Children::Loading | Children::NotLoaded => {
+                    if self.is_expanded(&conn, &path) {
+                        self.following.push((conn, path));
+                    }
+                    continue;
+                }
+            };
+            let mut own = nodes.iter().filter(|n| !source.is_system(&conn, n));
+            let (Some(node), None) = (own.next(), own.next()) else {
+                continue;
+            };
+            if !node.has_children || !matches!(node.kind, NodeKind::Schema | NodeKind::Database) {
+                continue;
+            }
+            if !self.is_expanded(&conn, &node.path) {
+                toggle_node(&conn, node, false, self, source, actions);
+            }
         }
     }
 
@@ -968,6 +1016,7 @@ pub fn schema_tree(
     });
     ui.add_space(Spacing::S);
 
+    state.open_only_schemas(source, &mut actions);
     let conns = source.connections();
     let folders = source.folders();
     if conns.is_empty() && folders.is_empty() && state.new_folder.is_none() {
@@ -1780,6 +1829,7 @@ fn toggle_connection(
     if open {
         return;
     }
+    state.follow(conn.id, root.clone());
     let expand = TreeAction::Expand {
         conn: conn.id.to_string(),
         path: root.clone(),
@@ -2332,6 +2382,9 @@ fn toggle_node(
     actions: &mut Vec<TreeAction>,
 ) {
     state.set_expanded(conn, &node.path, !open);
+    if !open && node.kind == NodeKind::Database {
+        state.follow(conn, node.path.clone());
+    }
     if !open && matches!(source.children(conn, &node.path), Children::NotLoaded) {
         actions.push(TreeAction::Expand {
             conn: conn.to_string(),

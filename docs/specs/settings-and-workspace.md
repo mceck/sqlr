@@ -49,13 +49,13 @@ The central area is a dockable tab area. Tabs can be reordered and split into si
 
 A tab holds an Editor script, an object editor, a result with its panes, an ER diagram, a migration script or another tool surface. Closing the last tab brings back the welcome screen.
 
-A tab's context menu closes it, closes the tabs to its left or right or all the tabs in the same group, or ejects it into its own window. The tab bar has no button that closes every tab: it sat beside "+" without a name. The neighbour closes use the clicked tab as the reference, are disabled when there is nothing on that side, and take the same path as the tab's close button, so an open transaction or pending edits are asked about first.
+A tab's context menu closes it, the other tabs of its group, those to its left or right, or all of them; renames it (not an object's tab, which carries the object's name); splits it to the right or below its group; and moves it to its own window. With more tabs than fit, the strip scrolls to the tab that becomes active. The tab bar has no button that closes every tab: it sat beside "+" without a name. The neighbour closes use the clicked tab as the reference, are disabled when there is nothing on that side, and take the same path as the tab's close button, so an open transaction or pending edits are asked about first.
 
 ### Chrome
 
 #### Toolbar
 
-The toolbar starts with the sqlr logo and the classic menus (File, Edit, View, Query, Tools, Help). On macOS the same menus live in the system menu bar instead, and the in-window menus fold into a single Menu button, then disappear as the window narrows.
+The toolbar starts with the sqlr logo and the classic menus (File, Edit, View, Query, Tools, Help). On macOS the same menus live in the system menu bar instead, and the in-window menus fold into a single Menu button, then disappear as the window narrows. A command with nothing to act on (Run without a query tab, Commit without an open transaction) is off in every menu and says why on hover; from the palette, where the reason stands beside its name, or by its shortcut it shows the same reason as a notice.
 
 Next is the connection chip, at least 96 pixels wide and up to 340 for a long name, tinted with the Connection's color. It shows the Connection of the active tab, or without a tab the one selected in the Explorer, with its state, and opens a menu to switch Connection, connect, edit, reconnect or disconnect.
 

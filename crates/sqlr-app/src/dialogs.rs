@@ -1490,7 +1490,7 @@ impl SqlrApp {
                         if let Some(secrets) = secrets {
                             self.entered_secrets.insert(id.to_string(), secrets);
                         }
-                        self.tree.set_expanded(id, &NodePath::root(), true);
+                        self.tree.open_connection(id);
                         if self.connect(id) {
                             self.engine.browse(id, NodePath::root());
                         }

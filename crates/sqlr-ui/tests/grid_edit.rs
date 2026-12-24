@@ -1524,6 +1524,48 @@ fn add_row_stays_under_the_pointer_when_changes_appear() {
     assert_eq!(h.get_by_label("Add row").rect(), before);
 }
 
+/// In a split or a small window nothing is drawn over something else.
+#[test]
+fn a_narrow_bar_keeps_every_button_apart() {
+    for (pending, read_only) in [
+        (0, None),
+        (12, None),
+        (
+            0,
+            Some("the query joins several tables and groups their rows"),
+        ),
+    ] {
+        let view = ResultBarView {
+            pending,
+            read_only,
+            ..BAR
+        };
+        let mut h = Harness::builder()
+            .with_size(vec2(400.0, 60.0))
+            .build_ui(move |ui| {
+                result_bar(ui, &view);
+            });
+        h.run_steps(2);
+        let names: &[&str] = match (pending, read_only) {
+            (_, Some(_)) => &["Open table to edit", "Export…"],
+            (0, None) => &["Add row", "No pending changes", "Export…"],
+            _ => &[
+                "Add row",
+                "12 pending changes",
+                "Preview SQL",
+                "Apply",
+                "Discard",
+                "Export…",
+            ],
+        };
+        let rects: Vec<_> = names.iter().map(|n| h.get_by_label(n).rect()).collect();
+        for (pair, names) in rects.windows(2).zip(names.windows(2)) {
+            assert!(pair[0].right() <= pair[1].left(), "{names:?}: {pair:?}");
+        }
+        assert!(rects.last().unwrap().right() <= 400.0);
+    }
+}
+
 #[test]
 fn a_result_of_no_table_does_not_offer_to_open_one() {
     let h = bar_harness(ResultBarView {

@@ -113,7 +113,7 @@ impl SqlrApp {
     }
 
     pub(crate) fn retry_connection(&mut self, conn: &str) {
-        self.tree.set_expanded(conn, &NodePath::root(), true);
+        self.tree.open_connection(conn);
         if self.reconnect(conn) {
             self.engine.browse(conn, NodePath::root());
         }

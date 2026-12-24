@@ -281,7 +281,7 @@ fn select_session(h: &mut Harness<'static, SqlrApp>, id: &str) {
 fn connect(h: &mut Harness<'static, SqlrApp>) {
     h.get_by_label("Expand fake-conn").click();
     wait_for_label(h, "connected");
-    wait_for_label(h, "Expand s");
+    wait_for_label(h, "Collapse s");
 }
 
 /// Opens `label`'s context menu and clicks `item`.
@@ -493,7 +493,6 @@ fn closing_a_users_tab_with_edits_asks() {
 fn object_permission_edits_are_pending_changes() {
     let (mut h, _driver, _dir) = harness(full_admin());
     connect(&mut h);
-    h.get_by_label("Expand s").click();
     wait_for_label(&mut h, "Expand tables");
     h.get_by_label("Expand tables").click();
     wait_for_label(&mut h, "orders");
@@ -703,7 +702,6 @@ fn panels_follow_the_drivers_support() {
 fn object_permissions_and_statistics() {
     let (mut h, driver, _dir) = harness(full_admin());
     connect(&mut h);
-    h.get_by_label("Expand s").click();
     wait_for_label(&mut h, "Expand tables");
     h.get_by_label("Expand tables").click();
     wait_for_label(&mut h, "orders");
@@ -769,7 +767,6 @@ fn f5_reloads_the_roles_and_asks_when_edits_are_pending() {
 fn cmd_s_applies_the_grants_on_the_permissions_page() {
     let (mut h, driver, _dir) = harness(full_admin());
     connect(&mut h);
-    h.get_by_label("Expand s").click();
     wait_for_label(&mut h, "Expand tables");
     h.get_by_label("Expand tables").click();
     wait_for_label(&mut h, "orders");

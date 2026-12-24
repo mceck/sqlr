@@ -755,6 +755,13 @@ pub enum TabCommand {
     /// "Close tabs to the right" from the tab's context menu.
     CloseTabsRight(u64),
     CloseAllTabs(u64),
+    CloseOtherTabs(u64),
+    /// "Rename…" from the tab's context menu.
+    RenameTab(u64),
+    /// Moves the tab to a group of its own beside the one it is in.
+    SplitTab(u64, egui_dock::Split),
+    /// "Move to its own window".
+    DetachTab(u64),
     /// "Save as snippet…" from the tab's editor context menu.
     SaveSnippet(u64),
     /// The breadcrumb's connection or database: select the tab's connection in the explorer.
@@ -935,6 +942,11 @@ impl egui_dock::TabViewer for Viewer<'_> {
 
     fn on_tab_button(&mut self, tab: &mut QueryTab, response: &egui::Response) {
         let active = self.active.contains(&tab.key);
+        // An object's title is its name; the others are only labels.
+        let renames = tab.object.is_none();
+        response.context_menu(|ui| {
+            tab_context_menu(ui, tab.key, renames, self.leaves, &mut self.commands);
+        });
         // The dock draws the title as text only: this names the tab for a screen reader.
         response.widget_info(|| {
             egui::WidgetInfo::selected(
@@ -1111,12 +1123,6 @@ impl egui_dock::TabViewer for Viewer<'_> {
         egui_dock::tab_viewer::OnCloseResponse::Ignore
     }
 
-    /// "Close tabs to the left" and "Close tabs to the right"; the dock follows them with
-    /// Eject and Close.
-    fn context_menu(&mut self, ui: &mut egui::Ui, tab: &mut QueryTab, path: egui_dock::NodePath) {
-        tab_context_menu(ui, tab.key, path, self.leaves, &mut self.commands);
-    }
-
     fn on_add(&mut self, _path: egui_dock::NodePath) {
         self.commands.push(TabCommand::Add);
     }
@@ -1127,49 +1133,53 @@ impl egui_dock::TabViewer for Viewer<'_> {
     }
 }
 
-/// The neighbour closes in a tab's context menu. A tab with nothing on its side is
-/// disabled; the dock draws Eject and Close after these.
+/// A tab's context menu. What needs a neighbour in the same group is off without one.
 fn tab_context_menu(
     ui: &mut egui::Ui,
     key: u64,
-    path: egui_dock::NodePath,
+    renames: bool,
     leaves: &HashMap<egui_dock::NodePath, Vec<u64>>,
     commands: &mut Vec<TabCommand>,
 ) {
-    let keys = leaves.get(&path).map_or(&[][..], Vec::as_slice);
+    use sqlr_ui::theme::menu;
+    let Some((path, keys)) = leaves.iter().find(|(_, keys)| keys.contains(&key)) else {
+        return;
+    };
     let index = keys.iter().position(|tab| *tab == key);
     let left = index.is_some_and(|i| i > 0);
     let right = index.is_some_and(|i| i + 1 < keys.len());
-    if ui
-        .add_enabled(left, egui::Button::new("Close tabs to the left"))
-        .clicked()
-    {
-        commands.push(TabCommand::CloseTabsLeft(key));
-        ui.close();
+    let others = left || right;
+    type Shortcut = Option<sqlr_core::ActionId>;
+    let mut item = |ui: &mut egui::Ui, label: &str, action: Shortcut, on: bool, command| {
+        let shortcut = action.and_then(|a| sqlr_ui::keymap::shortcut(ui.ctx(), a));
+        let entry = menu::MenuItem::new(label).shortcut(shortcut).enabled(on);
+        if entry.ui(ui).clicked() {
+            commands.push(command);
+            ui.close();
+        }
+    };
+    let close = Some(sqlr_core::ActionId::CloseTab);
+    item(ui, "Close tab", close, true, TabCommand::RequestClose(key));
+    let command = TabCommand::CloseOtherTabs(key);
+    item(ui, "Close other tabs", None, others, command);
+    let command = TabCommand::CloseTabsLeft(key);
+    item(ui, "Close tabs to the left", None, left, command);
+    let command = TabCommand::CloseTabsRight(key);
+    item(ui, "Close tabs to the right", None, right, command);
+    let command = TabCommand::CloseAllTabs(key);
+    item(ui, "Close all tabs", None, others, command);
+    menu::separator(ui);
+    if renames {
+        item(ui, "Rename…", None, true, TabCommand::RenameTab(key));
     }
-    if ui
-        .add_enabled(right, egui::Button::new("Close tabs to the right"))
-        .clicked()
-    {
-        commands.push(TabCommand::CloseTabsRight(key));
-        ui.close();
-    }
-    if ui
-        .add_enabled(left || right, egui::Button::new("Close other tabs"))
-        .clicked()
-    {
-        commands.push(TabCommand::CloseTabsLeft(key));
-        commands.push(TabCommand::CloseTabsRight(key));
-        ui.close();
-    }
-    if ui
-        .add_enabled(left || right, egui::Button::new("Close all tabs"))
-        .clicked()
-    {
-        commands.push(TabCommand::CloseAllTabs(key));
-        ui.close();
-    }
-    ui.separator();
+    // The last tab of a group has nothing to be split from.
+    let command = TabCommand::SplitTab(key, egui_dock::Split::Right);
+    item(ui, "Split right", None, others, command);
+    let command = TabCommand::SplitTab(key, egui_dock::Split::Below);
+    item(ui, "Split down", None, others, command);
+    let detach = path.surface.is_main() || others;
+    let command = TabCommand::DetachTab(key);
+    item(ui, "Move to its own window", None, detach, command);
 }
 
 impl Viewer<'_> {
@@ -3147,7 +3157,7 @@ mod tests {
         let leaves = HashMap::from([(path, vec![1, 2, 3])]);
         let mut commands = Vec::new();
         let mut h = egui_kittest::Harness::new_ui(|ui| {
-            tab_context_menu(ui, 1, path, &leaves, &mut commands);
+            tab_context_menu(ui, 1, true, &leaves, &mut commands);
         });
         h.run_steps(2);
         // The first tab has a right neighbour but nothing on its left.

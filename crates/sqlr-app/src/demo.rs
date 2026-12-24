@@ -561,6 +561,7 @@ impl SqlrApp {
                 if !saved {
                     return Some(setup);
                 }
+                self.tree.open_connection(DEMO_ID);
                 self.open_and_run(DEMO_NAME.to_string(), DEMO_ID, None, DEMO_QUERY);
                 None
             }

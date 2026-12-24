@@ -239,8 +239,13 @@ fn drag_onto(h: &mut Harness<'static, SqlrApp>, from: &str, to: &str) {
 
 fn expand_to_orders(h: &mut Harness<'static, SqlrApp>) {
     h.get_by_label("Expand fake-conn").click();
-    wait_for_label(h, "Expand s");
-    h.get_by_label("Expand s").click();
+    // The only schema opens with its connection; one of several waits for its click.
+    step_until(h, "the schema", |h| {
+        h.query_by_label("Collapse s").is_some() || h.query_by_label("Expand s").is_some()
+    });
+    if h.query_by_label("Expand s").is_some() {
+        h.get_by_label("Expand s").click();
+    }
     wait_for_label(h, "Expand tables");
     h.get_by_label("Expand tables").click();
     wait_for_label(h, "orders");
@@ -1948,8 +1953,7 @@ fn an_opened_schema_settles_to_its_non_empty_folders_without_a_stuck_spinner() {
         },
     );
     h.get_by_label("Expand fake-conn").click();
-    wait_for_label(&mut h, "Expand s");
-    h.get_by_label("Expand s").click();
+    wait_for_label(&mut h, "Collapse s");
     wait_for_label(&mut h, "functions");
     h.run_steps(20);
     h.get_by_label("Expand tables");

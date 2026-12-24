@@ -132,8 +132,7 @@ fn context_menu_sub(h: &mut Harness<'static, SqlrApp>, label: &str, submenu: &st
 /// Opens `src` of `db-a` in the explorer and starts "Transfer data…" on it.
 fn open_wizard(h: &mut Harness<'static, SqlrApp>) {
     h.get_by_label("Expand db-a").click();
-    wait_for_label(h, "Expand main");
-    h.get_by_label("Expand main").click();
+    wait_for_label(h, "Collapse main");
     wait_for_label(h, "Expand tables");
     h.get_by_label("Expand tables").click();
     wait_for_label(h, "src");
@@ -290,7 +289,7 @@ fn compare_wizard_opens_script_tab() {
         .unwrap();
     let mut h = harness(dir.path());
     h.get_by_label("Expand db-a").click();
-    wait_for_label(&mut h, "Expand main");
+    wait_for_label(&mut h, "Collapse main");
     context_menu(&mut h, "main", "Compare with…");
     wait_for_label(&mut h, "Compare");
     h.get_by_label("Compare").click_accesskit();
@@ -317,7 +316,7 @@ fn compare_from_the_menu_starts_from_the_selected_schema() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = harness(dir.path());
     h.get_by_label("Expand db-b").click();
-    wait_for_label(&mut h, "Expand main");
+    wait_for_label(&mut h, "Collapse main");
     h.get_by_label("main").click();
     h.run_steps(3);
     h.get_by_label("Tools").click();
@@ -349,7 +348,7 @@ fn er_diagram_from_schema() {
         .unwrap();
     let mut h = harness(dir.path());
     h.get_by_label("Expand db-a").click();
-    wait_for_label(&mut h, "Expand main");
+    wait_for_label(&mut h, "Collapse main");
     context_menu(&mut h, "main", "ER diagram");
     assert!(h.state().tab_titles().contains(&"ER · main".to_string()));
     wait_for_label(&mut h, "Export SVG");
@@ -361,8 +360,7 @@ fn generate_data_preview_then_run() {
     let mut h = harness(dir.path());
     // b.db's empty `src` (id, name, score) gets 100 generated rows.
     h.get_by_label("Expand db-b").click();
-    wait_for_label(&mut h, "Expand main");
-    h.get_by_label("Expand main").click();
+    wait_for_label(&mut h, "Collapse main");
     wait_for_label(&mut h, "Expand tables");
     h.get_by_label("Expand tables").click();
     wait_for_label(&mut h, "src");
@@ -399,8 +397,7 @@ fn grid_clipboard_transfers_between_databases_with_mapping_and_new_ids() {
          INSERT INTO src VALUES (100, 0, 'seed'); DELETE FROM src;"
     ).unwrap();
     h.get_by_label("Expand db-a").click();
-    wait_for_label(&mut h, "Expand main");
-    h.get_by_label("Expand main").click();
+    wait_for_label(&mut h, "Collapse main");
     wait_for_label(&mut h, "Expand tables");
     h.get_by_label("Expand tables").click();
     wait_for_label(&mut h, "src");
@@ -413,8 +410,7 @@ fn grid_clipboard_transfers_between_databases_with_mapping_and_new_ids() {
     h.get_by_label("Collapse db-a").click();
     h.run_steps(2);
     h.get_by_label("Expand db-b").click();
-    wait_for_label(&mut h, "Expand main");
-    h.get_by_label("Expand main").click();
+    wait_for_label(&mut h, "Collapse main");
     wait_for_label(&mut h, "Expand tables");
     h.get_by_label("Expand tables").click();
     wait_for_label(&mut h, "src");

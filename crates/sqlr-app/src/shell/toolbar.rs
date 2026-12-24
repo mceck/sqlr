@@ -23,22 +23,27 @@ const CHIP_MAX: f32 = 340.0;
 /// One row of the in-window menus: a label, the shortcut hint of its action from the keymap
 /// and the command it runs. The same [`AppCommand`] dispatcher serves the native menu, so the
 /// two menus cannot drift apart.
+///
+/// A command with nothing to act on is off and says why.
 fn command_item(ui: &mut egui::Ui, app: &mut SqlrApp, label: &str, command: AppCommand) {
     let shortcut = command
         .action_id()
         .and_then(|a| sqlr_ui::keymap::shortcut(ui.ctx(), a));
     // A keyboard-only action is reached through its shortcut: none, nothing to press.
-    let enabled = !matches!(command, AppCommand::Key(_)) || shortcut.is_some();
+    let blocked = if matches!(command, AppCommand::Key(_)) && shortcut.is_none() {
+        Some("Give it a shortcut in Settings → Keymap")
+    } else {
+        app.availability().blocked(&command)
+    };
     // The shortcut is decoration: the menu entry keeps its plain label for accessibility
     // and for tests.
     let response = menu::MenuItem::new(label)
         .shortcut(shortcut)
-        .enabled(enabled)
+        .enabled(blocked.is_none())
         .ui(ui);
-    let response = if enabled {
-        response
-    } else {
-        response.on_disabled_hover_text("Give it a shortcut in Settings → Keymap")
+    let response = match blocked {
+        Some(why) => response.on_disabled_hover_text(why),
+        None => response,
     };
     if response.clicked() {
         app.run_command(command, ui.ctx());
@@ -105,6 +110,7 @@ impl SqlrApp {
                 C::NewTabOnConnection,
             );
             command_item(ui, self, "Close tab", C::CloseTab);
+            command_item(ui, self, "Reopen closed tab", C::ReopenClosedTab);
             ui.separator();
             command_item(ui, self, "New connection…", C::NewConnection);
             command_item(ui, self, "Connection profiles…", C::Profiles);
@@ -177,6 +183,7 @@ impl SqlrApp {
                 self.toggle_soft_wrap(ui.ctx());
             }
             ui.separator();
+            command_item(ui, self, "Refresh", C::Refresh);
             command_item(ui, self, "Operations", C::ShowOperations);
         });
         menu::bar_menu(ui, "Query", |ui| {

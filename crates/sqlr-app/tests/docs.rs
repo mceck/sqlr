@@ -155,8 +155,7 @@ fn context_menu(h: &mut Harness<'static, SqlrApp>, label: &str, submenu: Option<
 
 fn expand_to_users(h: &mut Harness<'static, SqlrApp>) {
     h.get_by_label("Expand mongo-conn").click();
-    wait_for_label(h, "Expand app");
-    h.get_by_label("Expand app").click();
+    wait_for_label(h, "Collapse app");
     wait_for_label(h, "Expand Collections");
     h.get_by_label("Expand Collections").click();
     wait_for_label(h, "users");
