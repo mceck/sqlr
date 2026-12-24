@@ -1739,21 +1739,17 @@ mod tests {
     #[test]
     fn the_probe_waits_until_the_typed_path_settles() {
         let engine = engine();
+        // Without drawing the dialog, whose first frame may take longer than the wait.
+        let ctx = egui::Context::default();
         let mut dialog = RestoreDialog::new("c", "conn", "app", "postgres").unwrap();
         dialog.state.path = "/tmp/backup.du".into();
-        frame(&engine, |ctx| {
-            dialog.show(ctx, &engine, None);
-        });
+        dialog.poll_archive(&ctx, &engine);
         assert!(dialog.archive.is_none(), "no probe while the path is typed");
         dialog.state.path = "/tmp/backup.dump".into();
-        frame(&engine, |ctx| {
-            dialog.show(ctx, &engine, None);
-        });
+        dialog.poll_archive(&ctx, &engine);
         assert!(dialog.archive.is_none());
         std::thread::sleep(PROBE_SETTLE + Duration::from_millis(50));
-        frame(&engine, |ctx| {
-            dialog.show(ctx, &engine, None);
-        });
+        dialog.poll_archive(&ctx, &engine);
         assert_eq!(
             dialog.archive.as_ref().map(|a| a.path.as_str()),
             Some("/tmp/backup.dump")
