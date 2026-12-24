@@ -150,6 +150,8 @@ impl SyntaxSpec {
             double_quote_strings: self.double_quote_strings,
             backslash_escapes: self.backslash_escapes,
             batch_line: None,
+            upper_case_names: false,
+            bare_table_alias: false,
             grammar: leak(&self.grammar),
         });
         CACHE.lock().insert(key, syntax.clone());

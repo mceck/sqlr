@@ -223,11 +223,16 @@ impl CompletionPopup {
         let found = candidates(&a.ctx, &self.scope, layer.syntax(), source);
         self.items = found.items;
         if a.alias_allowed {
+            let word = if layer.syntax().bare_table_alias {
+                " "
+            } else {
+                " AS "
+            };
             for item in &mut self.items {
                 if matches!(item.kind, ItemKind::Table | ItemKind::View) {
                     let alias = relation_alias(&item.label, &self.scope, layer.syntax());
-                    item.insert.push_str(&format!(" AS {alias}"));
-                    item.detail.push_str(&format!(" AS {alias}"));
+                    item.insert.push_str(&format!("{word}{alias}"));
+                    item.detail.push_str(&format!("{word}{alias}"));
                 }
             }
         }

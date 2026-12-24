@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use std::sync::Arc;
+
 use egui::accesskit::Role;
 use egui::{Event, ImeEvent, Key, Modifiers, OutputCommand, PointerButton, Pos2, vec2};
 use egui_kittest::Harness;
@@ -55,6 +57,10 @@ fn another_edit_moves_an_agent_highlight_without_panicking() {
 }
 
 fn harness_with(text: &str, source: StubSource) -> H {
+    harness_of(SqlSyntax::ansi(), text, source)
+}
+
+fn harness_of(syntax: Arc<SqlSyntax>, text: &str, source: StubSource) -> H {
     let mut h = Harness::builder()
         .with_size(vec2(900.0, 600.0))
         .with_step_dt(0.01)
@@ -63,7 +69,7 @@ fn harness_with(text: &str, source: StubSource) -> H {
                 let out = query_editor(ui, &mut s.0, &s.1);
                 s.1.requested.extend(out.needs);
             },
-            (EditorState::new(text, SqlSyntax::ansi()), source),
+            (EditorState::new(text, syntax), source),
         );
     h.run_steps(2);
     h
@@ -624,6 +630,21 @@ fn table_completion_adds_short_unique_aliases() {
         key(&mut h, Modifiers::NONE, Key::Tab);
         assert_eq!(text(&h), format!("{before}{expected}"), "{before}{name}");
     }
+}
+
+#[test]
+fn a_table_of_oracle_is_completed_without_quotes_and_without_as() {
+    let oracle = SqlSyntax {
+        upper_case_names: true,
+        bare_table_alias: true,
+        ..(*SqlSyntax::ansi()).clone()
+    };
+    let source = alias_source("ORDER_LINES", RelationKind::Table);
+    let mut h = harness_of(Arc::new(oracle), "", source);
+    click_pos(&mut h, p(0, 0), Modifiers::NONE);
+    type_text(&mut h, "select * from ord");
+    key(&mut h, Modifiers::NONE, Key::Tab);
+    assert_eq!(text(&h), "select * from ORDER_LINES ol");
 }
 
 #[test]

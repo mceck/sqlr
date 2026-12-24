@@ -717,6 +717,8 @@ static PG: LazyLock<Arc<SqlSyntax>> = LazyLock::new(|| {
         double_quote_strings: false,
         backslash_escapes: false,
         batch_line: None,
+        upper_case_names: false,
+        bare_table_alias: false,
         grammar: "sequel",
     })
 });

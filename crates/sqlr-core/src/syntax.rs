@@ -120,6 +120,11 @@ pub struct SqlSyntax {
     pub backslash_escapes: bool,
     /// The line of its own that ends a batch: `GO` (SQL Server), `/` (Oracle).
     pub batch_line: Option<BatchLine>,
+    /// The server reads an unquoted name as its upper case (Oracle), so that names in
+    /// upper case are the ones that need no quotes.
+    pub upper_case_names: bool,
+    /// The alias of a table does not take `AS` (Oracle).
+    pub bare_table_alias: bool,
     /// tree-sitter grammar id; `"sequel"` is tree-sitter-sequel.
     pub grammar: &'static str,
 }
@@ -227,6 +232,8 @@ static ANSI: LazyLock<Arc<SqlSyntax>> = LazyLock::new(|| {
         double_quote_strings: false,
         backslash_escapes: false,
         batch_line: None,
+        upper_case_names: false,
+        bare_table_alias: false,
         grammar: "sequel",
     })
 });
@@ -537,14 +544,19 @@ impl SqlSyntax {
         contains_word(&self.functions, word, false)
     }
 
-    /// `ident` as-is when it is a plain lowercase name that is not reserved, else
-    /// wrapped in the dialect's identifier quotes with the closing quote doubled.
+    /// `ident` as-is when it is a plain name, in the case the server gives to unquoted
+    /// names, that is not reserved; else wrapped in the dialect's identifier quotes with the closing quote doubled.
     pub fn quote_if_needed<'a>(&self, ident: &'a str) -> Cow<'a, str> {
         let b = ident.as_bytes();
+        let letter = |c: u8| match self.upper_case_names {
+            true => c.is_ascii_uppercase(),
+            false => c.is_ascii_lowercase(),
+        };
         let plain = !b.is_empty()
-            && (b[0].is_ascii_lowercase() || b[0] == b'_')
+            // Where names fold to upper case, none starts with an underscore.
+            && (letter(b[0]) || (b[0] == b'_' && !self.upper_case_names))
             && b.iter()
-                .all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_');
+                .all(|&c| letter(c) || c.is_ascii_digit() || c == b'_');
         if plain && !self.is_reserved(ident) {
             Cow::Borrowed(ident)
         } else {

@@ -1353,6 +1353,8 @@ fn syntax(backslash_escapes: bool) -> Arc<SqlSyntax> {
         double_quote_strings: true,
         backslash_escapes,
         batch_line: None,
+        upper_case_names: false,
+        bare_table_alias: false,
         grammar: "sequel",
     })
 }

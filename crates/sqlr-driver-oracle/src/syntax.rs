@@ -341,10 +341,27 @@ static ORACLE: LazyLock<Arc<SqlSyntax>> = LazyLock::new(|| {
         double_quote_strings: false,
         backslash_escapes: false,
         batch_line: Some(sqlr_core::BatchLine::Slash),
+        upper_case_names: true,
+        bare_table_alias: true,
         grammar: "sequel",
     })
 });
 
 pub fn oracle_syntax() -> Arc<SqlSyntax> {
     ORACLE.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_in_upper_case_needs_no_quotes() {
+        let s = oracle_syntax();
+        assert_eq!(s.quote_if_needed("CUSTOMERS"), "CUSTOMERS");
+        assert_eq!(s.quote_if_needed("customers"), "\"customers\"");
+        assert_eq!(s.quote_if_needed("Order Lines"), "\"Order Lines\"");
+        assert_eq!(s.quote_if_needed("ORDER"), "\"ORDER\"");
+        assert_eq!(s.quote_if_needed("_X"), "\"_X\"");
+    }
 }

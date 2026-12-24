@@ -247,7 +247,7 @@ Every Bundled driver is registered at startup. Installed Sidecar drivers are reg
 - A block and a `CALL` count as writes: only the procedure they run knows what it changes. An explicit transaction is committed before DDL also when Oracle cannot parse it, so that DDL ends it whatever its outcome.
 - When the session is gone, or a call was given up before its answer, the driver opens a fresh connection and carries on; session state (an open transaction, `ALTER SESSION` settings) is lost and the error says so, reported before any work runs in the new session.
 - An error has its `ORA-` text and its place in the statement. Lines that quote the data (ORA-03301, ORA-03302) are its detail. A program that Oracle creates and cannot compile is an error with the first reason of `ALL_ERRORS`.
-- Completion looks for an unqualified name in the schema of the profile's user.
+- Completion looks for an unqualified name in the schema of the profile's user. It writes a name in upper case without quotes, and the alias of a table without `AS`, which Oracle refuses.
 - `DBMS_OUTPUT` is on: the lines a statement writes are its notices.
 - The session writes dates, times and numbers the way cells show them (`NLS_DATE_FORMAT` and the like), so the text of a cell can be written back.
 - National text (`NCHAR`, `NVARCHAR2`, `NCLOB`), intervals, `XMLTYPE`, `JSON`, `VECTOR` and ROWIDs are shown as text, `BINARY_FLOAT` and `BINARY_DOUBLE` as numbers. `TIMESTAMP WITH TIME ZONE` keeps its offset; a named region is shown in UTC. Objects and collections are shown as `[collection]`.

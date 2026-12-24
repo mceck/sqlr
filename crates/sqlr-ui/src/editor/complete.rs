@@ -457,6 +457,10 @@ pub(crate) fn relation_alias(name: &str, scope: &StatementScope, syntax: &SqlSyn
         alias = format!("{base}{suffix}");
         suffix += 1;
     }
+    // A plain name is right in either case: the alias is new.
+    if alias.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return alias;
+    }
     syntax.quote_if_needed(&alias).into_owned()
 }
 
