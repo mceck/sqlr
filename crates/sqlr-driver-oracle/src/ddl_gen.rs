@@ -452,7 +452,9 @@ mod tests {
             initially_deferred: false,
         }];
         assert_eq!(
-            OracleDialect.create_ddl(&ObjectDef::Table(def)).unwrap(),
+            OracleDialect::default()
+                .create_ddl(&ObjectDef::Table(def))
+                .unwrap(),
             "CREATE TABLE \"S\"\"x\".\"a\" (\n    \"id\" NUMBER GENERATED ALWAYS AS IDENTITY NOT NULL,\n    \
              \"n\" NUMBER(3) DEFAULT 18 NOT NULL,\n    CONSTRAINT \"fk\" FOREIGN KEY (\"n\") \
              REFERENCES \"S\"\"x\".\"t\" (\"id\") ON DELETE SET NULL\n);"
@@ -471,7 +473,7 @@ mod tests {
             nullable: false,
             ..before.clone()
         };
-        let ddl = OracleDialect
+        let ddl = OracleDialect::default()
             .ddl(&[SchemaChange::AlterColumn {
                 table: table("t"),
                 before,
@@ -503,7 +505,9 @@ mod tests {
             deferrable: false,
             initially_deferred: false,
         }];
-        let sql = OracleDialect.create_ddl(&ObjectDef::Table(def)).unwrap();
+        let sql = OracleDialect::default()
+            .create_ddl(&ObjectDef::Table(def))
+            .unwrap();
         assert!(
             sql.contains(
                 "CONSTRAINT \"fk\" FOREIGN KEY (\"parent_id\") REFERENCES \"S\"\"x\".\"parent\"\n"
@@ -525,7 +529,9 @@ mod tests {
             indexes: Vec::new(),
         };
         assert_eq!(
-            OracleDialect.create_ddl(&ObjectDef::View(view)).unwrap(),
+            OracleDialect::default()
+                .create_ddl(&ObjectDef::View(view))
+                .unwrap(),
             "CREATE VIEW \"S\"\"x\".\"v\" (\"a\", \"b\") AS SELECT 1 a, 2 b FROM dual;"
         );
     }
@@ -542,7 +548,7 @@ mod tests {
             deferrable: false,
             initially_deferred: false,
         };
-        let err = OracleDialect
+        let err = OracleDialect::default()
             .ddl(&[SchemaChange::AddConstraint {
                 table: table("t"),
                 constraint: fk,

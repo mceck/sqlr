@@ -55,7 +55,7 @@ fn plan_visual() {
                             sql: "SELECT o.id, c.name FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'paid'",
                             stale: false,
                             running: false,
-                            analyze: true,
+                            no_analyze: None,
                         },
                     );
                 },

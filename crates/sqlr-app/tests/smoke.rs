@@ -2379,6 +2379,21 @@ fn result_without_origins_explains_why_it_is_read_only() {
 }
 
 #[test]
+fn a_read_only_session_does_not_offer_to_open_the_table_to_edit_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = FakeScript {
+        editable: true,
+        ..Default::default()
+    };
+    let (mut h, _driver) = harness_with_script(&dir, script);
+    open_orders(&mut h);
+    wait_for_label(&mut h, "Open table to edit");
+    h.get_by_label("Read-only").click();
+    wait_for_label(&mut h, "Read-only: session is read-only");
+    assert!(h.query_by_label("Open table to edit").is_none());
+}
+
+#[test]
 fn a_script_with_a_failure_brings_its_error_forward() {
     let dir = tempfile::tempdir().unwrap();
     let (mut h, _driver) = harness_with_script(

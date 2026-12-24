@@ -25,7 +25,7 @@ struct App {
     sql: &'static str,
     stale: bool,
     running: bool,
-    analyze: bool,
+    no_analyze: Option<&'static str>,
 }
 
 fn harness_with(
@@ -48,7 +48,7 @@ fn harness_with(
                         sql: app.sql,
                         stale: app.stale,
                         running: app.running,
-                        analyze: app.analyze,
+                        no_analyze: app.no_analyze,
                     },
                 ) {
                     app.actions.push(a);
@@ -61,7 +61,7 @@ fn harness_with(
                 sql,
                 stale,
                 running,
-                analyze: true,
+                no_analyze: None,
             },
         );
     h.run_steps(4);
@@ -238,8 +238,27 @@ fn estimated_plan_offers_a_measured_run() {
         format!("{:?}", h.state().actions.last().unwrap()),
         "Analyze"
     );
-    // A database that cannot measure (SQLite, Oracle, SQL Server) does not offer it.
-    h.state_mut().analyze = false;
+}
+
+#[test]
+fn an_estimate_does_not_offer_an_analyze_the_database_lacks() {
+    let plan = parse_pg_json(ESTIMATED).unwrap();
+    let mut h = harness_with(plan, "SELECT * FROM t", false, false);
+    h.state_mut().no_analyze = Some("no EXPLAIN ANALYZE here");
     h.run_steps(2);
+    h.get_by_label("Costs are estimates, not measured times.");
     assert!(h.query_by_label("Explain Analyze").is_none());
+}
+
+#[test]
+fn a_long_statement_leaves_room_for_the_marks_and_tools_of_an_old_plan() {
+    let sql = "SELECT a_rather_long_column_name, another_rather_long_column_name FROM a_table \
+               JOIN another_table ON another_table.id = a_table.another_id WHERE a_table.id < 50";
+    let h = harness_with(parse_pg_json(ESTIMATED).unwrap(), sql, true, false);
+    let changed = h.get_by_label("Text changed").rect();
+    let recompute = h.get_by_label("Recompute").rect();
+    assert!(
+        changed.right() < recompute.left(),
+        "{changed:?} {recompute:?}"
+    );
 }

@@ -12,6 +12,7 @@ use sqlr_ui::{ErAction, ErView, er_canvas, er_measure};
 
 use crate::app::{SqlrApp, tab_mut};
 use crate::closed_tabs::ClosedTab;
+use crate::tabs::no_analyze;
 use crate::transfer_dialogs::FileAsk;
 
 impl SqlrApp {
@@ -45,22 +46,17 @@ impl SqlrApp {
             );
             return;
         }
-        let missing = self
-            .dialects
-            .get(&conn)
-            .and_then(|d| crate::tabs::analyze_missing(&**d));
-        if let Some(why) = missing.filter(|_| analyze) {
-            self.notify_as(ToastKind::Info, why);
-            return;
-        }
         let Some(target) = target else {
             self.notify_as(ToastKind::Info, "Put the caret in a statement to explain");
             return;
         };
-        let writes = self
-            .dialects
-            .get(&conn)
-            .is_none_or(|d| d.syntax().classify(&target.sql) != StatementClass::Read);
+        let dialect = self.dialects.get(&conn);
+        if analyze && let Some(why) = no_analyze(dialect.map(|d| &**d), &target.sql) {
+            self.notify_as(ToastKind::Info, &why);
+            return;
+        }
+        let writes =
+            dialect.is_none_or(|d| d.syntax().classify(&target.sql) != StatementClass::Read);
         if let Some(tab) = tab_mut(&mut self.dock, key) {
             tab.start_explain(&self.engine, &conn, target.sql, analyze, writes);
         }

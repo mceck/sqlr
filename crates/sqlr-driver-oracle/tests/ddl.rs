@@ -70,7 +70,7 @@ fn column(name: &str, type_name: &str, nullable: bool) -> ColumnDef {
 async fn created_tables_read_back_as_they_were() {
     sqlr_testkit::skip_container_tests!();
     let conn = support::connect().await;
-    let g = OracleDialect;
+    let g = OracleDialect::default();
     let base = unique_name("SQLR_DDL").to_uppercase();
     let (customers, orders) = (format!("{base}_C"), format!("{base}_O"));
     let (c2, o2) = (format!("{customers}2"), format!("{orders}2"));
@@ -152,7 +152,7 @@ async fn created_tables_read_back_as_they_were() {
 async fn table_changes_apply() {
     sqlr_testkit::skip_container_tests!();
     let conn = support::connect().await;
-    let g = OracleDialect;
+    let g = OracleDialect::default();
     let base = unique_name("SQLR_ALT").to_uppercase();
     let (name, renamed, view) = (base.clone(), format!("{base}_R"), format!("{base}_V"));
     run(

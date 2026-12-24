@@ -74,8 +74,10 @@ pub struct PlanPane {
     pub job: Option<JobId>,
     pub tree: Option<PlanTree>,
     pub error: Option<String>,
-    /// The statement the current plan (or the last attempt) is about.
+    /// The statement of the last attempt.
     pub sql: String,
+    /// The statement `tree` is the plan of: another one when the last attempt failed.
+    pub tree_sql: String,
     /// The last plan was computed with ANALYZE.
     pub analyzed: bool,
     pub pending: Option<PlanRequest>,
@@ -91,7 +93,7 @@ impl PlanPane {
 
     /// Whether the statement at the caret differs from the one the plan is about.
     pub fn stale(&self, current: Option<&str>) -> bool {
-        self.tree.is_some() && current.is_none_or(|sql| sql.trim() != self.sql.trim())
+        self.tree.is_some() && current.is_none_or(|sql| sql.trim() != self.tree_sql.trim())
     }
 
     /// Starts explaining `sql`, keeping the previous plan visible until the new one arrives.
@@ -129,6 +131,7 @@ impl PlanPane {
         match outcome {
             JobOutcome::Plan(plan) => {
                 self.tree = Some(plan);
+                self.tree_sql.clone_from(&self.sql);
                 self.error = None;
             }
             JobOutcome::Failed(e) => self.error = Some(e.message),
@@ -1406,12 +1409,15 @@ fn pane_strip(
     picked
 }
 
-/// Why the database cannot run a statement to measure its plan; `None` when it can.
-pub(crate) fn analyze_missing(dialect: &dyn Dialect) -> Option<String> {
+/// Why the database cannot run `sql` to measure its plan; `None` when it can, or when it
+/// has no plan of it at all.
+pub(crate) fn no_analyze(dialect: Option<&dyn Dialect>, sql: &str) -> Option<String> {
+    let dialect = dialect?;
+    let refused = dialect.explain_spec(sql, true).err()?;
     dialect
-        .explain_spec("SELECT 1", true)
-        .err()
-        .map(|e| e.message)
+        .explain_spec(sql, false)
+        .ok()
+        .map(|_| refused.message)
 }
 
 /// The Explain split button at the right of a run's strip: `Explain` on a click, the
@@ -1476,7 +1482,7 @@ fn explain_controls(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>) 
                         requested = Some(false);
                         ui.close();
                     }
-                    let missing = cx.dialect.and_then(analyze_missing);
+                    let missing = target.as_ref().and_then(|t| no_analyze(cx.dialect, &t.sql));
                     let item = theme::menu::MenuItem::new("Explain Analyze")
                         .icon(icons::PLAN)
                         .enabled(missing.is_none())
@@ -1670,16 +1676,17 @@ fn plan_pane_content(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>)
     let running = tab.plan.job.is_some() || tab.plan.pending.is_some();
     let sql = tab.plan.sql.clone();
     let analyzed = tab.plan.analyzed;
+    let refused = no_analyze(cx.dialect, &sql);
     if let Some(tree) = &tab.plan.tree {
         if let Some(action) = plan_view(
             ui,
             tree,
             &mut tab.plan.view,
             PlanChrome {
-                sql: &sql,
+                sql: &tab.plan.tree_sql,
                 stale,
                 running,
-                analyze: cx.dialect.and_then(analyze_missing).is_none(),
+                no_analyze: refused.as_deref(),
             },
         ) {
             match action {
@@ -2878,7 +2885,7 @@ mod tests {
         let mut tab = QueryTab::new(1, "t".into(), None, "SELECT 1", SqlSyntax::ansi(), 500);
         assert!(!tab.plan.stale(Some("SELECT 1")));
         tab.plan.tree = Some(PlanTree::default());
-        tab.plan.sql = "SELECT 1".into();
+        tab.plan.tree_sql = "SELECT 1".into();
         assert!(!tab.plan.stale(Some("SELECT 1")));
         assert!(tab.plan.stale(Some("SELECT 2")));
         assert!(tab.plan.stale(None));
@@ -3023,6 +3030,22 @@ mod tests {
             .replace_all("SELECT * FROM customers");
         h.run_steps(2);
         h.get_by_label("Text changed");
+        // An explain that fails leaves the plan, with the statement it is of.
+        let explain = |h: &mut egui_kittest::Harness<'_, SqlrApp>, sql: &str| {
+            let app = h.state_mut();
+            app.tab(key).unwrap().editor.replace_all(sql);
+            app.explain_active(false);
+        };
+        explain(&mut h, "SELECT * FROM nowhere");
+        step_until(&mut h, "the error", |h| h.query_by_label("Retry").is_some());
+        h.get_by_label("SELECT * FROM orders");
+        h.get_by_label("Text changed");
+        h.state_mut()
+            .tab(key)
+            .unwrap()
+            .editor
+            .replace_all("SELECT * FROM customers");
+        h.run_steps(2);
         h.get_by_label("Recompute").click();
         h.run_steps(2);
         step_until(&mut h, "the new plan", |h| {

@@ -316,13 +316,15 @@ The plan is computed on the tab's own Session, reopening it when needed, and tak
 - PostgreSQL: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` or, without Analyze, `EXPLAIN (FORMAT JSON)`. A statement using numbered parameters is refused, because the plan needs the real statement.
 - MySQL: a tree plan; MariaDB: its JSON plan, with every step (sorts, temporary tables, joins, subqueries, unions) as an operator, whose cost and time are the sum of the tables below when the server gives none; Analyze is refused for a statement that is not a read.
 - SQLite: `EXPLAIN QUERY PLAN`; Analyze is refused.
-- Oracle: its text plan. SQL Server: its showplan.
+- Oracle: its text plan. SQL Server: its showplan. Analyze is refused by both.
+
+Where the Driver refuses Analyze for the statement, the menu item is disabled with the reason, the shortcut says it, and the plan does not offer it.
 
 Only one statement is accepted: a read, a statement that writes, or `TABLE`/`VALUES`. A script with several statements, or a statement the tab cannot select, reports that Explain is not available for it.
 
 Analyze executes the statement. When the statement writes and the Dialect can analyze it, the tab asks inline before running and the Driver wraps the analyzed statement in a transaction that is always rolled back; the plan is real, and the writes leave no trace. The tab refuses Analyze while a transaction is open.
 
-A running Explain shows progress and can be stopped; Stop cancels it on the server where the Driver supports cancellation. While a new plan runs, the previous plan is dimmed.
+A running Explain shows progress and can be stopped; Stop cancels it on the server where the Driver supports cancellation. While a new plan runs, the previous plan is dimmed; when the new one fails, the previous plan stays, under its own statement.
 
 The plan is a snapshot of the statement as it was: editing the statement marks the shown plan as changed instead of replacing it, and Recompute runs it again. Retry does the same after a failure. The result stays until the tab closes.
 

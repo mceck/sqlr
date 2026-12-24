@@ -6,7 +6,24 @@ use sqlr_core::{Dialect, Node, SqlSyntax, hex_bytes, merge_sql};
 
 use crate::syntax::oracle_syntax;
 
-pub struct OracleDialect;
+#[derive(Default)]
+pub struct OracleDialect {
+    /// The schema of the user, where Oracle looks for an unqualified name.
+    schema: Option<String>,
+}
+
+impl OracleDialect {
+    /// The dialect of a connection of `user`, written as in a `CREATE USER`.
+    pub(crate) fn of_user(user: &str) -> Self {
+        let schema = match user.strip_prefix('"').and_then(|u| u.strip_suffix('"')) {
+            Some(quoted) => quoted.to_string(),
+            None => user.trim().to_uppercase(),
+        };
+        Self {
+            schema: (!schema.is_empty()).then_some(schema),
+        }
+    }
+}
 
 /// The users Oracle creates for its own components.
 const SYSTEM_SCHEMAS: &[&str] = &[
@@ -35,6 +52,9 @@ const SYSTEM_SCHEMAS: &[&str] = &[
 ];
 
 impl Dialect for OracleDialect {
+    fn default_schemas(&self) -> Vec<String> {
+        self.schema.iter().cloned().collect()
+    }
     fn unquoted_ident(&self, ident: &str) -> String {
         ident.to_uppercase()
     }
@@ -185,14 +205,14 @@ mod tests {
 
     #[test]
     fn quotes_qualifies_and_limits() {
-        assert_eq!(OracleDialect.quote_ident("a\"b"), "\"a\"\"b\"");
+        assert_eq!(OracleDialect::default().quote_ident("a\"b"), "\"a\"\"b\"");
         let n = node(&["SCOTT", "tables", "EMP"], NodeKind::Table);
         assert_eq!(
-            OracleDialect.select_all(&n, Some(10)).as_deref(),
+            OracleDialect::default().select_all(&n, Some(10)).as_deref(),
             Some("SELECT * FROM \"SCOTT\".\"EMP\" FETCH FIRST 10 ROWS ONLY")
         );
         assert_eq!(
-            OracleDialect.select_all(&n, None).as_deref(),
+            OracleDialect::default().select_all(&n, None).as_deref(),
             Some("SELECT * FROM \"SCOTT\".\"EMP\"")
         );
     }
@@ -202,7 +222,7 @@ mod tests {
         let cols = ["ID".to_string(), "V".to_string()];
         let ph = [":1".to_string(), ":2".to_string()];
         assert_eq!(
-            OracleDialect
+            OracleDialect::default()
                 .upsert_row_sql("\"S\".\"T\"", &cols, &ph, &["ID".into()], &[])
                 .as_deref(),
             Some(
@@ -215,7 +235,7 @@ mod tests {
 
     #[test]
     fn explain_fills_the_plan_table_and_displays_it() {
-        let spec = OracleDialect
+        let spec = OracleDialect::default()
             .explain_spec("SELECT * FROM emp;", false)
             .unwrap();
         assert_eq!(
@@ -224,7 +244,7 @@ mod tests {
         );
         assert!(spec.sql.contains("DBMS_XPLAN.DISPLAY(NULL, 'sqlr'"));
         assert_eq!(spec.parser, sqlr_core::ExplainParser::OracleText);
-        let err = OracleDialect
+        let err = OracleDialect::default()
             .explain_spec("SELECT 1 FROM dual", true)
             .unwrap_err();
         assert_eq!(err.kind, sqlr_core::ErrorKind::Unsupported);
@@ -233,31 +253,48 @@ mod tests {
     #[test]
     fn savepoints_are_rolled_back_to_but_never_released() {
         assert_eq!(
-            OracleDialect.rollback_to_sql("sp"),
+            OracleDialect::default().rollback_to_sql("sp"),
             "ROLLBACK TO SAVEPOINT \"sp\""
         );
-        assert_eq!(OracleDialect.release_savepoint_sql("sp"), None);
+        assert_eq!(OracleDialect::default().release_savepoint_sql("sp"), None);
     }
 
     #[test]
     fn begin_is_a_plsql_block_not_a_transaction() {
-        assert!(OracleDialect.begin_is_plsql());
-        assert_eq!(OracleDialect.begin_sql(), "SET TRANSACTION READ WRITE");
+        assert!(OracleDialect::default().begin_is_plsql());
+        assert_eq!(
+            OracleDialect::default().begin_sql(),
+            "SET TRANSACTION READ WRITE"
+        );
     }
 
     #[test]
     fn booleans_are_numbers() {
         // Oracle before 23ai has no TRUE/FALSE literals.
-        assert_eq!(OracleDialect.bool_literal(true), "1");
-        assert_eq!(OracleDialect.bool_literal(false), "0");
+        assert_eq!(OracleDialect::default().bool_literal(true), "1");
+        assert_eq!(OracleDialect::default().bool_literal(false), "0");
+    }
+
+    #[test]
+    fn an_unqualified_name_is_looked_for_in_the_schema_of_the_user() {
+        let schemas = |user| OracleDialect::of_user(user).default_schemas();
+        assert_eq!(schemas("shop"), ["SHOP"]);
+        assert_eq!(schemas("\"shop\""), ["shop"]);
+        assert!(schemas("").is_empty());
     }
 
     #[test]
     fn placeholders_and_literals() {
-        assert_eq!(OracleDialect.placeholder(2), ":2");
-        assert_eq!(OracleDialect.begin_sql(), "SET TRANSACTION READ WRITE");
-        assert!(OracleDialect.ddl_commits_transaction());
-        assert_eq!(OracleDialect.bytes_literal(&[0, 0xab]), "HEXTORAW('00ab')");
-        assert_eq!(OracleDialect.string_literal("it's"), "'it''s'");
+        assert_eq!(OracleDialect::default().placeholder(2), ":2");
+        assert_eq!(
+            OracleDialect::default().begin_sql(),
+            "SET TRANSACTION READ WRITE"
+        );
+        assert!(OracleDialect::default().ddl_commits_transaction());
+        assert_eq!(
+            OracleDialect::default().bytes_literal(&[0, 0xab]),
+            "HEXTORAW('00ab')"
+        );
+        assert_eq!(OracleDialect::default().string_literal("it's"), "'it''s'");
     }
 }

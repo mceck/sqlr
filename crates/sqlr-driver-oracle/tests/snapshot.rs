@@ -182,7 +182,7 @@ async fn upsert_is_a_merge_on_the_server() {
     ))
     .await
     .unwrap();
-    let merge = OracleDialect
+    let merge = OracleDialect::default()
         .upsert_row_sql(
             &format!("\"SQLR_TEST\".\"{name}\""),
             &["ID".into(), "V".into()],

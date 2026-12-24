@@ -105,7 +105,12 @@ impl Driver for OracleDriver {
     }
 
     fn dialect(&self) -> Option<Arc<dyn Dialect>> {
-        Some(Arc::new(OracleDialect))
+        Some(Arc::new(OracleDialect::default()))
+    }
+
+    fn dialect_for(&self, cfg: &ConnectionConfig) -> Option<Arc<dyn Dialect>> {
+        let user = cfg.value(&self.manifest, "user").unwrap_or_default();
+        Some(Arc::new(OracleDialect::of_user(user)))
     }
 
     async fn connect(
@@ -134,9 +139,9 @@ impl Driver for OracleDriver {
         let by_sid = cfg.value(m, "service_type") == Some("sid");
 
         let mut config = if by_sid {
-            Config::with_sid(host, port, service.clone(), user, password)
+            Config::with_sid(host, port, service.clone(), user.clone(), password)
         } else {
-            Config::new(host, port, service.clone(), user, password)
+            Config::new(host, port, service.clone(), user.clone(), password)
         };
         config.connect_timeout = Duration::from_secs(15);
         if cfg.value(m, "tls").is_some_and(|v| v == "true") {
@@ -153,7 +158,7 @@ impl Driver for OracleDriver {
             config,
             version,
             service,
-            dialect: OracleDialect,
+            dialect: OracleDialect::of_user(&user),
             notices: parking_lot::Mutex::default(),
             explicit_transaction: AtomicBool::new(false),
         }))
@@ -454,7 +459,7 @@ mod tests {
             conn: Arc::new(parking_lot::Mutex::new(Arc::new(conn))),
             config,
             service: "FREEPDB1".into(),
-            dialect: OracleDialect,
+            dialect: OracleDialect::default(),
             notices: parking_lot::Mutex::default(),
             explicit_transaction: AtomicBool::new(false),
         }

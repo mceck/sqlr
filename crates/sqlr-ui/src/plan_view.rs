@@ -29,6 +29,8 @@ const HOT_PATH_H: f32 = 10.0;
 const SUMMARY_WARNINGS: usize = 4;
 /// The room the header keeps for the chips and the toolbar beside the statement.
 const HEADER_ACTIONS_W: f32 = 200.0;
+/// What a plan of another statement adds to it: "Text changed" and "Recompute".
+const HEADER_STALE_W: f32 = 200.0;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlanViewState {
@@ -70,8 +72,8 @@ pub struct PlanChrome<'a> {
     pub stale: bool,
     /// A new explain is running: the plan stays, dimmed.
     pub running: bool,
-    /// The database can run the statement to measure its plan.
-    pub analyze: bool,
+    /// Why this statement has no Explain Analyze here; `None` when it is offered.
+    pub no_analyze: Option<&'a str>,
 }
 
 /// Draws the plan; returns the toolbar action the user chose.
@@ -113,7 +115,8 @@ fn header(
     // Row 1: what was explained, its state, and the view's tools on the right.
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = Spacing::S;
-        let sql_w = (ui.available_width() - HEADER_ACTIONS_W - 120.0).max(80.0);
+        let stale_w = if chrome.stale { HEADER_STALE_W } else { 0.0 };
+        let sql_w = (ui.available_width() - HEADER_ACTIONS_W - stale_w - 120.0).max(80.0);
         ui.allocate_ui_with_layout(
             vec2(sql_w, 22.0),
             Layout::left_to_right(Align::Center),
@@ -220,8 +223,12 @@ fn header(
             );
         }
         composition(ui, p, insights);
-        if !insights.timed && chrome.analyze {
+        if !insights.timed {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if chrome.no_analyze.is_some() {
+                    theme::hint(ui, "Costs are estimates, not measured times.");
+                    return;
+                }
                 let analyze = ui
                     .add_enabled(
                         !chrome.running,
