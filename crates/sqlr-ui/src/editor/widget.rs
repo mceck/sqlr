@@ -1673,6 +1673,13 @@ fn layout_lines(
     let mut out = Vec::with_capacity(lines.len());
     let mut corrected = false;
     let buf = state.model.buffer();
+    // With the whole text in view its width is known, and can shrink; otherwise it is the
+    // widest line seen so far.
+    let mut widest = if lines == (0..buf.len_lines()) {
+        0.0
+    } else {
+        state.max_width
+    };
     for line in lines {
         let start = state.syntax.line_state(line);
         let len_bytes = buf.line_len_bytes(line);
@@ -1693,7 +1700,7 @@ fn layout_lines(
             if wrap.is_some() {
                 corrected |= state.wrap.set_rows(line, galley.rows.len());
             } else {
-                state.max_width = state.max_width.max(galley.size().x);
+                widest = widest.max(galley.size().x);
             }
             out.push(LineGeom {
                 line,
@@ -1725,7 +1732,7 @@ fn layout_lines(
             corrected |= state.wrap.set_rows(line, 1);
         }
         // Long lines never wrap: they scroll sideways whether or not wrap is on.
-        state.max_width = state.max_width.max(len_chars as f32 * cw);
+        widest = widest.max(len_chars as f32 * cw);
         out.push(LineGeom {
             line,
             galley,
@@ -1735,8 +1742,11 @@ fn layout_lines(
         });
     }
     state.geom.lines = out;
-    if corrected {
-        // The corrected rows move the lines below; draw once more with the new offsets.
+    let narrower = widest < state.max_width;
+    state.max_width = widest;
+    if corrected || narrower {
+        // The corrected rows move the lines below, and a narrower text scrolls back; draw
+        // once more with the new offsets.
         ctx.request_repaint();
     }
 }

@@ -284,6 +284,22 @@ fn command_enter_is_not_a_newline() {
     assert_eq!(text(&h), "select 1");
 }
 
+/// A long line scrolls the editor sideways; once it is gone the start of the text is back.
+#[test]
+fn a_shorter_text_scrolls_back_to_its_start() {
+    let mut h = harness_sized(&"x".repeat(200), vec2(400.0, 200.0));
+    click_pos(&mut h, p(0, 1), Modifiers::NONE);
+    key(&mut h, Modifiers::NONE, Key::End);
+    h.run_steps(5);
+    let scrolled = h.state().0.screen_pos(p(0, 200)).unwrap().x;
+    assert!(scrolled < 400.0, "the caret is not in view: {scrolled}");
+    key(&mut h, Modifiers::COMMAND, Key::A);
+    h.event(egui::Event::Paste("select 1".into()));
+    h.run_steps(5);
+    let start = h.state().0.screen_pos(p(0, 0)).unwrap().x;
+    assert!(start > 0.0, "the start of the text is hidden: {start}");
+}
+
 #[test]
 fn undo_redo_keys() {
     let mut h = harness("");
