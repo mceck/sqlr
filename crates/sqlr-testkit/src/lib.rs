@@ -1231,13 +1231,18 @@ impl RelationalConn for FakeConnection {
         &self.dialect
     }
 
-    /// Nodes of object kinds stand for the object of their name (no schema).
+    /// Nodes of object kinds stand for the object of their name, in the schema of a path
+    /// without a folder (`schema/table`).
     fn object_ref(&self, node: &Node) -> Option<ObjectRef> {
         self.shared.script.editing.as_ref()?;
+        let schema = match node.path.segments() {
+            [schema, _] => Some(schema.clone()),
+            _ => None,
+        };
         Some(ObjectRef {
             kind: object_kind(node.kind)?,
             database: None,
-            schema: None,
+            schema,
             name: node.name.clone(),
             parent: None,
             signature: None,

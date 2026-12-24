@@ -989,6 +989,34 @@ mod tests {
         assert!(h.state().dump_dialog.is_none());
     }
 
+    /// Not every driver has a folder between a schema and its tables.
+    #[test]
+    fn a_table_right_below_its_schema_keeps_the_schema() {
+        let script = FakeScript {
+            editing: Some(sqlr_core::ObjectEditing::default()),
+            ..FakeScript::default()
+        };
+        let (mut app, _dir) = app_with_fake(FakeDriver::new(script));
+        app.connect("c1");
+        wait("connect", || {
+            matches!(
+                app.engine.session_status("c1"),
+                Some(SessionStatus::Connected(_))
+            )
+        });
+        let node = |path: &[&str]| sqlr_core::Node {
+            path: sqlr_core::NodePath(path.iter().map(|s| s.to_string()).collect()),
+            name: "orders".into(),
+            kind: sqlr_core::NodeKind::Table,
+            has_children: false,
+            detail: None,
+        };
+        for path in [&["shop", "orders"][..], &["shop", "tables", "orders"]] {
+            let table = app.node_table("c1", &node(path)).unwrap();
+            assert_eq!(table.schema.as_deref(), Some("shop"), "{path:?}");
+        }
+    }
+
     #[test]
     fn nontransactional_toolbar_keeps_read_only_without_transaction_controls() {
         use egui_kittest::kittest::Queryable;

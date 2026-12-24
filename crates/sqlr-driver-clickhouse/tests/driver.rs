@@ -225,6 +225,15 @@ async fn writes_report_rows_and_read_only_rejects_mutations() {
         rel.execute("BEGIN").await.err().unwrap().kind,
         ErrorKind::Unsupported
     );
+    // Each says what to write instead.
+    for (sql, instead) in [
+        ("USE system", "database.table"),
+        ("SET max_threads = 1", "SETTINGS max_threads = 1"),
+        ("COMMIT", "no transactions"),
+    ] {
+        let error = rel.execute(sql).await.err().unwrap();
+        assert!(error.message.contains(instead), "{error}");
+    }
     assert_eq!(
         rel.execute("USE system").await.err().unwrap().kind,
         ErrorKind::Unsupported
@@ -598,4 +607,18 @@ async fn stopping_a_result_while_it_streams_is_quick() {
     stream.close().await.unwrap();
     let took = started.elapsed();
     assert!(took < std::time::Duration::from_secs(3), "{took:?}");
+}
+
+#[tokio::test]
+async fn a_decimal_keeps_its_scale() {
+    sqlr_testkit::skip_container_tests!("CLICKHOUSE");
+    let conn = connect().await;
+    let sql = "SELECT toDecimal64(1200.5, 2), toDecimal64(0, 2), [toDecimal64(1.5, 2)]";
+    let Execution::Rows(mut stream) = conn.relational().unwrap().execute(sql).await.unwrap() else {
+        panic!("rows");
+    };
+    let chunk = stream.next_chunk(1).await.unwrap().unwrap();
+    assert_eq!(chunk.cell(0, 0), Cell::Text("1200.50"));
+    assert_eq!(chunk.cell(0, 1), Cell::Text("0.00"));
+    assert_eq!(chunk.cell(0, 2), Cell::Text("[\"1.50\"]"));
 }

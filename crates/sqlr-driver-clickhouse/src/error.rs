@@ -63,11 +63,20 @@ fn server_error(text: &str) -> DriverError {
         message.truncate(at);
         hint
     });
-    let error = DriverError::new(kind, message);
-    match hint {
-        Some(hint) => error.with_hint(hint),
-        None => error,
-    }
+    // `boom: while executing 'FUNCTION …'`
+    let detail = [": while executing ", ": While executing "]
+        .iter()
+        .filter_map(|s| message.find(s))
+        .min()
+        .map(|at| {
+            let detail = message[at + 2..].to_string();
+            message.truncate(at);
+            detail
+        });
+    let mut error = DriverError::new(kind, message);
+    error.hint = hint;
+    error.detail = detail;
+    error
 }
 
 /// `27 (id) (line 2, col 18): id=1. Expected one of: FINAL, SAMPLE, …`
@@ -151,6 +160,16 @@ mod tests {
         assert_eq!(
             error.detail.as_deref(),
             Some("Expected one of: token, Comma")
+        );
+        // Where the server's plan was is a detail.
+        let error = server_error(
+            "Code: 395. DB::Exception: boom: while executing 'FUNCTION throwIf(a :: 0) -> b \
+             UInt8 : 3'. (FUNCTION_THROW_IF_VALUE_IS_NON_ZERO) (version 25.8)",
+        );
+        assert_eq!(error.message, "boom");
+        assert_eq!(
+            error.detail.as_deref(),
+            Some("while executing 'FUNCTION throwIf(a :: 0) -> b UInt8 : 3'")
         );
         assert_eq!(server_error("something else").message, "something else");
     }

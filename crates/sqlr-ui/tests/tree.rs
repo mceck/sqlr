@@ -29,6 +29,7 @@ struct StubSource {
     objects: bool,
     /// The connections are key-value stores.
     key_value: bool,
+    loads_rows: bool,
     /// PostgreSQL offers native dump and restore.
     database_tools: bool,
     /// Dump and restore without the relational schema tools (a document database).
@@ -59,6 +60,7 @@ impl StubSource {
             folders: vec!["prod".into()],
             objects: false,
             key_value: false,
+            loads_rows: true,
             database_tools: false,
             document_tools: false,
             local_badge: ConnBadge::Disconnected,
@@ -162,6 +164,10 @@ impl SchemaSource for StubSource {
 
     fn key_value(&self, _conn: &str) -> bool {
         self.key_value
+    }
+
+    fn loads_rows(&self, _conn: &str) -> bool {
+        self.loads_rows
     }
 
     fn ddl(&self, _conn: &str, node: &Node) -> bool {
@@ -613,6 +619,25 @@ fn transfer_entries_follow_the_source() {
         h.get_by_label("Export data…");
         assert_eq!(h.query_by_label("Import data…").is_some(), !key_value);
     }
+}
+
+/// A driver that cannot load rows is not asked to: its tables are only read.
+#[test]
+fn a_connection_that_loads_no_rows_offers_no_import() {
+    let mut h = harness(StubSource {
+        loads_rows: false,
+        ..StubSource::new()
+    });
+    open_prod(&mut h);
+    h.run_steps(100);
+    h.get_by_label("orders").click_secondary();
+    h.run_steps(2);
+    h.get_by_label("Import/Export ⏵").hover();
+    h.run_steps(30);
+    h.get_by_label("Export data…");
+    h.get_by_label("Transfer data…");
+    assert!(h.query_by_label("Import data…").is_none());
+    assert!(h.query_by_label("Generate data…").is_none());
 }
 
 #[test]

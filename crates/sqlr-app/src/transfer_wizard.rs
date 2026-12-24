@@ -28,6 +28,8 @@ pub(crate) struct ConnChoice {
     pub driver: String,
     /// Its databases are its schemas (MySQL): forms ask for a database only.
     pub database_is_schema: bool,
+    /// Whether it can be a target.
+    pub loads_rows: bool,
 }
 
 impl ConnChoice {
@@ -218,6 +220,8 @@ pub(crate) struct TransferWizard {
     progress: JobProgress,
     log: Vec<String>,
     outcome: Option<Result<String, WizardError>>,
+    /// The run started or ended: its line comes into view, also below a long statement.
+    show_run: bool,
     /// Look into the source as soon as its connections are up (an edited task).
     autoprobe: bool,
     /// The mapping and the edited DDL come from a task: the first look keeps them.
@@ -229,6 +233,7 @@ impl TransferWizard {
         let first = conns.first();
         let driver = first.map_or("", |c| c.driver.as_str());
         let id = first.map(|c| c.id.clone()).unwrap_or_default();
+        let target = Self::other_target(conns, &id).or(first.filter(|c| c.loads_rows));
         Self {
             background: Background::default(),
             running: String::new(),
@@ -245,9 +250,9 @@ impl TransferWizard {
             s_header: true,
             s_encoding: String::new(),
             target_kind: TargetKind::Existing,
-            t_conn: conns.get(1).map_or(id, |c| c.id.clone()),
+            t_conn: target.map(|c| c.id.clone()).unwrap_or_default(),
             t_database: String::new(),
-            t_schema: default_schema(conns.get(1).map_or(driver, |c| c.driver.as_str())).into(),
+            t_schema: default_schema(target.map_or("", |c| c.driver.as_str())).into(),
             t_table: String::new(),
             t_path: String::new(),
             t_file: FileKind::Csv,
@@ -275,9 +280,15 @@ impl TransferWizard {
             progress: JobProgress::default(),
             log: Vec::new(),
             outcome: None,
+            show_run: false,
             autoprobe: false,
             keep_mapping: false,
         }
+    }
+
+    /// The first connection beside `conn` that can take the rows.
+    fn other_target<'a>(conns: &'a [ConnChoice], conn: &str) -> Option<&'a ConnChoice> {
+        conns.iter().find(|c| c.id != conn && c.loads_rows)
     }
 
     /// A wizard whose source is `table` of `conn` (the explorer's "Transfer data…").
@@ -290,9 +301,12 @@ impl TransferWizard {
         wizard.t_table = table.name.clone();
         wizard.s_table = table.name.clone();
         // The target defaults to another connection when there is one.
-        if let Some(other) = conns.iter().find(|c| c.id != conn) {
+        if let Some(other) = Self::other_target(conns, conn) {
             wizard.t_conn = other.id.clone();
             wizard.t_schema = default_schema(&other.driver).into();
+        } else if !conns.iter().any(|c| c.id == conn && c.loads_rows) {
+            wizard.t_conn.clear();
+            wizard.target_kind = TargetKind::File;
         } else {
             // On the same connection the wish is a copy beside it.
             wizard.t_conn = conn.to_string();
@@ -589,6 +603,7 @@ impl TransferWizard {
                             engine.refresh(&self.t_conn, sqlr_core::NodePath::root());
                         }
                         self.outcome = Some(summarize(outcome).map_err(WizardError::from));
+                        self.show_run = true;
                     }
                 }
             }
@@ -873,6 +888,7 @@ impl TransferWizard {
     }
 
     fn start(&mut self, engine: &Engine, conns: &[ConnChoice]) {
+        self.show_run = true;
         match self.spec() {
             Ok(spec) => {
                 self.log.clear();
@@ -1240,9 +1256,17 @@ impl TransferWizard {
         ui.add_space(Spacing::M);
         match self.target_kind {
             TargetKind::Existing | TargetKind::New => {
+                let targets: Vec<ConnChoice> =
+                    conns.iter().filter(|c| c.loads_rows).cloned().collect();
+                if targets.len() < conns.len() {
+                    theme::hint(
+                        ui,
+                        "Connections sqlr cannot load rows into yet are not listed.",
+                    );
+                }
                 ui.horizontal(|ui| {
                     ui.label("Connection");
-                    if Self::conn_combo(ui, "tw-target-conn", conns, &mut self.t_conn) {
+                    if Self::conn_combo(ui, "tw-target-conn", &targets, &mut self.t_conn) {
                         self.t_database.clear();
                         self.t_schema = default_schema(self.driver_of(conns, &self.t_conn)).into();
                         self.t_table.clear();
@@ -1686,6 +1710,9 @@ impl TransferWizard {
             }
             None => {}
         }
+        if std::mem::take(&mut self.show_run) {
+            ui.scroll_to_cursor(None);
+        }
         if !self.log.is_empty() {
             ui.add_space(Spacing::S);
             egui::ScrollArea::vertical()
@@ -1714,6 +1741,7 @@ impl SqlrApp {
                     .dialects
                     .get(&c.id)
                     .is_some_and(|d| d.database_is_schema()),
+                loads_rows: self.engine.loads_rows(&c.driver),
             })
             .collect()
     }
@@ -1863,14 +1891,42 @@ mod tests {
                 name: "A".into(),
                 driver: "sqlite".into(),
                 database_is_schema: false,
+                loads_rows: true,
             },
             ConnChoice {
                 id: "b".into(),
                 name: "B".into(),
                 driver: "postgres".into(),
                 database_is_schema: false,
+                loads_rows: true,
             },
         ]
+    }
+
+    #[test]
+    fn a_connection_that_loads_no_rows_is_no_target() {
+        let table = TableRef {
+            database: None,
+            schema: Some("uxshop".into()),
+            name: "orders".into(),
+        };
+        let mut conns = conns();
+        conns.insert(
+            1,
+            ConnChoice {
+                id: "ch".into(),
+                name: "CH".into(),
+                driver: "clickhouse".into(),
+                database_is_schema: false,
+                loads_rows: false,
+            },
+        );
+        assert_eq!(TransferWizard::for_table(&conns, "a", &table).t_conn, "b");
+        assert_eq!(TransferWizard::new(&conns).t_conn, "b");
+        // With no other connection the rows can still go to a file.
+        let wizard = TransferWizard::for_table(&conns[1..2], "ch", &table);
+        assert_eq!(wizard.t_conn, "");
+        assert_eq!(wizard.target_kind, TargetKind::File);
     }
 
     fn engine() -> Engine {
@@ -2284,6 +2340,38 @@ mod tests {
         frame(&mut wizard, &engine, &conns(), None);
         // With no registered dialect the DDL carries the error for the user.
         assert!(wizard.ddl.starts_with("-- "), "{}", wizard.ddl);
+    }
+
+    /// Below a long CREATE TABLE an error would go unseen.
+    #[test]
+    fn the_outcome_of_a_run_is_scrolled_into_view() {
+        use egui_kittest::kittest::Queryable;
+        let engine = engine();
+        let mut wizard = TransferWizard::new(&conns());
+        wizard.s_conn = "a".into();
+        wizard.s_table = "src".into();
+        wizard.t_conn = "b".into();
+        wizard.t_table = "dst".into();
+        wizard.target_kind = TargetKind::New;
+        wizard.probe = Some((wizard.source_key(), probe()));
+        // Nothing mapped: the run fails at once.
+        wizard.ddl_edited = true;
+        wizard.ddl = "line\n".repeat(80);
+        wizard.step = 4;
+        let mut h = egui_kittest::Harness::builder()
+            .with_size((1200.0, 900.0))
+            .build_ui_state(
+                |ui, wizard: &mut TransferWizard| {
+                    wizard.show(ui.ctx(), &engine, &conns(), None);
+                },
+                wizard,
+            );
+        h.run_steps(3);
+        h.state_mut().start(&engine, &conns());
+        h.run_steps(60);
+        let outcome = h.get_by_label("No column is mapped").rect();
+        let button = h.get_by_label("Run again").rect();
+        assert!(outcome.max.y < button.min.y, "{outcome:?} {button:?}");
     }
 
     #[test]

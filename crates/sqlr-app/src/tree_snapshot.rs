@@ -256,6 +256,13 @@ impl SchemaSource for TreeSnapshot<'_> {
         self.family(conn) == Some(Family::Document)
     }
 
+    fn loads_rows(&self, conn: &str) -> bool {
+        self.conns
+            .iter()
+            .find(|c| c.id == conn)
+            .is_none_or(|c| self.engine.loads_rows(&c.driver))
+    }
+
     fn database_tools(&self, conn: &str) -> DatabaseTools {
         if !self.connected(conn) {
             return DatabaseTools::default();

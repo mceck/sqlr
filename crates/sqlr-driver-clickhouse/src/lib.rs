@@ -132,6 +132,7 @@ impl Driver for ClickHouseDriver {
             .with_setting("output_format_json_quote_64bit_integers", "1")
             .with_setting("output_format_json_quote_decimals", "1")
             .with_setting("output_format_json_quote_denormals", "1")
+            .with_setting("output_format_decimal_trailing_zeros", "1")
             .with_product_info("sqlr", env!("CARGO_PKG_VERSION"));
         let read_only = value("read_only") == Some("true");
         let open = |client: clickhouse::Client| {
@@ -379,10 +380,20 @@ impl RelationalConn for ClickHouseConnection {
                 }
                 return Ok(Execution::Affected(0));
             }
-            return Err(DriverError::new(
-                ErrorKind::Unsupported,
-                "ClickHouse uses auto-commit requests; choose the database in the connection and query settings with SETTINGS",
-            ));
+            let why = match first.as_str() {
+                "USE" => "Each statement runs on its own, so USE has no effect. Choose the \
+                          database in the connection, or write database.table."
+                    .to_string(),
+                "SET" => format!(
+                    "Each statement runs on its own, so SET has no effect. Add the setting to \
+                     the query itself: SELECT … SETTINGS {}",
+                    sql[tokens[0].end..].trim()
+                ),
+                _ => "sqlr has no transactions on ClickHouse: each statement takes effect at \
+                      once."
+                    .to_string(),
+            };
+            return Err(DriverError::new(ErrorKind::Unsupported, why));
         }
         let located = params.is_empty().then(|| sql.to_string());
         let sql = bind_sql(&sql, &tokens, params)?;

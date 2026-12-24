@@ -566,6 +566,7 @@ mod tests {
                 name: id.to_uppercase(),
                 driver: (*driver).into(),
                 database_is_schema: *driver == "mysql",
+                loads_rows: true,
             })
             .collect()
     }

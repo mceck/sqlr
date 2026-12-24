@@ -345,6 +345,15 @@ impl Engine {
             .map(|d| ssh::with_ssh_fields(d.manifest().clone()))
     }
 
+    /// Whether rows can be loaded into the tables of `driver`: a load runs in a transaction.
+    /// A driver that is not installed is not known to refuse.
+    pub fn loads_rows(&self, driver: &str) -> bool {
+        self.drivers.get(driver).is_none_or(|d| {
+            let manifest = d.manifest();
+            manifest.family != sqlr_core::Family::Relational || manifest.capabilities.transactions
+        })
+    }
+
     /// Seconds allowed for SSH setup plus the driver's connect (default 15).
     pub fn set_connect_timeout(&self, seconds: u32) {
         self.shared

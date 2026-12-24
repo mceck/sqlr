@@ -1357,12 +1357,16 @@ impl SqlrApp {
     /// when it is not the connection's own.
     pub(crate) fn node_table(&self, conn: &str, node: &Node) -> Option<TableRef> {
         let (database, _) = self.engine.open_data_target(conn, node, None)?;
+        // The driver knows its own tree; without it, `…/schema/tables/name`.
         let segments = node.path.segments();
-        let schema = segments
-            .len()
-            .checked_sub(3)
-            .and_then(|i| segments.get(i))
-            .cloned();
+        let schema = self
+            .engine
+            .object_ref(conn, node)
+            .and_then(|object| object.schema)
+            .or_else(|| {
+                let at = segments.len().checked_sub(3)?;
+                segments.get(at).cloned()
+            });
         Some(TableRef {
             database,
             schema,

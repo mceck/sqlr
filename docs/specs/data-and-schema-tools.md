@@ -211,7 +211,7 @@ A value that cannot be converted rejects its row, naming the column, the value a
 - Disable constraints and indexes during the load, restored when the transfer ends, including when it is cancelled.
 - Skip bad rows, which then go to the rejected rows file instead of failing the transfer.
 
-For a table target the engine requires a connection that supports transactions, that is not read-only, and that has no transaction already open; otherwise the transfer is refused with the reason.
+For a table target the engine requires a connection that supports transactions, that is not read-only, and that has no transaction already open; otherwise the transfer is refused with the reason. A Driver without transactions (ClickHouse, Snowflake) is not offered: its tables have no Import data and Generate data, and the transfer wizard leaves its Connections out of the targets and says so.
 
 Writes are grouped into batches and flushed to the Driver in pieces of up to 256 KiB. A loaded Result used as a source is read in pieces of up to 1,000 rows; a file or collection export uses chunks of up to 500 rows. Memory stays bounded whatever the size of the data set.
 

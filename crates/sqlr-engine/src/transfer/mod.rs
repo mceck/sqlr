@@ -650,7 +650,7 @@ impl Shared {
             if !transactions {
                 return JobOutcome::Failed(DriverError::new(
                     ErrorKind::Unsupported,
-                    "Importing into this SQL driver requires transaction support",
+                    "sqlr cannot load rows into this database yet: its driver has no transactions",
                 ));
             }
             if s.tx.is_open() {

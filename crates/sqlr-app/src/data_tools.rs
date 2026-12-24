@@ -75,6 +75,9 @@ impl SqlrApp {
             return Err("Connect to the selected connection first");
         }
         let conn = conn.clone();
+        if on_table && !self.engine.loads_rows(&cfg.driver) {
+            return Err("sqlr cannot load rows into this database yet");
+        }
         if on_table {
             let node = self
                 .explorer_node(&conn, path)

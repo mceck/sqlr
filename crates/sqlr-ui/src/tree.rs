@@ -133,6 +133,10 @@ pub trait SchemaSource {
     fn document(&self, _conn: &str) -> bool {
         false
     }
+    /// Whether rows can be loaded into the connection's tables: an import, generated data.
+    fn loads_rows(&self, _conn: &str) -> bool {
+        true
+    }
     /// Whether the connection's databases dump and restore with native tools.
     fn database_tools(&self, _conn: &str) -> DatabaseTools {
         DatabaseTools::default()
@@ -2200,9 +2204,10 @@ fn node_row(
             } else {
                 node.kind.opens_data()
             };
-            let imports = !redis && node.kind == NodeKind::Table;
-            let rows = imports && !source.document(conn);
-            if exports || imports {
+            let table = !redis && node.kind == NodeKind::Table;
+            let imports = table && source.loads_rows(conn);
+            let rows = table && !source.document(conn);
+            if exports || table {
                 icons::menu_button(ui, icons::EXPORT, "Import/Export", |ui| {
                     if exports && icons::menu_item(ui, icons::EXPORT, "Export data…").clicked() {
                         actions.push(TreeAction::ExportData {
@@ -2218,7 +2223,10 @@ fn node_row(
                         });
                         ui.close();
                     }
-                    if rows && icons::menu_item(ui, icons::IMPORT, "Generate data…").clicked() {
+                    if imports
+                        && rows
+                        && icons::menu_item(ui, icons::IMPORT, "Generate data…").clicked()
+                    {
                         actions.push(TreeAction::GenerateData {
                             conn: conn.to_string(),
                             node: node.clone(),
