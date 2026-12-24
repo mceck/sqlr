@@ -432,6 +432,35 @@ fn retarget(def: &ObjectDef, from: &str, to: &str) -> ObjectDef {
     }
 }
 
+/// `def` with the `definer` option (MySQL: the account whose rights it runs with) that the
+/// object has on the target: which account defined it there is not a difference, and a
+/// change must not hand it to another one.
+fn with_definer_of(mut def: ObjectDef, target: Option<&ObjectDef>) -> ObjectDef {
+    fn options(def: &ObjectDef) -> &[(String, String)] {
+        match def {
+            ObjectDef::View(v) => &v.options,
+            ObjectDef::Routine(r) => &r.options,
+            _ => &[],
+        }
+    }
+    let definer = target
+        .and_then(|t| options(t).iter().find(|(key, _)| key == "definer"))
+        .cloned();
+    if let ObjectDef::View(ViewDef { options, .. })
+    | ObjectDef::Routine(crate::schema::RoutineDef { options, .. }) = &mut def
+    {
+        let at = options.iter().position(|(key, _)| key == "definer");
+        match (at, definer) {
+            (Some(i), Some(definer)) => options[i] = definer,
+            (Some(i), None) => {
+                options.remove(i);
+            }
+            (None, definer) => options.extend(definer),
+        }
+    }
+    def
+}
+
 /// The identity two snapshots match an object by: kind, name and routine signature (not
 /// the schema).
 fn key_of(def: &ObjectDef) -> ObjectKey {
@@ -512,17 +541,22 @@ pub fn compare(
     target: &SchemaSnapshot,
     generator: &dyn DdlGen,
 ) -> Vec<ObjectDiff> {
-    let moved: BTreeMap<ObjectKey, ObjectDef> = source
-        .objects
-        .iter()
-        .filter(is_relevant)
-        .map(|o| (key_of(o), retarget(o, &source.schema, &target.schema)))
-        .collect();
     let existing: BTreeMap<ObjectKey, &ObjectDef> = target
         .objects
         .iter()
         .filter(is_relevant)
         .map(|o| (key_of(o), o))
+        .collect();
+    let moved: BTreeMap<ObjectKey, ObjectDef> = source
+        .objects
+        .iter()
+        .filter(is_relevant)
+        .map(|o| {
+            let key = key_of(o);
+            let moved = retarget(o, &source.schema, &target.schema);
+            let there = existing.get(&key).copied();
+            (key, with_definer_of(moved, there))
+        })
         .collect();
     let source_names = relation_names(source);
     let target_names = relation_names(target);
@@ -1004,6 +1038,43 @@ mod tests {
             .iter()
             .map(|d| (d.kind, d.object.name.clone()))
             .collect()
+    }
+
+    #[test]
+    fn another_definer_is_no_difference_and_stays() {
+        let view = |query: &str, definer: &str| {
+            ObjectDef::View(ViewDef {
+                view: TableRef {
+                    database: None,
+                    schema: Some("s".into()),
+                    name: "v".into(),
+                },
+                query: query.into(),
+                materialized: false,
+                columns: Vec::new(),
+                comment: None,
+                options: vec![
+                    ("definer".into(), definer.into()),
+                    ("security".into(), "DEFINER".into()),
+                ],
+                indexes: Vec::new(),
+            })
+        };
+        let dev = snapshot("s", vec![view("SELECT 1", "dev@%")]);
+        let prod = snapshot("s", vec![view("SELECT 1", "app@%")]);
+        assert!(compare(&dev, &prod, &Lines).is_empty());
+        let dev = snapshot("s", vec![view("SELECT 2", "dev@%")]);
+        let changed = compare(&dev, &prod, &Lines);
+        let [SchemaChange::ReplaceView(v)] = &changed[0].changes[..] else {
+            panic!("{changed:?}");
+        };
+        assert_eq!(v.options[0].1, "app@%");
+        // A new view is defined by who runs the script.
+        let added = compare(&dev, &snapshot("s", Vec::new()), &Lines);
+        let [SchemaChange::Create(ObjectDef::View(v))] = &added[0].changes[..] else {
+            panic!("{added:?}");
+        };
+        assert_eq!(v.options, [("security".to_string(), "DEFINER".to_string())]);
     }
 
     #[test]

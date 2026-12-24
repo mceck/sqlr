@@ -1302,7 +1302,9 @@ fn content(
         }
         (ObjectSubTab::Properties, def) => properties::properties_tab(ui, def, editing, is_new),
         (ObjectSubTab::Definition, ObjectDef::View(v)) => view::view_tab(ui, v, editing, ctx),
-        (ObjectSubTab::Definition, ObjectDef::Routine(r)) => routine::routine_tab(ui, r, ctx),
+        (ObjectSubTab::Definition, ObjectDef::Routine(r)) => {
+            routine::routine_tab(ui, r, &editing.forms, ctx)
+        }
         (ObjectSubTab::Definition, ObjectDef::Sequence(s)) => {
             page_scroll(ui, |ui| properties::sequence_tab(ui, s, editing))
         }

@@ -308,6 +308,23 @@ impl MyDialect {
         Ok(out)
     }
 
+    /// `DEFINER=… ` from the options: the account whose rights the object runs with. A
+    /// statement that leaves it out gives the object to whoever runs it.
+    fn definer(&self, options: &[(String, String)]) -> String {
+        let Some(account) = option(options, "definer").map(str::trim) else {
+            return String::new();
+        };
+        // A MariaDB role has no host.
+        let quoted = match account.rsplit_once('@') {
+            Some((user, host)) if !host.is_empty() => {
+                format!("{}@{}", self.q(user), self.q(host))
+            }
+            Some((role, _)) => self.q(role),
+            None => self.q(account),
+        };
+        format!("DEFINER={quoted} ")
+    }
+
     fn create_view(&self, v: &ViewDef, replace: bool) -> Result<String, DriverError> {
         if v.materialized {
             return Err(unsupported("MySQL has no materialized views"));
@@ -316,6 +333,7 @@ impl MyDialect {
         if replace {
             out.push_str("OR REPLACE ");
         }
+        out.push_str(&self.definer(&v.options));
         if let Some(security) = option(&v.options, "security") {
             out.push_str(&format!(
                 "SQL SECURITY {} ",
@@ -338,14 +356,20 @@ impl MyDialect {
 
     fn create_routine(&self, r: &RoutineDef) -> Result<String, DriverError> {
         let name = self.routine_name(&r.schema, &r.name);
+        let definer = self.definer(&r.options);
         let mut out = match r.kind {
-            ObjectKind::Procedure => format!("CREATE PROCEDURE {name}({})", r.arguments),
+            ObjectKind::Procedure => {
+                format!("CREATE {definer}PROCEDURE {name}({})", r.arguments)
+            }
             _ => {
                 let returns = r
                     .returns
                     .as_deref()
                     .ok_or_else(|| unsupported("a function needs a return type"))?;
-                format!("CREATE FUNCTION {name}({}) RETURNS {returns}", r.arguments)
+                format!(
+                    "CREATE {definer}FUNCTION {name}({}) RETURNS {returns}",
+                    r.arguments
+                )
             }
         };
         if let Some(comment) = option(&r.options, "comment") {

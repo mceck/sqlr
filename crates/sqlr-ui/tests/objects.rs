@@ -661,6 +661,46 @@ fn an_index_takes_a_prefix_length_where_the_database_has_it() {
     }
 }
 
+/// MySQL has no comment on a view, and one language for its routines.
+#[test]
+fn a_view_and_a_routine_show_the_fields_the_database_has() {
+    for has in [true, false] {
+        let mut own = editing(true);
+        let kinds = [ObjectKind::View, ObjectKind::Function];
+        own.alter.extend(kinds);
+        own.forms.view_comments = has;
+        own.forms.routine_language = has;
+        let mut h = harness(orders(&["id"]), own);
+        h.state_mut().state = ObjectEditorState::new(ObjectDef::View(sqlr_core::ViewDef {
+            view: t("v"),
+            query: "SELECT 1".into(),
+            materialized: false,
+            columns: Vec::new(),
+            comment: None,
+            options: Vec::new(),
+            indexes: Vec::new(),
+        }));
+        h.run_steps(2);
+        h.get_by_label("Properties").click();
+        h.run_steps(2);
+        assert_eq!(h.query_by_label("Comment").is_some(), has);
+        h.state_mut().state = ObjectEditorState::new(ObjectDef::Routine(sqlr_core::RoutineDef {
+            schema: None,
+            name: "f".into(),
+            kind: ObjectKind::Function,
+            arguments: String::new(),
+            identity_arguments: None,
+            returns: Some("int".into()),
+            language: None,
+            body: "RETURN 1".into(),
+            options: Vec::new(),
+        }));
+        h.run_steps(2);
+        h.get_by_label("Returns");
+        assert_eq!(h.query_by_label("Language").is_some(), has);
+    }
+}
+
 #[test]
 fn only_a_type_nobody_uses_here_is_doubted() {
     let column = |type_name: &str| ColumnDef {

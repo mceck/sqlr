@@ -552,7 +552,8 @@ pub(crate) fn trigger_from_row(db: &str, r: &Row) -> TriggerDef {
 async fn view(conn: &mut Conn, db: &str, name: &str) -> Result<ObjectDef, DriverError> {
     let row = rows(
         conn,
-        "SELECT VIEW_DEFINITION, CHECK_OPTION, SECURITY_TYPE FROM information_schema.VIEWS \
+        "SELECT VIEW_DEFINITION, CHECK_OPTION, SECURITY_TYPE, DEFINER \
+         FROM information_schema.VIEWS \
          WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
         &[db, name],
     )
@@ -567,7 +568,10 @@ async fn view(conn: &mut Conn, db: &str, name: &str) -> Result<ObjectDef, Driver
             format!("the definition of `{name}` is hidden: missing privileges"),
         ));
     }
-    let mut options = vec![("security".to_string(), string(&row, 2))];
+    let mut options = vec![
+        ("definer".to_string(), string(&row, 3)),
+        ("security".to_string(), string(&row, 2)),
+    ];
     let check = string(&row, 1);
     if check != "NONE" && !check.is_empty() {
         options.push(("check_option".into(), check));
@@ -607,7 +611,7 @@ async fn routine(
     let row = rows(
         conn,
         "SELECT DTD_IDENTIFIER, ROUTINE_DEFINITION, IS_DETERMINISTIC, SQL_DATA_ACCESS, \
-                SECURITY_TYPE, ROUTINE_COMMENT \
+                SECURITY_TYPE, ROUTINE_COMMENT, DEFINER \
          FROM information_schema.ROUTINES \
          WHERE ROUTINE_SCHEMA = ? AND ROUTINE_NAME = ? AND ROUTINE_TYPE = ?",
         &[db, name, routine_type],
@@ -646,6 +650,7 @@ async fn routine(
         options.push(("deterministic".to_string(), "true".to_string()));
     }
     options.push(("data_access".into(), string(&row, 3)));
+    options.push(("definer".into(), string(&row, 6)));
     options.push(("security".into(), string(&row, 4)));
     if let Some(comment) = text(&row, 5).filter(|c| !c.is_empty()) {
         options.push(("comment".into(), comment));

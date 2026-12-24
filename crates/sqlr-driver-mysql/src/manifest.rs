@@ -194,6 +194,8 @@ fn forms() -> sqlr_core::EditingForms {
         trigger_per_statement: false,
         trigger_when: false,
         trigger_action: "SET NEW.updated_at = NOW()".into(),
+        view_comments: false,
+        routine_language: false,
         options: Some(options()),
     }
 }
@@ -251,6 +253,13 @@ fn options() -> Vec<sqlr_core::ObjectOption> {
             "Runs as",
             "INVOKER: with the caller's rights. DEFINER: with those of who defined it",
             &["DEFINER", "INVOKER"],
+        ),
+        O::new(
+            &[View, Function, Procedure],
+            "definer",
+            "Definer",
+            "you, as user@host",
+            &[],
         ),
         O::new(&routine, "comment", "Comment", "no comment", &[]),
     ]

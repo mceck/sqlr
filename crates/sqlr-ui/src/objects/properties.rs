@@ -40,7 +40,10 @@ pub(super) fn properties_tab(
     };
     match def {
         ObjectDef::Table(t) => page(ui, Some(&mut t.comment), &mut t.options),
-        ObjectDef::View(v) => page(ui, Some(&mut v.comment), &mut v.options),
+        ObjectDef::View(v) => {
+            let comment = editing.forms.view_comments.then_some(&mut v.comment);
+            page(ui, comment, &mut v.options)
+        }
         ObjectDef::Routine(r) => page(ui, None, &mut r.options),
         ObjectDef::Schema(s) => form_grid(ui, "schema", |ui| {
             caption(ui, "Owner");

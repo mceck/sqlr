@@ -163,6 +163,10 @@ pub struct EditingForms {
     pub trigger_when: bool,
     /// An example of a trigger's action, shown in the empty field.
     pub trigger_action: String,
+    /// Views take a comment, in a database whose objects do.
+    pub view_comments: bool,
+    /// Routines are written in one of several languages.
+    pub routine_language: bool,
     /// The options of tables, views, routines and databases. `None` when the driver does not
     /// say which it has: the form then takes any name and value.
     pub options: Option<Vec<ObjectOption>>,
@@ -237,6 +241,8 @@ impl Default for EditingForms {
             trigger_per_statement: true,
             trigger_when: true,
             trigger_action: "EXECUTE FUNCTION f()".into(),
+            view_comments: true,
+            routine_language: true,
             options: None,
         }
     }

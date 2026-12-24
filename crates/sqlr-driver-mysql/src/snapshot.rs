@@ -122,16 +122,16 @@ pub(crate) async fn load_schema(
             .push(trigger_from_row(db, &r));
     }
     // 7. View definitions.
-    let mut views: HashMap<String, (String, String, String)> = HashMap::new();
+    let mut views: HashMap<String, [String; 4]> = HashMap::new();
     for r in rows(
         conn,
-        "SELECT TABLE_NAME, VIEW_DEFINITION, CHECK_OPTION, SECURITY_TYPE \
+        "SELECT TABLE_NAME, VIEW_DEFINITION, CHECK_OPTION, SECURITY_TYPE, DEFINER \
          FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ?",
         &[db],
     )
     .await?
     {
-        views.insert(string(&r, 0), (string(&r, 1), string(&r, 2), string(&r, 3)));
+        views.insert(string(&r, 0), [1, 2, 3, 4].map(|i| string(&r, i)));
     }
 
     let mut objects = Vec::new();
@@ -171,14 +171,17 @@ pub(crate) async fn load_schema(
                 sequence(conn, db, &name, text(rel, 3)).await?,
             )),
             "VIEW" => {
-                let (query, check, security) = views.remove(&name).unwrap_or_default();
+                let [query, check, security, definer] = views.remove(&name).unwrap_or_default();
                 if query.is_empty() {
                     return Err(DriverError::new(
                         ErrorKind::Permission,
                         format!("the definition of `{name}` is hidden: missing privileges"),
                     ));
                 }
-                let mut options = vec![("security".to_string(), security)];
+                let mut options = vec![
+                    ("definer".to_string(), definer),
+                    ("security".to_string(), security),
+                ];
                 if check != "NONE" && !check.is_empty() {
                     options.push(("check_option".into(), check));
                 }
@@ -226,7 +229,7 @@ pub(crate) async fn load_schema(
     for r in rows(
         conn,
         "SELECT ROUTINE_NAME, ROUTINE_TYPE, DTD_IDENTIFIER, ROUTINE_DEFINITION, \
-                IS_DETERMINISTIC, SQL_DATA_ACCESS, SECURITY_TYPE, ROUTINE_COMMENT \
+                IS_DETERMINISTIC, SQL_DATA_ACCESS, SECURITY_TYPE, ROUTINE_COMMENT, DEFINER \
          FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = ? \
          ORDER BY ROUTINE_NAME, ROUTINE_TYPE",
         &[db],
@@ -251,6 +254,7 @@ pub(crate) async fn load_schema(
             options.push(("deterministic".to_string(), "true".to_string()));
         }
         options.push(("data_access".into(), string(&r, 5)));
+        options.push(("definer".into(), string(&r, 8)));
         options.push(("security".into(), string(&r, 6)));
         if let Some(comment) = text(&r, 7).filter(|c| !c.is_empty()) {
             options.push(("comment".into(), comment));

@@ -598,6 +598,22 @@ async fn functions_procedures_triggers_round_trip(server: Server) {
     assert!(trigger.for_each_row);
     assert!(trigger.body.starts_with("BEGIN"), "{}", trigger.body);
 
+    // Replacing keeps the account it runs as, also when another one does it.
+    env.run(&["CREATE OR REPLACE DEFINER=`some one`@`%` VIEW shop.theirs AS SELECT 1 AS a"])
+        .await;
+    let theirs = obj(ObjectKind::View, "shop", "theirs");
+    let ObjectDef::View(mut view) = env.load(&theirs).await else {
+        panic!("a view expected");
+    };
+    assert!(
+        view.options
+            .contains(&("definer".into(), "some one@%".into()))
+    );
+    view.options.retain(|(key, _)| key != "check_option");
+    view.query = "select 2 AS `a`".into();
+    env.apply(&[SchemaChange::ReplaceView(view.clone())]).await;
+    assert_eq!(env.load(&theirs).await, ObjectDef::View(view));
+
     // Replace the function body.
     let mut replaced = function.clone();
     replaced.body = "RETURN a + 2".into();
