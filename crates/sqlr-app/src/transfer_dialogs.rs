@@ -19,6 +19,7 @@ use sqlr_ui::theme::{self, Spacing};
 use sqlr_ui::{GridState, result_grid};
 
 use crate::app::{SqlrApp, tab_mut};
+use crate::background::{Background, JobDialog, RUN_IN_BACKGROUND, Step};
 
 /// Rejected rows listed in the import summary.
 const LISTED_REJECTED: usize = 100;
@@ -642,6 +643,7 @@ impl Preview {
 type Summary = (u64, u64, Vec<(u64, String)>);
 
 pub(crate) struct ImportDialog {
+    background: Background,
     conn: String,
     key: SessionKey,
     target: TableRef,
@@ -664,6 +666,8 @@ pub(crate) struct ImportDialog {
     /// The question asked before the import runs, while it waits for the answer.
     confirming: Option<String>,
     run: Option<JobId>,
+    /// The last run was stopped.
+    stopped: bool,
     summary: Option<Summary>,
     save_rejected: Option<FileAsk>,
     /// The job writing the rejected rows, and what it said once done.
@@ -685,6 +689,7 @@ impl ImportDialog {
         confirm_writes: bool,
     ) -> Self {
         Self {
+            background: Background::default(),
             conn: conn.to_string(),
             key: SessionKey::meta(conn),
             target,
@@ -701,6 +706,7 @@ impl ImportDialog {
             options: ImportOptions::default(),
             confirming: None,
             run: None,
+            stopped: false,
             summary: None,
             save_rejected: None,
             save_job: None,
@@ -782,6 +788,24 @@ impl ImportDialog {
         answer: Option<&PathBuf>,
     ) -> bool {
         self.poll(ctx, engine);
+        let name = self.name();
+        // Rejected rows are listed, and saved, in the dialog.
+        let outcome = match &self.summary {
+            Some((_, written, rejected)) if rejected.is_empty() => {
+                Some(Ok(format!("wrote {written} rows")))
+            }
+            Some(_) => None,
+            None if self.stopped => Some(Err(crate::job_failure::JobFailure::Cancelled)),
+            None => None,
+        };
+        match self
+            .background
+            .step(ctx, &name, self.run.is_some(), outcome.as_ref())
+        {
+            Step::Draw => {}
+            Step::Hidden => return true,
+            Step::Close => return false,
+        }
         let targets = self.target_columns(engine);
         let mut close = false;
         let title = format!("Import into {}", self.target.name);
@@ -876,7 +900,11 @@ impl ImportDialog {
                 });
                 d.footer(|f| self.run_footer(f, engine, answer, &mut close));
             });
-        !response.closed && !close
+        !(response.closed || close) || self.background.hide(self.run.is_some())
+    }
+
+    fn name(&self) -> String {
+        format!("Import into {}", self.target.name)
     }
 
     /// Why Run import is disabled, if it is.
@@ -946,8 +974,11 @@ impl ImportDialog {
             let rows = engine.job(job).map_or(0, |j| j.progress.rows);
             f.left().spinner();
             f.left().label(format!("Importing… {rows} rows"));
-            if f.button("Cancel import", true) {
+            if f.button("Stop import", true) {
                 engine.cancel_job(job);
+            }
+            if f.cancel_as(RUN_IN_BACKGROUND) {
+                *close = true;
             }
             return;
         }
@@ -998,6 +1029,7 @@ impl ImportDialog {
             .map(|(i, t)| (i, t.clone()))
             .collect();
         self.error = None;
+        self.stopped = false;
         // With "skip bad rows" on, the engine writes the complete rejected CSV (values
         // included) as it goes; the dialog copies that file when the user saves it.
         let mut options = self.options.clone();
@@ -1114,10 +1146,23 @@ impl ImportDialog {
                     rejected,
                 } => self.summary = Some((read, written, rejected)),
                 JobOutcome::Failed(e) => self.error = Some(e.message),
-                JobOutcome::Cancelled => self.error = Some("The import was cancelled".into()),
+                JobOutcome::Cancelled => {
+                    self.stopped = true;
+                    self.error = Some("The import was stopped".into());
+                }
                 _ => {}
             }
         }
+    }
+}
+
+impl JobDialog for ImportDialog {
+    fn background(&mut self) -> &mut Background {
+        &mut self.background
+    }
+
+    fn running_job(&self) -> Option<(JobId, String)> {
+        self.run.map(|id| (id, self.name()))
     }
 }
 
@@ -1306,6 +1351,14 @@ impl SqlrApp {
 
     /// "Import data…" on an explorer table (or a collection or index).
     pub(crate) fn open_node_import(&mut self, conn: &str, node: &Node) {
+        // One that runs in the background is shown again.
+        if self
+            .import_dialog
+            .as_mut()
+            .is_some_and(|d| d.background.reveal())
+        {
+            return;
+        }
         if self.is_document(conn) {
             match self.engine.open_doc_target(conn, &node.path, 0) {
                 Some((target, _)) => {
@@ -1373,7 +1426,11 @@ impl SqlrApp {
         if let Some(dialog) = &mut self.import_dialog
             && !dialog.show(ctx, &self.engine, self.file_answer.as_ref())
         {
+            let notice = dialog.background.take_notice();
             self.import_dialog = None;
+            if let Some((kind, text)) = notice {
+                self.notify_as(kind, text);
+            }
         }
         self.poll_jobs(ctx);
     }
@@ -1415,7 +1472,17 @@ impl SqlrApp {
     }
 
     /// The running export (or copy) for the status bar: its line and job.
-    pub(crate) fn job_line(&self) -> Option<(String, JobId)> {
+    pub(crate) fn job_line(&mut self) -> Option<(String, JobId)> {
+        if let Some((id, name)) = self.hidden_job() {
+            let state = self.engine.job(id)?;
+            let rows = state.progress.rows;
+            let text = if rows > 0 {
+                format!("{name}… {rows} rows")
+            } else {
+                format!("{name}…")
+            };
+            return Some((text, id));
+        }
         let job = self.jobs.first()?;
         let state = self.engine.job(job.id)?;
         let text = match job.what {

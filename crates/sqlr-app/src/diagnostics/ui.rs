@@ -1033,6 +1033,8 @@ impl SqlrApp {
                     "ddl"
                 } else if tab.doc.is_some() {
                     "document"
+                } else if tab.restored.is_some() {
+                    "restored"
                 } else {
                     "query"
                 }

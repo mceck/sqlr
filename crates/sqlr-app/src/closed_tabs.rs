@@ -12,7 +12,8 @@ use crate::tabs::QueryTab;
 pub(crate) const CAPACITY: usize = 20;
 
 /// What reopening a closed tab needs: what identifies it, never its results, pending edits
-/// or a secret.
+/// or a secret. Also what the open tabs keep across a restart (`open_tabs`).
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum ClosedTab {
     /// A SQL editor tab, or a text tab without a connection.
     Editor {
@@ -59,6 +60,9 @@ impl ClosedTab {
     /// What reopening `tab` needs; `None` for an object editor of an object not created
     /// yet, whose definition exists only as its pending edits.
     pub(crate) fn of(tab: &QueryTab) -> Option<Self> {
+        if let Some(restored) = &tab.restored {
+            return Some(restored.tab.clone());
+        }
         if let (Some(redis), Some(conn)) = (&tab.redis, &tab.conn) {
             return Some(Self::Redis {
                 conn: conn.clone(),
@@ -112,8 +116,16 @@ impl ClosedTab {
         })
     }
 
+    /// The text of an editor or document tab.
+    pub(crate) fn text(&self) -> Option<&str> {
+        match self {
+            Self::Editor { text, .. } | Self::Doc { text, .. } => Some(text),
+            _ => None,
+        }
+    }
+
     /// The connection the tab was on.
-    fn conn(&self) -> Option<&str> {
+    pub(crate) fn conn(&self) -> Option<&str> {
         match self {
             Self::Editor { conn, .. } => conn.as_deref(),
             Self::Object { conn, .. }
@@ -153,6 +165,11 @@ impl SqlrApp {
             );
             return;
         }
+        self.open_closed(closed);
+    }
+
+    /// Opens `closed` through the function that opens that kind of tab.
+    pub(crate) fn open_closed(&mut self, closed: ClosedTab) {
         match closed {
             ClosedTab::Editor {
                 title,

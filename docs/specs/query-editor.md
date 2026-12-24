@@ -22,13 +22,14 @@ A new tab opens either blank without a Connection, or bound to the Connection an
 - **Database binding.** A tab can target a server database other than the Connection's own. The breadcrumb's database segment lists the databases the Connection's root exposes and opens a menu; choosing one rebinds the tab. Changing the database is blocked while the tab's query is running or a transaction is open on its Session ("Finish the query or transaction before changing database."). The same database that the Connection's session already uses counts as no binding.
 - **What the tab shows.** The tab button carries a stripe in the Connection profile's color, a database icon in the Connection's color (or its profile's), and the title, underlined by the accent when active. Above the editor a breadcrumb reads `connection › database › title`, with the run shortcut on the right ("`⌘↵` to run"); clicking the connection segment reveals and selects the Connection in the explorer. The editor sits above the run's results in a vertical split that starts in favor of the results and can be dragged.
 - **Dirty state.** The tab records that its text changed since it opened, including edits made through the MCP server, and exposes that state to Agent tools.
-- **Closing** a tab closes its Editor session and, when a JSON or document edit is open, discards it; see [Query execution](query-execution.md) for transactions and session close rules.
+- **Closing** a tab closes its Editor session, asking first when a changed JSON document or a Changeset would be lost; see [Query execution](query-execution.md) for transactions and session close rules.
 
 ### Text buffer and layout
 
 - The text lives in a rope. Lines break at `\n`; a `\r\n` terminator is hidden from every position, so a caret never lands between its two bytes.
 - Only the visible lines plus two of overscan are laid out and painted. A line longer than 4,096 bytes is laid out over its visible window plus 256 characters on each side, at windows aligned to 128 characters so small scrolls reuse the cache. Positions on such a window assume a monospace advance; proportional glyphs such as CJK or emoji drift there, which is documented and not corrected.
 - Laid-out lines are cached, keyed by the line text, its starting lexer state, the window start, the token spans, the font and the editor colors. The cache keeps up to 4,096 entries and about 32,768 characters of text; when it overflows it drops the entries the previous frame did not use, so a retyped long line does not accumulate galleys.
+- A rebuilt font atlas (a font loaded on first use, another pixel density, a full atlas) moves every glyph, so it empties the cache: the visible lines are laid out again in that frame.
 - An edit is applied to the rope and to the syntax layer only around the affected lines; the rest of the layout cache stays valid. The editor is built to stay responsive on 10 MB files.
 
 ### Highlighting

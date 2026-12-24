@@ -15,6 +15,7 @@ use sqlr_ui::theme::{self, Spacing};
 use sqlr_ui::{LookupTable, ToastKind, datagen_table};
 
 use crate::app::SqlrApp;
+use crate::background::{Background, JobDialog, RUN_IN_BACKGROUND, Step};
 use crate::job_failure::JobFailure;
 
 pub(crate) enum DatagenEvent {
@@ -23,6 +24,7 @@ pub(crate) enum DatagenEvent {
 }
 
 pub(crate) struct DatagenDialog {
+    background: Background,
     conn: String,
     table: TableRef,
     load: Option<JobId>,
@@ -114,6 +116,10 @@ fn add_lookup(
 }
 
 impl DatagenDialog {
+    fn name(&self) -> String {
+        format!("Data generation for {}", self.table.name)
+    }
+
     fn new(engine: &Engine, conn: &str, table: TableRef) -> Self {
         let object = ObjectRef::relation(ObjectKind::Table, &table);
         Self {
@@ -130,6 +136,7 @@ impl DatagenDialog {
             outcome: None,
             error: None,
             confirm_insert: false,
+            background: Background::default(),
         }
     }
 
@@ -279,6 +286,15 @@ impl DatagenDialog {
                 });
             }
         }
+        let name = self.name();
+        match self
+            .background
+            .step(ctx, &name, self.run.is_some(), self.outcome.as_ref())
+        {
+            Step::Draw => {}
+            Step::Hidden => return DatagenEvent::None,
+            Step::Close => return DatagenEvent::Close,
+        }
         self.request_lookups(engine);
         let lookups = self.lookups(engine);
         let event = DatagenEvent::None;
@@ -375,6 +391,7 @@ impl DatagenDialog {
                     if f.button("Stop", true) {
                         engine.cancel_job(id);
                     }
+                    f.cancel_as(RUN_IN_BACKGROUND);
                     return;
                 }
                 if f.primary(&format!("Insert {} rows", self.rows), None) { self.confirm_insert = true; }
@@ -411,13 +428,23 @@ impl DatagenDialog {
             }
         }
         if response.closed {
-            if let Some(id) = self.run.take() {
-                engine.cancel_job(id);
-                engine.forget_job(id);
-            }
-            return DatagenEvent::Close;
+            return if self.background.hide(self.run.is_some()) {
+                DatagenEvent::None
+            } else {
+                DatagenEvent::Close
+            };
         }
         event
+    }
+}
+
+impl JobDialog for DatagenDialog {
+    fn background(&mut self) -> &mut Background {
+        &mut self.background
+    }
+
+    fn running_job(&self) -> Option<(JobId, String)> {
+        self.run.map(|id| (id, self.name()))
     }
 }
 
@@ -431,6 +458,14 @@ impl SqlrApp {
             );
             return;
         };
+        // One that runs in the background is shown again.
+        if self
+            .datagen_dialog
+            .as_mut()
+            .is_some_and(|d| d.background.reveal())
+        {
+            return;
+        }
         self.datagen_dialog = Some(DatagenDialog::new(&self.engine, conn, table));
     }
 
@@ -440,7 +475,13 @@ impl SqlrApp {
         };
         match dialog.show(ctx, &self.engine) {
             DatagenEvent::None => {}
-            DatagenEvent::Close => self.datagen_dialog = None,
+            DatagenEvent::Close => {
+                let notice = dialog.background.take_notice();
+                self.datagen_dialog = None;
+                if let Some((kind, text)) = notice {
+                    self.notify_as(kind, text);
+                }
+            }
         }
     }
 }

@@ -236,7 +236,7 @@ impl SqlrApp {
         .clicked();
         if !transactions {
             if let (Some(key), true) = (&key, toggled) {
-                self.engine.set_read_only(key, !read_only);
+                self.request_read_only(key, !read_only);
             }
             return;
         }
@@ -322,7 +322,7 @@ impl SqlrApp {
             }
         }
         if toggled {
-            self.engine.set_read_only(&key, !read_only);
+            self.request_read_only(&key, !read_only);
         }
         if commit {
             self.engine.commit(&key);
@@ -413,11 +413,6 @@ impl SqlrApp {
 
     /// A tab's close: asks first when its own session has an open transaction.
     pub(crate) fn request_close_tab(&mut self, key: u64) {
-        // A Redis tab opens no session of its own.
-        if tab_mut(&mut self.dock, key).is_some_and(|t| t.redis.is_some()) {
-            self.close_tab_now(key);
-            return;
-        }
         if self.ask_discard_on_close(key) {
             return;
         }
@@ -427,7 +422,11 @@ impl SqlrApp {
     /// A tab's close once its pending edits are dropped: asks first when its own session
     /// has an open transaction.
     pub(crate) fn close_without_discard(&mut self, key: u64) {
-        let Some(conn) = tab_mut(&mut self.dock, key).and_then(|t| t.conn.clone()) else {
+        // A Redis tab opens no session of its own.
+        let Some(conn) = tab_mut(&mut self.dock, key)
+            .filter(|t| t.redis.is_none())
+            .and_then(|t| t.conn.clone())
+        else {
             self.close_tab_now(key);
             return;
         };
@@ -544,7 +543,25 @@ impl SqlrApp {
         }
     }
 
-    /// Intercepts the window's close while transactions are open (§7.9).
+    /// Turns read-only on or off for session `key`. Turning it on drops the row edits
+    /// staged on it, so it asks first when there are any.
+    fn request_read_only(&mut self, key: &SessionKey, read_only: bool) {
+        if read_only {
+            let engine = &self.engine;
+            let holder = self.dock.iter_all_tabs().find_map(|(_, t)| {
+                let conn = t.conn.as_deref()?;
+                (t.grid_pending() > 0 && t.session(engine, conn) == *key).then_some(t.key)
+            });
+            if let Some(tab) = holder {
+                self.objects.discard = Some((tab, crate::objects::Discard::ReadOnly(key.clone())));
+                return;
+            }
+        }
+        self.engine.set_read_only(key, read_only);
+    }
+
+    /// Intercepts the window's close while something typed is not applied yet, jobs
+    /// run or transactions are open (§7.9), and saves the open tabs once it goes on.
     pub(crate) fn guard_quit(&mut self, ctx: &egui::Context) {
         if self.quit_now {
             self.quit_now = false;
@@ -556,9 +573,28 @@ impl SqlrApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        if self.quit_confirmed || !ctx.input(|i| i.viewport().close_requested()) {
+        if !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
+        if self.quit_confirmed {
+            self.finish_open_tabs();
+            return;
+        }
+        let holder = self
+            .dock
+            .iter_all_tabs_mut()
+            .find_map(|(_, t)| (t.unapplied() > 0).then_some(t.key));
+        if holder.is_some() || !self.running_jobs().is_empty() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            // The question is about the whole app; the key only names a tab for the others.
+            self.objects.discard = Some((holder.unwrap_or(0), crate::objects::Discard::Quit));
+            return;
+        }
+        self.quit_or_end(ctx);
+    }
+
+    /// The rest of a quit once nothing unapplied is left to ask about.
+    fn quit_or_end(&mut self, ctx: &egui::Context) {
         let open: Vec<SessionKey> = self
             .engine
             .open_transactions()
@@ -568,7 +604,22 @@ impl SqlrApp {
         if !open.is_empty() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.ask_end(EndTarget::Quit, open);
+        } else {
+            self.finish_open_tabs();
         }
+    }
+
+    /// Quits although edits are not applied: the user chose to discard them. Open
+    /// transactions are still asked about.
+    pub(crate) fn quit_discarding(&mut self) {
+        let open: Vec<SessionKey> = self
+            .engine
+            .open_transactions()
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        // With none open this quits at once.
+        self.ask_end(EndTarget::Quit, open);
     }
 
     /// Prompts for idle transactions and draws the pending end prompt; runs its target
@@ -864,6 +915,68 @@ mod tests {
             diagnostics_warning: None,
         };
         (SqlrApp::new(deps, &egui::Context::default()), dir)
+    }
+
+    #[test]
+    fn closing_a_running_dump_keeps_it_going_and_quitting_asks() {
+        use egui_kittest::kittest::Queryable;
+        let (mut app, _dir) = app_with_fake(FakeDriver::new(FakeScript {
+            affected: Some(0),
+            block_on_execute: true,
+            ..FakeScript::default()
+        }));
+        app.connect("c1");
+        wait("connect", || {
+            matches!(
+                app.engine.session_status("c1"),
+                Some(sqlr_engine::SessionStatus::Connected(_))
+            )
+        });
+        // Any job that does not end by itself stands for the dump.
+        let job = app.engine.apply_ddl(
+            &SessionKey::meta("c1"),
+            vec!["create table t (id int)".into()],
+            Default::default(),
+        );
+        app.dump_dialog = Some(crate::database_tools::DumpDialog::with_job(
+            "c1", "shop", job,
+        ));
+        let engine = app.engine.clone();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size((1200.0, 800.0))
+            .with_step_dt(0.01)
+            .build_ui_state(|ui, app: &mut SqlrApp| app.ui(ui), app);
+        h.run_steps(5);
+        h.get_by_label("Run in background").click();
+        h.run_steps(5);
+        assert!(h.query_by_label("Run in background").is_none(), "hidden");
+        assert!(engine.job(job).is_some_and(|j| j.outcome.is_none()), "runs");
+        h.get_by_label("Dump of shop…");
+        // Asking for a dump again shows the running one.
+        h.state_mut().open_database_dump("c1", "other");
+        h.run_steps(3);
+        h.get_by_label("Dump shop");
+        h.key_press(egui::Key::Escape);
+        h.run_steps(5);
+        assert!(engine.job(job).is_some_and(|j| j.outcome.is_none()), "runs");
+        h.input_mut()
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        h.run_steps(3);
+        h.get_by_label("Quit and stop: Dump of shop?");
+        h.key_press(egui::Key::Escape);
+        h.run_steps(5);
+        // Once it ends a toast tells its outcome (the stand-in's), not the dialog.
+        engine.cancel_job(job);
+        wait("the job to stop", || {
+            engine.job(job).is_none_or(|j| j.outcome.is_some())
+        });
+        h.run_steps(5);
+        h.get_by_label("Dump of shop: Done");
+        assert!(h.state().dump_dialog.is_none());
     }
 
     #[test]

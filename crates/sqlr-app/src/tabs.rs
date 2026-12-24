@@ -229,6 +229,8 @@ pub struct QueryTab {
     /// Set when the tab shows an object's DDL instead of an editor.
     pub ddl: Option<Box<crate::ddl_tab::DdlTab>>,
     pub(crate) er: Option<Box<crate::schema_tools::ErDialog>>,
+    /// Set while a tab of the last session waits for its connection to open.
+    pub(crate) restored: Option<Box<crate::open_tabs::RestoredTab>>,
 }
 
 impl QueryTab {
@@ -267,6 +269,7 @@ impl QueryTab {
             admin: None,
             ddl: None,
             er: None,
+            restored: None,
         }
     }
 
@@ -294,6 +297,7 @@ impl QueryTab {
             && self.admin.is_none()
             && self.ddl.is_none()
             && self.er.is_none()
+            && self.restored.is_none()
     }
 
     pub fn is_running(&self, engine: &Engine) -> bool {
@@ -406,6 +410,30 @@ impl QueryTab {
             .filter_map(|g| g.edits.as_ref())
             .map(|e| e.pending())
             .sum()
+    }
+
+    /// Everything typed in the tab and not applied or saved yet: row edits, an object's or
+    /// role's pending changes, a Redis value, a document's JSON. Closing the tab drops it.
+    pub(crate) fn unapplied(&mut self) -> usize {
+        self.grid_pending()
+            + self.object.as_deref_mut().map_or(0, |o| o.pending())
+            + self.admin.as_deref().map_or(0, |a| a.pending())
+            + self
+                .redis
+                .as_deref()
+                .map_or(0, |r| usize::from(r.has_unsaved_edit()))
+            + self.doc.as_deref().map_or(0, |d| d.unsaved())
+    }
+
+    /// Drops what a run replaces: the grids' row edits and a document's open JSON editor.
+    pub(crate) fn discard_run_edits(&mut self) {
+        for grid in self.grids.values_mut() {
+            grid.discard_edits();
+        }
+        self.value_edit = None;
+        if let Some(doc) = self.doc.as_deref_mut() {
+            doc.discard_json();
+        }
     }
 
     /// The session this tab runs on, on `conn`.
@@ -659,6 +687,11 @@ pub enum TabCommand {
         tab: u64,
         command: crate::nosql::DocCommand,
     },
+    /// Opens a tab of the last session; `asked` is a click on its button.
+    OpenRestored {
+        key: u64,
+        asked: bool,
+    },
     /// An object tab's "Apply grants" (Permissions).
     ApplyGrants(u64),
     /// An object tab's Data page is stale but holds row edits: ask before dropping them.
@@ -804,6 +837,16 @@ impl egui_dock::TabViewer for Viewer<'_> {
         // The grids below read the formats of this tab's connection.
         let formats = self.formats.for_conn(tab.conn.as_deref());
         sqlr_ui::set_data_formats(ui.ctx(), formats.clone());
+        if let Some(restored) = tab.restored.as_deref() {
+            let conn = tab.conn.as_deref().unwrap_or_default();
+            let name = self
+                .connections
+                .iter()
+                .find(|c| c.id == conn)
+                .map_or(conn, |c| c.name.as_str());
+            crate::open_tabs::restored_ui(ui, tab, restored, self.engine, name, &mut self.commands);
+            return;
+        }
         tab.poll_plan(self.engine);
         tab.poll_rerun(self.engine);
         if let (Some(redis), Some(conn)) = (tab.redis.as_deref_mut(), tab.conn.as_deref()) {
@@ -1740,17 +1783,22 @@ impl SqlrApp {
     }
 
     pub(crate) fn run_script_active(&mut self) {
-        let Some(key) = self.active_key() else {
-            return;
-        };
-        if self
-            .tab(key)
-            .is_some_and(|t| t.redis.is_some() || t.ddl.is_some() || t.er.is_some())
-        {
+        if let Some(key) = self.active_key() {
+            self.run_script_tab(key);
+        }
+    }
+
+    /// Runs the selection's statements, or the whole buffer, of tab `key` as a script.
+    pub(crate) fn run_script_tab(&mut self, key: u64) {
+        if self.tab(key).is_some_and(|t| {
+            t.redis.is_some() || t.ddl.is_some() || t.er.is_some() || t.restored.is_some()
+        }) {
             return;
         }
         if self.tab(key).is_some_and(|t| t.doc.is_some()) {
-            self.run_doc_tab(key, true);
+            if !self.ask_discard_on_run(key, true) {
+                self.run_doc_tab(key, true);
+            }
             return;
         }
         let Some(conn) = self.runnable_conn(key) else {
@@ -1764,6 +1812,9 @@ impl SqlrApp {
             .filter_map(trimmed)
             .collect();
         if targets.is_empty() {
+            return;
+        }
+        if self.ask_discard_on_run(key, true) {
             return;
         }
         let kind = PendingKind::Script(targets);
@@ -1825,14 +1876,15 @@ impl SqlrApp {
 
     pub(crate) fn run_tab(&mut self, key: u64) {
         // A Redis or DDL tab has no editor to run.
-        if self
-            .tab(key)
-            .is_some_and(|t| t.redis.is_some() || t.ddl.is_some() || t.er.is_some())
-        {
+        if self.tab(key).is_some_and(|t| {
+            t.redis.is_some() || t.ddl.is_some() || t.er.is_some() || t.restored.is_some()
+        }) {
             return;
         }
         if self.tab(key).is_some_and(|t| t.doc.is_some()) {
-            self.run_doc_tab(key, false);
+            if !self.ask_discard_on_run(key, false) {
+                self.run_doc_tab(key, false);
+            }
             return;
         }
         let Some(conn) = self.runnable_conn(key) else {
@@ -1845,6 +1897,9 @@ impl SqlrApp {
         else {
             return;
         };
+        if self.ask_discard_on_run(key, false) {
+            return;
+        }
         let kind = PendingKind::Single(target);
         match self.needs_confirmation(key, &conn, &kind) {
             Some(pending) => self.confirm = Some(pending),
@@ -1987,16 +2042,26 @@ impl SqlrApp {
         statements: &[String],
     ) -> sqlr_mcp::error::ToolResult<Vec<u64>> {
         use sqlr_mcp::error::ToolError;
+        let mut pending = 0;
         let Some((busy, conn)) = self
             .dock
             .iter_all_tabs()
             .find(|(_, tab)| tab.key == key)
-            .map(|(_, tab)| (tab.is_running(&self.engine), tab.conn.clone()))
+            .map(|(_, tab)| {
+                pending = tab.grid_pending();
+                (tab.is_running(&self.engine), tab.conn.clone())
+            })
         else {
             return Err(ToolError::not_found("Unknown tab"));
         };
         if busy {
             return Err(ToolError::busy());
+        }
+        if pending > 0 {
+            return Err(ToolError::new(
+                "busy",
+                "The tab's result holds edits the user has not applied; running would drop them",
+            ));
         }
         let Some(conn) = conn else {
             return Err(ToolError::invalid("The tab has no connection"));

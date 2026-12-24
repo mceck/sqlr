@@ -56,6 +56,16 @@ impl GridState {
         self.history = EditHistory::default();
     }
 
+    /// Drops the pending edits on the user's request; Undo brings them back.
+    pub fn clear_edits(&mut self) {
+        let Some(edits) = &mut self.edits else {
+            return;
+        };
+        let before = edits.clone();
+        edits.clear();
+        self.record_edits(before);
+    }
+
     pub(super) fn record_edits(&mut self, before: EditBuffer) {
         if self.edits.as_ref().is_some_and(|e| !e.content_eq(&before)) {
             EditHistory::push(&mut self.history.undo, before);

@@ -15,6 +15,7 @@ use sqlr_engine::{Engine, JobId, JobOutcome, JobProgress};
 use sqlr_ui::theme::{self, Spacing};
 
 use crate::app::SqlrApp;
+use crate::background::{Background, JobDialog, RUN_IN_BACKGROUND, Step};
 use crate::job_failure::JobFailure;
 use crate::transfer_dialogs::{FileAsk, suggested_name};
 
@@ -88,6 +89,7 @@ struct ToolDialog {
     total: Option<u64>,
     log: Vec<String>,
     outcome: Option<Result<String, JobFailure>>,
+    background: Background,
 }
 
 impl ToolDialog {
@@ -104,6 +106,7 @@ impl ToolDialog {
             total: None,
             log: Vec::new(),
             outcome: None,
+            background: Background::default(),
         }
     }
 
@@ -140,13 +143,6 @@ impl ToolDialog {
 
     fn running(&self) -> bool {
         self.job.is_some()
-    }
-
-    fn close(&mut self, engine: &Engine) {
-        if let Some(id) = self.job.take() {
-            engine.cancel_job(id);
-            engine.forget_job(id);
-        }
     }
 
     fn progress_text(&self) -> String {
@@ -216,6 +212,7 @@ impl ToolDialog {
             if f.button(&format!("Stop {}", verb.to_lowercase()), true) {
                 engine.cancel_job(id);
             }
+            f.cancel_as(RUN_IN_BACKGROUND);
             return false;
         }
         let run = if danger {
@@ -388,7 +385,29 @@ pub(crate) struct DumpDialog {
     confirming: bool,
 }
 
+impl JobDialog for DumpDialog {
+    fn background(&mut self) -> &mut Background {
+        &mut self.state.background
+    }
+
+    fn running_job(&self) -> Option<(JobId, String)> {
+        self.state.job.map(|id| (id, self.name()))
+    }
+}
+
 impl DumpDialog {
+    /// A dialog that follows `job` as its running dump.
+    #[cfg(test)]
+    pub(crate) fn with_job(conn: &str, database: &str, job: JobId) -> Self {
+        let mut dialog = Self::new(conn, conn, database, "postgres").expect("a dump tool");
+        dialog.state.job = Some(job);
+        dialog
+    }
+
+    fn name(&self) -> String {
+        format!("Dump of {}", self.state.database)
+    }
+
     pub fn new(conn: &str, conn_name: &str, database: &str, driver: &str) -> Option<Self> {
         let kind = DumpKind::of(driver)?;
         let format = kind.formats()[0];
@@ -405,6 +424,17 @@ impl DumpDialog {
     /// Returns `false` once the dialog should close.
     pub fn show(&mut self, ctx: &egui::Context, engine: &Engine, answer: Option<&PathBuf>) -> bool {
         self.state.poll(engine);
+        let name = self.name();
+        match self.state.background.step(
+            ctx,
+            &name,
+            self.state.job.is_some(),
+            self.state.outcome.as_ref(),
+        ) {
+            Step::Draw => {}
+            Step::Hidden => return true,
+            Step::Close => return false,
+        }
         if let Some(ask) = &mut self.state.ask {
             match ask.poll(ctx) {
                 None => {}
@@ -456,10 +486,7 @@ impl DumpDialog {
                 }
             }
         }
-        if response.closed {
-            self.state.close(engine);
-        }
-        !response.closed
+        !response.closed || self.state.background.hide(self.state.job.is_some())
     }
 
     /// The extension of the suggested file name: a compressed MongoDB archive is `.gz`.
@@ -719,7 +746,21 @@ struct ProbedArchive {
     error: Option<String>,
 }
 
+impl JobDialog for RestoreDialog {
+    fn background(&mut self) -> &mut Background {
+        &mut self.state.background
+    }
+
+    fn running_job(&self) -> Option<(JobId, String)> {
+        self.state.job.map(|id| (id, self.name()))
+    }
+}
+
 impl RestoreDialog {
+    fn name(&self) -> String {
+        format!("Restore of {}", self.state.database)
+    }
+
     pub fn new(conn: &str, conn_name: &str, database: &str, driver: &str) -> Option<Self> {
         let kind = DumpKind::of(driver)?;
         Some(Self {
@@ -817,6 +858,17 @@ impl RestoreDialog {
 
     pub fn show(&mut self, ctx: &egui::Context, engine: &Engine, answer: Option<&PathBuf>) -> bool {
         self.state.poll(engine);
+        let name = self.name();
+        match self.state.background.step(
+            ctx,
+            &name,
+            self.state.job.is_some(),
+            self.state.outcome.as_ref(),
+        ) {
+            Step::Draw => {}
+            Step::Hidden => return true,
+            Step::Close => return false,
+        }
         if let Some(ask) = &mut self.state.ask {
             match ask.poll(ctx) {
                 None => {}
@@ -873,10 +925,7 @@ impl RestoreDialog {
                 }
             }
         }
-        if response.closed {
-            self.state.close(engine);
-        }
-        !response.closed
+        !response.closed || self.state.background.hide(self.state.job.is_some())
     }
 
     fn start(&mut self, engine: &Engine) {
@@ -1224,6 +1273,14 @@ pub(crate) fn human_bytes(bytes: u64) -> String {
 impl SqlrApp {
     /// "Dump database…" on a database node.
     pub(crate) fn open_database_dump(&mut self, conn: &str, database: &str) {
+        // One that runs in the background is shown again.
+        if self
+            .dump_dialog
+            .as_mut()
+            .is_some_and(|d| d.background().reveal())
+        {
+            return;
+        }
         let Some((name, driver)) = self
             .connection(conn)
             .map(|c| (c.name.clone(), c.driver.clone()))
@@ -1235,6 +1292,14 @@ impl SqlrApp {
 
     /// "Restore database…" on a database node.
     pub(crate) fn open_database_restore(&mut self, conn: &str, database: &str) {
+        // One that runs in the background is shown again.
+        if self
+            .restore_dialog
+            .as_mut()
+            .is_some_and(|d| d.background().reveal())
+        {
+            return;
+        }
         let Some((name, driver)) = self
             .connection(conn)
             .map(|c| (c.name.clone(), c.driver.clone()))
@@ -1248,15 +1313,21 @@ impl SqlrApp {
     pub(crate) fn database_tools_ui(&mut self, ctx: &egui::Context) {
         let engine = &self.engine;
         let answer = self.file_answer.as_ref();
+        let mut notices = Vec::new();
         if let Some(dialog) = &mut self.dump_dialog
             && !dialog.show(ctx, engine, answer)
         {
+            notices.extend(dialog.background().take_notice());
             self.dump_dialog = None;
         }
         if let Some(dialog) = &mut self.restore_dialog
             && !dialog.show(ctx, engine, answer)
         {
+            notices.extend(dialog.background().take_notice());
             self.restore_dialog = None;
+        }
+        for (kind, text) in notices {
+            self.notify_as(kind, text);
         }
     }
 }

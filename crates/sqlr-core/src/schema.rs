@@ -57,7 +57,7 @@ impl ObjectKind {
 
 /// Names one object. `parent` is the table of an index or trigger; `signature` the
 /// identity arguments of a function or procedure (`a integer, b text`).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ObjectRef {
     /// What kind of object it is.
     pub kind: ObjectKind,

@@ -23,11 +23,7 @@ impl SqlrApp {
         let (unsupported, conn, target) = match self.tab(key) {
             None => return,
             Some(tab) => (
-                tab.redis.is_some()
-                    || tab.doc.is_some()
-                    || tab.object.is_some()
-                    || tab.admin.is_some()
-                    || tab.ddl.is_some(),
+                !tab.is_sql_editor(),
                 tab.conn.clone(),
                 tab.editor.run_target(),
             ),

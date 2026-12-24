@@ -78,6 +78,11 @@ impl JsonViewState {
         self.edit.is_some()
     }
 
+    /// The editor is open and its text was changed.
+    pub fn changed(&self) -> bool {
+        self.edit.as_ref().is_some_and(|e| e.editor.revision() > 0)
+    }
+
     /// The editor's text, while it is open.
     pub fn edit_text(&self) -> Option<String> {
         self.edit.as_ref().map(|e| e.editor.text())

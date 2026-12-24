@@ -978,7 +978,7 @@ pub fn query_editor(
     let mac = ctx.os() == egui::os::OperatingSystem::Mac;
     let now = ui.input(|i| i.time);
     state.now = now;
-    state.cache.begin_frame();
+    state.cache.begin_frame(ui.ctx());
     let (hits0, misses0, lexed0) = (
         state.cache.hits(),
         state.cache.misses(),

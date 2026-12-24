@@ -1261,6 +1261,8 @@ impl SqlrApp {
         let Some(target) = self.update_target.take() else {
             return flow;
         };
+        // The new process reads the open tabs as it starts.
+        self.finish_open_tabs();
         match relaunch(&target) {
             Ok(()) => {
                 // The person asked for the restart: no prompts on the way out.
@@ -1269,6 +1271,7 @@ impl SqlrApp {
                 UpdateFlow::Idle
             }
             Err(error) => {
+                self.resume_open_tabs();
                 self.toasts.push(
                     ToastKind::Error,
                     format!("The new version is installed; restart sqlr by hand: {error}"),

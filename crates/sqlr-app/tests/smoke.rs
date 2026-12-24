@@ -1387,6 +1387,250 @@ fn refresh_asks_before_dropping_a_pending_changeset() {
 }
 
 #[test]
+fn closing_a_blank_or_applied_tab_asks_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_script(&dir, orders_table_script());
+    replace_text(&mut h, "select 1");
+    press(&mut h, Modifiers::COMMAND, Key::W);
+    step_until(&mut h, "the tab to close", |h| {
+        h.state().tab_titles().is_empty()
+    });
+}
+
+/// Clicks the last `label` (a prompt draws over what it asks about).
+fn answer(h: &mut Harness<'static, SqlrApp>, label: &str) {
+    h.run_steps(3);
+    h.get_all_by_label(label).last().unwrap().click();
+    h.run_steps(5);
+}
+
+#[test]
+fn a_run_asks_before_dropping_pending_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = harness_with_script(&dir, orders_table_script());
+    type_total(&mut h, true);
+    let before = selects(&driver);
+    let runs = [Modifiers::COMMAND, Modifiers::COMMAND | Modifiers::SHIFT];
+    for modifiers in runs {
+        press(&mut h, modifiers, Key::Enter);
+        wait_for_label(&mut h, "Discard 1 pending change and run?");
+        answer(&mut h, "Cancel");
+        assert_eq!(selects(&driver), before);
+        h.get_by_label("1 pending change");
+    }
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    wait_for_label(&mut h, "Discard 1 pending change and run?");
+    answer(&mut h, "Run");
+    step_until(&mut h, "the run", |h| {
+        selects(&driver) == before + 1 && h.query_by_label("No pending changes").is_some()
+    });
+    assert_eq!(updates(&driver), 0);
+}
+
+#[test]
+fn closing_a_query_tab_asks_before_dropping_pending_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_script(&dir, orders_table_script());
+    type_total(&mut h, true);
+    press(&mut h, Modifiers::COMMAND, Key::W);
+    wait_for_label(&mut h, "Discard 1 pending change of orders?");
+    answer(&mut h, "Cancel");
+    h.get_by_label("1 pending change");
+    press(&mut h, Modifiers::COMMAND, Key::W);
+    wait_for_label(&mut h, "Discard 1 pending change of orders?");
+    answer(&mut h, "Discard");
+    step_until(&mut h, "the tab to close", |h| {
+        h.state().tab_titles() == ["Query 1"]
+    });
+}
+
+#[test]
+fn read_only_asks_before_dropping_pending_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_script(&dir, orders_table_script());
+    type_total(&mut h, true);
+    h.get_by_label("Read-only").click();
+    wait_for_label(
+        &mut h,
+        "Discard 1 pending change and make the session read-only?",
+    );
+    answer(&mut h, "Cancel");
+    h.get_by_label("1 pending change");
+    h.get_by_label("Read-only").click();
+    wait_for_label(
+        &mut h,
+        "Discard 1 pending change and make the session read-only?",
+    );
+    answer(&mut h, "Make read-only");
+    step_until(&mut h, "the edits to go", |h| {
+        h.query_by_label("1 pending change").is_none()
+    });
+}
+
+#[test]
+fn undo_brings_back_discarded_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_script(&dir, orders_table_script());
+    type_total(&mut h, true);
+    h.get_by_label("Discard").click();
+    wait_for_label(&mut h, "No pending changes");
+    h.get_by_label("20").click();
+    h.run_steps(3);
+    press(&mut h, Modifiers::COMMAND, Key::Z);
+    wait_for_label(&mut h, "1 pending change");
+}
+
+/// Asks the window to close, as its close button does, and tells whether it may.
+fn close_window(h: &mut Harness<'static, SqlrApp>) -> bool {
+    h.input_mut()
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default()
+        .events
+        .push(egui::ViewportEvent::Close);
+    h.step();
+    let stays = h.output().viewport_output.values().any(|v| {
+        v.commands
+            .iter()
+            .any(|c| matches!(c, egui::ViewportCommand::CancelClose))
+    });
+    if let Some(root) = h.input_mut().viewports.get_mut(&egui::ViewportId::ROOT) {
+        root.events.clear();
+    }
+    !stays
+}
+
+/// Another start of the app on the same directories, without the first ⌘T.
+fn start_again(dir: &std::path::Path) -> (Harness<'static, SqlrApp>, Arc<FakeDriver>) {
+    let (deps, driver) = deps_with(dir, orders_table_script());
+    let app = SqlrApp::new(deps, &egui::Context::default());
+    let mut h = Harness::builder()
+        .with_size((1400.0, 900.0))
+        .with_step_dt(0.01)
+        .build_ui_state(|ui, app: &mut SqlrApp| app.ui(ui), app);
+    h.run_steps(5);
+    (h, driver)
+}
+
+#[test]
+fn quitting_asks_before_dropping_pending_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_script(&dir, orders_table_script());
+    type_total(&mut h, true);
+    assert!(!close_window(&mut h));
+    wait_for_label(&mut h, "Quit and discard 1 pending change?");
+    answer(&mut h, "Cancel");
+    h.get_by_label("1 pending change");
+    assert!(!close_window(&mut h));
+    wait_for_label(&mut h, "Quit and discard 1 pending change?");
+    answer(&mut h, "Quit");
+    assert!(close_window(&mut h));
+}
+
+#[test]
+fn the_open_tabs_come_back_after_a_restart_without_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_driver(&dir);
+    replace_text(&mut h, "select 'first'");
+    open_orders(&mut h);
+    replace_text(&mut h, "select 'second'");
+    // A blank tab has nothing to bring back.
+    press(&mut h, Modifiers::COMMAND, Key::T);
+    h.run_steps(3);
+    let first = h.state().tab_titles();
+    assert_eq!(first.len(), 3, "{first:?}");
+    assert!(close_window(&mut h));
+    drop(h);
+
+    let (mut h, driver) = start_again(dir.path());
+    assert_eq!(h.state().tab_titles(), first[..2]);
+    assert_eq!(h.state().tab_conns()[1].as_deref(), Some("c1"));
+    let (_, _, text, _) = h.state_mut().active_tab_for_tests().unwrap();
+    assert!(text.starts_with("select '"), "{text}");
+    h.run_steps(30);
+    assert!(driver.executed().is_empty(), "{:?}", driver.executed());
+    assert_eq!(driver.open_connections(), 0);
+    // A new tab does not repeat a restored title.
+    press(&mut h, Modifiers::COMMAND, Key::T);
+    h.run_steps(3);
+    let titles = h.state().tab_titles();
+    assert_ne!(titles[2], titles[0], "{titles:?}");
+}
+
+#[test]
+fn typed_sql_survives_a_crash() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_script(&dir, orders_table_script());
+    replace_text(&mut h, "select 'typed'");
+    let file = dir.path().join("open-tabs.json");
+    step_until(&mut h, "the tabs to be saved", |_| {
+        std::fs::read_to_string(&file).is_ok_and(|t| t.contains("select 'typed'"))
+    });
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "{mode:o}");
+    }
+    drop(h);
+    let (mut h, _driver) = start_again(dir.path());
+    let (_, _, text, _) = h.state_mut().active_tab_for_tests().unwrap();
+    assert_eq!(text, "select 'typed'");
+}
+
+#[test]
+fn a_restored_tab_of_a_deleted_connection_keeps_its_sql() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("open-tabs.json"),
+        r#"{"active":2,"tabs":[
+            {"title":"kept","tab":{"Editor":{"title":"kept","conn":"gone","database":"d","text":"select 1"}}},
+            {"title":"from the future","tab":{"Hologram":{}}},
+            {"title":"admin","tab":{"Admin":{"conn":"gone","panel":"Users"}}}
+        ]}"#,
+    )
+    .unwrap();
+    let (mut h, _driver) = start_again(dir.path());
+    assert_eq!(h.state().tab_titles(), ["kept"]);
+    assert_eq!(h.state().tab_conns(), [None]);
+    let (_, _, text, _) = h.state_mut().active_tab_for_tests().unwrap();
+    assert_eq!(text, "select 1");
+}
+
+#[test]
+fn a_restored_object_tab_waits_for_a_click_to_connect() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("open-tabs.json"),
+        r#"{"active":0,"tabs":[
+            {"title":"DDL","tab":{"Ddl":{"conn":"c1","node":{"path":["s","tables","orders"],
+              "name":"orders","kind":"Table","has_children":true,"detail":null}}}},
+            {"title":"after","tab":{"Editor":{"title":"after","conn":"c1","database":null,"text":"select 1"}}}
+        ]}"#,
+    )
+    .unwrap();
+    let (mut h, driver) = start_again(dir.path());
+    assert_eq!(h.state().tab_titles(), ["DDL", "after"]);
+    h.run_steps(20);
+    assert_eq!(driver.open_connections(), 0);
+    h.get_by_label("Connect and open").click();
+    step_until(&mut h, "the DDL tab to open", |h| {
+        h.query_by_label("Reload DDL").is_some()
+    });
+    assert_eq!(h.state().tab_titles(), ["DDL · orders", "after"]);
+}
+
+#[test]
+fn an_unreadable_tabs_file_is_kept_aside() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("open-tabs.json"), "{ not json").unwrap();
+    let (h, _driver) = start_again(dir.path());
+    assert!(h.state().tab_titles().is_empty());
+    let kept = dir.path().join("open-tabs.unreadable.json");
+    assert_eq!(std::fs::read_to_string(kept).unwrap(), "{ not json");
+}
+
+#[test]
 fn cmd_shift_t_reopens_a_closed_editor_tab_without_running_it() {
     let dir = tempfile::tempdir().unwrap();
     let (mut h, driver) = harness_with_driver(&dir);

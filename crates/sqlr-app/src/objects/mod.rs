@@ -124,6 +124,20 @@ pub(crate) enum Discard {
     },
     /// An editor tab's result is to run again (Refresh), dropping its changeset.
     Rerun(sqlr_engine::QueryId),
+    /// The tab is to run its statement, or its whole script: the new results replace the
+    /// ones holding edits.
+    Run {
+        script: bool,
+    },
+    /// The session is to become read-only, which leaves nothing to edit.
+    ReadOnly(sqlr_engine::SessionKey),
+    /// The app is to close.
+    Quit,
+}
+
+/// "1 pending change", "2 pending changes".
+fn changes(n: usize) -> String {
+    format!("{n} pending {}", if n == 1 { "change" } else { "changes" })
 }
 
 /// `path` without its last segment.
@@ -711,22 +725,29 @@ impl SqlrApp {
 
     /// Whether closing tab `key` must first ask to discard its pending edits; asks if so.
     pub(crate) fn ask_discard_on_close(&mut self, key: u64) -> bool {
-        let pending = match tab_mut(&mut self.dock, key) {
-            Some(t) => {
-                let rows = if t.object.is_some() {
-                    t.grid_pending()
-                } else {
-                    0
-                };
-                rows + t.object.as_deref_mut().map_or(0, |o| o.pending())
-                    + t.admin.as_deref().map_or(0, |a| a.pending())
-            }
-            None => 0,
-        };
+        let pending = tab_mut(&mut self.dock, key).map_or(0, |t| t.unapplied());
         if pending > 0 {
             self.objects.discard = Some((key, Discard::Close));
         }
         pending > 0
+    }
+
+    /// Whether running tab `key` must first ask to discard the edits on the results the run
+    /// replaces; asks if so.
+    pub(crate) fn ask_discard_on_run(&mut self, key: u64, script: bool) -> bool {
+        let pending = tab_mut(&mut self.dock, key).is_some_and(|t| {
+            t.object.is_none() && t.admin.is_none() && t.redis.is_none() && t.unapplied() > 0
+        });
+        if pending {
+            self.objects.discard = Some((key, Discard::Run { script }));
+        }
+        pending
+    }
+
+    /// The unapplied changes of tab `key`, counted: "2 pending changes".
+    fn unapplied_text(&mut self, key: u64) -> Option<String> {
+        let pending = tab_mut(&mut self.dock, key)?.unapplied();
+        (pending > 0).then(|| changes(pending))
     }
 
     /// What the discard question calls the edits of tab `key`.
@@ -779,7 +800,75 @@ impl SqlrApp {
                 "Refresh",
             ));
         }
-        let name = self.discard_name(key)?;
+        match then {
+            Discard::Run { .. } => {
+                let changes = self.unapplied_text(key)?;
+                return Some((
+                    format!("Discard {changes} and run?"),
+                    "Discard changes",
+                    theme::icons::UNDO,
+                    "Run",
+                ));
+            }
+            Discard::ReadOnly(session) => {
+                let engine = &self.engine;
+                let pending: usize = self
+                    .dock
+                    .iter_all_tabs()
+                    .filter(|(_, t)| {
+                        t.conn
+                            .as_deref()
+                            .is_some_and(|c| t.session(engine, c) == *session)
+                    })
+                    .map(|(_, t)| t.grid_pending())
+                    .sum();
+                return (pending > 0).then(|| {
+                    (
+                        format!(
+                            "Discard {} and make the session read-only?",
+                            changes(pending)
+                        ),
+                        "Discard changes",
+                        theme::icons::READ_ONLY,
+                        "Make read-only",
+                    )
+                });
+            }
+            Discard::Quit => {
+                let pending: usize = self
+                    .dock
+                    .iter_all_tabs_mut()
+                    .map(|(_, t)| t.unapplied())
+                    .sum();
+                let jobs = self.running_jobs().join(", ");
+                let mut what = Vec::new();
+                if pending > 0 {
+                    what.push(format!("discard {}", changes(pending)));
+                }
+                if !jobs.is_empty() {
+                    what.push(format!("stop: {jobs}"));
+                }
+                return (!what.is_empty()).then(|| {
+                    (
+                        format!("Quit and {}?", what.join(" and ")),
+                        "Quit sqlr",
+                        theme::icons::WARNING,
+                        "Quit",
+                    )
+                });
+            }
+            _ => {}
+        }
+        let Some(name) = self.discard_name(key) else {
+            let changes = self.unapplied_text(key)?;
+            let title = tab_mut(&mut self.dock, key)?.title.clone();
+            return Some((
+                format!("Discard {changes} of {title}?"),
+                "Discard changes",
+                theme::icons::UNDO,
+                "Discard",
+            ));
+        };
         Some((
             format!("Discard the pending changes of {name}?"),
             "Discard changes",
@@ -846,6 +935,18 @@ impl SqlrApp {
                 self.changes_action(key, q, sqlr_ui::ChangesAction::Discard);
                 self.rerun_result(key, q);
             }
+            Discard::Run { script } => {
+                if let Some(tab) = tab_mut(&mut self.dock, key) {
+                    tab.discard_run_edits();
+                }
+                if script {
+                    self.run_script_tab(key);
+                } else {
+                    self.run_tab(key);
+                }
+            }
+            Discard::ReadOnly(session) => self.engine.set_read_only(&session, true),
+            Discard::Quit => self.quit_discarding(),
         }
     }
 

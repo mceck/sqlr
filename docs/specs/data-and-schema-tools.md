@@ -344,6 +344,15 @@ stateDiagram-v2
   Shown --> Running: Recompute
 ```
 
+### Closing the dialog of a running Job
+
+One rule covers the dump, restore, import, transfer and data generation dialogs. While the Job runs, the footer offers **Stop …** and **Run in background**; ✕ and Escape do the same as Run in background.
+
+- The dialog hides and the Job goes on. The status bar shows it ("Restore of shop…") with its Cancel, and Operations lists it.
+- A Job that succeeds, or is stopped, ends in a Toast with its outcome. After a failure, or an import that rejected rows, the dialog shows itself again with its message, log and actions.
+- Opening the same tool while one is hidden shows the running one.
+- Quitting names the running Jobs and asks before stopping them.
+
 ## Architecture
 
 The core holds the pure parts: the Endpoint and transfer specification, column mapping, transforms and type mapping; the generator specification and the deterministic row generator; the schema snapshot, the Diff, the migration script, the ER model and its layout; the plan tree with its warnings, roles and hot path; the Dump and Restore specifications; and the command lines for the native tools, built as data.
@@ -380,6 +389,7 @@ The Drivers supply what differs per database: whether databases can be dumped an
 ## Decisions
 
 - **The database's own tools for Dump and Restore instead of reimplementing them.** A native dump covers every object kind, privilege, extension and encoding detail of its server, and a restore is the vendor's own tested path. Reimplementing it in sqlr would lag behind each server version and would still not produce archives the server's tools accept.
+- **Closing a dialog never stops its Job.** A half-done restore or transfer is worse than one that ends, so stopping is always its own button; the dialog closes because the user wants the window back.
 - **Dump after the tool succeeds, through a partial file.** Writing to a hidden partial name and renaming on success means a cancelled or failed dump never leaves a file that looks complete.
 - **Passwords through the environment or a temporary defaults file.** PostgreSQL tools read the password from the environment and MySQL tools from a defaults file; neither form appears on the command line where other users of the machine could read it.
 - **Tool discovery that includes the usual macOS locations.** A GUI app started from the Finder inherits a minimal `PATH`, so a PostgreSQL dump program from Homebrew or Postgres.app is invisible unless those folders are searched explicitly. The per-Connection executable covers the rest.

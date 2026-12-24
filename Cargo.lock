@@ -7883,6 +7883,7 @@ dependencies = [
  "nucleo-matcher",
  "parking_lot",
  "ropey",
+ "serde",
  "serde_json",
  "similar",
  "sqlr-core",

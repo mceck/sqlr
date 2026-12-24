@@ -131,6 +131,7 @@ Every secret lives in `secrets.vault` in the config directory. One vault instanc
 | `secrets.vault`, `secrets.vault.lock` | config directory | the Credential vault and its lock |
 | `known_hosts` | data directory | SSH host keys learned with "Trust new host keys" |
 | `sqlr.db` | data directory | History, Snippets, Catalog cache, layouts, recent Connections, recent objects |
+| `open-tabs.json` | data directory | the open tabs with their text, for the next start (owner-only) |
 | `demo.sqlite` | data directory | the Demo database |
 
 `connections.toml` has a layout version. A file without one is shown sorted by Folder and name until its first write records an explicit order. Every write goes through a uniquely named temporary file and a rename, so concurrent saves leave one whole file. `profiles.toml` stores only user profiles and overrides: the built-in profiles are never written, and resetting a built-in deletes its override. A user profile used by any Connection cannot be deleted. A Connection naming an unknown profile follows Development. The config and data directories default to the platform's application directories and can be set with `--config-dir` and `--data-dir`.

@@ -339,7 +339,7 @@ The codes are:
 - `denied` and `timeout`: an Approval was refused or expired;
 - `not_found`: an unknown or expired id;
 - `conflict`: a tab revision mismatch;
-- `busy`: the tab is already running, the session has opened its five tabs, or Explain met an open transaction;
+- `busy`: the tab is already running, its Result holds edits the person has not applied, the session has opened its five tabs, or Explain met an open transaction;
 - `unsupported`: the family does not support the operation, or a Redis command is unavailable;
 - `permission`: the server refused the statement;
 - `connection`: the Connection failed to open;

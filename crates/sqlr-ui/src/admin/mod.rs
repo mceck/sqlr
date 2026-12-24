@@ -25,7 +25,7 @@ use sqlr_core::AdminSupport;
 use crate::theme::{self, Spacing};
 
 /// An administration panel of a connection, opened as a tab.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum AdminPanel {
     /// Users and roles, with their privileges.
     Users,

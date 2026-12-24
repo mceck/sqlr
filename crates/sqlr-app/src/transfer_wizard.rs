@@ -15,6 +15,7 @@ use sqlr_ui::theme::{self, Spacing};
 use sqlr_ui::{WizardAction, WizardStep, mapping_table, wizard_footer, wizard_steps};
 
 use crate::app::SqlrApp;
+use crate::background::{Background, JobDialog, RUN_IN_BACKGROUND, Step};
 use crate::database_tools::human_bytes;
 use crate::job_failure::JobFailure;
 use crate::transfer_dialogs::{FileAsk, suggested_name};
@@ -146,6 +147,9 @@ pub(crate) enum WizardEvent {
 }
 
 pub(crate) struct TransferWizard {
+    background: Background,
+    /// What the running transfer writes to, for the status bar.
+    running: String,
     step: usize,
     source_kind: SourceKind,
     s_conn: String,
@@ -204,6 +208,8 @@ impl TransferWizard {
         let driver = first.map_or("", |c| c.driver.as_str());
         let id = first.map(|c| c.id.clone()).unwrap_or_default();
         Self {
+            background: Background::default(),
+            running: String::new(),
             step: 0,
             source_kind: SourceKind::Table,
             s_conn: id.clone(),
@@ -611,6 +617,20 @@ impl TransferWizard {
         answer: Option<&PathBuf>,
     ) -> WizardEvent {
         self.poll(engine);
+        let shown = self.outcome.as_ref().map(|o| match o {
+            Ok(text) => Ok(text.clone()),
+            Err(WizardError::Job(JobFailure::Cancelled)) => Err(JobFailure::Cancelled),
+            // Any other failure brings the wizard back with its message and log.
+            Err(_) => Err(JobFailure::Disappeared),
+        });
+        match self
+            .background
+            .step(ctx, &self.running, self.run.is_some(), shown.as_ref())
+        {
+            Step::Draw => {}
+            Step::Hidden => return WizardEvent::None,
+            Step::Close => return WizardEvent::Close,
+        }
         self.poll_ask(ctx);
         let key = self.source_key();
         let now = ctx.input(|i| i.time);
@@ -684,7 +704,9 @@ impl TransferWizard {
                             action = Some(WizardAction::Back);
                         }
                     }
-                    if f.cancel_as(if self.outcome.is_some() {
+                    if f.cancel_as(if self.run.is_some() {
+                        RUN_IN_BACKGROUND
+                    } else if self.outcome.is_some() {
                         "Close"
                     } else {
                         "Cancel"
@@ -706,7 +728,7 @@ impl TransferWizard {
                 if self.options.truncate_first || self.options.disable_constraints {
                     self.confirm_run = true;
                 } else {
-                    self.start(engine);
+                    self.start(engine, conns);
                 }
             }
             None => {}
@@ -744,25 +766,29 @@ impl TransferWizard {
             if let Some(confirmed) = answer {
                 self.confirm_run = false;
                 if confirmed {
-                    self.start(engine);
+                    self.start(engine, conns);
                 }
             }
         }
         if !open {
-            if let Some(id) = self.run.take() {
-                engine.cancel_job(id);
-                engine.forget_job(id);
-            }
-            return WizardEvent::Close;
+            return if self.background.hide(self.run.is_some()) {
+                WizardEvent::None
+            } else {
+                WizardEvent::Close
+            };
         }
         event
     }
 
-    fn start(&mut self, engine: &Engine) {
+    fn start(&mut self, engine: &Engine, conns: &[ConnChoice]) {
         match self.spec() {
             Ok(spec) => {
                 self.log.clear();
                 self.outcome = None;
+                self.running = format!(
+                    "Transfer to {}",
+                    describe(self.target_endpoint().as_ref(), conns)
+                );
                 self.run = Some(engine.transfer(spec));
             }
             Err(e) => self.outcome = Some(Err(e)),
@@ -1578,6 +1604,14 @@ impl SqlrApp {
             self.notify("Add a connection first".to_string());
             return;
         }
+        // One that runs in the background is shown again.
+        if self
+            .transfer_wizard
+            .as_mut()
+            .is_some_and(|w| w.background.reveal())
+        {
+            return;
+        }
         self.transfer_wizard = Some(match table {
             Some((conn, node)) => match self.node_table(conn, node) {
                 Some(table) => TransferWizard::for_table(&conns, conn, table),
@@ -1609,7 +1643,13 @@ impl SqlrApp {
         };
         match wizard.show(ctx, &self.engine, &conns, self.file_answer.as_ref()) {
             WizardEvent::None => {}
-            WizardEvent::Close => self.transfer_wizard = None,
+            WizardEvent::Close => {
+                let notice = wizard.background.take_notice();
+                self.transfer_wizard = None;
+                if let Some((kind, text)) = notice {
+                    self.notify_as(kind, text);
+                }
+            }
         }
     }
 }
@@ -1627,6 +1667,16 @@ pub(crate) enum WizardError {
     NoUpsertKey,
     #[error(transparent)]
     Job(#[from] JobFailure),
+}
+
+impl JobDialog for TransferWizard {
+    fn background(&mut self) -> &mut Background {
+        &mut self.background
+    }
+
+    fn running_job(&self) -> Option<(JobId, String)> {
+        self.run.map(|id| (id, self.running.clone()))
+    }
 }
 
 fn summarize(outcome: JobOutcome) -> Result<String, JobFailure> {
@@ -2139,7 +2189,7 @@ mod tests {
     fn an_invalid_spec_becomes_an_error_outcome() {
         let engine = engine();
         let mut wizard = TransferWizard::new(&conns());
-        wizard.start(&engine);
+        wizard.start(&engine, &[]);
         assert!(wizard.outcome.is_some_and(|o| o.is_err()));
     }
 

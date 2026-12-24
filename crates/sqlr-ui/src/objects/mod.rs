@@ -30,7 +30,7 @@ use sqlr_core::{
 
 use crate::theme::{self, Spacing, icons};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ObjectSubTab {
     Columns,
     Indexes,

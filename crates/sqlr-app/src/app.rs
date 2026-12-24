@@ -197,6 +197,8 @@ pub struct SqlrApp {
     pub(crate) next_tab: u64,
     /// Closed tabs Reopen closed tab opens again, most recent last (this session only).
     pub(crate) closed_tabs: Vec<crate::closed_tabs::ClosedTab>,
+    /// Keeps the open tabs on disk for the next start.
+    pub(crate) open_tabs: crate::open_tabs::OpenTabs,
     pub(crate) show_value_panel: bool,
     pub(crate) show_history: bool,
     pub(crate) show_operations: bool,
@@ -345,7 +347,7 @@ impl SqlrApp {
         } = deps;
         let engine = Arc::new(engine);
         // The only UI-thread I/O outside the store thread: `connections.toml`, the layered
-        // settings, the keymap and the small update state, once, before the first frame.
+        // settings, the keymap, the small update state and the open tabs, once, before the first frame.
         // Profiles are read by the engine.
         let listing = crate::store_worker::Listing::read(&repo);
         // The overrides come from the files; the global level is what `deps` carries.
@@ -365,6 +367,8 @@ impl SqlrApp {
         };
         // Read before `config_dir` moves into the app, once per launch.
         let update_state = crate::updates::State::load(&config_dir);
+        let data_dir = data_dir.unwrap_or_else(|| config_dir.clone());
+        let open_tabs = crate::open_tabs::OpenTabs::new(&data_dir);
         let mut app = Self {
             engine,
             store,
@@ -376,7 +380,7 @@ impl SqlrApp {
             settings_save: None,
             settings_dirty: false,
             formats: Formats::default(),
-            data_dir: data_dir.unwrap_or_else(|| config_dir.clone()),
+            data_dir,
             config_dir,
             connections: Vec::new(),
             folders: Vec::new(),
@@ -387,6 +391,7 @@ impl SqlrApp {
             dock: DockState::new(Vec::new()),
             next_tab: 0,
             closed_tabs: Vec::new(),
+            open_tabs,
             show_value_panel: false,
             show_history: false,
             show_operations: false,
@@ -482,7 +487,9 @@ impl SqlrApp {
             app.start_update_check(ctx);
         }
         app.reload_profiles();
+        let listed = listing.connections.is_ok();
         app.apply_listing(listing);
+        app.restore_open_tabs(listed);
         app
     }
 
@@ -494,6 +501,7 @@ impl SqlrApp {
         self.poll_settings_save(ctx);
         self.poll_updates(ctx);
         self.poll_update_state_save(ctx);
+        self.open_tabs_tick(ctx);
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
@@ -1117,6 +1125,7 @@ impl SqlrApp {
                 TabCommand::FetchMore(q) => self.engine.fetch_more(q),
                 TabCommand::OpenResultTable { tab, q } => self.open_result_table(tab, q),
                 TabCommand::SaveSnippet(key) => self.save_as_snippet_for(key),
+                TabCommand::OpenRestored { key, asked } => self.open_restored(key, asked),
                 TabCommand::RequestClose(key) => self.request_close_tab(key),
                 TabCommand::CloseTabsLeft(key) => self.close_tabs_left(key),
                 TabCommand::CloseTabsRight(key) => self.close_tabs_right(key),
@@ -1878,6 +1887,13 @@ impl SqlrApp {
             self.notify_as(
                 ToastKind::Info,
                 "A document tab stays on its connection: open another one",
+            );
+            return;
+        }
+        if self.tab(key).is_some_and(|t| t.restored.is_some()) {
+            self.notify_as(
+                ToastKind::Info,
+                "This tab stays on its connection: open another one",
             );
             return;
         }

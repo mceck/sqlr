@@ -95,6 +95,10 @@ pub(crate) fn refresh_editability(
                             Editability::Pending(table)
                         }
                         Some(LoadState::Loading) => Editability::Pending(table),
+                        // A failed reload of the description must not drop staged edits.
+                        Some(LoadState::Failed(_)) if tab.grid_pending() > 0 => {
+                            Editability::Pending(table)
+                        }
                         Some(LoadState::Failed(e)) => Editability::ReadOnly(format!(
                             "the description of {} failed: {}",
                             table.name, e.message
@@ -245,7 +249,7 @@ impl SqlrApp {
             ChangesAction::Discard => {
                 if let Some(t) = tab_mut(&mut self.dock, tab) {
                     if let Some(grid) = t.grids.get_mut(&q) {
-                        grid.discard_edits();
+                        grid.clear_edits();
                     }
                     t.value_edit = None;
                 }

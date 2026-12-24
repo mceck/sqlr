@@ -279,6 +279,16 @@ Refresh does nothing while the tab's query runs or its Changeset is being applie
 
 Results, pending edits and transactions belong to the closed tab and end with it. A reopened tab runs nothing on its own and connects the way opening that tab normally does; when the same object or panel is already open, its tab is focused instead. When the Connection was deleted in the meantime, a Toast says "The connection of the closed tab no longer exists" and that entry is dropped.
 
+**Open tabs across restarts.** The open tabs come back when sqlr starts again, in their order and with the same tab active. What is kept is the recipe Reopen closed tab uses, so an Editor or document tab gets its title, Connection, database and text back, and Results, pending edits and secrets are never written. Blank text tabs, an object still being created and the arrangement in split groups are not kept.
+
+- Nothing runs and nothing connects at startup. Text tabs are ready at once and connect on their first run. Any other tab says it is from the last session and offers **Connect and open**; it also opens by itself when it is shown while its Connection is live. A failed connection shows its message there with **Try again**.
+- A text tab whose Connection was deleted keeps its text without a Connection. Other tabs of a deleted Connection are dropped.
+- The tabs are written two seconds after a change and once more when sqlr closes, so a crash loses at most the last seconds of typing. A write that fails is told once.
+- The first window owns the file. A second window opened meanwhile neither restores tabs nor saves its own.
+- A file that cannot be read is renamed to `open-tabs.unreadable.json`, and a Toast says where it is. A tab this version does not know is skipped alone.
+
+**Quitting** asks "Quit and discard 2 pending changes?" when any tab holds edits that are not applied, and names the exports and Jobs it would stop. Open transactions are asked about next.
+
 ### Themes and fonts
 
 The themes are System, Light and Dark. System follows the operating system's setting and uses the dark theme when the operating system reports none. Each theme defines the background and surface colors, text at several emphasis levels, borders, the accent and its soft variant, semantic colors for success, warning and error, editor syntax colors, and a spacing scale that sets the toolbar, tab, status bar and control heights.
@@ -380,6 +390,8 @@ Updates are a background state machine in the app: idle, checking, offering, dow
 - **One apply chord for every kind of pending edit.** Users press ⌘S out of habit wherever they changed something. Routing it to the active surface's own Apply or Save keeps one rule to learn and reuses that surface's confirmations, instead of giving each editor its own chord.
 - **Discard has no default chord.** Discarding throws work away and cannot be undone, so it stays a Palette command until the user binds it.
 - **Closed tabs are remembered for the session only, without their data.** Reopening a mistake should be instant, but keeping Results or pending edits alive after a close would hold memory and sessions the user asked to release; the recipe to open the tab again is enough.
+- **Open tabs are restored without asking, and without connecting.** Scratch SQL is work even when nobody saved it, so quitting never has to ask about it. Connecting at startup would open tunnels, prompt for passwords and touch production servers only because a tab was left open.
+- **The open tabs live in their own file, not in `sqlr.db`.** The file is replaced whole through a rename, is readable by its owner only, and a damaged one costs neither History nor the Catalog cache.
 - **Close to the left and right stay inside the tab group.** A group is what its tab bar shows, so the neighbours are the tabs the user sees next to the clicked one; closing across split groups would close tabs the menu never showed.
 - **Conflicts only when scopes overlap.** The same chord can legitimately mean different things in the Editor, the Result grid and the Explorer (⌘D selects the next occurrence in the editor and duplicates rows in the grid), so conflict detection compares scopes rather than the whole window.
 - **A custom accent with contrast correction.** Users want their own color, and an unreadable button is worse than a slightly adjusted brand color.

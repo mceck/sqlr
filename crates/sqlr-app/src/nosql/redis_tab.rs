@@ -87,6 +87,11 @@ impl RedisTab {
         }
     }
 
+    /// Whether the value view holds an unsaved edit.
+    pub(crate) fn has_unsaved_edit(&self) -> bool {
+        self.value.has_unsaved_edit()
+    }
+
     /// Drops the value view's unsaved edit (Discard).
     pub(crate) fn discard_edit(&mut self) {
         self.value.discard_edit();

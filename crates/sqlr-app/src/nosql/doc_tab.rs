@@ -176,9 +176,21 @@ impl DocTab {
         }
     }
 
+    /// Closes every JSON editor without saving.
+    pub(crate) fn discard_json(&mut self) {
+        for view in self.views.values_mut() {
+            view.json.cancel();
+        }
+    }
+
     /// Whether a JSON view is editing or inserting a document.
     pub(crate) fn json_editing(&self) -> bool {
         self.views.values().any(|v| v.json.editing())
+    }
+
+    /// The documents whose JSON was changed and not saved.
+    pub(crate) fn unsaved(&self) -> usize {
+        self.views.values().filter(|v| v.json.changed()).count()
     }
 
     /// Whether the last run, or an edit of its documents, is still running.
