@@ -164,6 +164,10 @@ pub struct ErLayout {
 
 const LAYER_GAP: f32 = 80.0;
 const ROW_GAP: f32 = 30.0;
+/// Between two tables without a foreign key, side by side.
+const LONE_GAP: f32 = 32.0;
+/// Width over height the rows of tables without a foreign key aim at.
+const LONE_ASPECT: f32 = 1.6;
 const BARYCENTER_PASSES: usize = 4;
 
 /// A layered layout (Sugiyama style), deterministic: the same model gives the same boxes.
@@ -257,7 +261,9 @@ pub fn layout(model: &ErModel, measure: &dyn Fn(&ErTable) -> (f32, f32)) -> ErLa
     debug_assert_eq!(placed, n, "the graph is acyclic by construction");
     let depth = layer.iter().copied().max().unwrap_or(0) + 1;
     let mut columns: Vec<Vec<usize>> = vec![Vec::new(); depth];
-    for &v in &order {
+    let linked: BTreeSet<usize> = pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
+    let (joined, alone): (Vec<usize>, Vec<usize>) = order.iter().partition(|v| linked.contains(v));
+    for v in joined {
         columns[layer[v]].push(v);
     }
     // Barycenter ordering over the original (undirected) neighbours.
@@ -307,7 +313,8 @@ pub fn layout(model: &ErModel, measure: &dyn Fn(&ErTable) -> (f32, f32)) -> ErLa
     // Coordinates: layers left to right, boxes stacked top to bottom.
     let mut positions = vec![(0f32, 0f32); n];
     let mut x = 0f32;
-    for col in &columns {
+    let mut top = 0f32;
+    for col in columns.iter().filter(|col| !col.is_empty()) {
         let width = col.iter().map(|&v| sizes[v].0).fold(0f32, f32::max);
         let mut y = 0f32;
         for &v in col {
@@ -315,6 +322,24 @@ pub fn layout(model: &ErModel, measure: &dyn Fn(&ErTable) -> (f32, f32)) -> ErLa
             y += sizes[v].1 + ROW_GAP;
         }
         x += width + LAYER_GAP;
+        top = top.max(y);
+    }
+    // The tables without a foreign key: rows below, in name order. In one column they
+    // would make the diagram so tall that nothing in it can be read.
+    let area: f32 = alone
+        .iter()
+        .map(|&v| (sizes[v].0 + LONE_GAP) * (sizes[v].1 + ROW_GAP))
+        .sum();
+    let row_width = (area * LONE_ASPECT).sqrt().max(x - LAYER_GAP);
+    let (mut x, mut row_height) = (0f32, 0f32);
+    for &v in &alone {
+        if x > 0.0 && x + sizes[v].0 > row_width {
+            top += row_height + ROW_GAP;
+            (x, row_height) = (0.0, 0.0);
+        }
+        positions[v] = (x, top);
+        x += sizes[v].0 + LONE_GAP;
+        row_height = row_height.max(sizes[v].1);
     }
     ErLayout { positions, sizes }
 }
@@ -627,6 +652,29 @@ mod tests {
         assert_eq!(one, two, "the same model gives the same layout");
         assert_eq!(overlaps(&one), None);
         assert_eq!(one.positions.len(), 200);
+    }
+
+    #[test]
+    fn tables_without_foreign_keys_fill_rows_below_the_others() {
+        // Two linked tables and thirty on their own, as many small schemas have.
+        let tables: Vec<ErTable> = (0..32).map(|i| table(&format!("t{i:02}"), 4)).collect();
+        let model = ErModel {
+            tables,
+            edges: vec![edge(1, 0), edge(5, 5)],
+        };
+        let l = layout(&model, &measure);
+        assert_eq!(overlaps(&l), None);
+        let (w, h) = (0..32).fold((0f32, 0f32), |(w, h), i| {
+            let ((x, y), (bw, bh)) = (l.positions[i], l.sizes[i]);
+            (w.max(x + bw), h.max(y + bh))
+        });
+        assert!((0.8..3.0).contains(&(w / h)), "{w} x {h}");
+        // The linked ones come first, above every other.
+        let bottom = l.positions[0].1 + l.sizes[0].1;
+        assert!((2..32).all(|i| l.positions[i].1 > bottom));
+        // Rows read in name order.
+        assert!(l.positions[3].0 > l.positions[2].0);
+        assert_eq!(l.positions[3].1, l.positions[2].1);
     }
 
     #[test]

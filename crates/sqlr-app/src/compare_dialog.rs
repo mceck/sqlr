@@ -343,7 +343,7 @@ impl CompareDialog {
         };
         let header = self.script_header(conns);
         match engine.migration_script(&self.t_conn, diffs, &self.excluded, &header) {
-            Ok(text) => self.script_tab(text),
+            Ok(text) => self.script_tab(conns, text),
             Err(e) => {
                 self.error = Some(e.message);
                 CompareEvent::None
@@ -359,8 +359,16 @@ impl CompareDialog {
     }
 
     /// The tab of the script: in the target's database, the one the script changes.
-    fn script_tab(&self, text: String) -> CompareEvent {
-        let database = self.t_database.trim();
+    fn script_tab(&self, conns: &[ConnChoice], text: String) -> CompareEvent {
+        let one = conns
+            .iter()
+            .any(|c| c.id == self.t_conn && c.database_is_schema);
+        let database = if one {
+            &self.t_schema
+        } else {
+            &self.t_database
+        }
+        .trim();
         CompareEvent::OpenScript {
             conn: self.t_conn.clone(),
             database: (!database.is_empty()).then(|| database.to_string()),
@@ -575,10 +583,16 @@ mod tests {
             CompareDialog::side_name(&mysql, "a", "shop", "shop"),
             "A · shop"
         );
-        let CompareEvent::OpenScript { database, .. } = dialog.script_tab(String::new()) else {
+        let CompareEvent::OpenScript { database, .. } = dialog.script_tab(&conns, String::new())
+        else {
             panic!("a script to open");
         };
         assert_eq!(database.as_deref(), Some("copy"));
+        let CompareEvent::OpenScript { database, .. } = dialog.script_tab(&mysql, String::new())
+        else {
+            panic!("a script to open");
+        };
+        assert_eq!(database.as_deref(), Some("shop"));
     }
 
     #[test]
