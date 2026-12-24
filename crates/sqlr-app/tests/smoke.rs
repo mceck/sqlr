@@ -3333,7 +3333,10 @@ fn failed_connection_retries_inline() {
         },
     );
     h.get_by_label("Expand fake-conn").click();
-    wait_for_label(&mut h, "Could not connect: connection refused");
+    wait_for_label(
+        &mut h,
+        "Nothing is listening at fake-host (connection refused). Check the port and that the server is running.",
+    );
     let before = driver.connects().len();
     h.get_by_label("Retry").click();
     step_until(&mut h, "the second connect", |_| {
@@ -4249,7 +4252,11 @@ fn a_run_on_an_unreachable_server_offers_the_way_out() {
     replace_text(&mut h, "select 1");
     press(&mut h, Modifiers::COMMAND, Key::Enter);
     wait_for_label(&mut h, "Reconnect");
-    assert!(h.query_all_by_label("connection refused").next().is_some());
+    assert!(
+        h.query_all_by_label_contains("Nothing is listening at fake-host")
+            .next()
+            .is_some()
+    );
     assert!(h.query_by_label("not connected").is_none());
     let before = driver.connects().len();
     h.get_by_label("Reconnect").click();

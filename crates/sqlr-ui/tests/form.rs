@@ -178,6 +178,38 @@ fn test_status_is_shown() {
     h.get_by_label("refused");
 }
 
+#[test]
+fn a_wrong_value_is_named_under_its_field() {
+    let mut h = harness("db");
+    h.state_mut()
+        .state
+        .values
+        .insert("port".into(), "70000".into());
+    h.run_steps(2);
+    let field = h
+        .get_all_by_label_contains("Port")
+        .find(|n| n.value().as_deref() == Some("70000"))
+        .unwrap()
+        .rect();
+    let said = h
+        .get_all_by_label("Port must be 1–65535")
+        .map(|n| n.rect().top() - field.bottom())
+        .fold(f32::MAX, f32::min);
+    assert!((0.0..16.0).contains(&said), "{said} below the field");
+}
+
+#[test]
+fn only_what_the_server_sees_makes_another_connection() {
+    let m = manifest();
+    let tested = FormState::new(&m);
+    let mut now = tested.clone();
+    now.name = "x".into();
+    now.secrets.insert("password".into(), String::new());
+    assert!(now.connects_like(&tested));
+    now.secrets.insert("password".into(), "p".into());
+    assert!(!now.connects_like(&tested));
+}
+
 fn rich_field(
     key: &str,
     label: &str,

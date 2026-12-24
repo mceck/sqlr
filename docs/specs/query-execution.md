@@ -173,7 +173,7 @@ A Session is read-only when its profile says so, when the `safety.read_only` Saf
 | Production | red | Manual | on | on | off | 10 min |
 
 - Built-in profiles can be edited and reset; users can add their own. A profile has an id, a name, a color (which tints the toolbar, the tabs and the Connection in the explorer, overriding the Connection's own color), a commit mode, confirm writes, confirm destructive, read-only and an idle transaction timeout in minutes.
-- Profiles live in `profiles.toml` (see [Connections](connections.md)); a Connection stores its profile id in `connections.toml`, Development when it has none. The engine loads and saves profiles on its `sqlr.db` worker; the profiles window lists built-ins first, then user profiles by name.
+- Profiles live in `profiles.toml` (see [Connections](connections.md)); a Connection stores its profile id in `connections.toml`, Development when it has none. The engine loads and saves profiles on its `sqlr.db` worker; the profiles window lists built-ins first, then user profiles by name. Looking at another profile keeps the edits of the first one, marked in the list; Save writes every edited profile, each with its own name, and closing with unsaved edits asks first. Deleting a user profile and resetting a built-in ask too, and apply at once.
 - The Safety flags `safety.read_only`, `safety.confirm_writes` and `safety.confirm_destructive` can only tighten a profile: when switched on at the global, profile or Connection level they add to the profile's own flags, and nothing turns a profile's flag off (see [Settings and workspace](settings-and-workspace.md)).
 
 ### Confirmations and production safeguards

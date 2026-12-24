@@ -292,3 +292,9 @@ Ticked when fixed.
 - [x] In a split below, the editor kept its height and left no row of the result in sight.
 - [x] A strip with more tabs than fit pushed the tab's content down by a scroll bar.
 - [x] "Open transactions on …" for a single one.
+- [x] Importing connections never recognised one made in sqlr as already saved: the form writes the switch and the port of a tunnel that is off.
+- [x] The profile window dropped the edits, and a new profile, when another one was chosen; a user profile was deleted without asking; the reset question was far from its button.
+- [x] A connection test started with a wrong port, could not be stopped, and its old outcome stayed after the values changed.
+- [x] "Connection refused (os error 61)" and the like did not name the server nor say what to check; the tree cut the reason off.
+- [x] A wrong value was named at the end of the form, not under its field; free properties were out of the form's columns.
+- [x] Export and import: driver ids in place of names, "TLS" for a mode that may go without it, boxes without a name, Select all beyond the search, "1 migration notes", a recognised format named for a file that was not.

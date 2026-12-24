@@ -21,6 +21,8 @@ struct Row {
     /// The client this connection is read from; empty when exporting.
     origin: String,
     config: ConnectionConfig,
+    /// The driver's name; its id when it is not installed.
+    driver_name: String,
     selected: bool,
     disabled: Option<String>,
     notes: Vec<Note>,
@@ -31,6 +33,8 @@ pub(crate) struct MigrationDialog {
     id: String,
     importing: bool,
     format: ClientFormat,
+    /// The last file or text read had a format sqlr knows, `format`.
+    recognized: bool,
     rows: Vec<Row>,
     sources: Vec<DetectedSource>,
     source: usize,
@@ -59,6 +63,29 @@ fn connection_detail(c: &ConnectionConfig) -> String {
     .map(String::as_str)
     .collect::<Vec<_>>()
     .join("  ·  ")
+}
+
+/// Whether the connection never goes unencrypted; "prefer" gives way to a plain one.
+fn requires_tls(c: &ConnectionConfig) -> bool {
+    c.values.get("ssl_mode").is_some_and(|mode| {
+        !matches!(
+            mode.as_str(),
+            "" | "disable" | "disabled" | "allow" | "prefer" | "preferred"
+        )
+    })
+}
+
+impl Row {
+    fn matches(&self, filter: &str) -> bool {
+        let text = format!(
+            "{} {} {} {}",
+            self.config.name,
+            connection_detail(&self.config),
+            self.driver_name,
+            self.origin
+        );
+        text.to_lowercase().contains(&filter.trim().to_lowercase())
+    }
 }
 
 fn chip(ui: &mut egui::Ui, text: &str, fg: egui::Color32, bg: egui::Color32) -> egui::Response {
@@ -116,9 +143,17 @@ fn connection_row(ui: &mut egui::Ui, p: &theme::Palette, index: usize, r: &mut R
             .max_rect(inner)
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
         |ui| {
-            toggle = ui
-                .add_enabled(!disabled, egui::Checkbox::without_text(&mut r.selected))
-                .changed();
+            let check = ui.add_enabled(!disabled, egui::Checkbox::without_text(&mut r.selected));
+            let selected = r.selected;
+            check.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::Checkbox,
+                    !disabled,
+                    selected,
+                    format!("Select {}", c.name),
+                )
+            });
+            toggle = check.changed();
             ui.add_space(Spacing::S);
             let (tile, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
             ui.painter().rect_filled(tile, 8, p.bg_input);
@@ -154,7 +189,7 @@ fn connection_row(ui: &mut egui::Ui, p: &theme::Palette, index: usize, r: &mut R
                 let ssh = c.values.get("ssh_enabled").is_some_and(|v| v == "true");
                 for tag in [
                     ssh.then_some("SSH"),
-                    c.values.contains_key("ssl_mode").then_some("TLS"),
+                    requires_tls(c).then_some("TLS"),
                     c.profile.as_deref(),
                 ]
                 .into_iter()
@@ -162,7 +197,7 @@ fn connection_row(ui: &mut egui::Ui, p: &theme::Palette, index: usize, r: &mut R
                 {
                     chip(ui, tag, p.success, p.bg_input);
                 }
-                chip(ui, &c.driver, p.text_muted, p.bg_input);
+                chip(ui, &r.driver_name, p.text_muted, p.bg_input);
             });
         },
     );
@@ -177,6 +212,7 @@ impl MigrationDialog {
             id: uuid::Uuid::new_v4().to_string(),
             importing,
             format: ClientFormat::Sqlr,
+            recognized: false,
             rows: vec![],
             sources: vec![],
             source: 0,
@@ -247,8 +283,12 @@ impl MigrationDialog {
                 .get(index)
                 .cloned()
                 .unwrap_or_else(|| default_origin.clone());
+            let driver_name = drivers
+                .get(&config.driver)
+                .map_or_else(|| config.driver.clone(), |d| d.manifest().name.clone());
             self.rows.push(Row {
                 origin,
+                driver_name,
                 credentials,
                 config,
                 selected: !duplicate,
@@ -278,13 +318,18 @@ impl MigrationDialog {
         self.busy = false;
         match result {
             MigrationResult::Sources { sources, batch } => {
-                self.source_label = format!("All detected sources ({})", sources.len());
+                self.source_label = if sources.is_empty() {
+                    "No other client found on this computer".into()
+                } else {
+                    format!("All detected sources ({})", sources.len())
+                };
                 self.sources = sources;
                 self.source = 0;
                 self.load(batch, existing, drivers);
             }
             MigrationResult::Loaded { format, batch } => {
                 self.format = format;
+                self.recognized = true;
                 self.load(batch, existing, drivers);
             }
             MigrationResult::Imported(count) => {
@@ -297,7 +342,10 @@ impl MigrationDialog {
                 self.warnings = warnings;
                 self.done = Some(format!("Connections exported to {}", path.display()));
             }
-            MigrationResult::Error(e) => self.error = Some(e.to_string()),
+            MigrationResult::Error(e) => {
+                self.error = Some(e.to_string());
+                self.recognized = false;
+            }
         }
     }
 
@@ -468,7 +516,7 @@ impl MigrationDialog {
                                     }
                                 });
                                 ui.add_space(Spacing::S);
-                                let recognized = if self.source == usize::MAX {
+                                let recognized = if self.source == usize::MAX && self.recognized {
  format!("  Recognized format: {}.", self.format.label())
  } else {
  String::new()
@@ -486,6 +534,7 @@ impl MigrationDialog {
                                     ui.label("Export to");
                                     ComboBox::from_id_salt("migration-format")
                                         .selected_text(self.format.label())
+                                        .height(320.0)
                                         .show_ui(ui, |ui| {
                                             for f in ClientFormat::ALL {
                                                 ui.selectable_value(&mut self.format, f, f.label());
@@ -522,7 +571,11 @@ impl MigrationDialog {
                         } else if !self.include_credentials {
                             ui.add_space(Spacing::S);
                             ui.label(
-                                RichText::new("Passwords stay in each client's credential store. Enter them when connecting in the destination client.")
+                                RichText::new(if self.importing {
+                                    "Passwords are not read from other clients: sqlr asks for them when it connects."
+                                } else {
+                                    "The file holds no passwords: enter them again after importing it."
+                                })
                                 .small()
                                 .color(p.text_muted),
                             );
@@ -565,12 +618,12 @@ impl MigrationDialog {
                                     .desired_width(240.0),
                             );
                             if ui.button("Select all").clicked() {
-                                for r in &mut self.rows {
+                                for r in self.rows.iter_mut().filter(|r| r.matches(&self.filter)) {
                                     r.selected = r.disabled.is_none();
                                 }
                             }
                             if ui.button("Select none").clicked() {
-                                for r in &mut self.rows {
+                                for r in self.rows.iter_mut().filter(|r| r.matches(&self.filter)) {
                                     r.selected = false;
                                 }
                             }
@@ -587,27 +640,21 @@ impl MigrationDialog {
                             });
                         });
                         ui.add_space(Spacing::S);
-                        let filter = self.filter.to_lowercase();
                         egui::ScrollArea::vertical()
                             .id_salt("migration-connections")
                             .max_height(list_height)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
+                                let mut none = true;
                                 for (i, r) in self.rows.iter_mut().enumerate() {
-                                    if !filter.is_empty()
-                                        && !format!(
-                                            "{} {} {}",
-                                            r.config.name,
-                                            connection_detail(&r.config),
-                                            r.origin
-                                        )
-                                            .to_lowercase()
-                                            .contains(&filter)
-                                    {
-                                        continue;
+                                    if r.matches(&self.filter) {
+                                        none = false;
+                                        connection_row(ui, &p, i, r);
                                     }
-                                    connection_row(ui, &p, i, r);
+                                }
+                                if none {
+                                    theme::hint(ui, "No connection matches the search.");
                                 }
                             });
                     });
@@ -633,14 +680,19 @@ impl MigrationDialog {
                     .iter()
                     .filter(|r| r.selected && r.disabled.is_none())
                     .count();
-                let label = format!(
-                    "{} {selected} connection{}{}",
-                    if self.importing { "Import" } else { "Export" },
-                    if selected == 1 { "" } else { "s" },
-                    if self.importing { "" } else { "…" }
-                );
+                let what = match selected {
+                    0 => "connections".to_string(),
+                    n => sqlr_core::counted(n, "connection"),
+                };
+                let label = if self.importing {
+                    format!("Import {what}")
+                } else {
+                    format!("Export {what}…")
+                };
                 let blocked = if waiting {
                     Some("")
+                } else if self.rows.is_empty() {
+                    Some("Choose a file or paste the connections")
                 } else if selected == 0 {
                     Some("Select at least one connection")
                 } else {
@@ -676,16 +728,19 @@ impl MigrationDialog {
 
     fn warning_ui(&self, ui: &mut egui::Ui) {
         if !self.warnings.is_empty() {
-            ui.collapsing(format!("{} migration notes", self.warnings.len()), |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("migration-notes")
-                    .max_height(120.0)
-                    .show(ui, |ui| {
-                        for warning in &self.warnings {
-                            ui.label(warning);
-                        }
-                    });
-            });
+            ui.collapsing(
+                sqlr_core::counted(self.warnings.len(), "migration note"),
+                |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("migration-notes")
+                        .max_height(120.0)
+                        .show(ui, |ui| {
+                            for warning in &self.warnings {
+                                ui.label(warning);
+                            }
+                        });
+                },
+            );
         }
     }
 }
@@ -716,6 +771,9 @@ impl SqlrApp {
             .iter()
             .map(|c| Row {
                 origin: String::new(),
+                driver_name: self
+                    .manifest(&c.driver)
+                    .map_or_else(|| c.driver.clone(), |m| m.name),
                 config: c.clone(),
                 selected: true,
                 disabled: None,
@@ -863,6 +921,69 @@ mod tests {
     }
 
     #[test]
+    fn only_a_mode_that_never_falls_back_counts_as_tls() {
+        let mut c = ConnectionConfig {
+            id: "c".into(),
+            name: "c".into(),
+            driver: "postgres".into(),
+            group: None,
+            color: None,
+            values: Default::default(),
+            profile: None,
+            save_secrets: true,
+            agent_access: Default::default(),
+        };
+        for (mode, tls) in [
+            ("disable", false),
+            ("prefer", false),
+            ("preferred", false),
+            ("require", true),
+            ("verify_full", true),
+        ] {
+            c.values.insert("ssl_mode".into(), mode.into());
+            assert_eq!(requires_tls(&c), tls, "{mode}");
+        }
+    }
+
+    #[test]
+    fn select_none_and_all_act_on_what_the_search_shows() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = harness(dir.path(), (900.0, 700.0));
+        let row = |name: &str| Row {
+            origin: String::new(),
+            driver_name: "PostgreSQL".into(),
+            config: ConnectionConfig {
+                id: name.into(),
+                name: name.into(),
+                driver: "postgres".into(),
+                group: None,
+                color: None,
+                values: Default::default(),
+                profile: None,
+                save_secrets: true,
+                agent_access: Default::default(),
+            },
+            selected: true,
+            disabled: None,
+            notes: vec![],
+            credentials: Default::default(),
+        };
+        h.state_mut().dialog.importing = false;
+        h.state_mut().dialog.rows = vec![row("sales"), row("stock")];
+        h.state_mut().dialog.filter = "sal".into();
+        h.run_steps(3);
+        assert!(h.query_by_label("Select stock").is_none());
+        h.get_by_label("Select none").click();
+        h.run_steps(2);
+        let left = h.state().dialog.selected();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].name, "stock");
+        h.state_mut().dialog.filter = "zzz".into();
+        h.run_steps(2);
+        h.get_by_label("No connection matches the search.");
+    }
+
+    #[test]
     fn duplicates_are_unselected_and_cancel_saves_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = harness(dir.path(), (1100.0, 760.0));
@@ -932,6 +1053,7 @@ mod tests {
         other.name = "Analytics".into();
         other.driver = "redis".into();
         h.state_mut().dialog.rows.push(Row {
+            driver_name: "PostgreSQL".into(),
             origin: "DBeaver".into(),
             config: other,
             selected: false,

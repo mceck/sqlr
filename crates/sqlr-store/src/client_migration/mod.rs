@@ -277,12 +277,25 @@ pub fn same_connection(a: &ConnectionConfig, b: &ConnectionConfig) -> bool {
                 "oracle" => "1521",
                 "mongodb" => "27017",
                 "redis" => "6379",
+                "elasticsearch" => "9200",
                 _ => "",
             },
             p => p,
         }
     }
+    // The form writes the switch and the port of a tunnel that is off too.
+    fn ssh(c: &ConnectionConfig) -> Option<[&str; 3]> {
+        (value(c, "ssh_enabled") == "true").then(|| {
+            let port = value(c, "ssh_port");
+            [
+                value(c, "ssh_host"),
+                if port.is_empty() { "22" } else { port },
+                value(c, "ssh_user"),
+            ]
+        })
+    }
     a.driver == b.driver
+        && ssh(a) == ssh(b)
         && port(a) == port(b)
         && value(a, "host").eq_ignore_ascii_case(value(b, "host"))
         && [
@@ -294,11 +307,56 @@ pub fn same_connection(a: &ConnectionConfig, b: &ConnectionConfig) -> bool {
             "service_name",
             "sid",
             "instance",
-            "ssh_enabled",
-            "ssh_host",
-            "ssh_port",
-            "ssh_user",
         ]
         .iter()
         .all(|k| value(a, k) == value(b, k))
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    fn cfg(values: &[(&str, &str)]) -> ConnectionConfig {
+        ConnectionConfig {
+            id: "c".into(),
+            name: "c".into(),
+            driver: "postgres".into(),
+            group: None,
+            color: None,
+            values: values
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect(),
+            profile: None,
+            save_secrets: true,
+            agent_access: AgentAccess::None,
+        }
+    }
+
+    #[test]
+    fn a_tunnel_that_is_off_does_not_make_another_connection() {
+        let read = cfg(&[("host", "db"), ("user", "u")]);
+        let saved = cfg(&[
+            ("host", "DB"),
+            ("port", "5432"),
+            ("user", "u"),
+            ("ssh_enabled", "false"),
+            ("ssh_port", "22"),
+            ("ssh_auth", "password"),
+        ]);
+        assert!(same_connection(&read, &saved));
+
+        let tunnel = |port: &str| {
+            cfg(&[
+                ("host", "db"),
+                ("user", "u"),
+                ("ssh_enabled", "true"),
+                ("ssh_host", "jump"),
+                ("ssh_port", port),
+            ])
+        };
+        assert!(!same_connection(&read, &tunnel("22")));
+        assert!(same_connection(&tunnel(""), &tunnel("22")));
+        assert!(!same_connection(&tunnel("2222"), &tunnel("22")));
+    }
 }

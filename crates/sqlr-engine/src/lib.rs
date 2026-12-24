@@ -10,6 +10,7 @@ mod admin;
 mod apply;
 mod catalog;
 mod compare;
+mod connect_error;
 mod docs;
 mod drivers;
 mod engine;

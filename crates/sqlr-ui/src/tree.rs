@@ -1137,10 +1137,8 @@ fn render_row(
             row_ui(ui, |ui| {
                 ui.add_space(*depth as f32 * INDENT + ARROW_WIDTH);
                 icons::paint(ui, icons::WARNING, palette.error);
-                let text = format!(
-                    "Could not connect: {}",
-                    crate::text::first_line(message, 80)
-                );
+                // The reason alone: there is little room, and the red says that it failed.
+                let text = crate::text::first_line(message, 200);
                 ui.add(
                     egui::Label::new(RichText::new(text).color(palette.error))
                         .selectable(false)

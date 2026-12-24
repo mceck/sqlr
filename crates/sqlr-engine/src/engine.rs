@@ -2670,7 +2670,8 @@ impl Shared {
                 ErrorKind::Timeout,
                 format!("Connecting timed out after {} s", limit.as_secs()),
             )),
-        };
+        }
+        .map_err(|e| crate::connect_error::explain(&cfg, e));
         let op_state = match &outcome {
             Ok(_) => crate::OperationState::Done { ok: true },
             Err(e) if e.kind == ErrorKind::Cancelled => crate::OperationState::Cancelled,

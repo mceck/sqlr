@@ -22,22 +22,90 @@ const COLORS: [[u8; 3]; 6] = [
 ];
 
 pub struct ProfilesDialog {
-    /// The profile being edited (a copy, saved on "Save").
+    /// The profile shown (a copy, written on "Save").
     draft: ConnectionProfile,
-    /// The draft is a new user profile not saved yet.
-    new: bool,
+    /// The other profiles edited or added meanwhile: nothing is lost by looking at another.
+    others: Vec<ConnectionProfile>,
     error: Option<String>,
-    confirm_reset: bool,
+    ask: Option<Ask>,
+    /// The name of a new profile takes the focus, selected, to be typed over.
+    focus_name: bool,
+}
+
+/// What the window asks before it goes on.
+#[derive(Clone, Copy, PartialEq)]
+enum Ask {
+    /// Delete the profile shown, or reset it when it is a built-in.
+    Remove,
+    Discard,
 }
 
 impl ProfilesDialog {
     fn editing(profile: &ConnectionProfile) -> Self {
         Self {
             draft: profile.clone(),
-            new: false,
+            others: Vec::new(),
             error: None,
-            confirm_reset: false,
+            ask: None,
+            focus_name: false,
         }
+    }
+
+    /// Shows `profile`, or its draft, and keeps the draft shown until now.
+    fn switch(&mut self, profile: &ConnectionProfile) {
+        let next = self
+            .others
+            .iter()
+            .position(|p| p.id == profile.id)
+            .map_or_else(|| profile.clone(), |i| self.others.remove(i));
+        self.others.retain(|p| p.id != self.draft.id);
+        if next.id != self.draft.id {
+            self.others.push(std::mem::replace(&mut self.draft, next));
+        }
+        self.error = None;
+        self.focus_name = false;
+    }
+
+    /// The drafts that differ from the `saved` profiles.
+    fn changed(&self, saved: &[ConnectionProfile]) -> Vec<ConnectionProfile> {
+        std::iter::once(&self.draft)
+            .chain(&self.others)
+            .filter(|d| !saved.contains(d))
+            .cloned()
+            .collect()
+    }
+
+    /// The saved profiles as edited here, then the new ones.
+    fn listed(&self, saved: &[ConnectionProfile]) -> Vec<ConnectionProfile> {
+        let changed = self.changed(saved);
+        let edited = |p: &ConnectionProfile| changed.iter().find(|c| c.id == p.id).cloned();
+        let mut out: Vec<_> = saved
+            .iter()
+            .map(|p| edited(p).unwrap_or_else(|| p.clone()))
+            .collect();
+        for new in &changed {
+            if !out.iter().any(|p| p.id == new.id) {
+                out.push(new.clone());
+            }
+        }
+        out
+    }
+
+    /// Why nothing can be saved.
+    fn blocked(&self, saved: &[ConnectionProfile]) -> Option<&'static str> {
+        if self.changed(saved).is_empty() {
+            return Some("No unsaved changes");
+        }
+        let listed = self.listed(saved);
+        let name = |p: &ConnectionProfile| p.name.trim().to_lowercase();
+        if listed.iter().any(|p| name(p).is_empty()) {
+            return Some("Enter a name");
+        }
+        listed
+            .iter()
+            .enumerate()
+            .any(|(i, p)| listed[..i].iter().any(|q| name(q) == name(p)))
+            .then_some("Two profiles have the same name")
     }
 }
 
@@ -51,12 +119,13 @@ enum ProfileAction {
     Close,
 }
 
-/// One profile in the left list: a color dot and the name.
+/// One profile in the left list: a color dot, the name and a mark while it is not saved.
 fn profile_row(
     ui: &mut egui::Ui,
     name: &str,
     color: Option<[u8; 3]>,
     selected: bool,
+    unsaved: bool,
 ) -> egui::Response {
     let p = theme::palette(ui.ctx());
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
@@ -79,15 +148,30 @@ fn profile_row(
                 .circle_stroke(dot, 4.5, Stroke::new(1.0, p.text_disabled));
         }
     }
-    ui.painter().text(
-        egui::pos2(rect.left() + 30.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        name,
-        FontId::proportional(13.0),
+    let galley = ui
+        .painter()
+        .layout_no_wrap(name.to_string(), FontId::proportional(13.0), p.text);
+    let clip = rect.with_max_x(rect.right() - 20.0);
+    ui.painter().with_clip_rect(clip).galley(
+        egui::pos2(rect.left() + 30.0, rect.center().y - galley.size().y / 2.0),
+        galley,
         p.text,
     );
+    if unsaved {
+        ui.painter().text(
+            egui::pos2(rect.right() - 10.0, rect.center().y),
+            Align2::CENTER_CENTER,
+            "•",
+            FontId::proportional(15.0),
+            p.accent,
+        );
+    }
     response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, selected, name));
-    response.on_hover_text(name)
+    response.on_hover_text(if unsaved {
+        format!("{name} (not saved yet)")
+    } else {
+        name.to_string()
+    })
 }
 
 /// One row of the profile form: a fixed label column and its control, with a micro gap
@@ -133,6 +217,51 @@ fn color_row(ui: &mut egui::Ui, color: &mut Option<[u8; 3]>) {
     });
 }
 
+/// The question over the window; the answer once given.
+fn ask_ui(ctx: &egui::Context, ask: Ask, profile: &ConnectionProfile) -> Option<bool> {
+    let builtin = ConnectionProfile::is_builtin(&profile.id);
+    let (title, action, text) = match ask {
+        Ask::Discard => (
+            "Discard changes",
+            "Discard",
+            "What you changed in the profiles is not saved.".to_string(),
+        ),
+        Ask::Remove if builtin => (
+            "Reset profile",
+            "Reset",
+            format!(
+                "Give \"{}\" its original name, color and behavior?",
+                profile.name
+            ),
+        ),
+        Ask::Remove => (
+            "Delete profile",
+            "Delete",
+            format!("Delete the profile \"{}\"?", profile.name),
+        ),
+    };
+    let dismiss = if ask == Ask::Discard {
+        "Keep editing"
+    } else {
+        "Cancel"
+    };
+    let spec = crate::confirm::ConfirmSpec::new(
+        Id::new("profiles_ask"),
+        theme::icons::CONNECTION,
+        title,
+        action,
+    )
+    .dismiss(dismiss);
+    crate::confirm::confirm_modal(
+        ctx,
+        spec,
+        |ui| {
+            ui.label(text);
+        },
+        |_| {},
+    )
+}
+
 impl SqlrApp {
     pub(crate) fn open_profiles(&mut self) {
         self.reload_profiles();
@@ -162,19 +291,6 @@ impl SqlrApp {
         .min_body_height(240.0)
         .body_margin(Margin::ZERO)
         .show(ctx, |d| {
-            if dialog.confirm_reset {
-                d.top(|ui| {
-                    ui.label(format!("Reset only {} to its defaults?", dialog.draft.name));
-                    ui.horizontal(|ui| {
-                        if ui.button("Cancel reset").clicked() {
-                            dialog.confirm_reset = false;
-                        }
-                        if ui.button("Confirm reset").clicked() {
-                            action = Some(ProfileAction::Delete);
-                        }
-                    });
-                });
-            }
             d.body(|ui| {
                 egui::Panel::left(Id::new("profiles_list"))
                     .resizable(false)
@@ -193,12 +309,18 @@ impl SqlrApp {
                             // Leaves room for "New profile" under the list.
                             .max_height((ui.available_height() - 40.0).max(60.0))
                             .show(ui, |ui| {
-                                for profile in profiles {
-                                    let selected = !dialog.new && profile.id == dialog.draft.id;
-                                    if profile_row(ui, &profile.name, profile.color, selected)
-                                        .clicked()
-                                    {
-                                        action = Some(ProfileAction::Select(profile.clone()));
+                                for profile in dialog.listed(profiles) {
+                                    let selected = profile.id == dialog.draft.id;
+                                    let unsaved = !profiles.contains(&profile);
+                                    let row = profile_row(
+                                        ui,
+                                        &profile.name,
+                                        profile.color,
+                                        selected,
+                                        unsaved,
+                                    );
+                                    if row.clicked() && !selected {
+                                        action = Some(ProfileAction::Select(profile));
                                     }
                                 }
                             });
@@ -217,17 +339,28 @@ impl SqlrApp {
                             theme::scroll_body(ui, "profile_form", height, height, |ui| {
                                 let d = &mut dialog.draft;
                                 theme::section_title(ui, "Profile");
-                                theme::hint(
-                                    ui,
-                                    "Color and transaction behavior of its connections.",
-                                );
-                                ui.add_space(Spacing::L);
+                                ui.add_space(Spacing::M);
                                 setting_row(ui, "Name", |ui| {
-                                    text_edit(
+                                    let field = text_edit(
                                         ui,
                                         TextEdit::singleline(&mut d.name)
                                             .desired_width(f32::INFINITY),
                                     );
+                                    if std::mem::take(&mut dialog.focus_name) {
+                                        field.request_focus();
+                                        let mut state = egui::text_edit::TextEditState::load(
+                                            ui.ctx(),
+                                            field.id,
+                                        )
+                                        .unwrap_or_default();
+                                        state.cursor.set_char_range(Some(
+                                            egui::text::CCursorRange::two(
+                                                egui::text::CCursor::new(0),
+                                                egui::text::CCursor::new(d.name.chars().count()),
+                                            ),
+                                        ));
+                                        state.store(ui.ctx(), field.id);
+                                    }
                                 });
                                 setting_row(ui, "Color", |ui| color_row(ui, &mut d.color));
                                 ui.add_space(Spacing::M);
@@ -268,7 +401,11 @@ impl SqlrApp {
                                         timeout,
                                         DragValue::new(&mut minutes).range(1..=1440),
                                     );
-                                    ui.label("min");
+                                    ui.allocate_ui_with_layout(
+                                        vec2(40.0, ui.spacing().interact_size.y),
+                                        Layout::left_to_right(Align::Center),
+                                        |ui| ui.label("min"),
+                                    );
                                     d.idle_tx_timeout_min = timeout.then_some(minutes);
                                 });
                                 if let Some(error) = &dialog.error {
@@ -279,12 +416,7 @@ impl SqlrApp {
                         });
                 });
             });
-            let blocked = dialog
-                .draft
-                .name
-                .trim()
-                .is_empty()
-                .then_some("Enter a name");
+            let blocked = dialog.blocked(profiles);
             d.footer(|f| {
                 let builtin = ConnectionProfile::is_builtin(&dialog.draft.id);
                 let label = if builtin {
@@ -292,10 +424,11 @@ impl SqlrApp {
                 } else {
                     "Delete"
                 };
-                if f.secondary(label, !dialog.new) {
-                    if builtin {
-                        dialog.confirm_reset = true;
+                if f.secondary(label, true) {
+                    if profiles.iter().any(|p| p.id == dialog.draft.id) {
+                        dialog.ask = Some(Ask::Remove);
                     } else {
+                        // A new one, never saved: there is nothing to confirm.
                         action = Some(ProfileAction::Delete);
                     }
                 }
@@ -306,33 +439,42 @@ impl SqlrApp {
             });
         });
         if response.closed && action.is_none() {
-            action = Some(ProfileAction::Close);
+            if dialog.changed(profiles).is_empty() {
+                action = Some(ProfileAction::Close);
+            } else {
+                dialog.ask = Some(Ask::Discard);
+            }
+        }
+        if let Some(ask) = dialog.ask
+            && let Some(yes) = ask_ui(ctx, ask, &dialog.draft)
+        {
+            dialog.ask = None;
+            if yes {
+                action = Some(match ask {
+                    Ask::Remove => ProfileAction::Delete,
+                    Ask::Discard => ProfileAction::Close,
+                });
+            }
         }
         match action {
             None => {}
             Some(ProfileAction::Close) => self.profiles_dialog = None,
-            Some(ProfileAction::Select(p)) => {
-                self.profiles_dialog = Some(ProfilesDialog::editing(&p));
-            }
+            Some(ProfileAction::Select(p)) => dialog.switch(&p),
             Some(ProfileAction::New) => {
                 let draft = ConnectionProfile {
                     id: uuid::Uuid::new_v4().to_string(),
                     name: "New profile".into(),
                     ..ConnectionProfile::development()
                 };
-                self.profiles_dialog = Some(ProfilesDialog {
-                    draft,
-                    new: true,
-                    error: None,
-                    confirm_reset: false,
-                });
+                dialog.switch(&draft);
+                dialog.focus_name = true;
             }
             Some(ProfileAction::Save) => {
-                let mut draft = dialog.draft.clone();
-                draft.name = draft.name.trim().to_string();
-                self.engine
-                    .save_profile(self.config_dir.clone(), draft.clone());
-                self.profiles_dialog = Some(ProfilesDialog::editing(&draft));
+                for mut draft in dialog.changed(profiles) {
+                    draft.name = draft.name.trim().to_string();
+                    self.engine.save_profile(self.config_dir.clone(), draft);
+                }
+                self.profiles_dialog = None;
             }
             Some(ProfileAction::Delete) => {
                 let id = dialog.draft.id.clone();
@@ -342,14 +484,23 @@ impl SqlrApp {
                     }
                     return;
                 }
-                self.engine
-                    .delete_profile(self.config_dir.clone(), id.clone());
+                if self.profiles.iter().any(|p| p.id == id) {
+                    self.engine
+                        .delete_profile(self.config_dir.clone(), id.clone());
+                }
                 // A reset built-in shows its defaults; a deleted profile shows the first.
                 let next = ConnectionProfile::builtins()
                     .into_iter()
                     .find(|p| p.id == id)
                     .unwrap_or_else(ConnectionProfile::development);
-                self.profiles_dialog = Some(ProfilesDialog::editing(&next));
+                if let Some(dialog) = &mut self.profiles_dialog {
+                    if next.id == id {
+                        dialog.draft = next;
+                    } else {
+                        dialog.switch(&next);
+                        dialog.others.retain(|p| p.id != id);
+                    }
+                }
             }
         }
     }
@@ -392,10 +543,35 @@ mod tests {
         h.run_steps(3);
         h.get_by_label("Reset to defaults").click();
         h.run_steps(2);
-        h.get_by_label("Confirm reset");
-        h.get_by_label("Cancel reset").click();
+        h.get_by_label("Give \"Development\" its original name, color and behavior?");
+        h.get_all_by_label("Cancel").last().unwrap().click();
         h.run_steps(2);
-        assert!(h.query_by_label("Confirm reset").is_none());
+        assert!(h.query_by_label("Reset").is_none());
+        assert!(h.state().profiles_dialog.is_some());
+    }
+
+    #[test]
+    fn looking_at_another_profile_keeps_what_was_typed() {
+        let saved = ConnectionProfile::builtins();
+        let mut d = ProfilesDialog::editing(&saved[0]);
+        assert_eq!(d.blocked(&saved), Some("No unsaved changes"));
+        d.draft.read_only = true;
+        d.switch(&saved[1]);
+        assert_eq!(d.draft, saved[1]);
+        assert!(d.listed(&saved)[0].read_only);
+        assert_eq!(d.blocked(&saved), None);
+
+        let mut new = ConnectionProfile::development();
+        new.id = "n".into();
+        d.switch(&new);
+        assert_eq!(d.listed(&saved).len(), saved.len() + 1);
+        assert_eq!(d.blocked(&saved), Some("Two profiles have the same name"));
+        d.draft.name = " ".into();
+        assert_eq!(d.blocked(&saved), Some("Enter a name"));
+        d.draft.name = "Staging".into();
+        d.switch(&saved[0]);
+        assert!(d.draft.read_only, "its draft, not the saved one");
+        assert_eq!(d.changed(&saved).len(), 2);
     }
 
     #[test]

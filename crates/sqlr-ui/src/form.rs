@@ -237,8 +237,7 @@ impl FormState {
     pub fn validate(&self, manifest: &DriverManifest) -> Vec<String> {
         let mut errors = Vec::new();
         for field in &manifest.fields {
-            let value = self.field_value(field).trim();
-            if value.is_empty() {
+            if self.field_value(field).trim().is_empty() {
                 // The engine opens no tunnel without them.
                 let ssh =
                     matches!(field.key.as_str(), "ssh_host" | "ssh_user") && is_shown(self, field);
@@ -246,34 +245,56 @@ impl FormState {
                     errors.push(format!("{} is required", field.label));
                 }
             } else {
-                match &field.ty {
-                    FieldType::Port if !is_port_valid(value) => {
-                        errors.push(format!("{} must be 1–65535", field.label));
-                    }
-                    FieldType::Number if value.parse::<u64>().is_err() => {
-                        errors.push(format!("{} must be a whole number", field.label));
-                    }
-                    FieldType::Choice(options) if !options.iter().any(|(v, _)| v == value) => {
-                        errors.push(format!("{} has an unknown value", field.label));
-                    }
-                    _ => {}
-                }
+                errors.extend(self.wrong_value(field));
             }
         }
         // Last: filling the fields above usually names the connection too.
         if self.name.trim().is_empty() && self.suggested_name(manifest).is_none() {
             errors.push("Name is required".to_string());
         }
+        errors.extend(self.wrong_properties(manifest));
+        errors
+    }
+
+    /// Why what was typed in `field` cannot be used.
+    fn wrong_value(&self, field: &FieldSpec) -> Option<String> {
+        let value = self.field_value(field).trim();
+        if value.is_empty() {
+            return None;
+        }
+        match &field.ty {
+            FieldType::Port if !is_port_valid(value) => {
+                Some(format!("{} must be 1–65535", field.label))
+            }
+            FieldType::Number if value.parse::<u64>().is_err() => {
+                Some(format!("{} must be a whole number", field.label))
+            }
+            FieldType::Choice(options) if !options.iter().any(|(v, _)| v == value) => {
+                Some(format!("{} has an unknown value", field.label))
+            }
+            _ => None,
+        }
+    }
+
+    fn wrong_properties(&self, manifest: &DriverManifest) -> Option<String> {
         let properties = self
             .values
             .iter()
             .filter(|(k, v)| k.starts_with("property.") && !v.is_empty())
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        if let Err(error) = sqlr_core::validate_driver_properties(&manifest.fields, &properties) {
-            errors.push(error.to_string());
+        sqlr_core::validate_driver_properties(&manifest.fields, &properties)
+            .err()
+            .map(|e| e.to_string())
+    }
+
+    /// Whether `other` connects with the same values, whatever its name, folder and color.
+    pub fn connects_like(&self, other: &Self) -> bool {
+        fn filled(map: &BTreeMap<String, String>) -> Vec<(&String, &String)> {
+            map.iter().filter(|(_, v)| !v.is_empty()).collect()
         }
-        errors
+        filled(&self.values) == filled(&other.values)
+            && filled(&self.secrets) == filled(&other.secrets)
     }
 
     /// Secret fields go to `Secrets` only, so they can never reach `connections.toml`.
@@ -819,6 +840,9 @@ pub fn connection_form_body(
             if a != FormAction::None {
                 action = a;
             }
+            if let Some(error) = state.wrong_value(field) {
+                form_error(ui, &error);
+            }
         }
     });
 
@@ -834,39 +858,57 @@ pub fn connection_form_body(
             .filter(|k| k.starts_with("property.") && !manifest.fields.iter().any(|f| f.key == **k))
             .cloned()
             .collect();
+        ui.spacing_mut().item_spacing.y = Spacing::M;
         for key in extras {
-            ui.horizontal(|ui| {
-                ui.label(key.trim_start_matches("property."));
-                if let Some(value) = state.values.get_mut(&key) {
-                    crate::text_edit(ui, TextEdit::singleline(value));
-                }
-                if ui.small_button("Remove").clicked() {
+            let name = key.trim_start_matches("property.").to_string();
+            form_row(ui, &name, |ui| {
+                let width = field_width(ui) - 88.0;
+                let value = state.values.get_mut(&key)?;
+                let field = crate::text_edit(ui, TextEdit::singleline(value).desired_width(width));
+                let remove = ui.button("Remove");
+                remove.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::WidgetType::Button,
+                        true,
+                        format!("Remove {name}"),
+                    )
+                });
+                if remove.clicked() {
                     state.values.remove(&key);
                 }
+                Some(field)
             });
         }
-        ui.horizontal(|ui| {
-            crate::text_edit(
+        form_row(ui, "Other property", |ui| {
+            let width = (field_width(ui) - 120.0 - Spacing::M) / 2.0;
+            let key = crate::text_edit(
                 ui,
-                TextEdit::singleline(&mut state.property_key).hint_text("Property key"),
+                // Its own id: it keeps the focus when a new row above moves it down.
+                TextEdit::singleline(&mut state.property_key)
+                    .id(egui::Id::new("connection_property_key"))
+                    .hint_text("Property key")
+                    .desired_width(width),
             );
-            crate::text_edit(
+            let value = crate::text_edit(
                 ui,
-                TextEdit::singleline(&mut state.property_value).hint_text("Property value"),
+                TextEdit::singleline(&mut state.property_value)
+                    .hint_text("Property value")
+                    .desired_width(width),
             );
-            if ui
-                .add_enabled(
-                    !state.property_key.trim().is_empty(),
-                    egui::Button::new("Add property"),
-                )
-                .clicked()
-            {
+            let named = !state.property_key.trim().is_empty();
+            let add = ui.add_enabled(named, egui::Button::new("Add property"));
+            // Enter in either field adds it too, and the next one can be typed at once.
+            let entered = (key.lost_focus() || value.lost_focus())
+                && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if named && (add.clicked() || entered) {
                 state.values.insert(
                     format!("property.{}", state.property_key.trim()),
                     std::mem::take(&mut state.property_value),
                 );
                 state.property_key.clear();
+                key.request_focus();
             }
+            None
         });
     }
 
@@ -879,34 +921,36 @@ pub fn connection_form_body(
         });
     }
 
-    // Missing required fields are marked with "*" and named beside Save; only values that
-    // are wrong as typed are listed here, so a fresh form does not open on a wall of red.
-    let errors: Vec<String> = state
-        .validate(manifest)
-        .into_iter()
-        .filter(|e| !e.ends_with(" is required"))
-        .collect();
-    if !errors.is_empty() {
+    // Missing required fields are marked with "*" and named beside Save; a value that is
+    // wrong as typed says so under its field, so a fresh form does not open on a wall of red.
+    if tab == "Properties"
+        && let Some(error) = state.wrong_properties(manifest)
+    {
         ui.add_space(Spacing::M);
-        let error = theme::palette(ui.ctx()).error;
-        for message in &errors {
-            ui.horizontal(|ui| {
-                ui.add_space(FORM_LABEL_WIDTH + Spacing::M);
-                ui.colored_label(error, message);
-            });
-        }
+        form_error(ui, &error);
     }
     action
 }
 
-/// "Testing…", the server version or the failure of the last connection test.
-pub fn connection_form_status(ui: &mut egui::Ui, test: Option<&TestStatus>) {
+/// A red line in the column of the fields.
+fn form_error(ui: &mut egui::Ui, message: &str) {
+    ui.horizontal(|ui| {
+        ui.add_space(FORM_LABEL_WIDTH + Spacing::M);
+        ui.colored_label(theme::palette(ui.ctx()).error, message);
+    });
+}
+
+/// "Testing…", the server version or the failure of the last connection test. True when the
+/// user stops a running one.
+pub fn connection_form_status(ui: &mut egui::Ui, test: Option<&TestStatus>) -> bool {
     let palette = theme::palette(ui.ctx());
+    let mut stop = false;
     match test {
         Some(TestStatus::Running) => {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label("Testing…");
+                stop = ui.button("Stop").clicked();
             });
         }
         Some(TestStatus::Ok(version)) => {
@@ -917,6 +961,7 @@ pub fn connection_form_status(ui: &mut egui::Ui, test: Option<&TestStatus>) {
         }
         None => {}
     }
+    stop
 }
 
 pub fn connection_form(

@@ -1368,7 +1368,7 @@ fn tree_failed_connection_offers_retry() {
         .state
         .set_expanded("local", &NodePath::root(), true);
     h.run_steps(2);
-    h.get_by_label("Could not connect: connection refused");
+    h.get_by_label("connection refused");
     h.get_by_label("Retry").click();
     h.run_steps(2);
     assert_eq!(h.state().actions, [TreeAction::Retry("local".into())]);

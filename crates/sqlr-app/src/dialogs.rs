@@ -133,6 +133,8 @@ pub struct ConnDialog {
     form: FormState,
     /// The temporary `test:<uuid>` session of the last "Test", if any.
     test_id: Option<String>,
+    /// The driver and the values of that test: its outcome says nothing about others.
+    tested: Option<(String, FormState)>,
     error: Option<String>,
     /// Secret fields that held a stored value when the dialog opened. Only these may be
     /// deleted by emptying them; a failed keychain read leaves this empty.
@@ -301,6 +303,7 @@ impl ConnDialog {
             driver: manifest.id.clone(),
             form: FormState::new(manifest),
             test_id: None,
+            tested: None,
             error: None,
             stored_secrets: Vec::new(),
             manage_profiles: false,
@@ -374,6 +377,7 @@ impl ConnDialog {
             driver: manifest.id.clone(),
             form,
             test_id: None,
+            tested: None,
             error: None,
             stored_secrets: secrets
                 .0
@@ -570,6 +574,7 @@ impl ConnDialog {
         self.editing = target.map(|(cfg, _)| cfg.id.clone());
         self.pick = None;
         self.test_id = None;
+        self.tested = None;
     }
 
     /// The saved data sources in the dialog's left list.
@@ -650,6 +655,20 @@ impl ConnDialog {
         } else {
             "New connection"
         };
+        if self
+            .tested
+            .as_ref()
+            .is_some_and(|(d, f)| *d != self.driver || !self.form.connects_like(f))
+        {
+            self.tested = None;
+            self.finish(engine);
+        }
+        let test = self.test_status(engine);
+        // In the form, over the buttons: a server's message can take several lines.
+        let failure = self.error.clone().or_else(|| match &test {
+            Some(TestStatus::Failed(message)) => Some(message.clone()),
+            _ => None,
+        });
         let response = theme::Dialog::new("connection_dialog", icons::DATA_SOURCE, title)
             .subtitle("Saved connections and driver settings")
             .width(960.0)
@@ -692,7 +711,12 @@ impl ConnDialog {
                                 };
                                 // The whole form scrolls, with a fade where fields hide, so
                                 // nothing is cut off on a short window.
-                                let error_room = if self.error.is_some() { 28.0 } else { 0.0 };
+                                let error_room = failure.as_ref().map_or(0.0, |message| {
+                                    let font = egui::TextStyle::Body.resolve(ui.style());
+                                    let width = ui.available_width();
+                                    let text = ui.painter().layout(message.clone(), font, p.error, width);
+                                    text.size().y + Spacing::L
+                                });
                                 let height = (ui.available_height() - error_room).max(80.0);
                                 theme::scroll_body(ui, "conn_dialog_form", height, height, |ui| {
                                     self.driver_row(ui, &manifests);
@@ -728,13 +752,17 @@ impl ConnDialog {
                                     });
                                     ui.add_space(Spacing::M);
                                 });
-                                if let Some(message) = &self.error {
+                                if let Some(message) = &failure {
+                                    ui.add_space(Spacing::S);
                                     ui.colored_label(p.error, message);
                                 }
                             });
                     });
                 });
-                let test = self.test_status(engine);
+                let testable = manifests
+                    .iter()
+                    .find(|m| m.id == self.driver)
+                    .is_some_and(|m| self.form.validate(m).iter().all(|e| e == "Name is required"));
                 let blocked = match manifests.iter().find(|m| m.id == self.driver) {
                     None => Some("The driver is not available".to_string()),
                     // Saving: the button waits silently for the store.
@@ -742,10 +770,16 @@ impl ConnDialog {
                     Some(m) => self.form.validate(m).into_iter().next(),
                 };
                 d.footer(|f| {
-                    if f.secondary("Test connection", true) {
+                    let running = test == Some(TestStatus::Running);
+                    if f.secondary("Test connection", testable && !running) {
                         action = FormAction::Test;
                     }
-                    connection_form_status(f.left(), test.as_ref());
+                    let status = test
+                        .as_ref()
+                        .filter(|t| !matches!(t, TestStatus::Failed(_)));
+                    if connection_form_status(f.left(), status) {
+                        self.finish(engine);
+                    }
                     // A new connection is made to be used: its primary also opens it.
                     let new = self.editing.is_none();
                     let label = if new { "Save and connect" } else { "Save" };
@@ -1035,6 +1069,7 @@ impl ConnDialog {
         let (cfg, secrets) = self.form.to_config(id.clone(), manifest);
         engine.connect(cfg, secrets, ConnectionProfile::development());
         self.test_id = Some(id);
+        self.tested = Some((manifest.id.clone(), self.form.clone()));
     }
 
     /// Sends the save to the store thread; the app ends it when the store answers
