@@ -18,9 +18,11 @@ use crate::transfer_wizard::ConnChoice;
 pub(crate) enum CompareEvent {
     None,
     Close,
-    /// Open `text` in an editor tab on `conn`.
+    /// Open `text` in an editor tab on `conn`, in `database` (the connection's own when
+    /// `None`).
     OpenScript {
         conn: String,
+        database: Option<String>,
         title: String,
         text: String,
     },
@@ -321,21 +323,31 @@ impl CompareDialog {
         let Some(diffs) = &self.diffs else {
             return CompareEvent::None;
         };
-        let header = format!(
-            "-- Migration of {} to match {}",
-            Self::side_name(conns, &self.t_conn, &self.t_database, &self.t_schema),
-            Self::side_name(conns, &self.s_conn, &self.s_database, &self.s_schema)
-        );
+        let header = self.script_header(conns);
         match engine.migration_script(&self.t_conn, diffs, &self.excluded, &header) {
-            Ok(text) => CompareEvent::OpenScript {
-                conn: self.t_conn.clone(),
-                title: format!("Migrate {}.sql", self.t_schema.trim()),
-                text,
-            },
+            Ok(text) => self.script_tab(text),
             Err(e) => {
                 self.error = Some(e.message);
                 CompareEvent::None
             }
+        }
+    }
+
+    /// The script's first line, naming both sides in full.
+    fn script_header(&self, conns: &[ConnChoice]) -> String {
+        let source = Self::side_name(conns, &self.s_conn, &self.s_database, &self.s_schema);
+        let target = Self::side_name(conns, &self.t_conn, &self.t_database, &self.t_schema);
+        format!("-- Migration of {target} to match {source}").replace(['\n', '\r'], " ")
+    }
+
+    /// The tab of the script: in the target's database, the one the script changes.
+    fn script_tab(&self, text: String) -> CompareEvent {
+        let database = self.t_database.trim();
+        CompareEvent::OpenScript {
+            conn: self.t_conn.clone(),
+            database: (!database.is_empty()).then(|| database.to_string()),
+            title: format!("Migrate {}.sql", self.t_schema.trim()),
+            text,
         }
     }
 
@@ -469,8 +481,13 @@ impl SqlrApp {
         match dialog.show(ctx, &self.engine, &conns) {
             CompareEvent::None => {}
             CompareEvent::Close => self.compare_dialog = None,
-            CompareEvent::OpenScript { conn, title, text } => {
-                self.new_tab(Some(title), Some(conn), &text);
+            CompareEvent::OpenScript {
+                conn,
+                database,
+                title,
+                text,
+            } => {
+                self.open_sql_tab(title, &conn, database, &text);
                 // The tab opens behind the dialog.
                 self.compare_dialog = None;
             }
@@ -502,6 +519,22 @@ mod tests {
             ("c", "main")
         );
         assert_eq!(dialog.compare_blocked(&conns), None);
+    }
+
+    #[test]
+    fn the_script_opens_in_the_targets_database() {
+        let conns = conns(&[("a", "postgres")]);
+        let mut dialog = CompareDialog::new(&conns, Some("a"), None, Some("shop".into()));
+        dialog.t_schema = "shop".into();
+        dialog.t_database = "copy".into();
+        assert_eq!(
+            dialog.script_header(&conns),
+            "-- Migration of A · copy · shop to match A · shop"
+        );
+        let CompareEvent::OpenScript { database, .. } = dialog.script_tab(String::new()) else {
+            panic!("a script to open");
+        };
+        assert_eq!(database.as_deref(), Some("copy"));
     }
 
     #[test]

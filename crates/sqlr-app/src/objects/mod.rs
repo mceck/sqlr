@@ -767,7 +767,13 @@ impl SqlrApp {
     }
 
     /// Opens `sql` in a new editor tab on `conn` without running it.
-    fn open_sql_tab(&mut self, title: String, conn: &str, database: Option<String>, sql: &str) {
+    pub(crate) fn open_sql_tab(
+        &mut self,
+        title: String,
+        conn: &str,
+        database: Option<String>,
+        sql: &str,
+    ) {
         let key = self.new_tab(Some(title), Some(conn.to_string()), sql);
         if let Some(tab) = tab_mut(&mut self.dock, key) {
             tab.database = database;

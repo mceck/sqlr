@@ -21,6 +21,8 @@ pub enum DdlState {
 pub struct DdlTab {
     pub conn: String,
     pub node: Node,
+    /// The object's database, when the connection spans several.
+    database: Option<String>,
     pub state: DdlState,
     /// The engine job writing the statement, until it ends.
     job: Option<JobId>,
@@ -92,6 +94,7 @@ impl DdlTab {
         let job = engine.load_ddl(&SessionKey::meta(conn), node.clone());
         Self {
             conn: conn.to_string(),
+            database: engine.object_ref(conn, &node).and_then(|o| o.database),
             node,
             state: DdlState::Loading,
             job: Some(job),
@@ -234,14 +237,14 @@ impl SqlrApp {
     pub(crate) fn ddl_action(&mut self, key: u64, action: DdlAction) {
         match action {
             DdlAction::OpenInEditor(text) => {
-                let Some((conn, name)) = self
+                let Some((conn, database, name)) = self
                     .tab(key)
                     .and_then(|t| t.ddl.as_deref())
-                    .map(|d| (d.conn.clone(), d.node.name.clone()))
+                    .map(|d| (d.conn.clone(), d.database.clone(), d.node.name.clone()))
                 else {
                     return;
                 };
-                self.new_tab(Some(format!("{name}.sql")), Some(conn), &text);
+                self.open_sql_tab(format!("{name}.sql"), &conn, database, &text);
             }
             DdlAction::Copied => self.notify_as(ToastKind::Success, "DDL copied"),
             DdlAction::Reload => {
@@ -281,6 +284,17 @@ mod tests {
             has_children: true,
             detail: None,
         }
+    }
+
+    #[test]
+    fn a_ddl_opens_in_an_editor_on_the_objects_database() {
+        let (mut app, _dir) = crate::palette::tests::bare_app();
+        app.open_ddl("c1", &table_node());
+        let ddl = app.active_key().unwrap();
+        app.tab(ddl).unwrap().ddl.as_mut().unwrap().database = Some("other".into());
+        app.ddl_action(ddl, DdlAction::OpenInEditor("CREATE TABLE t ()".into()));
+        let editor = app.active_key().unwrap();
+        assert_eq!(app.tab(editor).unwrap().database.as_deref(), Some("other"));
     }
 
     #[test]

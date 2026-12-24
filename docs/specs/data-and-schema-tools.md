@@ -277,7 +277,7 @@ A compare reads both schemas into snapshots and computes the Diff without writin
 
 Objects are matched by kind, name and, for routines, signature. Definitions are compared after normalizing type names and whitespace, so a formatting difference is not a change. The diff reports the pieces of a definition that changed, marks the changes that lose data, and lists the dependencies of each object. A schema rename is applied to the target snapshot by requalifying its objects, while string literals and name-taking casts stay as written.
 
-Opening the migration script closes the dialog and shows the script in its Editor tab. The script transforms the target into the source:
+Opening the migration script closes the dialog and shows the script in its Editor tab, on the target's Connection and in the target's database; its first line names both sides in full. The script transforms the target into the source:
 
 1. A header comment, then a warning block listing every destructive step.
 2. New sequences.
