@@ -134,3 +134,29 @@ fn er_canvas_500_tables_frame_budget() {
     // The edges are culled alike.
     assert!(h.state().view.painted_edges < 100);
 }
+
+#[test]
+fn the_texts_of_a_column_do_not_touch_when_zoomed_out() {
+    let mut h = harness(1);
+    let app = h.state_mut();
+    let column = &mut app.model.tables[0].columns[0];
+    column.name = "customer_id".into();
+    column.type_name = "TIMESTAMP(6) WITH TIME ZONE".into();
+    column.fk = true;
+    app.layout = er_layout(&app.model, &|t| er_measure(t, ColumnsShown::All));
+    app.view.fit = false;
+    app.view.zoom = 0.45;
+    h.run_steps(2);
+    let place = |text: &str| {
+        let shapes = &h.output().shapes;
+        let found = shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect()),
+            _ => None,
+        });
+        found.unwrap_or_else(|| panic!("{text} is not drawn"))
+    };
+    let (mark, name) = (place("PK FK"), place("customer_id"));
+    let kind = place("TIMESTAMP(6) WITH TIME ZONE");
+    assert!(mark.right() < name.left(), "{mark:?} {name:?}");
+    assert!(name.right() < kind.left(), "{name:?} {kind:?}");
+}

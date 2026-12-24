@@ -2,12 +2,13 @@
 
 use std::sync::Arc;
 
-use oracle_rs::{ColumnInfo, Connection, LobData, LobValue, Value as OracleValue};
+use oracle_rs::{ColumnInfo, Connection, LobData, LobValue, OracleType, Value as OracleValue};
 use sqlr_core::{
     Cell, ChunkBuilder, ColumnMeta, DriverError, ErrorKind, Execution, ResultChunk, RowStream,
     Value, trim_statement_in,
 };
 
+use crate::browse;
 use crate::map_error;
 use crate::program;
 use crate::syntax::oracle_syntax;
@@ -84,8 +85,14 @@ pub(crate) async fn execute(
         .map(types::column_meta)
         .collect::<Vec<_>>()
         .into();
+    let local = result
+        .columns
+        .iter()
+        .any(|c| c.oracle_type == OracleType::TimestampLtz);
+    let zone_shift = if local { zone_shift(&conn).await } else { 0 };
     Ok(Execution::Rows(Box::new(OracleRows {
         conn,
+        zone_shift,
         columns: result.columns,
         metas,
         rows: result.rows,
@@ -94,6 +101,23 @@ pub(crate) async fn execute(
         cursor_id: result.cursor_id,
         done: false,
     })))
+}
+
+/// The minutes from the time zone of the database to the one of the session.
+async fn zone_shift(conn: &Connection) -> i32 {
+    let sql = "SELECT TZ_OFFSET(SESSIONTIMEZONE), TZ_OFFSET(DBTIMEZONE) FROM dual";
+    let Ok(result) = browse::query(conn, sql, &[]).await else {
+        return 0;
+    };
+    let offset = |index| {
+        let text = browse::text(result.rows.first()?, index)?;
+        let (hours, minutes) = text.get(1..6)?.split_once(':')?;
+        let total = hours.parse::<i32>().ok()? * 60 + minutes.parse::<i32>().ok()?;
+        Some(if text.starts_with('-') { -total } else { total })
+    };
+    offset(0)
+        .zip(offset(1))
+        .map_or(0, |(session, db)| session - db)
 }
 
 /// Adds the place of an error to it: `at` counts the bytes of `sent`, the part of `sql`
@@ -108,6 +132,8 @@ fn locate(error: DriverError, at: Option<usize>, sql: &str, sent: &str) -> Drive
 
 struct OracleRows {
     conn: Arc<Connection>,
+    /// See [`zone_shift`].
+    zone_shift: i32,
     columns: Vec<ColumnInfo>,
     metas: Arc<[ColumnMeta]>,
     rows: Vec<oracle_rs::Row>,
@@ -156,7 +182,7 @@ impl RowStream for OracleRows {
                 let ty = self
                     .columns
                     .get(index)
-                    .map_or(oracle_rs::OracleType::Varchar, |c| c.oracle_type);
+                    .map_or(OracleType::Varchar, |c| c.oracle_type);
                 values.push(match value {
                     // Larger LOBs arrive as locators that need a round trip to read.
                     OracleValue::Lob(LobValue::Locator(locator)) => {
@@ -165,6 +191,9 @@ impl RowStream for OracleRows {
                             Ok(LobData::Bytes(bytes)) => Value::Bytes(bytes.to_vec()),
                             Err(_) => types::decode(value, ty),
                         }
+                    }
+                    _ if ty == OracleType::TimestampLtz => {
+                        types::decode(&types::to_session_zone(value, self.zone_shift), ty)
                     }
                     _ => types::decode(value, ty),
                 });

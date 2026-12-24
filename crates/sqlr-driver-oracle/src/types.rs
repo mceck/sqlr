@@ -1,6 +1,6 @@
 //! Oracle values: decoded rows to sqlr cells, and bound parameters the other way.
 
-use oracle_rs::types::{OracleVector, VectorData};
+use oracle_rs::types::{OracleNumber, OracleTimestamp, OracleVector, VectorData, add_minutes};
 use oracle_rs::{ColumnInfo, LobValue, OracleType, Value as OracleValue};
 use sqlr_core::{ColumnKind, ColumnMeta, DisplayHint, Value};
 
@@ -232,13 +232,41 @@ fn lob_text(lob: &LobValue) -> String {
     }
 }
 
+/// A float as the decimal it is written with: as a `BINARY_DOUBLE`, 3.14 would be
+/// 3.1400000000000001 in a `NUMBER`. What a `NUMBER` cannot hold stays binary.
+fn float(value: f64) -> OracleValue {
+    let fits = value == 0.0 || (1e-110..1e110).contains(&value.abs());
+    if fits {
+        OracleValue::Number(OracleNumber::new(value.to_string()))
+    } else {
+        OracleValue::Float(value)
+    }
+}
+
+/// A `TIMESTAMP WITH LOCAL TIME ZONE`, which comes in the time zone of the database, in
+/// the one of the session, `minutes` away.
+pub(crate) fn to_session_zone(value: &OracleValue, minutes: i32) -> OracleValue {
+    let OracleValue::Timestamp(at) = value else {
+        return value.clone();
+    };
+    let date = add_minutes(at.to_date(), minutes);
+    OracleValue::Timestamp(OracleTimestamp {
+        year: date.year,
+        month: date.month,
+        day: date.day,
+        hour: date.hour,
+        minute: date.minute,
+        ..*at
+    })
+}
+
 /// A bound parameter as the value the server gets.
 pub(crate) fn encode(value: &Value) -> OracleValue {
     match value {
         Value::Null => OracleValue::Null,
         Value::Bool(v) => OracleValue::Boolean(*v),
         Value::Int(v) => OracleValue::Integer(*v),
-        Value::Float(v) => OracleValue::Float(*v),
+        Value::Float(v) => float(*v),
         Value::Text(v) => OracleValue::String(v.clone()),
         Value::Bytes(v) => OracleValue::Bytes(v.clone()),
     }
@@ -481,7 +509,7 @@ mod tests {
             OracleValue::Boolean(true)
         ));
         assert!(matches!(encode(&Value::Int(5)), OracleValue::Integer(5)));
-        assert!(matches!(encode(&Value::Float(1.5)), OracleValue::Float(f) if f == 1.5));
+        assert!(matches!(encode(&Value::Float(3.24)), OracleValue::Number(n) if n.value == "3.24"));
         assert!(matches!(encode(&Value::Text("a".into())), OracleValue::String(s) if s == "a"));
         assert!(matches!(encode(&Value::Bytes(vec![9])), OracleValue::Bytes(b) if b == [9]));
     }

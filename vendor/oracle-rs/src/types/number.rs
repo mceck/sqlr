@@ -317,7 +317,7 @@ pub fn encode_oracle_number(value: &str) -> Result<Vec<u8>> {
     }
 
     // Adjust for odd exponent
-    let prepend_zero = decimal_point_index % 2 == 1;
+    let prepend_zero = decimal_point_index % 2 != 0;
     if prepend_zero && !digits.is_empty() {
         digits.push(0);
         decimal_point_index += 1;
@@ -374,6 +374,17 @@ pub fn encode_oracle_number(value: &str) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_numbers_keep_their_exponent() {
+        let small = |zeros: usize| format!("0.{}123", "0".repeat(zeros));
+        for zeros in 0..100 {
+            for text in [small(zeros), format!("-{}", small(zeros))] {
+                let bytes = encode_oracle_number(&text).unwrap();
+                assert_eq!(decode_oracle_number(&bytes).unwrap().value, text);
+            }
+        }
+    }
 
     #[test]
     fn test_decode_zero() {

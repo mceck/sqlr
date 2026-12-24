@@ -14,6 +14,7 @@ What is different:
 - A connection whose last answer was not read (the call was given up) is closed.
 - The place of an error, and the warning of a program that does not compile, can be read.
 - A running statement can be cancelled.
+- Numbers such as 0.01 are not sent ten times as large.
 - All types are decoded: see `parse_column_value`.
 
 Go back to the published crate when a release has the same.

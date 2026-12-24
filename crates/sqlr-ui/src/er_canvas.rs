@@ -279,7 +279,8 @@ pub fn er_canvas(
                 font.clone(),
                 p.text,
             );
-            let small = FontId::monospace((11.0 * zoom).max(7.0));
+            // No smallest size: the box is measured for this one.
+            let small = FontId::monospace(11.0 * zoom);
             let shown = visible_columns(t, view.columns);
             for (k, &ci) in shown.iter().enumerate() {
                 let c = &t.columns[ci];

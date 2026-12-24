@@ -295,7 +295,7 @@ pub fn decode_oracle_timestamp(data: &[u8]) -> Result<OracleTimestamp> {
 }
 
 /// The date some minutes (less than a day) later or earlier.
-fn add_minutes(mut date: OracleDate, minutes: i32) -> OracleDate {
+pub fn add_minutes(mut date: OracleDate, minutes: i32) -> OracleDate {
     if minutes == 0 {
         return date;
     }

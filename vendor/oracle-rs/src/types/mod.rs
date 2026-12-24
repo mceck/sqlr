@@ -15,6 +15,7 @@ mod pickle;
 
 pub use number::{decode_oracle_number, encode_oracle_number, OracleNumber};
 pub use date::{
+    add_minutes,
     decode_interval_ds, decode_interval_ym, decode_oracle_date, decode_oracle_timestamp, encode_oracle_date, encode_oracle_timestamp,
     OracleDate, OracleTimestamp,
 };

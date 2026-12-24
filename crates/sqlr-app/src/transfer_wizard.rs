@@ -132,6 +132,12 @@ impl FileKind {
 /// The least height of a step's contents.
 const BODY_HEIGHT: f32 = 400.0;
 
+/// The name of a copy of `table`, in capitals like it: Oracle needs quotes for a mixed one.
+fn copy_name(table: &str) -> String {
+    let small = table.chars().any(char::is_lowercase);
+    format!("{table}{}", if small { "_copy" } else { "_COPY" })
+}
+
 fn default_schema(driver: &str) -> &'static str {
     match driver {
         "postgres" => "public",
@@ -292,7 +298,7 @@ impl TransferWizard {
             wizard.t_conn = conn.to_string();
             wizard.t_database = wizard.s_database.clone();
             wizard.t_schema = wizard.s_schema.clone();
-            wizard.t_table = format!("{}_copy", table.name);
+            wizard.t_table = copy_name(&table.name);
             wizard.target_kind = TargetKind::New;
         }
         wizard
@@ -1894,6 +1900,12 @@ mod tests {
         });
         // No renderer consumes the font atlas upload here.
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_copy_is_named_in_the_case_of_its_table() {
+        assert_eq!(copy_name("orders"), "orders_copy");
+        assert_eq!(copy_name("ORDER_LINES"), "ORDER_LINES_COPY");
     }
 
     #[test]

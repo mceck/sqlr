@@ -163,7 +163,7 @@ When the Connection lists databases above its schemas (PostgreSQL with **Show al
 - A Parquet file.
 - A document collection.
 
-A transfer whose table or query source sits on the same Connection as its target reads every row into temporary storage first and then writes: one connection cannot read a statement and write at the same time, and a query that reads the target sees it as it was. The wizard refuses the source table itself as the target, and a new table's name that is taken. Opened for a table with only one Connection saved, it proposes a new table named after the source with `_copy`. Its steps share one height, so Next stays in place. The wizard and Compare list the Connections to relational databases only. A document collection is moved with Export and Import instead (the engine also runs a transfer between two collections).
+A transfer whose table or query source sits on the same Connection as its target reads every row into temporary storage first and then writes: one connection cannot read a statement and write at the same time, and a query that reads the target sees it as it was. The wizard refuses the source table itself as the target, and a new table's name that is taken. Opened for a table with only one Connection saved, it proposes a new table named after the source with `_copy` (`_COPY` for a name in capitals). Its steps share one height, so Next stays in place. The wizard and Compare list the Connections to relational databases only. A document collection is moved with Export and Import instead (the engine also runs a transfer between two collections).
 
 #### Column mapping
 

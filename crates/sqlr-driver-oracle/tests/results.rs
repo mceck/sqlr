@@ -314,3 +314,45 @@ async fn dbms_output_is_a_notice() {
     let lines = db.take_notices().await;
     assert_eq!((lines.len(), lines[1999].as_str()), (2000, "line 2000"));
 }
+
+/// A value read is a value that can be written back: a copy is equal to its source.
+#[tokio::test]
+async fn floats_and_local_timestamps_are_copied_exactly() {
+    sqlr_testkit::skip_container_tests!();
+    let conn = support::connect().await;
+    let db = conn.relational().unwrap();
+    let name = unique_name("SQLR_COPY").to_uppercase();
+    let local = "local_at TIMESTAMP WITH LOCAL TIME ZONE";
+    run(
+        &conn,
+        &format!("CREATE TABLE {name} (id NUMBER, f FLOAT, d BINARY_DOUBLE, {local})"),
+    )
+    .await;
+    run(&conn, "ALTER SESSION SET TIME_ZONE = '-05:30'").await;
+    let insert = format!("INSERT INTO {name} VALUES (:1, :2, :3, :4)");
+    for (id, x) in [3.24, -1.0 / 3.0, 1e-90, 0.0, 1e300]
+        .into_iter()
+        .enumerate()
+    {
+        let f = if x > 1e100 { 0.0 } else { x };
+        let at = "2026-01-01 03:04:05.500000".to_string();
+        let row = [
+            Value::Int(id as i64),
+            Value::Float(f),
+            Value::Float(x),
+            Value::Text(at.clone()),
+        ];
+        db.execute_with(&insert, &row).await.unwrap();
+        let sql = format!("SELECT TO_CHAR(f), d, local_at FROM {name} WHERE id = {id}");
+        let (_, rows) = read(&conn, &sql, 10).await;
+        assert_eq!(rows[0][1..], [Value::Float(x), Value::Text(at)], "{x}");
+        if id == 0 {
+            assert_eq!(rows[0][0], Value::Text("3.24".into()));
+        }
+    }
+    run(&conn, "ALTER SESSION SET TIME_ZONE = '+02:00'").await;
+    let (_, rows) = read(&conn, &format!("SELECT local_at FROM {name}"), 1).await;
+    let moved = Value::Text("2026-01-01 10:34:05.500000".into());
+    assert!(rows.iter().all(|r| r[0] == moved), "{rows:?}");
+    run(&conn, &format!("DROP TABLE {name} PURGE")).await;
+}
