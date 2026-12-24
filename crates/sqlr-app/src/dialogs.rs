@@ -113,6 +113,25 @@ impl SecretPrompt {
         }
     }
 
+    /// Whether an empty field stands for the saved secret, as its hint then says. With one
+    /// field there is nothing else to retype: empty is the password of a server that wants
+    /// none.
+    fn empty_is_saved(&self) -> bool {
+        self.save.is_some() && self.fields.len() > 1
+    }
+
+    /// What was typed. A field left empty is dropped, except the only one of a refused saved
+    /// secret: without it the saved one would be sent again.
+    fn entered(&mut self) -> Secrets {
+        let keep_empty = self.save.is_some() && !self.empty_is_saved();
+        Secrets(
+            std::mem::take(&mut self.values)
+                .into_iter()
+                .filter(|(_, v)| keep_empty || !v.is_empty())
+                .collect(),
+        )
+    }
+
     /// Whether there is anything to ask for.
     pub(crate) fn asks(&self) -> bool {
         !self.fields.is_empty()
@@ -1389,6 +1408,7 @@ impl SqlrApp {
                         );
                         ui.add_space(Spacing::S);
                     }
+                    let empty_is_saved = prompt.empty_is_saved();
                     for (key, label) in &prompt.fields {
                         let caption = ui.label(label);
                         let value = prompt.values.entry(key.clone()).or_default();
@@ -1396,7 +1416,7 @@ impl SqlrApp {
                             ui,
                             egui::TextEdit::singleline(value)
                                 .password(true)
-                                .hint_text(if prompt.save.is_some() && prompt.fields.len() > 1 {
+                                .hint_text(if empty_is_saved {
                                     "Leave empty to use the saved one"
                                 } else {
                                     ""
@@ -1429,19 +1449,13 @@ impl SqlrApp {
         let Some(connect) = answer else {
             return;
         };
-        let Some(prompt) = self.secret_prompt.take() else {
+        let Some(mut prompt) = self.secret_prompt.take() else {
             return;
         };
         if !connect {
             return;
         }
-        let secrets = Secrets(
-            prompt
-                .values
-                .into_iter()
-                .filter(|(_, v)| !v.is_empty())
-                .collect(),
-        );
+        let secrets = prompt.entered();
         self.enter_secrets(&prompt.conn, secrets, prompt.save == Some(true));
         // A run refused with the old secrets starts again only if none of it ran.
         let resume = prompt
@@ -1663,6 +1677,33 @@ mod tests {
             .unwrap()
             .rect();
         assert!(file.top() < h.get_by_label("Name").rect().top());
+    }
+
+    /// A server that wants no password (a local MySQL): an empty field must not send the
+    /// refused one again.
+    #[test]
+    fn an_empty_password_replaces_the_refused_one_unless_the_field_says_otherwise() {
+        let prompt = |keys: &[&str], save| SecretPrompt {
+            conn: "c".into(),
+            name: "c".into(),
+            fields: keys
+                .iter()
+                .map(|k| (k.to_string(), k.to_string()))
+                .collect(),
+            values: keys
+                .iter()
+                .map(|k| (k.to_string(), String::new()))
+                .collect(),
+            resume: None,
+            refused: Some("Access denied".into()),
+            save,
+            focused: true,
+        };
+        let entered = |mut p: SecretPrompt| p.entered().0;
+        let one = entered(prompt(&["password"], Some(true)));
+        assert_eq!(one.get("password").map(String::as_str), Some(""));
+        // With several, "Leave empty to use the saved one".
+        assert!(entered(prompt(&["password", "ssh_password"], Some(true))).is_empty());
     }
 
     #[test]
