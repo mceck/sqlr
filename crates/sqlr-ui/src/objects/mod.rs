@@ -97,6 +97,14 @@ pub enum ObjectEditorAction {
 pub struct ObjectEditorContext<'a> {
     /// Tables of the catalog with their columns: foreign key targets, index tables.
     pub tables: &'a [(TableRef, Vec<String>)],
+    /// The schema the object is in: its tables are named without it.
+    pub schema: Option<&'a str>,
+    /// Why there is no table to choose, while there is none.
+    pub no_tables: &'a str,
+    /// The schemas whose tables are not in `tables`.
+    pub other_schemas: &'a [crate::PickerGroup],
+    /// Set to the schema of `other_schemas` whose tables the user asked for.
+    pub wanted_schema: std::cell::RefCell<Option<String>>,
     /// The connection's syntax, for highlighting expressions and DDL.
     pub syntax: Arc<SqlSyntax>,
     /// The object's DDL as loaded.
@@ -237,6 +245,12 @@ impl ObjectEditorState {
 
     pub fn is_new(&self) -> bool {
         self.before.is_none()
+    }
+
+    /// The page shown lets the user choose a table of the catalog.
+    pub fn picks_tables(&self) -> bool {
+        self.tab == ObjectSubTab::ForeignKeys
+            || self.is_new() && matches!(self.kind(), ObjectKind::Index | ObjectKind::Trigger)
     }
 
     /// The Data sub-tab is the one shown: the caller draws the page below the editor.

@@ -12,8 +12,8 @@ use sqlr_core::{
 use sqlr_engine::{AdminQuery, AdminSnapshot, ApplyOptions, Engine, JobId, JobOutcome, SessionKey};
 use sqlr_ui::theme::{self, Spacing, icons};
 use sqlr_ui::{
-    ObjectEditorAction, ObjectEditorContext, ObjectEditorState, ObjectSubTab, PrivilegeGridState,
-    PrivilegeRow, object_editor, privilege_grid,
+    ObjectEditorAction, ObjectEditorContext, ObjectEditorState, ObjectSubTab, PickerGroup,
+    PrivilegeGridState, PrivilegeRow, object_editor, privilege_grid,
 };
 
 /// Catalog tables with their columns: foreign key and index pickers.
@@ -596,6 +596,9 @@ impl ObjectTab {
                 }
             }
         }
+        // The ones of its own schema first.
+        let own = self.object.schema.as_ref();
+        out.sort_by_key(|(t, _): &(TableRef, Vec<String>)| t.schema.as_ref() != own);
         let tables = Arc::new(out);
         self.tables = Some((revision, tables.clone()));
         tables
@@ -607,8 +610,16 @@ impl ObjectTab {
             Some(s) => vec![s.clone()],
             None => dialect.map(|d| d.default_schemas()).unwrap_or_default(),
         };
+        let catalog = engine.catalog(&self.conn);
         for schema in schemas {
-            engine.load_catalog(&self.conn, CatalogNeed::Schema(schema));
+            // Asked for on every frame without tables: a schema that has none, or cannot be
+            // read, is not read over and over.
+            if catalog
+                .as_ref()
+                .is_none_or(|c| !c.schema.contains_key(&schema))
+            {
+                engine.load_catalog(&self.conn, CatalogNeed::Schema(schema));
+            }
         }
     }
 
@@ -664,6 +675,12 @@ impl ObjectTab {
         }
         self.refresh_ddl(engine);
         let tables = self.tables(engine);
+        let (no_tables, other_schemas) = match &self.state {
+            Some(state) if state.picks_tables() => {
+                schemas_to_pick(engine, &self.conn, &self.object)
+            }
+            _ => Default::default(),
+        };
         // As the engine's apply decides it.
         let blocked = crate::admin::actions_blocked(engine, &self.conn, true);
         let busy = if self.apply.is_some() {
@@ -693,6 +710,10 @@ impl ObjectTab {
         let message = self.message.as_ref().map(|(t, e)| (t.as_str(), *e));
         let ctx = ObjectEditorContext {
             tables: &tables,
+            schema: self.object.schema.as_deref(),
+            no_tables: &no_tables,
+            other_schemas: &other_schemas,
+            wanted_schema: Default::default(),
             syntax,
             current_ddl: current,
             pending_ddl: pending,
@@ -703,6 +724,9 @@ impl ObjectTab {
         };
         let state = self.state.as_mut()?;
         let action = object_editor(ui, state, &self.editing, &ctx);
+        if let Some(schema) = ctx.wanted_schema.take() {
+            engine.load_catalog(&self.conn, CatalogNeed::Schema(schema));
+        }
         let permissions = state.permissions_shown();
         if permissions {
             egui::Frame::new()
@@ -711,6 +735,36 @@ impl ObjectTab {
         }
         action
     }
+}
+
+/// Why there is no table to choose for a part of `object`, and the schemas whose tables the
+/// catalog does not have yet.
+fn schemas_to_pick(engine: &Engine, conn: &str, object: &ObjectRef) -> (String, Vec<PickerGroup>) {
+    use sqlr_engine::LoadState;
+    let loading = "Loading tables…".to_string();
+    let Some(catalog) = engine.catalog(conn) else {
+        return (loading, Vec::new());
+    };
+    let none = match object.schema.as_ref().and_then(|s| catalog.schema.get(s)) {
+        Some(LoadState::Failed(e)) => format!("The tables could not be read: {}", e.message),
+        Some(LoadState::Ready(_)) => "No tables here".to_string(),
+        _ => loading,
+    };
+    if catalog.schemas.is_none() {
+        engine.load_catalog(conn, CatalogNeed::Schemas);
+    }
+    let others = match &catalog.schemas {
+        Some(LoadState::Ready(names)) => names
+            .iter()
+            .filter(|name| !matches!(catalog.schema.get(*name), Some(LoadState::Ready(_))))
+            .map(|name| PickerGroup {
+                name: name.clone(),
+                loading: matches!(catalog.schema.get(name), Some(LoadState::Loading)),
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    (none, others)
 }
 
 /// After a failed apply, whether the object must be loaded again under the edits: anything

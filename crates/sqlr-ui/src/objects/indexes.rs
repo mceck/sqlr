@@ -1,12 +1,13 @@
 //! The Indexes sub-tab and the form of a standalone index.
 
-use egui::{ComboBox, TextEdit};
+use egui::TextEdit;
 use sqlr_core::{EditingForms, IndexColumn, IndexDef, SqlSyntax, TableRef};
 
 use super::{
     ObjectEditorContext, caption, choice, expr_field, focus_new_part, form_grid, master_detail,
     part_name, sql_view, take_new_part_focus,
 };
+use crate::picker::{Picked, PickerText, name_picker};
 use crate::theme::{self, Spacing, icons};
 
 fn index_label(i: &IndexDef) -> String {
@@ -152,17 +153,18 @@ pub(super) fn index_form(
                     && part.expr.starts_with('(')
                     && part.expr.ends_with(')');
             }
-            ComboBox::from_id_salt((id, "key", k))
-                .selected_text("Choose")
-                .width(90.0)
-                .show_ui(ui, |ui| {
-                    for c in columns {
-                        if ui.selectable_label(part.expr == *c, c).clicked() {
-                            part.expr = c.clone();
-                            part.expression = false;
-                        }
-                    }
-                });
+            let text = PickerText {
+                shown: "Choose",
+                empty: "No columns",
+                ..Default::default()
+            };
+            let names = || columns.to_vec();
+            if let (_, Some(Picked::Name(c))) =
+                name_picker(ui, (id, "key", k), text, 90.0, names, &[])
+            {
+                part.expr = columns[c].clone();
+                part.expression = false;
+            }
             ui.checkbox(&mut part.desc, "descending");
             if icons::row_button(ui, icons::CLOSE, "Remove").clicked() {
                 remove = Some(k);
@@ -203,36 +205,41 @@ pub(super) fn index_object_tab(
     index_form(ui, index, &columns, forms, &ctx.syntax, "index_object");
 }
 
-/// A ComboBox over the catalog's tables; keeps the schema of `table` when it has one.
+/// A picker over the catalog's tables; keeps the schema of `table` when it has one.
 pub(super) fn table_picker(
     ui: &mut egui::Ui,
     id: &str,
     table: &mut TableRef,
     ctx: &ObjectEditorContext,
 ) -> bool {
-    let mut changed = false;
-    let text = if table.name.is_empty() {
+    // The tables of the object's own schema go without it.
+    let own = ctx.schema;
+    let label = |t: &TableRef| match &t.schema {
+        Some(s) if own != Some(s.as_str()) => format!("{s}.{}", t.name),
+        _ => t.name.clone(),
+    };
+    let shown = if table.name.is_empty() {
         "Choose a table…".to_string()
     } else {
-        table.name.clone()
+        label(table)
     };
-    ComboBox::from_id_salt(id)
-        .selected_text(text)
-        .width(240.0)
-        .show_ui(ui, |ui| {
-            if ctx.tables.is_empty() {
-                caption(ui, "Loading tables…");
-            }
-            for (t, _) in ctx.tables {
-                let label = match &t.schema {
-                    Some(s) if table.schema.as_ref() != Some(s) => format!("{s}.{}", t.name),
-                    _ => t.name.clone(),
-                };
-                if ui.selectable_label(*t == *table, label).clicked() {
-                    *table = t.clone();
-                    changed = true;
-                }
-            }
-        });
-    changed
+    let text = PickerText {
+        shown: &shown,
+        empty: ctx.no_tables,
+        groups: "Other schemas",
+    };
+    let names = || ctx.tables.iter().map(|(t, _)| label(t)).collect();
+    let (_, picked) = name_picker(ui, id, text, 240.0, names, ctx.other_schemas);
+    match picked {
+        Some(Picked::Name(i)) => {
+            let changed = ctx.tables[i].0 != *table;
+            *table = ctx.tables[i].0.clone();
+            changed
+        }
+        Some(Picked::Group(i)) => {
+            *ctx.wanted_schema.borrow_mut() = Some(ctx.other_schemas[i].name.clone());
+            false
+        }
+        None => false,
+    }
 }

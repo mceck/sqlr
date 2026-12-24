@@ -227,23 +227,34 @@ impl SqlrApp {
         (schema, table)
     }
 
-    /// The table names of `schema` in the connection's catalog (asked for when missing).
-    fn catalog_tables(&self, conn: &str, schema: Option<&str>) -> Vec<String> {
+    /// The table names of `schema` in the connection's catalog (asked for when missing), or
+    /// why there is none to choose.
+    fn catalog_tables(&self, conn: &str, schema: Option<&str>) -> Result<Vec<String>, String> {
         let Some(schema) = schema else {
-            return Vec::new();
+            return Err("No tables here".into());
         };
         let catalog = self.engine.catalog(conn);
         match catalog.as_ref().and_then(|c| c.schema.get(schema)) {
-            Some(LoadState::Ready(c)) => c
-                .relations
-                .iter()
-                .filter(|r| r.kind == RelationKind::Table)
-                .map(|r| r.name.clone())
-                .collect(),
-            _ => {
+            Some(LoadState::Ready(c)) => {
+                let tables: Vec<String> = c
+                    .relations
+                    .iter()
+                    .filter(|r| r.kind == RelationKind::Table)
+                    .map(|r| r.name.clone())
+                    .collect();
+                if tables.is_empty() {
+                    return Err(format!("No tables in {schema}"));
+                }
+                Ok(tables)
+            }
+            Some(LoadState::Failed(e)) => {
+                Err(format!("The tables could not be read: {}", e.message))
+            }
+            Some(LoadState::Loading) => Err("Loading tables…".into()),
+            None => {
                 self.engine
                     .load_catalog(conn, CatalogNeed::Schema(schema.to_string()));
-                Vec::new()
+                Err("Loading tables…".into())
             }
         }
     }
@@ -400,6 +411,7 @@ impl SqlrApp {
             .and_then(|n| self.engine.database_for_path(conn, &n.path));
         let tables = if matches!(kind, ObjectKind::Index | ObjectKind::Trigger) {
             self.catalog_tables(conn, schema.as_deref())
+                .unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -1032,7 +1044,10 @@ impl SqlrApp {
             let (conn, schema) = (dialog.conn.clone(), dialog.schema.clone());
             let tables = self.catalog_tables(&conn, schema.as_deref());
             if let Some(dialog) = &mut self.objects.create {
-                dialog.tables = tables;
+                match tables {
+                    Ok(tables) => dialog.tables = tables,
+                    Err(why) => dialog.no_tables = why,
+                }
             }
         }
         let Some(dialog) = &mut self.objects.create else {

@@ -1,7 +1,6 @@
 //! The Foreign keys sub-tab: the target table is picked from the catalog, then column pairs
 //! and actions.
 
-use egui::ComboBox;
 use sqlr_core::{ConstraintDef, EditingForms, FkAction, TableDef, TableRef};
 
 use super::indexes::table_picker;
@@ -9,9 +8,11 @@ use super::{
     ObjectEditorAction, ObjectEditorContext, caption, choice, form_grid, master_detail,
     optional_text, sql_view,
 };
+use crate::picker::{Picked, PickerText, name_picker};
 use crate::theme::{Spacing, icons};
 
-fn label(c: &ConstraintDef) -> String {
+/// `own`: the schema of the table that has the key.
+fn label(c: &ConstraintDef, own: Option<&String>) -> String {
     match c {
         ConstraintDef::ForeignKey {
             name,
@@ -19,9 +20,15 @@ fn label(c: &ConstraintDef) -> String {
             target,
             ..
         } => format!(
-            "{}({}) → {}",
+            "{}({}) → {}{}",
             name.as_deref().map(|n| format!("{n} ")).unwrap_or_default(),
             columns.join(", "),
+            target
+                .schema
+                .as_ref()
+                .filter(|s| own.is_some_and(|own| own != *s))
+                .map(|s| format!("{s}."))
+                .unwrap_or_default(),
             if target.name.is_empty() {
                 "?"
             } else {
@@ -85,7 +92,7 @@ pub(super) fn foreign_keys_tab(
         .collect();
     let names: Vec<String> = shown
         .iter()
-        .map(|&i| label(&table.constraints[i]))
+        .map(|&i| label(&table.constraints[i], table.table.schema.as_ref()))
         .collect();
     let columns: Vec<String> = table.columns.iter().map(|c| c.name.clone()).collect();
     let mut position = selected.and_then(|i| shown.iter().position(|&s| s == i));
@@ -113,21 +120,15 @@ fn action_combo(ui: &mut egui::Ui, id: &str, action: &mut FkAction, options: &[S
 }
 
 fn column_combo(ui: &mut egui::Ui, id: (&str, usize), value: &mut String, options: &[String]) {
-    let text = if value.is_empty() {
-        "Choose…".to_string()
-    } else {
-        value.clone()
+    let text = PickerText {
+        shown: if value.is_empty() { "Choose…" } else { value },
+        empty: "No columns",
+        ..Default::default()
     };
-    ComboBox::from_id_salt(id)
-        .selected_text(text)
-        .width(160.0)
-        .show_ui(ui, |ui| {
-            for o in options {
-                if ui.selectable_label(value == o, o).clicked() {
-                    *value = o.clone();
-                }
-            }
-        });
+    let names = || options.to_vec();
+    if let (_, Some(Picked::Name(i))) = name_picker(ui, id, text, 160.0, names, &[]) {
+        *value = options[i].clone();
+    }
 }
 
 fn fk_form(

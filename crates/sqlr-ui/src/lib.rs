@@ -25,6 +25,7 @@ mod new_key;
 mod objects;
 pub mod operations_panel;
 mod palette;
+mod picker;
 mod plan_view;
 mod prefs_widgets;
 mod result_bar;
@@ -92,6 +93,7 @@ pub use palette::{
     PALETTE_ROWS, PaletteGroup, PaletteItem, PaletteMode, PaletteOutput, PaletteState, fuzzy_rank,
     palette,
 };
+pub use picker::{Picked, PickerGroup, PickerText, name_picker};
 pub use plan_view::{PlanAction, PlanChrome, PlanViewState, plan_view};
 pub use prefs_widgets::{override_dot, setting_editor};
 pub use result_bar::{

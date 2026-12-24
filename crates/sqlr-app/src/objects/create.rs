@@ -1,14 +1,13 @@
 //! "New ▸ <kind>": a dialog asks for the name (and the table of an index or trigger), then
 //! an object tab opens in "new" mode, where the rest is edited in the same forms.
 
-use egui::{ComboBox, TextEdit};
+use egui::TextEdit;
 use sqlr_core::{
     DatabaseDef, IndexDef, NodePath, ObjectDef, ObjectKind, RoutineDef, SchemaDef, SequenceDef,
     TableDef, TableRef, TriggerDef, ViewDef,
 };
-use sqlr_ui::kind_label;
-use sqlr_ui::text_edit;
 use sqlr_ui::theme::{self};
+use sqlr_ui::{Picked, PickerText, kind_label, name_picker, text_edit};
 
 pub(crate) struct CreateDialog {
     pub conn: String,
@@ -21,6 +20,8 @@ pub(crate) struct CreateDialog {
     pub table: String,
     /// Tables to choose from (the schema's, from the catalog).
     pub tables: Vec<String>,
+    /// Why there is none, while there is none.
+    pub no_tables: String,
     /// Explorer paths to reload once it is created.
     pub refresh: Vec<NodePath>,
     /// The driver's dialect id, for sensible routine defaults.
@@ -51,6 +52,7 @@ impl CreateDialog {
             name: String::new(),
             table: table.unwrap_or_default(),
             tables,
+            no_tables: "Loading tables…".into(),
             refresh,
             dialect: dialect.to_string(),
             focused: false,
@@ -112,22 +114,22 @@ impl CreateDialog {
             }
             if self.needs_table() {
                 theme::field_label(ui, "Table");
-                let text = if self.table.is_empty() {
-                    "Choose a table…".to_string()
-                } else {
-                    self.table.clone()
+                let text = PickerText {
+                    shown: if self.table.is_empty() {
+                        "Choose a table…"
+                    } else {
+                        &self.table
+                    },
+                    empty: &self.no_tables,
+                    ..Default::default()
                 };
-                ComboBox::from_id_salt("create_object_table")
-                    .selected_text(text)
-                    .width(ui.available_width())
-                    .show_ui(ui, |ui| {
-                        if self.tables.is_empty() {
-                            ui.label("Loading tables…");
-                        }
-                        for t in &self.tables {
-                            ui.selectable_value(&mut self.table, t.clone(), t);
-                        }
-                    });
+                let width = ui.available_width();
+                let names = || self.tables.clone();
+                if let (_, Some(Picked::Name(i))) =
+                    name_picker(ui, "create_object_table", text, width, names, &[])
+                {
+                    self.table = self.tables[i].clone();
+                }
             }
         }
     }

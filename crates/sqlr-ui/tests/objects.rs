@@ -57,6 +57,8 @@ struct App {
     state: ObjectEditorState,
     editing: ObjectEditing,
     tables: Vec<(TableRef, Vec<String>)>,
+    schemas: Vec<sqlr_ui::PickerGroup>,
+    wanted: Option<String>,
     actions: Vec<ObjectEditorAction>,
 }
 
@@ -68,6 +70,8 @@ fn harness(def: TableDef, editing: ObjectEditing) -> Harness<'static, App> {
             (t("customers"), vec!["id".into(), "name".into()]),
             (t("orders"), vec!["id".into(), "customer".into()]),
         ],
+        schemas: Vec::new(),
+        wanted: None,
         actions: Vec::new(),
     };
     let mut h = Harness::builder()
@@ -77,6 +81,10 @@ fn harness(def: TableDef, editing: ObjectEditing) -> Harness<'static, App> {
             |ui, app: &mut App| {
                 let ctx = ObjectEditorContext {
                     tables: &app.tables,
+                    schema: Some("public"),
+                    no_tables: "Loading tables…",
+                    other_schemas: &app.schemas,
+                    wanted_schema: Default::default(),
                     syntax: SqlSyntax::ansi(),
                     current_ddl: Some("CREATE TABLE orders ();"),
                     pending_ddl: None,
@@ -88,6 +96,7 @@ fn harness(def: TableDef, editing: ObjectEditing) -> Harness<'static, App> {
                 if let Some(a) = object_editor(ui, &mut app.state, &app.editing, &ctx) {
                     app.actions.push(a);
                 }
+                app.wanted = ctx.wanted_schema.take().or(app.wanted.take());
             },
             app,
         );
@@ -420,6 +429,45 @@ fn add_fk_with_picker() {
         "{:?}",
         h.state_mut().state.problems(&[])
     );
+}
+
+/// A schema can have thousands of tables, and the one to point at can be in another schema.
+#[test]
+fn a_long_list_of_tables_is_filtered_and_reaches_other_schemas() {
+    let mut h = harness(orders(&["id", "customer"]), editing(true));
+    h.state_mut().tables = (0..1500)
+        .map(|i| (t(&format!("table_{i}")), vec!["id".into()]))
+        .collect();
+    h.state_mut().schemas = vec![sqlr_ui::PickerGroup {
+        name: "billing".into(),
+        loading: false,
+    }];
+    h.get_by_label("Foreign keys").click();
+    h.run_steps(2);
+    h.get_by_label("Add foreign key").click();
+    h.run_steps(2);
+    h.get(By::new().role(Role::ComboBox).value("Choose a table…"))
+        .click();
+    h.run_steps(3);
+    h.get_by_label("…and 1300 more: type to filter");
+    // The filter has the keyboard: the arrows move, Enter chooses.
+    h.event(Event::Text("TABLE_149".into()));
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_label_contains("table_149").count(), 11);
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    h.get_by_label("(customer) → table_1490");
+    // Another schema's tables are asked for from the same list.
+    h.get(By::new().role(Role::ComboBox).value("table_1490"))
+        .click();
+    h.run_steps(3);
+    h.event(Event::Text("bill".into()));
+    h.run_steps(3);
+    h.get_by_label("billing…").click();
+    h.run_steps(3);
+    assert_eq!(h.state().wanted.as_deref(), Some("billing"));
 }
 
 #[test]

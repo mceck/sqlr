@@ -301,3 +301,5 @@ Ticked when fixed.
 - [x] The explorer's filter was silent when nothing matched, did not tell that schemas not opened are left out, and Esc did not clear it.
 - [x] Table editor, Columns: a message pushed the whole table down while typing; every row repeated "default expression" and "generated expression"; long types were cut with no way to read them; Tab reached a field out of sight; the controls had no accessible name; a wide window stayed half empty.
 - [x] "This will ALTER … DROP on …" and "This will dropIndex drops an index on …" were not sentences.
+- [x] Table editor: the DDL preview offered Apply for a definition with errors; an error on another page did not say where; line numbers were wrong next to wrapped lines; "index1" collided with another table's.
+- [x] A table could only be chosen in the object's own schema and without a filter, also among thousands; a schema without tables said "Loading tables…" for ever, and one that failed was read again on every frame.
