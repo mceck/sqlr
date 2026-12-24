@@ -65,6 +65,14 @@ impl DriverError {
         self
     }
 
+    /// The message, with the hint on a line of its own when there is one.
+    pub fn message_and_hint(&self) -> String {
+        match &self.hint {
+            Some(hint) => format!("{}\n{hint}", self.message),
+            None => self.message.clone(),
+        }
+    }
+
     /// Sets the detail the server gave.
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());

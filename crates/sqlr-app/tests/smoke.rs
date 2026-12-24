@@ -451,6 +451,58 @@ fn save_and_connect_opens_the_new_connection() {
     assert_eq!(driver.connects().len(), 1);
 }
 
+/// A long error is told in full under the form; it used to push the dialog off the window.
+#[test]
+fn a_failed_test_is_told_inside_the_dialog() {
+    let dir = tempfile::tempdir().unwrap();
+    let long = "the server refused the certificate it was asked for ".repeat(20);
+    let (mut h, _) = harness_with_script(
+        &dir,
+        FakeScript {
+            connect_error: Some(
+                DriverError::new(ErrorKind::Connection, long.trim()).with_hint("Turn on trust"),
+            ),
+            ..Default::default()
+        },
+    );
+    start_new_connection(&mut h, "second");
+    h.get_by_label("Test connection").click();
+    wait_for_label(&mut h, "Could not connect");
+    h.run_steps(3);
+    let window = h.ctx.content_rect();
+    let told = h.get_by_label_contains("Turn on trust").rect();
+    assert!(told.width() < 700.0, "{told:?}");
+    for button in ["Test connection", "Save", "Save and connect"] {
+        let rect = h.get_by_label(button).rect();
+        assert!(
+            window.contains_rect(rect),
+            "{button} is out of sight: {rect:?}"
+        );
+    }
+}
+
+/// The step after a failed connection is to correct it and try again.
+#[test]
+fn saving_a_connection_that_failed_tries_it_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = harness_with_script(
+        &dir,
+        FakeScript {
+            connect_error: Some(DriverError::new(ErrorKind::Connection, "refused")),
+            ..Default::default()
+        },
+    );
+    h.get_by_label("Expand fake-conn").click();
+    wait_for_label(&mut h, "Refused");
+    let before = driver.connects().len();
+    h.get_all_by_label("Edit").last().unwrap().click();
+    wait_for_label(&mut h, "Save and connect");
+    h.get_by_label("Save and connect").click();
+    step_until(&mut h, "another connect", |_| {
+        driver.connects().len() > before
+    });
+}
+
 #[test]
 fn closing_the_connection_dialog_asks_before_dropping_what_was_typed() {
     let dir = tempfile::tempdir().unwrap();

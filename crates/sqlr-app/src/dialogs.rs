@@ -511,7 +511,7 @@ impl ConnDialog {
                     report.as_ref(),
                 )))
             }
-            SessionStatus::Failed(e) => Some(TestStatus::Failed(e.message)),
+            SessionStatus::Failed(e) => Some(TestStatus::Failed(e.message_and_hint())),
             SessionStatus::Disconnected => None,
         }
     }
@@ -711,13 +711,12 @@ impl ConnDialog {
                                 };
                                 // The whole form scrolls, with a fade where fields hide, so
                                 // nothing is cut off on a short window.
-                                let error_room = failure.as_ref().map_or(0.0, |message| {
-                                    let font = egui::TextStyle::Body.resolve(ui.style());
-                                    let width = ui.available_width();
-                                    let text = ui.painter().layout(message.clone(), font, p.error, width);
-                                    text.size().y + Spacing::L
+                                let width = ui.available_width();
+                                let room = failure.as_ref().map(|text| {
+                                    theme::message_height(ui, text, width, 4) + Spacing::M
                                 });
-                                let height = (ui.available_height() - error_room).max(80.0);
+                                let height =
+                                    (ui.available_height() - room.unwrap_or(0.0)).max(80.0);
                                 theme::scroll_body(ui, "conn_dialog_form", height, height, |ui| {
                                     self.driver_row(ui, &manifests);
                                     ui.add_space(Spacing::M);
@@ -754,7 +753,7 @@ impl ConnDialog {
                                 });
                                 if let Some(message) = &failure {
                                     ui.add_space(Spacing::S);
-                                    ui.colored_label(p.error, message);
+                                    theme::error_message(ui, message, 4);
                                 }
                             });
                     });
@@ -774,24 +773,25 @@ impl ConnDialog {
                     if f.secondary("Test connection", testable && !running) {
                         action = FormAction::Test;
                     }
-                    // A new connection is made to be used: its primary also opens it.
-                    let new = self.editing.is_none();
-                    let label = if new { "Save and connect" } else { "Save" };
+                    // A new connection is made to be used, and one that failed is edited to
+                    // be tried again: the primary also opens it.
+                    let connects = self.editing.as_ref().is_none_or(|id| {
+                        matches!(engine.session_status(id), Some(SessionStatus::Failed(_)))
+                    });
+                    let label = if connects { "Save and connect" } else { "Save" };
                     if f.primary(label, blocked.as_deref()) {
                         action = FormAction::Save;
-                        self.connect_after = new;
+                        self.connect_after = connects;
                     }
-                    if new && f.button("Save", blocked.is_none()) {
+                    if connects && f.button("Save", blocked.is_none()) {
                         action = FormAction::Save;
                         self.connect_after = false;
                     }
                     f.cancel();
-                    if !matches!(test, Some(TestStatus::Failed(_))) {
-                        let mut stop = false;
-                        f.status(|ui| stop = connection_form_status(ui, test.as_ref()));
-                        if stop {
-                            self.finish(engine);
-                        }
+                    let mut stop = false;
+                    f.status(|ui| stop = connection_form_status(ui, test.as_ref()));
+                    if stop {
+                        self.finish(engine);
                     }
                 });
             });
@@ -1528,11 +1528,12 @@ impl SqlrApp {
     ) {
         match result {
             Ok(()) => {
-                let mut created = None;
+                let mut saved = None;
                 if let Some(mut dialog) = self.conn_dialog.take_if(|d| d.is_saving_id(id)) {
                     dialog.finish(&self.engine);
-                    if !editing {
-                        created = Some(dialog.connect_after_save());
+                    let connect = dialog.connect_after_save();
+                    if !editing || connect.is_some() {
+                        saved = Some(connect);
                     }
                     // The drafts of other connections are not lost with the dialog.
                     if dialog.next_unsaved_draft() {
@@ -1542,7 +1543,7 @@ impl SqlrApp {
                 if editing {
                     self.connection_saved(id);
                 }
-                if let Some(connect) = created {
+                if let Some(connect) = saved {
                     self.reveal_connection(id);
                     if let Some(secrets) = connect {
                         // Just typed, but not kept in the vault: not asked for again.
@@ -1550,7 +1551,10 @@ impl SqlrApp {
                             self.entered_secrets.insert(id.to_string(), secrets);
                         }
                         self.tree.open_connection(id);
-                        if self.connect(id) {
+                        if editing {
+                            // With the settings just saved, once the store listed them.
+                            self.connect_on_listing.push(id.to_string());
+                        } else if self.connect(id) {
                             self.engine.browse(id, NodePath::root());
                         }
                     }

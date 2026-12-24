@@ -642,6 +642,27 @@ pub fn confirm(
     }
 }
 
+/// The height [`error_message`] takes for `text` in `width`: at most `rows` lines.
+pub fn message_height(ui: &Ui, text: &str, width: f32, rows: usize) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let line = ui.fonts_mut(|f| f.row_height(&font));
+    let galley = ui.fonts_mut(|f| f.layout(text.to_owned(), font, Color32::WHITE, width));
+    galley.size().y.min(line * rows as f32)
+}
+
+/// A failure told in full: it wraps, can be selected, and scrolls after `rows` lines.
+pub fn error_message(ui: &mut Ui, text: &str, rows: usize) {
+    let color = palette(ui.ctx()).error;
+    let height = message_height(ui, text, ui.available_width(), rows);
+    egui::ScrollArea::vertical()
+        .id_salt("error_message")
+        .max_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(text).color(color)).wrap());
+        });
+}
+
 /// A vertical scroll area for a dialog body or a dialog pane: it shrinks to its content,
 /// stops at `max_height`, keeps its scroll bar visible while it overflows and fades the
 /// edge where more content hides. Vertical padding keeps field borders inside the clip.

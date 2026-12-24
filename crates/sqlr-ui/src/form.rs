@@ -940,8 +940,8 @@ fn form_error(ui: &mut egui::Ui, message: &str) {
     });
 }
 
-/// "Testing…", the server version or the failure of the last connection test. True when the
-/// user stops a running one.
+/// The result of a connection test in one line, for a footer: a failure is told in full
+/// above it ([`theme::error_message`]). True when the user stops a running test.
 pub fn connection_form_status(ui: &mut egui::Ui, test: Option<&TestStatus>) -> bool {
     let palette = theme::palette(ui.ctx());
     let mut stop = false;
@@ -957,8 +957,9 @@ pub fn connection_form_status(ui: &mut egui::Ui, test: Option<&TestStatus>) -> b
             let text = egui::RichText::new(format!("Connected: {version}")).color(palette.success);
             ui.add(egui::Label::new(text).truncate());
         }
-        Some(TestStatus::Failed(message)) => {
-            ui.colored_label(palette.error, message);
+        Some(TestStatus::Failed(_)) => {
+            let text = egui::RichText::new("Could not connect").color(palette.error);
+            ui.add(egui::Label::new(text).truncate());
         }
         None => {}
     }
@@ -977,6 +978,9 @@ pub fn connection_form(
     let errors = state.validate(manifest);
     ui.add_space(Spacing::S);
     connection_form_status(ui, test);
+    if let Some(TestStatus::Failed(message)) = test {
+        theme::error_message(ui, message, 4);
+    }
 
     ui.add_space(Spacing::L);
     ui.horizontal(|ui| {

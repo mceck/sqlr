@@ -170,6 +170,8 @@ pub struct SqlrApp {
     pub(crate) secret_store: Arc<dyn sqlr_store::SecretStore>,
     /// Connections whose saved edit reconnects them once the new listing arrives.
     pub(crate) reconnect_on_listing: Vec<String>,
+    /// Edited connections the user asked to open, waiting for the store to list them.
+    pub(crate) connect_on_listing: Vec<String>,
     pub(crate) settings: Settings,
     pub(crate) keymap: sqlr_store::StoredKeymap,
     /// Every level of the settings; `settings` is its global resolution.
@@ -383,6 +385,7 @@ impl SqlrApp {
             store,
             secret_store,
             reconnect_on_listing: Vec::new(),
+            connect_on_listing: Vec::new(),
             settings,
             keymap: sqlr_store::StoredKeymap::load(&config_dir),
             layered,
@@ -1548,6 +1551,9 @@ impl SqlrApp {
             if self.is_live(&id) {
                 self.request_reconnect(&id);
             }
+        }
+        for id in std::mem::take(&mut self.connect_on_listing) {
+            self.retry_connection(&id);
         }
         // An edit may have changed a connection's driver: its tabs follow the new syntax.
         let syntaxes: HashMap<String, Arc<SqlSyntax>> = self

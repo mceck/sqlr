@@ -97,7 +97,7 @@ impl<'a> TreeSnapshot<'a> {
                     None | Some(SessionStatus::Disconnected) => ConnBadge::Disconnected,
                     Some(SessionStatus::Connecting) => ConnBadge::Connecting,
                     Some(SessionStatus::Connected(_)) => ConnBadge::Connected,
-                    Some(SessionStatus::Failed(e)) => ConnBadge::Failed(e.message),
+                    Some(SessionStatus::Failed(e)) => ConnBadge::Failed(e.message_and_hint()),
                 };
                 let live = matches!(badge, ConnBadge::Connecting | ConnBadge::Connected);
                 if tree.is_expanded(&cfg.id, &root) {

@@ -12,7 +12,10 @@ mod tokens;
 mod tooltip;
 
 pub use apply::{apply, dock_style, monospace, palette};
-pub use dialog::{Dialog, DialogFooter, DialogResponse, DialogUi, confirm, scroll_body};
+pub use dialog::{
+    Dialog, DialogFooter, DialogResponse, DialogUi, confirm, error_message, message_height,
+    scroll_body,
+};
 pub use fonts::{install_fonts, semibold};
 pub use row::list_row;
 pub use sqlr_core::ThemePref;
