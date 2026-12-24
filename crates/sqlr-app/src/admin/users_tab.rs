@@ -402,14 +402,13 @@ impl UsersTab {
         rows
     }
 
-    /// The schemas the grid can show: the catalog's and the dialect's defaults.
+    /// The schemas the grid can show: the dialect's defaults, then every schema of the
+    /// connection (asked for when the catalog has no list yet).
     fn schemas(&self, engine: &Engine, dialect: Option<&dyn Dialect>) -> Vec<String> {
         let mut out: Vec<String> = dialect.map(|d| d.default_schemas()).unwrap_or_default();
-        if let Some(catalog) = engine.catalog(&self.conn) {
-            for s in catalog.schema.keys() {
-                if !out.contains(s) {
-                    out.push(s.clone());
-                }
+        for s in crate::catalog_picker::schema_names(engine, &self.conn, None) {
+            if !out.contains(&s) {
+                out.push(s);
             }
         }
         for g in &self.loaded {
@@ -617,7 +616,7 @@ mod tests {
 
     use sqlr_core::{
         AdminSupport, CatalogNeed, CatalogRelation, ConnectionConfig, ConnectionProfile, Grant,
-        ObjectKind, ObjectRef, RelationKind, SchemaCatalog, Secrets,
+        Node, NodeKind, NodePath, ObjectKind, ObjectRef, RelationKind, SchemaCatalog, Secrets,
     };
     use sqlr_engine::{DriverRegistry, Engine, LoadState, SessionStatus};
     use sqlr_testkit::{FakeAdmin, FakeDriver, FakeScript};
@@ -725,6 +724,46 @@ mod tests {
         tab.set_loaded(Vec::new());
         assert_eq!(tab.privilege_rows(&engine).len(), 5_000);
         assert_eq!(tab.rows_built, 2);
+    }
+
+    /// A schema nothing has loaded yet is offered too: grants are made on any of them.
+    #[test]
+    fn the_grid_offers_every_schema_of_the_connection() {
+        let schema = |name: &str| Node {
+            path: NodePath::root().child(name),
+            name: name.into(),
+            kind: NodeKind::Schema,
+            has_children: true,
+            detail: None,
+        };
+        let fake = FakeDriver::new(FakeScript {
+            tree: vec![schema("s"), schema("t")],
+            default_schemas: vec!["s".into()],
+            ..Default::default()
+        });
+        let mut drivers = DriverRegistry::default();
+        drivers.register(fake);
+        let engine = Engine::new(drivers, Arc::new(|| {}));
+        let cfg = ConnectionConfig {
+            id: "c".into(),
+            name: "c".into(),
+            driver: "fake".into(),
+            group: None,
+            color: None,
+            values: Default::default(),
+            profile: None,
+            save_secrets: true,
+            agent_access: Default::default(),
+        };
+        engine.connect(cfg, Secrets::default(), ConnectionProfile::development());
+        wait("the connect", || {
+            matches!(
+                engine.session_status("c"),
+                Some(SessionStatus::Connected(_))
+            )
+        });
+        let tab = UsersTab::new(&engine, "c");
+        wait("both schemas", || tab.schemas(&engine, None) == ["s", "t"]);
     }
 }
 
