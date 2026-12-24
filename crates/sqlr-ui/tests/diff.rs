@@ -59,6 +59,24 @@ fn harness() -> Harness<'static, App> {
 }
 
 #[test]
+fn a_long_name_stays_inside_the_list() {
+    let long = "a very long table name that goes to the limit of what a server takes";
+    let mut h = Harness::builder()
+        .with_size(vec2(600.0, 300.0))
+        .build_ui(|ui| {
+            theme::apply(ui.ctx(), &Palette::dark(), 13.0);
+            ui.set_max_width(260.0);
+            let diffs = [diff(long, DiffKind::Removed, ObjectKind::Table, true)];
+            diff_tree(ui, &diffs, &mut HashSet::new(), &mut None);
+        });
+    h.run_steps(3);
+    for name in [long, &format!("Destructive: {long}")] {
+        let right = h.get_by_label(name).rect().right();
+        assert!(right < 280.0, "{name}: {right}");
+    }
+}
+
+#[test]
 fn diff_tree_filters_and_excludes() {
     let mut h = harness();
     for name in ["fresh", "legacy", "users", "v_big"] {

@@ -80,6 +80,10 @@ async fn snapshot_round_trip_equals_load_object() {
     let env = Env::new(SETUP).await;
     let snap = env.snapshot("a").await;
     assert_eq!(snap.engine, "postgres");
+    // A name typed wrong is no empty schema, and the connection stays usable.
+    let introspect = env.conn.relational().unwrap().introspect().unwrap();
+    let missing = introspect.load_schema(None, "nowhere").await.unwrap_err();
+    assert_eq!(missing.message, "schema nowhere not found");
     let kinds: HashSet<ObjectKind> = snap.objects.iter().map(|o| o.kind()).collect();
     for kind in [
         ObjectKind::Table,

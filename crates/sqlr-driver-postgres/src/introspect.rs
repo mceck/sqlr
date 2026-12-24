@@ -117,7 +117,7 @@ async fn database(client: &Client, name: &str) -> Result<ObjectDef, DriverError>
     }))
 }
 
-async fn schema_def(client: &Client, name: &str) -> Result<ObjectDef, DriverError> {
+pub(crate) async fn schema_def(client: &Client, name: &str) -> Result<ObjectDef, DriverError> {
     let row = client
         .query_opt(
             "SELECT pg_get_userbyid(nspowner)::text, obj_description(oid, 'pg_namespace') \

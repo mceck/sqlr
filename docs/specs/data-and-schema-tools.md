@@ -266,7 +266,7 @@ A preview of 20 rows shows the result before anything is written; value-from-tab
 
 ### Schema compare
 
-Compare takes a source and a target Schema side: a Connection, an optional database and a schema. Where a database is a schema (MySQL, MariaDB) each side has one Database field instead of the two. The two sides must be Connections of the same Driver. The dialog proposes another Connection of the same Driver as the target, or the source's own Connection with its schema left to fill in. It offers Swap, and enables Compare once both sides are complete, are of the same Driver and are not the same schema.
+Compare takes a source and a target Schema side: a Connection, an optional database and a schema. Where a database is a schema (MySQL, MariaDB) each side has one Database field instead of the two. A schema that does not exist fails the comparison; only one that exists and holds nothing counts as empty. The two sides must be Connections of the same Driver. The dialog proposes another Connection of the same Driver as the target, or the source's own Connection with its schema left to fill in. It offers Swap, and enables Compare once both sides are complete, are of the same Driver and are not the same schema.
 
 A compare reads both schemas into snapshots and computes the Diff without writing to either database. The result shows:
 

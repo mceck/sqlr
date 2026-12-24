@@ -371,8 +371,11 @@ impl CompareDialog {
 
     /// "shop · main": one side as the result names it.
     fn side_name(conns: &[ConnChoice], conn: &str, database: &str, schema: &str) -> String {
-        let name = conns.iter().find(|c| c.id == conn);
-        [name.map_or("", |c| c.name.as_str()), database, schema]
+        let conn = conns.iter().find(|c| c.id == conn);
+        let name = conn.map_or("", |c| c.name.as_str());
+        // Where the database is the schema, it is one name.
+        let one = conn.is_some_and(|c| c.database_is_schema);
+        [name, if one { "" } else { database }, schema]
             .iter()
             .map(|part| part.trim())
             .filter(|part| !part.is_empty())
@@ -565,6 +568,12 @@ mod tests {
         assert_eq!(
             dialog.script_header(&conns),
             "-- Migration of A · copy · shop to match A · shop"
+        );
+        // MySQL has no schema beside the database: the name is not said twice.
+        let mysql = self::conns(&[("a", "mysql")]);
+        assert_eq!(
+            CompareDialog::side_name(&mysql, "a", "shop", "shop"),
+            "A · shop"
         );
         let CompareEvent::OpenScript { database, .. } = dialog.script_tab(String::new()) else {
             panic!("a script to open");

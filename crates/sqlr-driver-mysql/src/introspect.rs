@@ -106,7 +106,7 @@ pub(crate) async fn users(conn: &mut Conn) -> Result<Vec<String>, DriverError> {
     .collect())
 }
 
-async fn database(conn: &mut Conn, name: &str) -> Result<ObjectDef, DriverError> {
+pub(crate) async fn database(conn: &mut Conn, name: &str) -> Result<ObjectDef, DriverError> {
     let row = rows(
         conn,
         "SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME \

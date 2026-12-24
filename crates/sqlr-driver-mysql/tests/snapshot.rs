@@ -92,6 +92,9 @@ async fn round_trip(server: Server) {
         assert!(kinds.contains(&kind), "{kind:?}");
     }
     let introspect = env.conn.relational().unwrap().introspect().unwrap();
+    // A name typed wrong is no empty database.
+    let missing = introspect.load_schema(None, "nowhere").await.unwrap_err();
+    assert_eq!(missing.message, "database `nowhere` not found");
     for object in &snap.objects {
         let r = object.object_ref();
         let loaded = introspect

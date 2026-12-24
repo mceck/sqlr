@@ -137,10 +137,6 @@ pub fn diff_tree(
                             .small()
                             .color(p.text_muted),
                     );
-                    let is_selected = *selected == Some(i);
-                    if ui.selectable_label(is_selected, &d.object.name).clicked() {
-                        *selected = Some(i);
-                    }
                     if d.destructive {
                         let warn = ui.label(RichText::new("⚠").color(p.warning));
                         let name = d.object.name.clone();
@@ -151,6 +147,12 @@ pub fn diff_tree(
                                 format!("Destructive: {name}"),
                             )
                         });
+                    }
+                    // Last, and cut where the list ends: a long name must not push the
+                    // definitions aside.
+                    let label = egui::Button::selectable(*selected == Some(i), &d.object.name);
+                    if ui.add(label.truncate()).clicked() {
+                        *selected = Some(i);
                     }
                 });
             }

@@ -13,7 +13,7 @@ use tokio_postgres::Client;
 use crate::describe::{PgColumn, column_from_row, columns_bulk_sql};
 use crate::introspect::{
     ROUTINES_SQL, TRIGGERS_SQL, column_def, constraint_from_row, constraints_bulk_sql,
-    index_from_row, indexes_bulk_sql, routine_from_row, trigger_from_row,
+    index_from_row, indexes_bulk_sql, routine_from_row, schema_def, trigger_from_row,
 };
 use crate::map_error;
 
@@ -266,6 +266,10 @@ async fn read_schema(client: &Client, schema: &str) -> Result<SchemaSnapshot, Dr
     {
         let name: String = r.get(11);
         objects.push(ObjectDef::Routine(routine_from_row(&r, schema, &name)));
+    }
+    if objects.is_empty() {
+        // Nothing to read, or no such schema: a name typed wrong must not look empty.
+        schema_def(client, schema).await?;
     }
     Ok(SchemaSnapshot {
         engine: "postgres".into(),

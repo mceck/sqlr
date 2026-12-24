@@ -14,9 +14,9 @@ use sqlr_core::{
 use crate::catalog::{rows, string, text};
 use crate::dialect::MyDialect;
 use crate::introspect::{
-    COLUMNS_SQL, FOREIGN_KEYS_SQL, RawIndex, charset_of, column_from_row, index_expression,
-    partitions, push_fk_row, push_index_row, sequence, sort_indexes, table_ref, trigger_from_row,
-    versioning,
+    COLUMNS_SQL, FOREIGN_KEYS_SQL, RawIndex, charset_of, column_from_row, database,
+    index_expression, partitions, push_fk_row, push_index_row, sequence, sort_indexes, table_ref,
+    trigger_from_row, versioning,
 };
 
 fn columns_sql() -> String {
@@ -273,6 +273,10 @@ pub(crate) async fn load_schema(
             body,
             options,
         }));
+    }
+    if objects.is_empty() {
+        // Nothing to read, or no such database: a name typed wrong must not look empty.
+        database(conn, db).await?;
     }
     Ok(SchemaSnapshot {
         engine: "mysql".into(),
