@@ -376,6 +376,18 @@ async fn bound_parameters_round_trip_and_the_connection_reports_itself() {
             Value::Bytes(vec![1, 2])
         ]
     );
+    // The server calls these a broken protocol stream.
+    for (value, name) in [
+        (f64::INFINITY, "Infinity"),
+        (f64::NEG_INFINITY, "-Infinity"),
+        (f64::NAN, "NaN"),
+    ] {
+        let refused = rel.execute_with("SELECT @P1", &[Value::Float(value)]).await;
+        assert_eq!(
+            refused.err().unwrap().message,
+            format!("SQL Server has no float value {name}")
+        );
+    }
     let info = conn.ping().await.unwrap();
     assert_eq!(info.product, "SQL Server");
     assert!(info.version.starts_with("2025 (17."), "{}", info.version);

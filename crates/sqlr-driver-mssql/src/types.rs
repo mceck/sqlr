@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use sqlr_core::{ColumnKind, ColumnMeta, DisplayHint, Value};
+use sqlr_core::{ColumnKind, ColumnMeta, DisplayHint, DriverError, ErrorKind, Value};
 use tiberius::numeric::Numeric;
 use tiberius::time::{Date, DateTime, DateTime2, DateTimeOffset, SmallDateTime, Time};
 use tiberius::{Column, ColumnData, ColumnType};
@@ -107,6 +107,24 @@ pub(crate) fn encode(value: &Value) -> ColumnData<'static> {
         Value::Float(v) => ColumnData::F64(Some(*v)),
         Value::Text(v) => ColumnData::String(Some(Cow::Owned(v.clone()))),
         Value::Bytes(v) => ColumnData::Binary(Some(Cow::Owned(v.clone()))),
+    }
+}
+
+/// Refuses the floats the server has no value for; it would answer that the protocol stream
+/// is incorrect.
+pub(crate) fn check_params(params: &[Value]) -> Result<(), DriverError> {
+    let name = params.iter().find_map(|p| match p {
+        Value::Float(v) if v.is_nan() => Some("NaN"),
+        Value::Float(v) if *v == f64::INFINITY => Some("Infinity"),
+        Value::Float(v) if *v == f64::NEG_INFINITY => Some("-Infinity"),
+        _ => None,
+    });
+    match name {
+        Some(name) => Err(DriverError::new(
+            ErrorKind::Other,
+            format!("SQL Server has no float value {name}"),
+        )),
+        None => Ok(()),
     }
 }
 

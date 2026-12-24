@@ -208,6 +208,7 @@ impl RelationalConn for MsConnection {
     }
 
     async fn execute_with(&self, sql: &str, params: &[Value]) -> Result<Execution, DriverError> {
+        crate::types::check_params(params)?;
         let sql = crate::types::with_null_params(sql, params);
         execute::execute(self.client.clone(), &sql, params, &self.messages)
             .with_subscriber(self.messages.collector())

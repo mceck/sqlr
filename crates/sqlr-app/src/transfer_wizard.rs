@@ -144,6 +144,7 @@ fn default_schema(driver: &str) -> &'static str {
     match driver {
         "postgres" => "public",
         "sqlite" => "main",
+        "sqlserver" => "dbo",
         _ => "",
     }
 }
@@ -1956,6 +1957,13 @@ mod tests {
         });
         // No renderer consumes the font atlas upload here.
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_target_starts_in_the_schema_its_database_starts_in() {
+        assert_eq!(default_schema("postgres"), "public");
+        assert_eq!(default_schema("sqlserver"), "dbo");
+        assert_eq!(default_schema("mysql"), "");
     }
 
     #[test]
