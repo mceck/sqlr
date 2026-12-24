@@ -89,6 +89,30 @@ pub(crate) fn map_error(e: RedisError) -> DriverError {
     }
 }
 
+/// Adds what to do to a connection attempt that failed over TLS: a server that takes only TLS
+/// closes a plain connection without a word, and a certificate of a private authority needs
+/// the authority's own.
+pub(crate) fn explain_connect(mut e: DriverError, tls: bool) -> DriverError {
+    if e.kind != ErrorKind::Connection {
+        return e;
+    }
+    let closed = [
+        "broken pipe",
+        "reset by peer",
+        "unexpected end of file",
+        "closed",
+    ];
+    let text = e.message.to_lowercase();
+    if !tls && closed.iter().any(|c| text.contains(c)) {
+        e.message
+            .push_str(". The server may take only TLS connections: see the TLS tab");
+    } else if text.contains("unknownissuer") {
+        e.message
+            .push_str(". Set the CA certificate that signed it in the TLS tab");
+    }
+    e
+}
+
 fn reply_text(e: &RedisError) -> String {
     error_reply(e).unwrap_or_else(|| e.to_string())
 }
@@ -136,6 +160,19 @@ mod tests {
         let e = cluster_refused();
         assert_eq!(e.kind, ErrorKind::Unsupported);
         assert!(e.message.contains("Redis Cluster"));
+    }
+
+    #[test]
+    fn a_refused_connection_says_what_to_try() {
+        let failed = |text: &str| DriverError::new(ErrorKind::Connection, text);
+        let e = explain_connect(failed("Connection failed: broken pipe"), false);
+        assert!(e.message.contains("only TLS"), "{}", e.message);
+        let e = explain_connect(failed("Connection failed: broken pipe"), true);
+        assert!(!e.message.contains("only TLS"), "{}", e.message);
+        let e = explain_connect(failed("invalid peer certificate: UnknownIssuer"), true);
+        assert!(e.message.contains("CA certificate"), "{}", e.message);
+        let e = explain_connect(failed("Connection refused"), false);
+        assert_eq!(e.message, "Connection refused");
     }
 
     #[test]

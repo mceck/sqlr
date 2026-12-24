@@ -792,3 +792,57 @@ fn a_binary_key_name_exports_exactly_that_key() {
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("\"\"\"one\"\"\""), "{text}");
 }
+
+/// Keys with a time to live go away while an export runs: it goes on without them.
+#[test]
+fn a_key_that_expires_during_an_export_is_left_out() {
+    let fake = sqlr_testkit::FakeKvDriver::new(sqlr_testkit::FakeKvScript {
+        keys: (0..40)
+            .map(|i| {
+                let page = sqlr_core::KvPage::String {
+                    bytes: b"v".to_vec(),
+                    total_len: 1,
+                };
+                (format!("k{i:02}").into_bytes(), page)
+            })
+            .collect(),
+        expired: vec![b"gone".to_vec()],
+        ..Default::default()
+    });
+    let mut drivers = DriverRegistry::default();
+    drivers.register(fake);
+    let engine = Engine::new(drivers, no_repaint());
+    connect(
+        &engine,
+        &config("k", "fakekv"),
+        &Secrets::default(),
+        Duration::from_secs(5),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("keys.csv");
+    let id = engine.transfer(TransferSpec {
+        source: Endpoint::RedisKeys {
+            conn: "k".into(),
+            db: 0,
+            pattern: Vec::new(),
+        },
+        target: Endpoint::File {
+            path: path.clone(),
+            format: TextFormat::Csv(CsvOptions::default()),
+        },
+        mapping: Vec::new(),
+        options: ImportOptions::default(),
+    });
+    match job(&engine, id) {
+        JobOutcome::Exported { rows: 40, .. } => {}
+        other => panic!("{other:?}"),
+    }
+    let text = std::fs::read_to_string(&path).unwrap();
+    let keys: Vec<&str> = text
+        .lines()
+        .skip(1)
+        .filter_map(|l| l.split(',').next())
+        .collect();
+    let expected: Vec<String> = (0..40).map(|i| format!("k{i:02}")).collect();
+    assert_eq!(keys, expected, "in the order of the scan");
+}

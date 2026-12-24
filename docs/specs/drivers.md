@@ -340,12 +340,13 @@ Variables (`const x = 1`), functions, arrow functions, unknown `db.` methods (`d
 
 #### Redis
 
-- Standalone server over rustls with the `ring` provider; a Redis Cluster endpoint is refused with an explanatory message. Connection form: host (`localhost`), port (6379), database (number, 0), user (ACL), password; TLS group: TLS (`disabled`, `required`, `allow_invalid`), CA certificate; Advanced: key separator (`:`), read-only (off). URL schemes `redis` and `rediss`. Connect times out after 10 seconds and replies after 30 seconds.
+- Standalone server over rustls with the `ring` provider; a Redis Cluster endpoint is refused with an explanatory message. Connection form: host (`localhost`), port (6379), database (number, 0), user (ACL), password; TLS group: TLS (`disabled`, `required`, `allow_invalid`), CA certificate; Advanced: key separator (`:`), read-only (off). URL schemes `redis` and `rediss`. Connect times out after 10 seconds and replies after 30 seconds. A server that closes a plain connection at once, or a certificate of an unknown authority, points to the TLS tab.
 - Capabilities: `server_cancel` and `ssh`; no transactions.
 - A driver connection keeps one lazily opened multiplexed connection per logical database and role: browsing never waits behind a console command that blocks (`BLPOP`), and the console's connections can be killed. A connection the server dropped is opened again by the next call, and idempotent reads run once more.
 - Cancel kills the console's connections with `CLIENT KILL ID` from a separate connection.
 - Tree: logical databases → key prefix groups (split at the separator) → keys. A group is listed by scanning for its prefix, bounded at 10,000 keys or 400 `SCAN` calls so a huge keyspace cannot stall the explorer; past the bound the list ends with a note and the counts of the groups say `10007+ keys`.
 - Values page with `HSCAN`/`SSCAN` (opaque cursor), `LRANGE`/`ZRANGE` (index), `XRANGE` (entry id) and `GETRANGE` for strings. A page never holds more than the requested count (`HSCAN` and `SSCAN` may exceed it by one bucket); nothing loads a whole value. RedisJSON values are shown raw and read-only.
+- As a transfer source, the keys matching a pattern become rows of key, type, TTL in milliseconds and value as JSON. Sixteen values are read at a time, and a key that expires after the scan found it is left out.
 - Classification: a command is a read only when it is on the driver's list of read commands. `DEL` and `UNLINK` delete; `FLUSHDB`, `FLUSHALL` and `SHUTDOWN` wipe and are destructive; anything not on a list (module commands, scripts) counts as a write.
 
 #### SAP HANA

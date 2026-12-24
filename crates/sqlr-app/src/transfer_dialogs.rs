@@ -461,9 +461,13 @@ impl ExportDialog {
                     }
                     match &self.endpoint {
                         Some(Endpoint::RedisKeys { pattern, .. }) => {
+                            let which = if pattern.is_empty() || pattern == b"*" {
+                                "Every key".to_string()
+                            } else {
+                                format!("Keys matching {}", sqlr_core::display_key(pattern))
+                            };
                             ui.label(format!(
-                                "Keys matching {}: name, type, TTL, value as JSON",
-                                sqlr_core::display_key(pattern)
+                                "{which}: its name, type, TTL in milliseconds and value as JSON"
                             ));
                         }
                         Some(_) => {

@@ -23,7 +23,7 @@ use sqlr_core::{
     ServerInfo, StatementClass, read_only_error,
 };
 
-use crate::errors::{cluster_refused, is_connection_error, map_error};
+use crate::errors::{cluster_refused, explain_connect, is_connection_error, map_error};
 use crate::{browse, classify, console, manifest, values};
 
 /// How long opening a connection may take.
@@ -134,7 +134,10 @@ impl Inner {
                 {
                     attempt += 1;
                 }
-                Err(e) => return Err(map_error(e)),
+                Err(e) => {
+                    let tls = matches!(self.target.addr, ConnectionAddr::TcpTls { .. });
+                    return Err(explain_connect(map_error(e), tls));
+                }
             }
         };
         if role == Role::Console

@@ -9,10 +9,11 @@
 
 use std::sync::Arc;
 
+use futures_util::StreamExt as _;
 use serde_json::{Map, Value as Json, json};
 use sqlr_core::{
-    ColumnKind, ColumnMeta, DisplayHint, DriverError, ErrorKind, KeyType, KeyValueConn, KvCursor,
-    KvPage, SCAN_COUNT, VALUE_PAGE, Value, base64_encode, display_key,
+    ColumnKind, ColumnMeta, DisplayHint, DriverError, ErrorKind, KeyInfo, KeyType, KeyValueConn,
+    KvCursor, KvPage, SCAN_COUNT, VALUE_PAGE, Value, base64_encode, display_key,
 };
 use tokio::sync::mpsc;
 
@@ -22,6 +23,8 @@ use crate::session::SessionKey;
 
 /// The largest value one row takes.
 pub(crate) const MAX_VALUE_BYTES: usize = 64 << 20;
+/// Values read from the server at the same time.
+const VALUES_AT_ONCE: usize = 16;
 /// Keys per batch sent to the sink.
 const KEYS_PER_BATCH: usize = 200;
 
@@ -121,6 +124,19 @@ async fn read_value(
     Ok(Some(value_json(&value)))
 }
 
+/// [`read_value`]; `None` for a key that expired or was deleted after the scan found it.
+async fn read_or_gone(
+    kv: &dyn KeyValueConn,
+    db: u32,
+    info: &KeyInfo,
+) -> Result<Option<Option<Json>>, DriverError> {
+    match read_value(kv, db, &info.name, &info.ty).await {
+        Ok(value) => Ok(Some(value)),
+        Err(_) if matches!(kv.key_info(db, &info.name).await, Ok(None)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 impl Shared {
     /// The keys of `db` on `conn` matching `pattern`, as rows `key, type, ttl, value`.
     pub(crate) async fn key_rows(
@@ -163,9 +179,17 @@ impl Shared {
                         return;
                     }
                 };
-                for info in keys {
-                    let value = match read_value(kv, db, &info.name, &info.ty).await {
-                        Ok(v) => v,
+                // One value takes a few round trips: several are read at a time, in order.
+                let mut values = futures_util::stream::iter(keys)
+                    .map(|info| async move {
+                        let value = read_or_gone(kv, db, &info).await;
+                        (info, value)
+                    })
+                    .buffered(VALUES_AT_ONCE);
+                while let Some((info, value)) = values.next().await {
+                    let value = match value {
+                        Ok(Some(v)) => v,
+                        Ok(None) => continue,
                         Err(e) => {
                             let _ = tx.send(Err(e.into())).await;
                             return;

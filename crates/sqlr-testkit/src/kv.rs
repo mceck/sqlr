@@ -21,6 +21,8 @@ pub struct FakeKvScript {
     /// `scan` walks every key and returns only those that match, as a server does: a call
     /// may find nothing while there is more. Without it, a call returns full pages.
     pub sparse_scan: bool,
+    /// Keys of database 0 a scan finds and nothing else does: they expired in between.
+    pub expired: Vec<Vec<u8>>,
 }
 
 type Store = Vec<(u32, Vec<u8>, KvPage)>;
@@ -28,6 +30,7 @@ type Store = Vec<(u32, Vec<u8>, KvPage)>;
 struct Shared {
     tree: Vec<Node>,
     sparse_scan: bool,
+    expired: Vec<Vec<u8>>,
     keys: Mutex<Store>,
     scans: Mutex<Vec<(u32, String, u64)>>,
     edits: Mutex<Vec<(u32, Vec<u8>, KvEdit)>>,
@@ -66,6 +69,7 @@ impl FakeKvDriver {
             shared: Arc::new(Shared {
                 tree: script.tree,
                 sparse_scan: script.sparse_scan,
+                expired: script.expired,
                 keys: Mutex::new(keys),
                 scans: Mutex::new(Vec::new()),
                 edits: Mutex::new(Vec::new()),
@@ -288,8 +292,14 @@ impl KeyValueConn for FakeKvConnection {
         let found = matching[from..to]
             .iter()
             .filter(|(_, name, _)| glob(pattern, name))
-            .map(|(_, name, page)| KeyInfo::new(name.clone(), type_of(page)))
-            .collect();
+            .map(|(_, name, page)| KeyInfo::new(name.clone(), type_of(page)));
+        let expired = self
+            .shared
+            .expired
+            .iter()
+            .filter(|_| db == 0 && cursor == 0)
+            .map(|name| KeyInfo::new(name.clone(), KeyType::String));
+        let found = expired.chain(found).collect();
         Ok((found, if to < matching.len() { to as u64 } else { 0 }))
     }
 
