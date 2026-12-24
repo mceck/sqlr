@@ -4737,3 +4737,27 @@ fn a_cancelled_password_prompt_does_not_come_back_in_a_dialog() {
     });
     assert!(h.query_by_label("Connect to fake-conn").is_none());
 }
+
+#[test]
+fn a_menu_command_leaves_the_keyboard_in_the_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(&dir);
+    replace_text(&mut h, "select 1");
+    h.get_by_label("Edit").click();
+    h.run_steps(3);
+    h.get_by_label("Toggle line comment").click();
+    h.run_steps(5);
+    assert_eq!(h.state_mut().active_text().unwrap(), "-- select 1");
+    type_text(&mut h, "x");
+    assert_eq!(h.state_mut().active_text().unwrap(), "-- select 1x");
+    // A menu closed without a choice, and a toolbar button.
+    h.get_by_label("View").click();
+    h.run_steps(3);
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    h.run_steps(3);
+    type_text(&mut h, "y");
+    h.get_by_label("Toggle history panel").click();
+    h.run_steps(3);
+    type_text(&mut h, "z");
+    assert_eq!(h.state_mut().active_text().unwrap(), "-- select 1xyz");
+}

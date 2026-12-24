@@ -209,6 +209,7 @@ pub struct SqlrApp {
     /// Open the toolbar's list of connections: something was run without one.
     pub(crate) choose_connection: bool,
     pub(crate) show_history: bool,
+    pub(crate) work_focus: crate::window_focus::WorkFocus,
     pub(crate) show_operations: bool,
     pub(crate) cancel_all_operations: bool,
     pub(crate) left: LeftPane,
@@ -424,6 +425,7 @@ impl SqlrApp {
             show_value_panel: false,
             choose_connection: false,
             show_history: false,
+            work_focus: Default::default(),
             show_operations: false,
             cancel_all_operations: false,
             left: LeftPane::Connections,
@@ -540,6 +542,12 @@ impl SqlrApp {
         sqlr_ui::keymap::normalize_platform_clipboard(ui.ctx(), &self.keymap.keymap);
         // Sampled before anything else sees the key: what is open now gets Esc first.
         let esc_stop = self.esc_may_stop(ui.ctx());
+        self.work_focus.begin(ui.ctx());
+        let sent = crate::palette::take_sent_events(ui.ctx());
+        if !sent.is_empty() {
+            self.work_focus.restore(ui.ctx());
+            ui.ctx().input_mut(|i| i.events.extend(sent));
+        }
         // Cheap when unchanged; follows the OS while the setting is System.
         let accent = self.layered.get("appearance.accent", None).0;
         let palette = theme::palette_for(ui.ctx(), self.settings.theme);

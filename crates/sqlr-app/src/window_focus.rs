@@ -23,6 +23,56 @@ pub fn hook(raw: &mut egui::RawInput) {
     let _ = raw;
 }
 
+/// Gives the keyboard back to the editor or the grid after a click on the toolbar or its
+/// menus: egui takes it from them on the press, and a click on Run or a menu command is not
+/// a reason to click the text again.
+#[derive(Default)]
+pub(crate) struct WorkFocus {
+    taken_from: Option<egui::Id>,
+}
+
+impl WorkFocus {
+    /// At the start of a frame, before any widget sees the press.
+    pub(crate) fn begin(&mut self, ctx: &egui::Context) {
+        let focused = ctx.memory(|m| m.focused());
+        let (pressed, down) = ctx.input(|i| {
+            let at = i
+                .pointer
+                .any_pressed()
+                .then(|| i.pointer.interact_pos())
+                .flatten();
+            (at, i.pointer.any_down())
+        });
+        if let Some(at) = pressed {
+            let menu_open = egui::Popup::is_any_open(ctx);
+            if at.y > sqlr_ui::theme::Spacing::TOOLBAR && !menu_open {
+                self.taken_from = None;
+            } else if focused.is_some() {
+                self.taken_from = focused;
+            }
+            return;
+        }
+        let modal = ctx.memory(|m| m.top_modal_layer()).is_some();
+        if focused.is_some() || modal {
+            if focused != self.taken_from {
+                self.taken_from = None;
+            }
+        } else if !down && !egui::Popup::is_any_open(ctx) {
+            self.restore(ctx);
+        }
+    }
+
+    /// Now, for a menu command that is a key press in the widget the click took the focus
+    /// from.
+    pub(crate) fn restore(&mut self, ctx: &egui::Context) {
+        if let Some(id) = self.taken_from.take()
+            && ctx.memory(|m| m.focused()).is_none()
+        {
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::correct;

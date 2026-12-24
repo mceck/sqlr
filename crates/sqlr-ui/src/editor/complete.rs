@@ -406,9 +406,20 @@ impl<'a> Builder<'a> {
     }
 
     fn finish(mut self) -> Candidates {
-        self.matches.sort_by(|(ca, a), (cb, b)| {
-            (ca, a.kind, a.label.len(), &a.label).cmp(&(cb, b.kind, b.label.len(), &b.label))
-        });
+        if self.prefix.is_empty() {
+            // Nothing to rank by: a table's columns stay in their order, the rest goes by name.
+            self.matches.sort_by_cached_key(|(_, item)| {
+                let name = match item.kind {
+                    ItemKind::Column => String::new(),
+                    _ => item.label.to_lowercase(),
+                };
+                (item.kind, name)
+            });
+        } else {
+            self.matches.sort_by(|(ca, a), (cb, b)| {
+                (ca, a.kind, a.label.len(), &a.label).cmp(&(cb, b.kind, b.label.len(), &b.label))
+            });
+        }
         self.matches.truncate(MAX_ITEMS);
         Candidates {
             items: self.matches.into_iter().map(|(_, item)| item).collect(),
@@ -416,6 +427,9 @@ impl<'a> Builder<'a> {
         }
     }
 }
+
+/// The initials an alias takes at most: more would be no shorter to type than to read.
+const MAX_ALIAS_INITIALS: usize = 5;
 
 /// Initials of word segments, with a suffix to avoid names already in the statement.
 pub(crate) fn relation_alias(name: &str, scope: &StatementScope, syntax: &SqlSyntax) -> String {
@@ -428,7 +442,10 @@ pub(crate) fn relation_alias(name: &str, scope: &StatementScope, syntax: &SqlSyn
             previous_lower = false;
             continue;
         }
-        if (boundary || (previous_lower && c.is_uppercase())) && c.is_alphabetic() {
+        if base.chars().count() < MAX_ALIAS_INITIALS
+            && (boundary || (previous_lower && c.is_uppercase()))
+            && c.is_alphabetic()
+        {
             base.extend(c.to_lowercase());
         }
         boundary = false;
@@ -715,6 +732,25 @@ mod tests {
     }
 
     #[test]
+    fn columns_come_in_the_order_of_the_table() {
+        let src = public_source(vec![table("t", &["identifier", "name", "a", "b_id"])]);
+        let sc = scope(vec![rel(None, "t", None)]);
+        let c = candidates(&ctx("", member("t")), &sc, &SqlSyntax::ansi(), &src);
+        assert_eq!(labels(&c), ["identifier", "name", "a", "b_id"]);
+        // With a prefix the closest match comes first.
+        let c = candidates(&ctx("i", member("t")), &sc, &SqlSyntax::ansi(), &src);
+        assert_eq!(labels(&c), ["identifier", "b_id"]);
+    }
+
+    #[test]
+    fn an_alias_stays_short() {
+        let sc = StatementScope::default();
+        let alias = |name: &str| relation_alias(name, &sc, &SqlSyntax::ansi());
+        assert_eq!(alias("a very long table name that goes on"), "avltn");
+        assert_eq!(alias("customer_order"), "co");
+    }
+
+    #[test]
     fn unqualified_table_uses_default_schemas() {
         let src = public_source(vec![table("users", &["id", "name"])]);
         let sc = scope(vec![rel(None, "users", Some("u"))]);
@@ -762,7 +798,7 @@ mod tests {
             &SqlSyntax::ansi(),
             &src,
         );
-        assert_eq!(labels(&c), ["users", "orders"]);
+        assert_eq!(labels(&c), ["orders", "users"]);
         // Relation without a schema: tables of the defaults, then the schema names.
         let c = candidates(
             &ctx("", ContextKind::Relation { schema: None }),
@@ -773,7 +809,7 @@ mod tests {
             &SqlSyntax::ansi(),
             &src,
         );
-        assert_eq!(labels(&c), ["recent", "users", "orders", "sales", "public"]);
+        assert_eq!(labels(&c), ["recent", "orders", "users", "public", "sales"]);
     }
 
     #[test]

@@ -1,14 +1,17 @@
-//! The find bar (⌘F) and its replace row (⌥⌘F), drawn over the top right of the editor. It
-//! only collects input; the editor runs the [`FindAction`]s on its model.
+//! The find bar (⌘F) and its replace row (⌥⌘F), above the editor's text so that it never
+//! covers a match. It only collects input; the editor runs the [`FindAction`]s on its model.
 
 use std::ops::Range;
 
-use egui::{Align2, Area, Frame, Id, Key, Order, Rect, TextEdit, pos2};
+use egui::{Id, Key, TextEdit, Ui};
 
 use crate::editor::find::FindOptions;
+use crate::theme::{Spacing, icons};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FindAction {
+    /// The needle or an option changed: go to the match at or after the selection.
+    Follow,
     Next,
     Previous,
     Replace,
@@ -28,14 +31,18 @@ pub(crate) struct FindBar {
     pub(crate) opts: FindOptions,
     /// The matches of the needle in a revision of the text.
     pub(crate) matches: Option<(MatchKey, Vec<Range<usize>>)>,
+    /// How many matches Replace all changed, and the text revision it left.
+    pub(crate) replaced: Option<(usize, u64)>,
     focus_needle: bool,
     /// One of the bar's fields had keyboard focus in the last frame.
     focused: bool,
+    /// The replacement was the last of them.
+    in_replacement: bool,
 }
 
 impl FindBar {
-    /// Opens the bar (with the replace row if `replace`), focusing the needle field; a
-    /// one-line selection becomes the needle.
+    /// Opens the bar (with the replace row if `replace`), focusing the needle field with its
+    /// text selected; a one-line selection becomes the needle.
     pub(crate) fn open(&mut self, replace: bool, selection: &str) {
         self.open = true;
         self.replace = replace;
@@ -43,6 +50,7 @@ impl FindBar {
             self.needle = selection.to_string();
         }
         self.focus_needle = true;
+        self.replaced = None;
     }
 
     pub(crate) fn close(&mut self) {
@@ -50,14 +58,15 @@ impl FindBar {
         self.focused = false;
     }
 
-    /// Shows the bar at the top right of `over`; returns what the user asked for. `matches`
-    /// is the selected match (0 for none) and how many there are, when counted.
+    /// Shows the bar at the top of `ui`; returns what the user asked for. `matches` is the
+    /// selected match (0 for none) and how many there are, when counted, in the text of
+    /// `revision`.
     pub(crate) fn show(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut Ui,
         id: Id,
-        over: Rect,
         matches: Option<(usize, usize)>,
+        revision: u64,
     ) -> Vec<FindAction> {
         let mut actions = Vec::new();
         if !self.open {
@@ -67,107 +76,162 @@ impl FindBar {
         let replace_id = id.with("replacement");
         let had_focus = self.focused;
         let mut now_focused = false;
-        Area::new(id)
-            .order(Order::Foreground)
-            .pivot(Align2::RIGHT_TOP)
-            .fixed_pos(pos2(over.right() - 16.0, over.top() + 4.0))
-            .show(ctx, |ui| {
-                Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let label = ui.label("Find");
-                        let field = crate::text_menu::text_edit(
-                            ui,
-                            TextEdit::singleline(&mut self.needle)
-                                .id(needle_id)
-                                .desired_width(180.0)
-                                .return_key(None),
-                        );
-                        let field = field.labelled_by(label.id);
-                        if std::mem::take(&mut self.focus_needle) {
-                            field.request_focus();
-                        }
-                        now_focused |= field.has_focus();
-                        ui.checkbox(&mut self.opts.case_sensitive, "Match case");
-                        ui.checkbox(&mut self.opts.whole_word, "Whole word");
-                        if ui.button("Previous").clicked() {
-                            actions.push(FindAction::Previous);
-                        }
-                        if ui.button("Next").clicked() {
-                            actions.push(FindAction::Next);
-                        }
-                        // A fixed width, so the buttons do not move while typing.
-                        let count = match matches {
-                            None => String::new(),
-                            Some((_, 0)) => "No results".to_string(),
-                            Some((0, 1)) => "1 match".to_string(),
-                            Some((0, n)) => format!("{n} matches"),
-                            Some((i, n)) => format!("{i} of {n}"),
-                        };
-                        let palette = crate::theme::palette(ui.ctx());
-                        let none = matches.is_some_and(|(_, n)| n == 0);
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(84.0, ui.spacing().interact_size.y),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                ui.set_min_width(84.0);
-                                if !count.is_empty() {
-                                    ui.label(egui::RichText::new(count).small().color(if none {
-                                        palette.error
-                                    } else {
-                                        palette.text_muted
-                                    }));
-                                }
-                            },
-                        );
-                        if crate::theme::icons::icon_button(
-                            ui,
-                            crate::theme::icons::CLOSE,
-                            None,
-                            "Close find",
-                        )
-                        .clicked()
-                        {
-                            actions.push(FindAction::Close);
-                        }
-                    });
-                    if self.replace {
-                        ui.horizontal(|ui| {
-                            let label = ui.label("Replace with");
-                            let field = crate::text_menu::text_edit(
-                                ui,
-                                TextEdit::singleline(&mut self.replacement)
-                                    .id(replace_id)
-                                    .desired_width(180.0)
-                                    .return_key(None),
-                            );
-                            now_focused |= field.labelled_by(label.id).has_focus();
-                            if ui.button("Replace").clicked() {
-                                actions.push(FindAction::Replace);
-                            }
-                            if ui.button("Replace all").clicked() {
-                                actions.push(FindAction::ReplaceAll);
-                            }
-                        });
+        let mut pressed = false;
+        let can_find = !self.needle.is_empty() && matches.is_none_or(|(_, n)| n > 0);
+        let palette = crate::theme::palette(ui.ctx());
+        // With both rows open the names are as wide as the longer one: the fields are in line.
+        let label_width = if self.replace { 84.0 } else { 28.0 };
+        let frame = egui::Frame::new()
+            .fill(palette.bg_panel)
+            .inner_margin(egui::Margin::symmetric(Spacing::M as i8, Spacing::S as i8));
+        let bar = frame.show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let field = |ui: &mut Ui, text: &mut String, id: Id| {
+                let label = if id == needle_id {
+                    "Find"
+                } else {
+                    "Replace with"
+                };
+                let label = ui
+                    .allocate_ui_with_layout(
+                        egui::vec2(label_width, ui.spacing().interact_size.y),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_min_width(label_width);
+                            ui.label(label)
+                        },
+                    )
+                    .inner;
+                // The rest of the first row takes about this much.
+                let width = (ui.available_width() - 430.0).clamp(120.0, 260.0);
+                crate::text_menu::text_edit(
+                    ui,
+                    TextEdit::singleline(text)
+                        .id(id)
+                        .desired_width(width)
+                        .return_key(None),
+                )
+                .labelled_by(label.id)
+            };
+            ui.horizontal_wrapped(|ui| {
+                let needle = field(ui, &mut self.needle, needle_id);
+                if std::mem::take(&mut self.focus_needle) {
+                    needle.request_focus();
+                    crate::text_menu::select_all(ui.ctx(), needle_id, self.needle.chars().count());
+                }
+                if needle.has_focus() {
+                    now_focused = true;
+                    self.in_replacement = false;
+                }
+                let mut follow = needle.changed();
+                for (button, action) in [
+                    ((icons::MOVE_UP, "Previous"), FindAction::Previous),
+                    ((icons::MOVE_DOWN, "Next"), FindAction::Next),
+                ] {
+                    let button = ui
+                        .add_enabled_ui(can_find, |ui| {
+                            icons::icon_button(ui, button.0, None, button.1)
+                        })
+                        .inner;
+                    if button.clicked() {
+                        actions.push(action);
+                        pressed = true;
+                    }
+                }
+                follow |= ui
+                    .checkbox(&mut self.opts.case_sensitive, "Match case")
+                    .clicked();
+                follow |= ui
+                    .checkbox(&mut self.opts.whole_word, "Whole word")
+                    .clicked();
+                if follow && !self.needle.is_empty() {
+                    actions.push(FindAction::Follow);
+                }
+                pressed |= follow && !needle.changed();
+                let replaced = self.replaced.filter(|(_, at)| *at == revision);
+                let (count, none) = match (replaced, matches) {
+                    (Some((n, _)), _) => (format!("{n} replaced"), false),
+                    (None, None) => (String::new(), false),
+                    (None, Some((_, 0))) => ("No results".to_string(), true),
+                    (None, Some((0, 1))) => ("1 match".to_string(), false),
+                    (None, Some((0, n))) => (format!("{n} matches"), false),
+                    (None, Some((i, n))) => (format!("{i} of {n}"), false),
+                };
+                if !count.is_empty() {
+                    let color = if none {
+                        palette.error
+                    } else {
+                        palette.text_muted
+                    };
+                    let count = egui::RichText::new(count).small().color(color);
+                    ui.add(egui::Label::new(count).extend());
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icons::icon_button(ui, icons::CLOSE, None, "Close find").clicked() {
+                        actions.push(FindAction::Close);
                     }
                 });
             });
+            if self.replace {
+                ui.horizontal_wrapped(|ui| {
+                    let field = field(ui, &mut self.replacement, replace_id);
+                    if field.has_focus() {
+                        now_focused = true;
+                        self.in_replacement = true;
+                    }
+                    for (label, action) in [
+                        ("Replace", FindAction::Replace),
+                        ("Replace all", FindAction::ReplaceAll),
+                    ] {
+                        let button = ui.add_enabled(can_find, egui::Button::new(label));
+                        if button.clicked() {
+                            actions.push(action);
+                            // After Replace all the editor takes it.
+                            pressed |= action == FindAction::Replace;
+                        }
+                    }
+                });
+            }
+        });
+        let line = bar.response.rect;
+        ui.painter().hline(
+            line.x_range(),
+            line.bottom(),
+            egui::Stroke::new(1.0, palette.border),
+        );
+        if pressed {
+            let id = if self.in_replacement && self.replace {
+                replace_id
+            } else {
+                needle_id
+            };
+            ui.memory_mut(|m| m.request_focus(id));
+        }
         // Keys typed into the bar's fields. egui drops a field's focus on Esc before the
         // frame runs, so Esc counts when a field had focus in the last frame.
-        let keymap = crate::keymap::ui_keymap(ctx);
+        let keymap = crate::keymap::ui_keymap(ui.ctx());
         if now_focused || had_focus {
-            ctx.input_mut(|i| {
+            ui.ctx().input_mut(|i| {
                 if i.consume_key(egui::Modifiers::SHIFT, Key::Enter)
                     || keymap.consume(i, sqlr_core::ActionId::FindPrevious)
                 {
                     actions.push(FindAction::Previous);
                 }
-                if i.consume_key(egui::Modifiers::NONE, Key::Enter)
-                    || keymap.consume(i, sqlr_core::ActionId::FindNext)
-                {
+                if i.consume_key(egui::Modifiers::NONE, Key::Enter) {
+                    actions.push(if self.in_replacement {
+                        FindAction::Replace
+                    } else {
+                        FindAction::Next
+                    });
+                }
+                if keymap.consume(i, sqlr_core::ActionId::FindNext) {
                     actions.push(FindAction::Next);
                 }
                 if keymap.consume(i, sqlr_core::ActionId::Replace) {
                     self.replace = true;
+                }
+                if keymap.consume(i, sqlr_core::ActionId::Find) {
+                    self.focus_needle = true;
                 }
                 if i.consume_key(egui::Modifiers::NONE, Key::Escape) {
                     actions.push(FindAction::Close);

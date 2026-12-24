@@ -384,7 +384,7 @@ pub fn snippet_dialog(
                         name.request_focus();
                         // A suggested name is a starting point: typing replaces it.
                         if draft.id.is_none() && !draft.name.is_empty() {
-                            select_all(ctx, name.id, draft.name.chars().count());
+                            crate::text_menu::select_all(ctx, name.id, draft.name.chars().count());
                         }
                     }
                     theme::field_label(ui, "Folder");
@@ -448,18 +448,6 @@ pub fn snippet_dialog(
         result = DraftResult::Cancel;
     }
     result
-}
-
-/// Selects the whole text of the field `id`, so typing replaces it.
-fn select_all(ctx: &egui::Context, id: Id, chars: usize) {
-    let mut state = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
-    state
-        .cursor
-        .set_char_range(Some(egui::text::CCursorRange::two(
-            egui::text::CCursor::new(0),
-            egui::text::CCursor::new(chars),
-        )));
-    state.store(ctx, id);
 }
 
 #[cfg(test)]

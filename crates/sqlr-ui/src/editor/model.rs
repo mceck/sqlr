@@ -62,6 +62,11 @@ pub enum EditCommand {
     Backspace,
     Delete,
     DeleteWordBack,
+    DeleteWordForward,
+    /// Deletes to the line's start, or its break from the start.
+    DeleteToLineStart,
+    /// Deletes to the line's end, or its break from the end.
+    DeleteToLineEnd,
     Move {
         motion: Motion,
         select: bool,
@@ -281,6 +286,28 @@ impl EditorModel {
             }),
             C::DeleteWordBack => self.run(GroupKind::Other, now, None, |b, c| {
                 delete_plan(b, c, |b, p| b.char_index(word_left(b, p))..b.char_index(p))
+            }),
+            C::DeleteWordForward => self.run(GroupKind::Other, now, None, |b, c| {
+                delete_plan(b, c, |b, p| b.char_index(p)..b.char_index(word_right(b, p)))
+            }),
+            C::DeleteToLineStart => self.run(GroupKind::Other, now, None, |b, c| {
+                delete_plan(b, c, |b, p| {
+                    let from = match p.col {
+                        0 => prev_pos(b, p),
+                        _ => Pos { col: 0, ..p },
+                    };
+                    b.char_index(from)..b.char_index(p)
+                })
+            }),
+            C::DeleteToLineEnd => self.run(GroupKind::Other, now, None, |b, c| {
+                delete_plan(b, c, |b, p| {
+                    let end = Pos {
+                        col: b.line_len_chars(p.line),
+                        ..p
+                    };
+                    let to = if p == end { next_pos(b, p) } else { end };
+                    b.char_index(p)..b.char_index(to)
+                })
             }),
             C::Move { motion, select } => {
                 self.move_carets(&motion, select);

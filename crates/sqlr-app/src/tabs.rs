@@ -1210,6 +1210,10 @@ impl egui_dock::TabViewer for Viewer<'_> {
                     Stroke::new(2.0, p.text_disabled),
                 );
                 tab.dirty |= output.changed;
+                if let Some(notice) = output.notice {
+                    self.commands
+                        .push(TabCommand::Notify(ToastKind::Info, notice.into()));
+                }
                 if output.save_snippet {
                     self.commands.push(TabCommand::SaveSnippet(tab.key));
                 }

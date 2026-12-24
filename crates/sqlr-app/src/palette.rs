@@ -971,9 +971,26 @@ fn send_key(ctx: &egui::Context, key: egui::Key, modifiers: egui::Modifiers) {
     );
 }
 
+/// Feeds `event` to the focused widget.
+///
+/// It arrives in the next frame: the click on the menu took the keyboard from the widget,
+/// which has it again by then.
 fn send_event(ctx: &egui::Context, event: egui::Event) {
-    ctx.input_mut(|i| i.events.push(event));
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Vec<egui::Event>>(sent_events())
+            .push(event);
+    });
     ctx.request_repaint();
+}
+
+fn sent_events() -> egui::Id {
+    egui::Id::new("sqlr_sent_events")
+}
+
+/// The events of [`send_event`] from the last frame.
+pub(crate) fn take_sent_events(ctx: &egui::Context) -> Vec<egui::Event> {
+    ctx.data_mut(|d| d.remove_temp(sent_events()))
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

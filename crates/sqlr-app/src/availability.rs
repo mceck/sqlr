@@ -28,6 +28,7 @@ pub(crate) struct Availability {
 
 const NO_TAB: &str = "No tab is open";
 const NO_EDITOR: &str = "Open a query tab first";
+const NOT_SQL: &str = "This tab does not run SQL";
 const NO_TRANSACTION: &str = "No transaction is open";
 const NO_CONNECTIONS: &str = "Add a connection first";
 
@@ -40,7 +41,9 @@ impl Availability {
             C::CloseTab | C::Refresh => unless(self.tab, NO_TAB),
             C::NewTabOnConnection => unless(self.connection, "Select a connection first"),
             C::Run | C::RunScript => unless(self.editor, NO_EDITOR),
-            C::Explain | C::ExplainAnalyze => unless(self.sql, NO_EDITOR),
+            C::Explain | C::ExplainAnalyze | C::Key(ActionId::FormatSql) => {
+                unless(self.sql, if self.tab { NOT_SQL } else { NO_EDITOR })
+            }
             C::Stop => unless(self.running, "Nothing is running"),
             C::Commit | C::Rollback => unless(self.transaction, NO_TRANSACTION),
             C::ExportResult => unless(self.result, "Run a query first"),
@@ -48,14 +51,14 @@ impl Availability {
                 unless(self.saved, NO_CONNECTIONS)
             }
             C::ReopenClosedTab => unless(self.closed, "No tab was closed"),
-            C::Key(ActionId::FormatSql | ActionId::ToggleComment | ActionId::DuplicateLine) => {
+            C::Key(ActionId::ToggleComment | ActionId::DuplicateLine) => {
                 unless(self.editor, NO_EDITOR)
             }
             C::Key(ActionId::Find | ActionId::Replace) => unless(self.tab, NO_EDITOR),
             C::Key(ActionId::RenameSelection) => {
                 unless(self.tab || self.node, "Select an object first")
             }
-            C::Key(ActionId::DeleteRows) => unless(self.tab, "Select rows of a table first"),
+            C::Key(ActionId::DeleteRows) => unless(self.result, "Select rows of a table first"),
             _ => None,
         }
     }
@@ -121,5 +124,21 @@ mod tests {
         assert_eq!(now.blocked(&AppCommand::Run), None);
         assert_eq!(now.blocked(&AppCommand::CloseTab), None);
         assert_eq!(now.blocked(&AppCommand::Stop), Some("Nothing is running"));
+
+        // A document or a key-value tab.
+        let now = Availability {
+            tab: true,
+            editor: true,
+            ..Default::default()
+        };
+        for command in [
+            AppCommand::Explain,
+            AppCommand::ExplainAnalyze,
+            AppCommand::Key(ActionId::FormatSql),
+        ] {
+            assert_eq!(now.blocked(&command), Some(NOT_SQL), "{command:?}");
+        }
+        assert_eq!(now.blocked(&AppCommand::Commit), Some(NO_TRANSACTION));
+        assert_eq!(now.blocked(&AppCommand::Key(ActionId::ToggleComment)), None);
     }
 }

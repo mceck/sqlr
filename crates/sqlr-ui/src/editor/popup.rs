@@ -12,7 +12,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::time::Instant;
 
-use egui::{Area, Button, FontId, Frame, Id, Order, Pos2, RichText, ScrollArea};
+use egui::{Area, FontId, Frame, Id, Order, Pos2, ScrollArea};
 use sqlr_core::{CatalogNeed, LexState, Token, TokenKind};
 
 use crate::editor::buffer::TextBuffer;
@@ -89,6 +89,8 @@ pub(crate) struct CompletionPopup {
     /// The session was opened with Ctrl+Space: it survives an empty prefix.
     explicit: bool,
     selected: usize,
+    /// The user moved the selection since the last change of the text.
+    moved: bool,
     /// The first visible row.
     top: usize,
     scroll_to_selected: bool,
@@ -116,6 +118,7 @@ impl CompletionPopup {
             self.open = true;
             self.explicit = explicit;
             self.selected = 0;
+            self.moved = false;
             self.top = 0;
             self.items.clear();
             self.loading = false;
@@ -145,6 +148,7 @@ impl CompletionPopup {
 
     pub(crate) fn reset_selection(&mut self) {
         self.selected = 0;
+        self.moved = false;
         self.scroll_to_selected = true;
     }
 
@@ -154,6 +158,18 @@ impl CompletionPopup {
 
     pub(crate) fn selected_item(&self) -> Option<CompletionItem> {
         self.items.get(self.selected).cloned()
+    }
+
+    /// Whether Enter is a line break and not a choice: the word is already typed in full,
+    /// and the user neither asked for the list nor moved in it.
+    pub(crate) fn enter_breaks_line(&self) -> bool {
+        !self.explicit
+            && !self.moved
+            && self.analysis.as_ref().is_some_and(|a| {
+                self.items
+                    .get(self.selected)
+                    .is_some_and(|i| i.label.eq_ignore_ascii_case(&a.ctx.prefix))
+            })
     }
 
     pub(crate) fn item(&self, i: usize) -> Option<CompletionItem> {
@@ -166,6 +182,7 @@ impl CompletionPopup {
         }
         let last = self.items.len() - 1;
         self.selected = self.selected.saturating_add_signed(delta).min(last);
+        self.moved = true;
         self.scroll_to_selected = true;
     }
 
@@ -321,12 +338,12 @@ impl CompletionPopup {
                     let glyph = ui.ctx().fonts_mut(|f| f.glyph_width(font, 'x'));
                     let chars = self.items.iter().map(item_chars).max().unwrap_or(0);
                     ui.set_width((chars as f32 * glyph + 24.0).clamp(MIN_WIDTH, MAX_WIDTH));
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     if self.loading {
                         ui.label("Loading…");
                         return;
                     }
-                    let row_h = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+                    let row_h = ui.spacing().interact_size.y;
                     if self.scroll_to_selected {
                         if self.selected < self.top {
                             self.top = self.selected;
@@ -345,19 +362,13 @@ impl CompletionPopup {
                     }
                     let out = area.show_rows(ui, row_h, self.items.len(), |ui, rows| {
                         for i in rows {
-                            let item = &self.items[i];
-                            let text = (
-                                RichText::new(format!("{:<5}", badge(item.kind)))
-                                    .font(font.clone())
-                                    .color(badge_color),
-                                RichText::new(&item.label).font(font.clone()),
-                                RichText::new(format!("  {}", item.detail))
-                                    .font(font.clone())
-                                    .color(palette.text_muted),
-                            );
-                            let row = ui.add(
-                                Button::selectable(i == self.selected, text)
-                                    .min_size(egui::vec2(ui.available_width(), 0.0)),
+                            let row = item_row(
+                                ui,
+                                &self.items[i],
+                                i == self.selected,
+                                row_h,
+                                font,
+                                (badge_color, &palette),
                             );
                             if row.clicked() {
                                 clicked = Some(i);
@@ -372,9 +383,59 @@ impl CompletionPopup {
     }
 }
 
-/// The characters of an item's row: badge, label and detail.
+/// The characters before an item's label: its badge and a space.
+const BADGE_CHARS: usize = 6;
+
+/// The characters of an item's row: badge, label, a gap and the detail.
 fn item_chars(item: &CompletionItem) -> usize {
-    7 + item.label.chars().count() + item.detail.chars().count()
+    BADGE_CHARS + item.label.chars().count() + 2 + item.detail.chars().count()
+}
+
+/// One row: the badge and the label in columns, the detail at the right. Where they do not
+/// fit, the detail is cut first.
+fn item_row(
+    ui: &mut egui::Ui,
+    item: &CompletionItem,
+    selected: bool,
+    height: f32,
+    font: &FontId,
+    (badge_color, palette): (egui::Color32, &theme::Palette),
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::click(),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, &item.label)
+    });
+    let visuals = ui.style().interact_selectable(&response, selected);
+    if selected || response.hovered() {
+        ui.painter()
+            .rect_filled(rect, visuals.corner_radius, visuals.weak_bg_fill);
+    }
+    let inner = rect.shrink2(egui::vec2(8.0, 0.0));
+    let glyph = ui.ctx().fonts_mut(|f| f.glyph_width(font, 'x'));
+    let text = |ui: &egui::Ui, text: &str, color, width: f32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font.clone(), color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(glyph));
+        ui.painter().layout_job(job)
+    };
+    let put = |ui: &egui::Ui, x: f32, galley: std::sync::Arc<egui::Galley>| {
+        let y = rect.center().y - galley.size().y / 2.0;
+        ui.painter()
+            .galley(egui::pos2(x, y), galley, visuals.text_color());
+    };
+    let badge = text(ui, badge(item.kind), badge_color, f32::INFINITY);
+    put(ui, inner.left(), badge);
+    let left = inner.left() + BADGE_CHARS as f32 * glyph;
+    let label = text(ui, &item.label, visuals.text_color(), inner.right() - left);
+    let free = inner.right() - left - label.size().x - 2.0 * glyph;
+    put(ui, left, label);
+    if free > 3.0 * glyph {
+        let detail = text(ui, &item.detail, palette.text_muted, free);
+        put(ui, inner.right() - detail.size().x, detail);
+    }
+    response
 }
 
 fn badge(kind: ItemKind) -> &'static str {

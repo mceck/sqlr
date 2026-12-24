@@ -29,7 +29,7 @@ pub mod error;
 pub mod es_request;
 pub mod format_sql;
 pub mod formats;
-pub use format_sql::{Case, FormatOptions, Indent, format_sql};
+pub use format_sql::{Case, FormatOptions, Indent, format_sql, try_format_sql};
 pub mod generate;
 pub mod keymap;
 pub mod known;

@@ -45,6 +45,18 @@ pub fn text_edit_secret(ui: &mut Ui, edit: TextEdit<'_>) -> Response {
     response
 }
 
+/// Selects the whole text of the field `id`, so typing replaces it.
+pub(crate) fn select_all(ctx: &Context, id: Id, chars: usize) {
+    let mut state = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+    state
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::two(
+            egui::text::CCursor::new(0),
+            egui::text::CCursor::new(chars),
+        )));
+    state.store(ctx, id);
+}
+
 /// Attaches the classic menu to an already drawn text widget, such as the query editor's
 /// custom-painted field or an inline grid cell editor.
 pub fn text_edit_menu(response: &Response, mode: TextMenuMode) {

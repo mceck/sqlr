@@ -81,6 +81,8 @@ pub struct EditorOutput {
     pub needs: Vec<CatalogNeed>,
     /// "Save as snippet…" was chosen from the context menu.
     pub save_snippet: bool,
+    /// Why a command did nothing, for the user.
+    pub notice: Option<&'static str>,
 }
 
 /// A laid-out visible line of the last frame.
@@ -145,6 +147,7 @@ pub struct EditorState {
     /// Per marker, the char range of its token (as last seen), which edits shift or drop.
     marker_tokens: Vec<Range<usize>>,
     preedit: String,
+    notice: Option<&'static str>,
     /// Created on the first frame, so it can request repaints.
     worker: Option<ScopeWorker>,
     focus_requested: bool,
@@ -219,6 +222,7 @@ impl EditorState {
             markers: Vec::new(),
             marker_tokens: Vec::new(),
             preedit: String::new(),
+            notice: None,
             worker: None,
             focus_requested: false,
             focused: false,
@@ -501,7 +505,9 @@ impl EditorState {
         self.edit(command, self.now);
     }
 
-    /// Formats the selection, or the whole buffer, as one undo group.
+    /// Formats the selection, or the whole buffer, as one undo group. The caret stays at the
+    /// same place of the statement, and a selection stays on what it held. A text with an
+    /// unclosed quote or comment is left alone, with a notice.
     pub fn format_sql(&mut self, options: &sqlr_core::FormatOptions) {
         if self.language() != QueryLanguage::Sql {
             return;
@@ -524,9 +530,39 @@ impl EditorState {
             .char_indices()
             .nth(range.end)
             .map_or(text.len(), |(i, _)| i);
-        let formatted = sqlr_core::format_sql(self.syntax.syntax(), &text[byte_a..byte_b], options);
+        let part = &text[byte_a..byte_b];
+        let Some(formatted) = sqlr_core::try_format_sql(self.syntax.syntax(), part, options) else {
+            self.notice = Some("Not formatted: a quote or a comment is not closed");
+            return;
+        };
+        if formatted == part {
+            return;
+        }
+        // Only spaces change: the caret goes after as many other characters as before.
+        let typed = text[..byte_b]
+            .chars()
+            .take(b)
+            .filter(|c| !c.is_whitespace())
+            .count();
+        let start = range.start;
         let changes = self.model.replace_range(range, &formatted, self.now);
         self.after_changes(&changes);
+        let pos = |chars: usize| self.model.buffer().pos_of_char(start + chars);
+        let caret = if a == b {
+            let at = formatted
+                .chars()
+                .enumerate()
+                .filter(|(_, c)| !c.is_whitespace())
+                .nth(typed.saturating_sub(1))
+                .map_or(formatted.chars().count(), |(i, _)| i + 1);
+            Caret::at(pos(if typed == 0 { 0 } else { at }))
+        } else {
+            Caret {
+                anchor: pos(0),
+                head: pos(formatted.chars().count()),
+            }
+        };
+        self.model.set_carets(vec![caret]);
         self.popup.close();
         self.scroll_to_caret = true;
     }
@@ -864,6 +900,12 @@ impl EditorState {
         };
         let mut changed = false;
         match action {
+            // The match being typed stays selected while it still matches.
+            FindAction::Follow => {
+                if let Some(r) = self.model.find(&needle, opts, lo, false) {
+                    select(&mut self.model, r);
+                }
+            }
             FindAction::Next => {
                 if let Some(r) = self.model.find(&needle, opts, hi, false) {
                     select(&mut self.model, r);
@@ -891,6 +933,9 @@ impl EditorState {
                 let (n, changes) = self.model.replace_all(&needle, opts, &with, now);
                 self.after_changes(&changes);
                 changed = n > 0;
+                self.find.replaced = Some((n, self.model.revision()));
+                // So that undo takes the replacement back.
+                self.focus_requested = true;
             }
             FindAction::Close => {
                 self.find.close();
@@ -1098,15 +1143,16 @@ pub fn query_editor(
     );
     let mut stats = FrameStats::default();
     let id = ui.make_persistent_id("sqlr_query_editor");
-    let outer = ui.available_rect_before_wrap();
     let mut changed = false;
     let mut needs = Vec::new();
 
     // The find bar's own keys and buttons.
     let matches = state.find_matches();
-    for action in state.find.show(&ctx, id.with("find"), outer, matches) {
+    let revision = state.model.revision();
+    for action in state.find.show(ui, id.with("find"), matches, revision) {
         changed |= state.run_find(action, now);
     }
+    let outer = ui.available_rect_before_wrap();
 
     let digits = state.model.buffer().len_lines().to_string().len();
     let gutter_w = if state.line_numbers {
@@ -1373,10 +1419,17 @@ pub fn query_editor(
             };
             let caret_rect = paint_carets(state, &ctx, &painter, &font, focused, lit);
             if state.scroll_to_caret
-                && focused
                 && let Some(r) = caret_rect
             {
-                ui.scroll_to_rect(r.expand2(vec2(cw * 4.0, rh)), None);
+                let mut show = r.expand2(vec2(cw * 4.0, rh));
+                // The line numbers cover the left of the view.
+                show.min.x -= gutter_w;
+                if show.min.x < view.min.x {
+                    // Back to the start of the lines when the caret still fits there.
+                    let fits = r.max.x + cw * 4.0 - rect.min.x <= view.width();
+                    show.min.x = if fits { rect.min.x } else { show.min.x };
+                }
+                ui.scroll_to_rect(show, None);
             }
             state.scroll_to_caret = false;
 
@@ -1469,6 +1522,7 @@ pub fn query_editor(
         changed,
         needs,
         save_snippet,
+        notice: state.notice.take(),
     }
 }
 
@@ -1545,7 +1599,9 @@ fn handle_key(
             Key::ArrowDown => return popup_move(state, 1),
             Key::PageUp => return popup_move(state, -10),
             Key::PageDown => return popup_move(state, 10),
-            Key::Enter if !m.shift => return state.accept_completion(None, now),
+            Key::Enter if !m.shift && !state.popup.enter_breaks_line() => {
+                return state.accept_completion(None, now);
+            }
             Key::Tab if !m.shift && state.completion_options.insert_on_tab => {
                 return state.accept_completion(None, now);
             }
@@ -1595,7 +1651,10 @@ fn handle_key(
         Action::Edit(cmd) => {
             let keeps_popup = matches!(
                 cmd,
-                EditCommand::Backspace | EditCommand::Delete | EditCommand::DeleteWordBack
+                EditCommand::Backspace
+                    | EditCommand::Delete
+                    | EditCommand::DeleteWordBack
+                    | EditCommand::DeleteWordForward
             );
             if !keeps_popup {
                 state.popup.close();

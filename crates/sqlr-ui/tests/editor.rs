@@ -5,7 +5,7 @@ use std::sync::Arc;
 use egui::accesskit::Role;
 use egui::{Event, ImeEvent, Key, Modifiers, OutputCommand, PointerButton, Pos2, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use sqlr_core::{
     CatalogNeed, CatalogRelation, QueryLanguage, RelationKind, SchemaCatalog, SqlSyntax,
 };
@@ -358,8 +358,6 @@ fn find_bar_counts_the_matches_and_closes_with_its_button() {
     h.get_by_role_and_label(Role::TextInput, "Find")
         .type_text("abc");
     h.run_steps(2);
-    h.get_by_label("2 matches");
-    key(&mut h, Modifiers::NONE, Key::Enter);
     h.get_by_label("1 of 2");
     key(&mut h, Modifiers::NONE, Key::Enter);
     h.get_by_label("2 of 2");
@@ -380,7 +378,6 @@ fn find_bar_next_and_replace_all() {
     h.get_by_role_and_label(Role::TextInput, "Find")
         .type_text("abc");
     h.run_steps(2);
-    key(&mut h, Modifiers::NONE, Key::Enter);
     assert_eq!(
         primary(&h),
         Caret {
@@ -401,14 +398,129 @@ fn find_bar_next_and_replace_all() {
     h.get_by_label("Replace all").click();
     h.run_steps(2);
     assert_eq!(text(&h), "x x y x");
-
-    h.get_by_role_and_label(Role::TextInput, "Find").focus();
-    h.run_steps(2);
+    h.get_by_label("2 replaced");
+    // The editor has the keyboard: undo takes the replacement back, Esc closes the bar.
+    key(&mut h, Modifiers::COMMAND, Key::Z);
+    assert_eq!(text(&h), "x abc y abc");
     key(&mut h, Modifiers::NONE, Key::Escape);
     assert!(
         h.query_by_label("Replace all").is_none(),
         "Esc closes the bar"
     );
+}
+
+#[test]
+fn find_follows_what_is_typed_and_shows_the_match() {
+    let mut h = harness(&format!("abx\n{}abc\n", "\n".repeat(400)));
+    click_pos(&mut h, p(0, 0), Modifiers::NONE);
+    key(&mut h, Modifiers::COMMAND, Key::F);
+    type_text(&mut h, "ab");
+    assert_eq!(primary(&h).range(), (p(0, 0), p(0, 2)));
+    type_text(&mut h, "c");
+    assert_eq!(primary(&h).range(), (p(401, 0), p(401, 3)));
+    h.run_steps(3);
+    let match_at = screen(&h, p(401, 0));
+    let bar = h.get_by_label("Match case").rect();
+    assert!(
+        match_at.y > bar.bottom(),
+        "the bar covers no text: {match_at:?} {bar:?}"
+    );
+    assert!(match_at.y < 600.0);
+}
+
+#[test]
+fn reopening_find_replaces_the_last_text() {
+    let mut h = harness("abc xyz");
+    click_pos(&mut h, p(0, 0), Modifiers::NONE);
+    key(&mut h, Modifiers::COMMAND, Key::F);
+    type_text(&mut h, "abc");
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    key(&mut h, Modifiers::NONE, Key::ArrowLeft);
+    key(&mut h, Modifiers::COMMAND, Key::F);
+    type_text(&mut h, "xyz");
+    assert_eq!(primary(&h).range(), (p(0, 4), p(0, 7)));
+}
+
+#[test]
+fn find_buttons_leave_the_keyboard_in_the_bar() {
+    let mut h = harness("abc abc abc");
+    click_pos(&mut h, p(0, 0), Modifiers::NONE);
+    key(&mut h, Modifiers::COMMAND | Modifiers::ALT, Key::F);
+    type_text(&mut h, "abc");
+    h.get_by_label("Next").click();
+    h.run_steps(3);
+    assert_eq!(primary(&h).range(), (p(0, 4), p(0, 7)));
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(primary(&h).range(), (p(0, 8), p(0, 11)));
+    // Enter in the replacement replaces the match and goes to the next one.
+    h.get_by_role_and_label(Role::TextInput, "Replace with")
+        .click();
+    h.run_steps(2);
+    type_text(&mut h, "z");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(text(&h), "abc abc z");
+    assert_eq!(primary(&h).range(), (p(0, 0), p(0, 3)));
+    // Nothing to find, nothing to press.
+    h.get_by_role_and_label(Role::TextInput, "Find").click();
+    h.run_steps(2);
+    type_text(&mut h, "q");
+    for label in ["Next", "Previous", "Replace", "Replace all"] {
+        assert!(
+            h.get_by_role_and_label(Role::Button, label)
+                .accesskit_node()
+                .is_disabled(),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn the_find_bar_fits_a_narrow_editor() {
+    let mut h = harness_sized("abc", vec2(420.0, 300.0));
+    click_pos(&mut h, p(0, 0), Modifiers::NONE);
+    key(&mut h, Modifiers::COMMAND | Modifiers::ALT, Key::F);
+    type_text(&mut h, "abc");
+    for label in ["Match case", "Next", "1 of 1", "Close find", "Replace all"] {
+        let r = h.get_by_label(label).rect();
+        assert!(r.left() >= 0.0 && r.right() <= 420.0, "{label}: {r:?}");
+    }
+}
+
+#[test]
+fn delete_to_the_line_start_and_a_word_forward() {
+    let mut h = harness("one two three\nfour");
+    h.ctx.set_os(egui::os::OperatingSystem::Mac);
+    click_pos(&mut h, p(0, 7), Modifiers::NONE);
+    key(&mut h, Modifiers::ALT, Key::Delete);
+    assert_eq!(text(&h), "one two\nfour");
+    key(
+        &mut h,
+        Modifiers::MAC_CMD | Modifiers::COMMAND,
+        Key::Backspace,
+    );
+    assert_eq!(text(&h), "\nfour");
+    click_pos(&mut h, p(1, 0), Modifiers::NONE);
+    key(
+        &mut h,
+        Modifiers::MAC_CMD | Modifiers::COMMAND,
+        Key::Backspace,
+    );
+    assert_eq!(text(&h), "four", "at a line start it joins the lines");
+    key(&mut h, Modifiers::MAC_CMD | Modifiers::COMMAND, Key::Delete);
+    assert_eq!(text(&h), "");
+}
+
+#[test]
+fn leaving_a_long_line_scrolls_back_to_the_line_starts() {
+    let mut h = harness(&format!("select {}\nx", "long ".repeat(100)));
+    click_pos(&mut h, p(0, 0), Modifiers::NONE);
+    key(&mut h, Modifiers::NONE, Key::End);
+    h.run_steps(5);
+    assert!(h.state().0.screen_pos(p(0, 507)).is_some());
+    key(&mut h, Modifiers::NONE, Key::ArrowDown);
+    h.run_steps(5);
+    // The start of the line is on screen, right of the line numbers.
+    assert!(screen(&h, p(1, 0)).x > 20.0, "{:?}", screen(&h, p(1, 0)));
 }
 
 #[test]
@@ -451,6 +563,29 @@ fn completion_popup_accepts_with_enter() {
     key(&mut h, Modifiers::NONE, Key::Enter);
     assert_eq!(text(&h), "SELECT");
     assert!(!h.state().0.completion_open());
+}
+
+/// A word typed to its end needs no completion: Enter is a line break, Tab still accepts.
+#[test]
+fn enter_after_a_complete_word_breaks_the_line() {
+    let mut h = harness_with("", alias_source("orders", RelationKind::Table));
+    click_pos(&mut h, p(0, 0), Modifiers::NONE);
+    type_text(&mut h, "select * from orders");
+    assert!(h.state().0.completion_open());
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(text(&h), "select * from orders\n");
+    assert!(!h.state().0.completion_open());
+    type_text(&mut h, "join orders");
+    key(&mut h, Modifiers::NONE, Key::Tab);
+    assert!(text(&h).starts_with("select * from orders\njoin orders AS "));
+    type_text(&mut h, " ord");
+    // Chosen with the arrows, Enter accepts even a complete word.
+    let mut h = harness_with("", alias_source("orders", RelationKind::Table));
+    click_pos(&mut h, p(0, 0), Modifiers::NONE);
+    type_text(&mut h, "select * from orders");
+    key(&mut h, Modifiers::NONE, Key::ArrowDown);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(text(&h), "select * from orders AS o");
 }
 
 #[test]
@@ -767,6 +902,18 @@ fn the_completion_popup_fits_its_items() {
     let popup = h.state().0.completion_rect().unwrap();
     assert!(popup.height() > 120.0, "{popup:?}");
     assert!(popup.width() < 420.0, "{popup:?}");
+    // No empty space under the last row.
+    let rows = h.query_all_by_role(Role::Button).count() as f32;
+    let row = h
+        .query_all_by_role(Role::Button)
+        .next()
+        .expect("a row")
+        .rect()
+        .height();
+    assert!(
+        popup.height() < rows * row + 24.0,
+        "{rows} rows in {popup:?}"
+    );
 }
 
 #[test]

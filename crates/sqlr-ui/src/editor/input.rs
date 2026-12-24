@@ -40,8 +40,11 @@ pub(crate) fn key_action(key: Key, m: Modifiers, mac: bool, page: usize) -> Opti
     };
     match key {
         Key::Enter | Key::Tab => None,
+        Key::Backspace if mac && m.command => Some(Action::Edit(C::DeleteToLineStart)),
         Key::Backspace if word => Some(Action::Edit(C::DeleteWordBack)),
         Key::Backspace => Some(Action::Edit(C::Backspace)),
+        Key::Delete if mac && m.command => Some(Action::Edit(C::DeleteToLineEnd)),
+        Key::Delete if word => Some(Action::Edit(C::DeleteWordForward)),
         Key::Delete => Some(Action::Edit(C::Delete)),
         Key::Escape => Some(Action::Escape),
         Key::ArrowLeft if mac && m.command => mv(Motion::LineStart),

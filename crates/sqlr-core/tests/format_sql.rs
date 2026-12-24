@@ -1,4 +1,4 @@
-use sqlr_core::{FormatOptions, LexState, SqlSyntax, TokenKind, format_sql};
+use sqlr_core::{FormatOptions, LexState, SqlSyntax, TokenKind, format_sql, try_format_sql};
 fn tokens(syntax: &SqlSyntax, text: &str) -> Vec<(TokenKind, String)> {
     let mut ts = vec![];
     syntax.lex(text, LexState::Normal, &mut ts);
@@ -115,4 +115,118 @@ fn a_sign_stays_with_its_number() {
     ] {
         assert_eq!(format_sql(&s, sql, &FormatOptions::default()), expected);
     }
+}
+#[test]
+fn formatter_spacing_and_line_breaks() {
+    let options = FormatOptions::default();
+    for (sql, expected) in [
+        // A string after an operator or a comma is spaced like any other operand.
+        (
+            "select a from t where v='x' and w in ('a','b')",
+            "SELECT a\nFROM t\nWHERE v = 'x'\nAND w IN ('a', 'b')",
+        ),
+        // The words of one join, of a DELETE and of a foreign key action stay together.
+        (
+            "select 1 from a left outer join b on x full join c on y cross join d",
+            "SELECT 1\nFROM a\nLEFT OUTER JOIN b ON x\nFULL JOIN c ON y\nCROSS JOIN d",
+        ),
+        ("delete from t where a=1", "DELETE FROM t\nWHERE a = 1"),
+        (
+            "alter table t add foreign key (a) references b on delete set null",
+            "ALTER TABLE t ADD FOREIGN KEY (a) REFERENCES b ON DELETE SET NULL",
+        ),
+        // Only a query inside parentheses is broken into its clauses.
+        (
+            "select extract(year from d), sum(x) over (partition by a order by b) from t",
+            "SELECT extract(year FROM d), sum(x) over (partition BY a ORDER BY b)\nFROM t",
+        ),
+        (
+            "select 1 where a is distinct from b",
+            "SELECT 1\nWHERE a IS DISTINCT FROM b",
+        ),
+        (
+            "select 1 where a between 1 and 2 and b = 3",
+            "SELECT 1\nWHERE a BETWEEN 1 AND 2\nAND b = 3",
+        ),
+    ] {
+        let f = format_sql(&SqlSyntax::ansi(), sql, &options);
+        assert_eq!(f, expected);
+        assert_eq!(
+            format_sql(&SqlSyntax::ansi(), &f, &options),
+            f,
+            "idempotent"
+        );
+    }
+}
+
+#[test]
+fn formatter_keeps_comments_where_they_were() {
+    let options = FormatOptions::default();
+    for (sql, expected) in [
+        ("select 1; -- one\nselect 2", "SELECT 1; -- one\n\nSELECT 2"),
+        (
+            "select a, -- the a\n-- about b\nb from t",
+            "SELECT a, -- the a\n-- about b\nb\nFROM t",
+        ),
+        ("select a\n-- about b\n, b", "SELECT a\n-- about b\n, b"),
+        (
+            "select 1;\n-- two\nselect 2",
+            "SELECT 1;\n\n-- two\nSELECT 2",
+        ),
+    ] {
+        let f = format_sql(&SqlSyntax::ansi(), sql, &options);
+        assert_eq!(f, expected);
+        assert_eq!(
+            format_sql(&SqlSyntax::ansi(), &f, &options),
+            f,
+            "idempotent"
+        );
+    }
+}
+
+/// `name`, `type` and the like are keywords and usual names of columns: where a name is
+/// expected they keep their case, which some servers tell apart.
+#[test]
+fn formatter_leaves_names_that_are_keywords() {
+    let mut syntax = (*SqlSyntax::ansi()).clone();
+    syntax.keywords.extend(["NAME", "TYPE", "DATE"]);
+    syntax.keywords.sort_unstable();
+    syntax
+        .reserved
+        .retain(|w| !["NAME", "TYPE", "DATE"].contains(w));
+    let options = FormatOptions::default();
+    for (sql, expected) in [
+        (
+            "select b.name, name, b.Type from b",
+            "SELECT b.name, name, b.Type\nFROM b",
+        ),
+        (
+            "update t set name='x' where name=1 order by name",
+            "UPDATE t\nSET name = 'x'\nWHERE name = 1\nORDER BY name",
+        ),
+        (
+            "select x as name, date '2020-01-01'",
+            "SELECT x AS name, DATE '2020-01-01'",
+        ),
+        (
+            "select a.select, b.from from a",
+            "SELECT a.select, b.from\nFROM a",
+        ),
+    ] {
+        assert_eq!(format_sql(&syntax, sql, &options), expected);
+    }
+}
+
+#[test]
+fn an_unfinished_text_is_not_formatted() {
+    let s = SqlSyntax::ansi();
+    assert_eq!(
+        try_format_sql(&s, "select 'a", &FormatOptions::default()),
+        None
+    );
+    assert_eq!(
+        try_format_sql(&s, "select 1 /* a", &FormatOptions::default()),
+        None
+    );
+    assert!(try_format_sql(&s, "select 1", &FormatOptions::default()).is_some());
 }
