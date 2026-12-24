@@ -514,6 +514,9 @@ async fn properties_and_sizes(server: Server) {
         .expect("max_connections");
     assert!(max.value.parse::<i64>().is_ok(), "{max:?}");
     assert_eq!(max.category.as_deref(), Some("max"));
+    // A group of one says nothing.
+    let back_log = properties.iter().find(|p| p.name == "back_log").unwrap();
+    assert_eq!(back_log.category.as_deref(), Some("other"));
     let sizes = admin.database_sizes().await.unwrap();
     assert!(
         sizes.iter().any(|(n, s)| n == "shop" && *s >= 0),

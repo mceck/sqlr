@@ -3,10 +3,10 @@
 
 use std::cmp::Ordering;
 
-use egui::{ProgressBar, RichText, TextEdit};
+use egui::{Rect, Response, RichText, Sense, TextEdit, vec2};
 use sqlr_core::TableStats;
 
-use super::{ROW, caption, cell, row};
+use super::{ROW, caption, cell, follow, headings, row};
 use crate::theme::{self, Spacing, icons};
 
 /// `bytes` in binary units: "512 B", "1.5 KB", "20 MB" (one decimal under 10).
@@ -132,18 +132,28 @@ pub fn table_stats_view(ui: &mut egui::Ui, state: &mut StatsState, stats: &[Tabl
             ),
         );
     });
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = Spacing::S;
+    headings(ui, "table_stats", |ui| {
         for column in StatsColumn::ALL {
             let sorted = state.sort.filter(|(c, _)| *c == column);
-            let mut text = RichText::new(column.label()).strong();
+            let label = match sorted {
+                Some((_, true)) => format!("{} ▼", column.label()),
+                Some((_, false)) => format!("{} ▲", column.label()),
+                None => column.label().to_string(),
+            };
+            let mut text = RichText::new(label).strong();
             if sorted.is_some() {
                 text = text.color(theme::palette(ui.ctx()).accent);
             }
-            let header = ui.add_sized(
-                [column.width(), ROW],
-                egui::Button::new(text).frame_when_inactive(false),
-            );
+            let button = egui::Button::new(text).frame_when_inactive(false);
+            let header = if column == StatsColumn::Table {
+                left(ui, column.width(), |ui| {
+                    // The label starts where the names do.
+                    ui.spacing_mut().button_padding.x = 0.0;
+                    ui.add(button)
+                })
+            } else {
+                right(ui, column.width(), |ui| ui.add(button))
+            };
             if header.clicked() {
                 state.sort = match sorted {
                     Some((_, false)) => Some((column, true)),
@@ -155,10 +165,11 @@ pub fn table_stats_view(ui: &mut egui::Ui, state: &mut StatsState, stats: &[Tabl
                 header.on_hover_text(if desc { "Descending" } else { "Ascending" });
             }
         }
+        ui.add_space(Spacing::M);
         ui.label(RichText::new("Details").strong());
     });
     ui.spacing_mut().item_spacing.y = 0.0;
-    egui::ScrollArea::both()
+    let table = egui::ScrollArea::both()
         .id_salt("table_stats")
         .auto_shrink([false, false])
         .show_rows(ui, ROW, shown.len(), |ui, range| {
@@ -166,10 +177,11 @@ pub fn table_stats_view(ui: &mut egui::Ui, state: &mut StatsState, stats: &[Tabl
                 row(ui, None, |ui| {
                     cell(ui, StatsColumn::Table.width(), &s.table.name);
                     let rows = s.rows_estimate.map(|n| n.to_string()).unwrap_or_default();
-                    cell(ui, StatsColumn::Rows.width(), rows);
-                    cell(ui, StatsColumn::Total.width(), bytes_text(s.total_bytes));
-                    cell(ui, StatsColumn::Data.width(), bytes_text(s.table_bytes));
-                    cell(ui, StatsColumn::Indexes.width(), bytes_text(s.index_bytes));
+                    number(ui, StatsColumn::Rows, rows);
+                    number(ui, StatsColumn::Total, bytes_text(s.total_bytes));
+                    number(ui, StatsColumn::Data, bytes_text(s.table_bytes));
+                    number(ui, StatsColumn::Indexes, bytes_text(s.index_bytes));
+                    ui.add_space(Spacing::M);
                     let details: Vec<String> =
                         s.extra.iter().map(|(k, v)| format!("{k}: {v}")).collect();
                     let muted = theme::palette(ui.ctx()).text_muted;
@@ -177,10 +189,54 @@ pub fn table_stats_view(ui: &mut egui::Ui, state: &mut StatsState, stats: &[Tabl
                 });
             }
         });
+    follow(ui, "table_stats", &table.state);
 }
 
-/// Each database's size, with a bar relative to the largest.
+/// `width` points with `add` at their left.
+fn left(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui) -> Response) -> Response {
+    aligned(
+        ui,
+        width,
+        egui::Layout::left_to_right(egui::Align::Center),
+        add,
+    )
+}
+
+/// `width` points with `add` at their right, where numbers line up.
+fn right(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui) -> Response) -> Response {
+    aligned(
+        ui,
+        width,
+        egui::Layout::right_to_left(egui::Align::Center),
+        add,
+    )
+}
+
+fn aligned(
+    ui: &mut egui::Ui,
+    width: f32,
+    layout: egui::Layout,
+    add: impl FnOnce(&mut egui::Ui) -> Response,
+) -> Response {
+    ui.allocate_ui_with_layout(egui::vec2(width, ROW), layout, |ui| {
+        ui.set_width(width);
+        add(ui)
+    })
+    .inner
+}
+
+fn number(ui: &mut egui::Ui, column: StatsColumn, text: String) {
+    right(ui, column.width(), |ui| {
+        // As far from the edge as the heading's text.
+        ui.add_space(ui.spacing().button_padding.x);
+        ui.label(text)
+    });
+}
+
+/// Each database's size, the largest first, with a bar relative to it.
 pub fn database_sizes_view(ui: &mut egui::Ui, sizes: &[(String, i64)]) {
+    let mut sizes: Vec<&(String, i64)> = sizes.iter().collect();
+    sizes.sort_by(|(a, x), (b, y)| y.cmp(x).then_with(|| a.cmp(b)));
     let largest = sizes.iter().map(|(_, b)| *b).max().unwrap_or(0).max(1);
     egui::ScrollArea::vertical()
         .id_salt("database_sizes")
@@ -194,9 +250,12 @@ pub fn database_sizes_view(ui: &mut egui::Ui, sizes: &[(String, i64)]) {
                     for (name, bytes) in sizes {
                         ui.label(name);
                         ui.label(human_bytes(*bytes));
-                        ui.add(
-                            ProgressBar::new(*bytes as f32 / largest as f32).desired_width(200.0),
-                        );
+                        let (bar, _) = ui.allocate_exact_size(vec2(200.0, 8.0), Sense::hover());
+                        let part = *bytes as f32 / largest as f32;
+                        let palette = theme::palette(ui.ctx());
+                        ui.painter().rect_filled(bar, 2.0, palette.bg_subtle);
+                        let filled = Rect::from_min_size(bar.min, vec2(bar.width() * part, 8.0));
+                        ui.painter().rect_filled(filled, 2.0, palette.accent);
                         ui.end_row();
                     }
                 });

@@ -8,6 +8,8 @@
 //! MariaDB roles have no host: a role is a [`RoleDef`] without one, and its grantee name is
 //! its bare name.
 
+use std::collections::HashMap;
+
 use mysql_async::Conn;
 use mysql_async::prelude::Queryable;
 use sqlr_core::{
@@ -609,13 +611,29 @@ fn thread_id(id: &str) -> Result<u64, DriverError> {
         .map_err(|_| DriverError::new(ErrorKind::Other, format!("\"{id}\" is not a session id")))
 }
 
+/// The group a variable is listed under: its first word (`innodb`), or "other" when no
+/// other variable starts with it.
+fn property_category(name: &str, words: &HashMap<String, usize>) -> String {
+    let word = name.split('_').next().unwrap_or(name);
+    match words.get(word) {
+        Some(n) if *n > 1 => word.to_string(),
+        _ => "other".to_string(),
+    }
+}
+
 async fn properties(conn: &mut Conn) -> Result<Vec<ServerProperty>, DriverError> {
-    Ok(rows(conn, "SHOW GLOBAL VARIABLES", &[])
-        .await?
+    let found = rows(conn, "SHOW GLOBAL VARIABLES", &[]).await?;
+    let mut words: HashMap<String, usize> = HashMap::new();
+    for r in &found {
+        let name = string(r, 0);
+        let word = name.split('_').next().unwrap_or(&name).to_string();
+        *words.entry(word).or_default() += 1;
+    }
+    Ok(found
         .iter()
         .map(|r| {
             let name = string(r, 0);
-            let category = name.split('_').next().unwrap_or(&name).to_string();
+            let category = property_category(&name, &words);
             ServerProperty {
                 value: string(r, 1),
                 category: Some(category),
