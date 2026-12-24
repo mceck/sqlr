@@ -144,9 +144,12 @@ impl ObjectTab {
         }
     }
 
-    /// Shows `page` once the definition loads.
+    /// Shows `page`, once the definition is loaded.
     pub fn open_on(&mut self, page: ObjectSubTab) {
-        self.open_on = Some(page);
+        match &mut self.state {
+            Some(state) => state.tab = page,
+            None => self.open_on = Some(page),
+        }
     }
 
     /// The page shown, once the definition is loaded.

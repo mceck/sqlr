@@ -1158,6 +1158,7 @@ impl SqlrApp {
             match command {
                 TabCommand::FetchMore(q) => self.engine.fetch_more(q),
                 TabCommand::OpenResultTable { tab, q } => self.open_result_table(tab, q),
+                TabCommand::AddResultKey { tab, q } => self.add_result_key(tab, q),
                 TabCommand::SaveSnippet(key) => self.save_as_snippet_for(key),
                 TabCommand::OpenRestored { key, asked } => self.open_restored(key, asked),
                 TabCommand::RequestClose(key) => self.request_close_tab(key),

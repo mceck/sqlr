@@ -6,6 +6,7 @@ fn long_operation_keeps_its_cancel_action_inside_a_narrow_panel() {
     let rows = vec![OperationRow {
         id: 1,
         label: "Export orders_with_a_very_long_table_name from production to archive.csv".into(),
+        conn: None,
         kind: "Export".into(),
         state: "Running".into(),
         elapsed_ms: 12000,
@@ -30,6 +31,7 @@ fn operations_panel_lists_and_cancels() {
     let rows = vec![OperationRow {
         id: 7,
         label: "Connect test".into(),
+        conn: None,
         kind: "Connect".into(),
         state: "Running".into(),
         elapsed_ms: 120,
@@ -60,6 +62,7 @@ fn completed_operations_can_be_cleared_together() {
     let rows = vec![OperationRow {
         id: 9,
         label: "Connect archive".into(),
+        conn: None,
         kind: "Connect".into(),
         state: "Done".into(),
         elapsed_ms: 100,

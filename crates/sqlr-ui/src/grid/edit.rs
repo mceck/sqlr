@@ -213,9 +213,7 @@ impl EditBuffer {
             })
             .collect();
         edits.missing_required = info
-            .columns
-            .iter()
-            .filter(|t| !t.nullable && !t.generated && !t.automatic && t.default.is_none())
+            .required()
             .filter(|t| {
                 !origins
                     .iter()

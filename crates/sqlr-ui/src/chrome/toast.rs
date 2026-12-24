@@ -59,7 +59,8 @@ impl Toasts {
         self.items.iter().map(|t| t.text.clone()).collect()
     }
 
-    /// Drops expired toasts and paints the oldest three above the status bar, each with a
+    /// Drops expired toasts and paints the oldest three above the status bar and a result's
+    /// own bar (its Export button stays in reach), each with a
     /// 3 px bar in its kind's color and a Dismiss button, fading out over its last 0.6 s.
     /// A toast's time starts when it is first shown; a hovered error stays.
     pub fn show(&mut self, ctx: &egui::Context) {
@@ -73,7 +74,7 @@ impl Toasts {
             return;
         }
         let p = theme::palette(ctx);
-        let offset = vec2(-Spacing::XL, -(Spacing::STATUS + Spacing::M));
+        let offset = vec2(-Spacing::XL, -(2.0 * Spacing::STATUS + Spacing::M));
         let mut dismissed = Vec::new();
         egui::Area::new(Id::new("sqlr_toasts"))
             .anchor(Align2::RIGHT_BOTTOM, offset)

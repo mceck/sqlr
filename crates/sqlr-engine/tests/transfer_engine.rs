@@ -149,6 +149,52 @@ fn table_to_table_between_connections() {
     );
 }
 
+/// A copy beside the table: the rows are read before any is written, also when the target is
+/// part of the source query, and more than one chunk of them.
+#[test]
+fn a_transfer_on_one_connection_reads_everything_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = two_dbs(dir.path());
+    run(
+        &engine,
+        "a",
+        "INSERT INTO src WITH RECURSIVE n(i) AS (SELECT 4 UNION ALL SELECT i + 1 FROM n WHERE i < 25000) SELECT i, 'row', i FROM n",
+    );
+    let job = engine.transfer(spec(
+        src_table(),
+        Endpoint::NewTable {
+            conn: "a".into(),
+            table: table("copy"),
+            ddl: None,
+        },
+    ));
+    let outcome = finished(&engine, job);
+    assert!(
+        matches!(outcome, JobOutcome::Imported { written: 25000, .. }),
+        "{outcome:?}"
+    );
+    let job = engine.transfer(spec(
+        Endpoint::Query {
+            conn: "a".into(),
+            database: None,
+            sql: "SELECT id + 25000 AS id, name, score FROM copy".into(),
+        },
+        Endpoint::Table {
+            conn: "a".into(),
+            table: table("copy"),
+        },
+    ));
+    let outcome = finished(&engine, job);
+    assert!(
+        matches!(outcome, JobOutcome::Imported { written: 25000, .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        rows(&engine, "a", "SELECT count(*), max(id) FROM copy"),
+        vec![vec![Value::Int(50000), Value::Int(50000)]]
+    );
+}
+
 #[test]
 fn a_new_table_is_created_from_the_source_columns() {
     let dir = tempfile::tempdir().unwrap();

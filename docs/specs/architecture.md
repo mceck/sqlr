@@ -113,7 +113,7 @@ flowchart LR
 
 ### Cancellation and the Operation registry
 
-Every Operation is registered in the engine's Operation registry when it starts, with its kind (Connect, Browse, Query, Fetch, Script or one of the Job kinds), a label (the first 80 characters of a statement, the Connection name, or the Job kind), its Connection, start time, progress (rows, bytes) and state. States are Running, Cancelling, Done (ok or not), Cancelled and Failed with a message. The Operations panel lists them, running ones first, newest first; see [Settings and workspace](settings-and-workspace.md) for the panel itself.
+Every Operation is registered in the engine's Operation registry when it starts, with its kind (Connect, Browse, Query, Fetch, Script or one of the Job kinds), a label that says what it works on (the first 80 characters of a statement, "Import orders.csv into orders", "Transfer orders to orders_copy"), its Connection, start time, progress (rows, bytes) and state. States are Running, Cancelling, Done (ok or not), Cancelled and Failed with a message. The Operations panel lists them with their Connection's name, running ones first, newest first; the short reads the app does by itself (the explorer's levels, an object's definition, a preview) leave the list once they succeed; see [Settings and workspace](settings-and-workspace.md) for the panel itself.
 
 Cancelling an Operation moves it to Cancelling and signals its target:
 

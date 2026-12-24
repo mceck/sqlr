@@ -61,6 +61,62 @@ pub enum JobKind {
     ProbeArchive,
 }
 
+impl JobKind {
+    /// What the job does, for a person.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Apply => "Apply row changes",
+            Self::Export => "Export",
+            Self::Import => "Import",
+            Self::Preview => "Read a preview",
+            Self::Clipboard => "Copy rows",
+            Self::LoadObject => "Open an object",
+            Self::LoadDdl => "Read DDL",
+            Self::ApplyDdl => "Apply DDL",
+            Self::AdminSnapshot => "Read server information",
+            Self::AdminAction => "Server action",
+            Self::KvScan => "Read keys",
+            Self::KvValue => "Read a key",
+            Self::KvEdit => "Change keys",
+            Self::KvConsole => "Console command",
+            Self::DocEdit => "Change documents",
+            Self::DocAdmin => "Manage collection",
+            Self::Compare => "Compare schemas",
+            Self::Explain => "Explain",
+            Self::ErModel => "Read a schema for its diagram",
+            Self::Dump => "Dump",
+            Self::Restore => "Restore",
+            Self::ProbeArchive => "Read a backup file",
+        }
+    }
+
+    /// A read the app does by itself to show something, over in an instant.
+    fn is_glance(self) -> bool {
+        matches!(
+            self,
+            Self::Preview
+                | Self::LoadObject
+                | Self::LoadDdl
+                | Self::AdminSnapshot
+                | Self::KvScan
+                | Self::KvValue
+                | Self::ProbeArchive
+        )
+    }
+}
+
+impl crate::OperationKind {
+    /// Whether it is a read the app does by itself (the explorer's levels, an object's
+    /// definition): worth listing while it runs or when it failed, not once it is done.
+    pub fn is_glance(&self) -> bool {
+        match self {
+            Self::Browse => true,
+            Self::Job(kind) => kind.is_glance(),
+            _ => false,
+        }
+    }
+}
+
 /// How a changeset ended. On a failure nothing stays applied: `applied` is 0 and `failed`
 /// names the row whose statement failed or did not affect exactly one row.
 #[derive(Clone, Debug, PartialEq)]
@@ -202,6 +258,15 @@ impl JobControl {
         }
     }
 
+    /// Says in the Operations panel what the job works on ("Import a.csv into orders"),
+    /// in place of its kind alone.
+    pub fn describe(&self, label: impl Into<String>) {
+        let operation = self.jobs.map.lock().get(&self.id).and_then(|e| e.operation);
+        if let (Some(ops), Some(operation)) = (&self.jobs.operations, operation) {
+            ops.relabel(operation, label.into());
+        }
+    }
+
     /// Declares what the job's progress counts toward.
     pub fn set_total(&self, total: u64) {
         if let Some(entry) = self.jobs.map.lock().get_mut(&self.id) {
@@ -281,7 +346,7 @@ impl Jobs {
                 operation: self.inner.operations.as_ref().map(|ops| {
                     ops.start(
                         crate::OperationKind::Job(kind),
-                        format!("{kind:?}"),
+                        kind.label().into(),
                         None,
                         crate::operations::Target::Job(id),
                     )

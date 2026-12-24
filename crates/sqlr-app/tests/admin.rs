@@ -187,6 +187,7 @@ fn harness_with(
             column_types: vec!["integer".into()],
             comments: false,
             column_order: false,
+            forms: Default::default(),
         }),
         objects: vec![ObjectDef::Table(orders())],
         tables_folder: Some(tables.path.clone()),

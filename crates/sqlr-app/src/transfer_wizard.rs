@@ -116,6 +116,9 @@ impl FileKind {
 }
 
 /// The schema a table of `driver` lives in unless the user says otherwise.
+/// The least height of a step's contents.
+const BODY_HEIGHT: f32 = 400.0;
+
 fn default_schema(driver: &str) -> &'static str {
     match driver {
         "postgres" => "public",
@@ -259,22 +262,59 @@ impl TransferWizard {
     }
 
     /// A wizard whose source is `table` of `conn` (the explorer's "Transfer data…").
-    pub fn for_table(conns: &[ConnChoice], conn: &str, table: TableRef) -> Self {
+    pub fn for_table(conns: &[ConnChoice], conn: &str, table: &TableRef) -> Self {
         let mut wizard = Self::new(conns);
         wizard.s_conn = conn.to_string();
         wizard.s_database = table.database.clone().unwrap_or_default();
         wizard.s_schema = table.schema.clone().unwrap_or_default();
         // Copying into a table of the same name is the usual wish.
         wizard.t_table = table.name.clone();
-        wizard.s_table = table.name;
+        wizard.s_table = table.name.clone();
         // The target defaults to another connection when there is one.
         if let Some(other) = conns.iter().find(|c| c.id != conn) {
             wizard.t_conn = other.id.clone();
             wizard.t_schema = default_schema(&other.driver).into();
         } else {
+            // On the same connection the wish is a copy beside it.
             wizard.t_conn = conn.to_string();
+            wizard.t_database = wizard.s_database.clone();
+            wizard.t_schema = wizard.s_schema.clone();
+            wizard.t_table = format!("{}_copy", table.name);
+            wizard.target_kind = TargetKind::New;
         }
         wizard
+    }
+
+    /// Whether the rows would be written into the table they are read from.
+    fn writes_its_source(&self) -> bool {
+        self.source_kind == SourceKind::Table
+            && self.table_target()
+            && self.s_conn == self.t_conn
+            && table_ref(&self.s_database, &self.s_schema, &self.s_table)
+                == table_ref(&self.t_database, &self.t_schema, &self.t_table)
+    }
+
+    /// Whether a new table's name is taken, as far as the catalog is loaded.
+    fn target_exists(&self, engine: &Engine) -> bool {
+        let database = self.t_database.trim();
+        crate::catalog_picker::table_names(
+            engine,
+            &self.t_conn,
+            (!database.is_empty()).then_some(database),
+            &self.t_schema,
+        )
+        .iter()
+        .any(|name| name == self.t_table.trim())
+    }
+
+    /// The options that only make sense for a table that is already there are off for a new
+    /// one, also when they were ticked before the target changed.
+    fn settle_options(&mut self) {
+        if self.target_kind != TargetKind::Existing {
+            self.options.truncate_first = false;
+            self.options.disable_constraints = false;
+            self.upsert = false;
+        }
     }
 
     fn driver_of<'a>(&self, conns: &'a [ConnChoice], id: &str) -> &'a str {
@@ -523,6 +563,12 @@ impl TransferWizard {
                     if let Some(outcome) = state.outcome {
                         engine.forget_job(id);
                         self.run = None;
+                        if self.target_kind == TargetKind::New
+                            && matches!(outcome, JobOutcome::Imported { .. })
+                        {
+                            // The explorer and the pickers show the table just made.
+                            engine.refresh(&self.t_conn, sqlr_core::NodePath::root());
+                        }
                         self.outcome = Some(summarize(outcome).map_err(WizardError::from));
                     }
                 }
@@ -536,6 +582,16 @@ impl TransferWizard {
             WizardStep::new(
                 "Target",
                 self.target_missing().or_else(|| {
+                    if self.target_kind == TargetKind::New
+                        && self.outcome.is_none()
+                        && self.run.is_none()
+                        && self.target_exists(engine)
+                    {
+                        return Some(format!(
+                            "{} already exists: enter another name, or choose Existing table",
+                            self.t_table.trim()
+                        ));
+                    }
                     if self.target_kind != TargetKind::Existing {
                         return None;
                     }
@@ -598,7 +654,8 @@ impl TransferWizard {
     /// What the Target step still needs, if anything.
     fn target_missing(&self) -> Option<String> {
         if self.target_endpoint().is_some() {
-            return None;
+            return (self.target_kind == TargetKind::Existing && self.writes_its_source())
+                .then(|| "This is the source table: choose another one".to_string());
         }
         let missing = match self.target_kind {
             TargetKind::File => "Choose a target file",
@@ -656,6 +713,7 @@ impl TransferWizard {
         if self.source_endpoint().is_some() && !self.probe_is_current() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
+        self.settle_options();
         let steps = self.steps(engine);
         self.step = self.step.min(steps.len() - 1);
         let event = WizardEvent::None;
@@ -669,16 +727,20 @@ impl TransferWizard {
             .show(ctx, |d| {
                 d.top(|ui| wizard_steps(ui, &steps, self.step));
                 let title = steps[self.step].title.clone();
-                d.body(|ui| match title.as_str() {
-                    "Source" => self.source_ui(ui, engine, conns, answer),
-                    "Target" => self.target_ui(ui, engine, conns, answer),
-                    "Mapping" => self.mapping_ui(ui, engine),
-                    "Options" => self.options_ui(ui, answer),
-                    "Review" => {
-                        self.review_ui(ui, engine, conns);
-                        self.run_ui(ui);
+                d.body(|ui| {
+                    // The same height at every step, so Next stays under the pointer.
+                    ui.set_min_height(BODY_HEIGHT);
+                    match title.as_str() {
+                        "Source" => self.source_ui(ui, engine, conns, answer),
+                        "Target" => self.target_ui(ui, engine, conns, answer),
+                        "Mapping" => self.mapping_ui(ui, engine),
+                        "Options" => self.options_ui(ui, answer),
+                        "Review" => {
+                            self.review_ui(ui, engine, conns);
+                            self.run_ui(ui);
+                        }
+                        _ => self.run_ui(ui),
                     }
-                    _ => self.run_ui(ui),
                 });
                 d.footer(|f| {
                     if self.step + 1 < steps.len() {
@@ -1310,6 +1372,20 @@ impl TransferWizard {
             if mapping_table(ui, &source, &targets, &mut self.mapping) {
                 self.ddl_edited = false;
             }
+            if self.target_kind == TargetKind::Existing {
+                let mapped: Vec<&str> = self
+                    .mapping
+                    .iter()
+                    .filter_map(|m| m.target.as_deref())
+                    .collect();
+                crate::transfer_dialogs::missing_values_ui(
+                    ui,
+                    engine,
+                    &self.t_conn,
+                    &table_ref(&self.t_database, &self.t_schema, &self.t_table),
+                    &mapped,
+                );
+            }
         });
     }
 
@@ -1324,6 +1400,9 @@ impl TransferWizard {
                 &mut self.options.commit_per_batch,
                 "Commit after each batch (a cancel keeps the committed batches)",
             );
+        }
+        // A new table has no rows to delete or update, and no foreign keys.
+        if self.target_kind == TargetKind::Existing {
             ui.checkbox(
                 &mut self.options.truncate_first,
                 RichText::new("Delete the target's rows first")
@@ -1371,6 +1450,8 @@ impl TransferWizard {
                 RichText::new("Switch foreign keys off during the load")
                     .color(theme::palette(ui.ctx()).error),
             );
+        }
+        if table_target {
             ui.checkbox(
                 &mut self.options.skip_bad_rows,
                 "Skip bad rows and report them",
@@ -1531,7 +1612,8 @@ impl TransferWizard {
                 });
             }
         }
-        if self.target_kind == TargetKind::New {
+        // Once the rows are in, the statement has done its part.
+        if self.target_kind == TargetKind::New && !matches!(self.outcome, Some(Ok(_))) {
             let key = format!(
                 "{}|{}|{}|{:?}",
                 self.t_conn, self.t_schema, self.t_table, self.mapping
@@ -1628,7 +1710,7 @@ impl SqlrApp {
         }
         self.transfer_wizard = Some(match table {
             Some((conn, node)) => match self.node_table(conn, node) {
-                Some(table) => TransferWizard::for_table(&conns, conn, table),
+                Some(table) => TransferWizard::for_table(&conns, conn, &table),
                 None => {
                     self.notify(format!("Cannot transfer the data of {}", node.name));
                     return;
@@ -1826,7 +1908,7 @@ mod tests {
         let mut wizard = TransferWizard::for_table(
             &conns(),
             "a",
-            TableRef {
+            &TableRef {
                 database: None,
                 schema: Some("main".into()),
                 name: "src".into(),
@@ -1863,7 +1945,7 @@ mod tests {
         let mut wizard = TransferWizard::for_table(
             &conns(),
             "a",
-            TableRef {
+            &TableRef {
                 database: Some("other".into()),
                 schema: Some("public".into()),
                 name: "src".into(),

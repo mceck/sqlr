@@ -7,6 +7,8 @@ use crate::theme::{self, Spacing, icons};
 pub struct OperationRow {
     pub id: u64,
     pub label: String,
+    /// The Connection's name.
+    pub conn: Option<String>,
     pub kind: String,
     pub state: String,
     pub elapsed_ms: u64,
@@ -104,6 +106,9 @@ pub fn operations_panel(ui: &mut egui::Ui, rows: &[OperationRow]) -> Vec<Operati
                             |ui| {
                                 ui.add(egui::Label::new(&row.label).truncate())
                                     .on_hover_text(&row.label);
+                                if let Some(conn) = &row.conn {
+                                    ui.label(RichText::new(conn).small().color(p.text_muted));
+                                }
                                 ui.label(RichText::new(&row.state).small().color(color))
                                     .on_hover_text(&row.state);
                                 let mut metrics = crate::history::format_duration(row.elapsed_ms);

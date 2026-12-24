@@ -28,9 +28,18 @@ impl SqlrApp {
                 .show(ui, |ui| {
                     let rows = operations
                         .iter()
+                        // The explorer's own reads would bury the work the user started.
+                        .filter(|o| {
+                            !(o.kind.is_glance() && o.state == OperationState::Done { ok: true })
+                        })
                         .map(|o| OperationRow {
                             id: o.id.0,
                             label: o.label.clone(),
+                            conn: o
+                                .conn
+                                .as_deref()
+                                .and_then(|id| self.connections.iter().find(|c| c.id == id))
+                                .map(|c| c.name.clone()),
                             kind: format!("{:?}", o.kind),
                             state: match &o.state {
                                 OperationState::Done { ok: true } => "Done".into(),

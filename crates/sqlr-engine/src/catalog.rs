@@ -484,7 +484,7 @@ impl Shared {
         let cancel = Arc::new(tokio::sync::Notify::new());
         let operation = self.operations.start(
             crate::OperationKind::Browse,
-            format!("Catalog {need:?}"),
+            "Read names".into(),
             Some(conn_id.clone()),
             crate::operations::Target::Read(cancel.clone()),
         );

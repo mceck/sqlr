@@ -165,6 +165,8 @@ pub struct ResultEdit {
     pub table: Option<sqlr_core::TableRef>,
     /// Why the rows cannot be edited; `None` while editable or still being worked out.
     pub read_only: Option<String>,
+    /// They cannot because the table has no key.
+    pub no_key: bool,
     pub applying: Option<sqlr_engine::JobId>,
     /// Why the last Apply changed nothing, until the next one or until it is dismissed.
     pub failed: Option<ApplyFailure>,
@@ -428,6 +430,7 @@ impl QueryTab {
         self.marked = 0;
         self.error_at.clear();
         self.editor.set_markers(Vec::new());
+        self.editor.close_completion();
     }
 
     /// The row edits staged in the run's grids and not applied yet: `close_run` drops them.
@@ -530,6 +533,10 @@ impl QueryTab {
                 let Some(rerun) = self.rerun.take() else {
                     return;
                 };
+                let mut old = match &self.run {
+                    Some(TabRun::Single { q, .. }) => self.grids.remove(q),
+                    _ => None,
+                };
                 self.close_run(engine);
                 self.pane = SinglePane::Result;
                 self.run = Some(TabRun::Single {
@@ -537,6 +544,9 @@ impl QueryTab {
                     origin: None,
                 });
                 let grid = self.grids.entry(rerun.q).or_default();
+                if let Some(old) = &mut old {
+                    grid.continue_from(old, false);
+                }
                 grid.refocus_filter = rerun.typed;
                 grid.sort = rerun.view.order.iter().map(|(c, _, d)| (*c, *d)).collect();
                 grid.where_filter = rerun.view.filter.clone();
@@ -716,6 +726,11 @@ pub enum TabCommand {
         tab: u64,
         q: QueryId,
     },
+    /// "Add a key…" on a result whose table has none.
+    AddResultKey {
+        tab: u64,
+        q: QueryId,
+    },
     /// The changes bar of a result.
     Changes {
         tab: u64,
@@ -870,6 +885,22 @@ impl egui_dock::TabViewer for Viewer<'_> {
                         sqlr_ui::AdminPanel::Server => icons::SETTINGS,
                     };
                     (icon, icon_color, None)
+                }
+                None if tab.restored.is_some() => {
+                    // The icon it had, and will have again once opened.
+                    match tab.restored.as_deref().map(|r| &r.tab) {
+                        Some(crate::closed_tabs::ClosedTab::Object { object, .. }) => {
+                            let (icon, color) = sqlr_ui::kind_icon(object.kind);
+                            (icon, color(&p), None)
+                        }
+                        Some(crate::closed_tabs::ClosedTab::Er { .. }) => {
+                            (icons::SCHEMA, icon_color, None)
+                        }
+                        Some(crate::closed_tabs::ClosedTab::Ddl { .. }) => {
+                            (icons::SQL, icon_color, None)
+                        }
+                        _ => (icons::DATABASE, icon_color, None),
+                    }
                 }
                 None if tab.er.is_some() => (icons::SCHEMA, icon_color, None),
                 None if tab.ddl.is_some() => (icons::SQL, icon_color, None),
@@ -1202,6 +1233,15 @@ pub(crate) struct ViewCx<'a> {
     /// Whether failed statements are copied with their details.
     pub include_sql: bool,
     pub commands: &'a mut Vec<TabCommand>,
+}
+
+/// Whether the table editor can alter the tables of connection `conn`.
+fn alters_tables(engine: &Engine, connections: &[ConnectionConfig], conn: Option<&str>) -> bool {
+    connections
+        .iter()
+        .find(|c| Some(c.id.as_str()) == conn)
+        .and_then(|c| engine.manifest(&c.driver)?.editing)
+        .is_some_and(|e| e.alter.contains(&sqlr_core::ObjectKind::Table))
 }
 
 /// The strip of panes above a run: `labels` as selectable tabs (returns the one clicked).
@@ -1775,6 +1815,8 @@ fn result_view(
                         .then_some(edit.read_only.as_deref())
                         .flatten(),
                     can_open_table: edit.table.is_some(),
+                    can_add_key: edit.no_key
+                        && alters_tables(cx.engine, cx.connections, tab.conn.as_deref()),
                 };
                 let bar = egui::Panel::bottom(egui::Id::new(("result_bar", tab.key, q)))
                     .exact_size(Spacing::STATUS)
@@ -1792,6 +1834,9 @@ fn result_view(
                     Some(ResultBarAction::OpenTable) => cx
                         .commands
                         .push(TabCommand::OpenResultTable { tab: tab.key, q }),
+                    Some(ResultBarAction::AddKey) => cx
+                        .commands
+                        .push(TabCommand::AddResultKey { tab: tab.key, q }),
                     Some(ResultBarAction::AddRow) => grid.add_row(),
                     Some(ResultBarAction::Export) => {
                         cx.commands.push(TabCommand::Export { tab: tab.key, q });

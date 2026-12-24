@@ -55,6 +55,21 @@ fn editing() -> ObjectEditing {
         .collect(),
         comments: false,
         column_order: false,
+        forms: forms(),
+    }
+}
+
+/// The options of the index, foreign key and trigger forms.
+fn forms() -> sqlr_core::EditingForms {
+    let list = |items: &[&str]| items.iter().map(|i| i.to_string()).collect::<Vec<_>>();
+    sqlr_core::EditingForms {
+        index_methods: list(&["NORMAL", "BITMAP"]),
+        index_where: false,
+        index_include: false,
+        deferrable: false,
+        on_update: Vec::new(),
+        on_delete: list(&["NO ACTION", "CASCADE", "SET NULL"]),
+        ..Default::default()
     }
 }
 

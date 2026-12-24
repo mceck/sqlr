@@ -21,6 +21,8 @@ pub enum ResultBarAction {
     AddRow,
     Export,
     OpenTable,
+    /// Open the table's editor to give it the key it lacks.
+    AddKey,
 }
 
 /// What the result bar shows this frame.
@@ -38,6 +40,8 @@ pub struct ResultBarView<'a> {
     pub read_only: Option<&'a str>,
     /// The rows come from a table the user can open to edit them there.
     pub can_open_table: bool,
+    /// The rows cannot be edited because the table has no key, and its editor can add one.
+    pub can_add_key: bool,
 }
 
 /// The frame of a result bar: the panel fill, with no vertical margin so the bar sits at
@@ -70,7 +74,11 @@ pub fn result_bar(ui: &mut egui::Ui, view: &ResultBarView<'_>) -> Option<ResultB
                 .truncate(),
             )
             .on_hover_text(reason);
-            if view.can_open_table && ui.link("Open table to edit").clicked() {
+            if view.can_add_key {
+                if ui.link("Add a key…").clicked() {
+                    action = Some(ResultBarAction::AddKey);
+                }
+            } else if view.can_open_table && ui.link("Open table to edit").clicked() {
                 action = Some(ResultBarAction::OpenTable);
             }
         } else {
@@ -90,57 +98,60 @@ pub fn result_bar(ui: &mut egui::Ui, view: &ResultBarView<'_>) -> Option<ResultB
                 }
                 icons::toolbar_divider(ui);
             }
-            let text = match view.pending {
-                0 => "No pending changes".to_string(),
-                1 => "1 pending change".to_string(),
-                n => format!("{n} pending changes"),
-            };
-            let color = if view.pending > 0 {
-                palette.warning
-            } else {
-                palette.text_muted
-            };
-            let (icon, icon_color) = if view.pending > 0 {
-                (icons::WARNING, palette.warning)
-            } else {
-                (icons::SUCCESS, palette.text_muted)
-            };
-            icons::paint(ui, icon, icon_color);
-            ui.label(RichText::new(text).color(color));
-            if view.applying {
-                ui.spinner();
-                ui.label(RichText::new("Applying…").color(palette.text_muted));
-            }
-            let enabled = view.pending > 0 && !view.applying && view.editable;
-            if view.pending > 0 {
-                for (icon, color, label, changes, tooltip) in [
-                    (
-                        icons::PREVIEW,
-                        None,
-                        "Preview SQL",
-                        ChangesAction::Preview,
-                        "Show the SQL of the pending changes",
-                    ),
-                    (
-                        icons::COMMIT,
-                        Some(palette.success),
-                        "Apply",
-                        ChangesAction::Apply,
-                        "Run the pending changes in a transaction",
-                    ),
-                    (
-                        icons::ROLLBACK,
-                        None,
-                        "Discard",
-                        ChangesAction::Discard,
-                        "Drop the pending changes",
-                    ),
-                ] {
-                    if icons::button(ui, enabled, icon, color, label)
-                        .on_hover_text(tooltip)
-                        .clicked()
-                    {
-                        action = Some(ResultBarAction::Changes(changes));
+            // Nothing to say while the table is being described: the buttons come with it.
+            if view.editable {
+                let text = match view.pending {
+                    0 => "No pending changes".to_string(),
+                    1 => "1 pending change".to_string(),
+                    n => format!("{n} pending changes"),
+                };
+                let color = if view.pending > 0 {
+                    palette.warning
+                } else {
+                    palette.text_muted
+                };
+                let (icon, icon_color) = if view.pending > 0 {
+                    (icons::WARNING, palette.warning)
+                } else {
+                    (icons::SUCCESS, palette.text_muted)
+                };
+                icons::paint(ui, icon, icon_color);
+                ui.label(RichText::new(text).color(color));
+                if view.applying {
+                    ui.spinner();
+                    ui.label(RichText::new("Applying…").color(palette.text_muted));
+                }
+                let enabled = view.pending > 0 && !view.applying && view.editable;
+                if view.pending > 0 {
+                    for (icon, color, label, changes, tooltip) in [
+                        (
+                            icons::PREVIEW,
+                            None,
+                            "Preview SQL",
+                            ChangesAction::Preview,
+                            "Show the SQL of the pending changes",
+                        ),
+                        (
+                            icons::COMMIT,
+                            Some(palette.success),
+                            "Apply",
+                            ChangesAction::Apply,
+                            "Run the pending changes in a transaction",
+                        ),
+                        (
+                            icons::ROLLBACK,
+                            None,
+                            "Discard",
+                            ChangesAction::Discard,
+                            "Drop the pending changes",
+                        ),
+                    ] {
+                        if icons::button(ui, enabled, icon, color, label)
+                            .on_hover_text(tooltip)
+                            .clicked()
+                        {
+                            action = Some(ResultBarAction::Changes(changes));
+                        }
                     }
                 }
             }

@@ -95,6 +95,7 @@ fn harness_with(
         column_types: vec!["integer".into(), "text".into()],
         comments: false,
         column_order: false,
+        forms: Default::default(),
     };
     let driver = FakeDriver::new(FakeScript {
         editing: script.editing.clone().or(Some(default_editing)),
@@ -464,6 +465,7 @@ fn editing(transactional: bool) -> ObjectEditing {
         column_types: vec!["integer".into(), "text".into()],
         comments: false,
         column_order: false,
+        forms: Default::default(),
     }
 }
 
@@ -1145,7 +1147,11 @@ fn failed_database_drop_lists_only_its_sessions_and_confirms_termination() {
             .iter()
             .any(|c| c == "terminate 42 started 1234")
     });
-    wait_for_label(&mut h, "Retry drop");
+    // Off while the list of sessions is read again.
+    step_until(&mut h, "Retry drop to be enabled", |h| {
+        h.query_by_label("Retry drop")
+            .is_some_and(|b| !b.accesskit_node().is_disabled())
+    });
     click_in_modal(&mut h, "Retry drop");
     step_until(&mut h, "the retried DROP DATABASE", |_| {
         driver

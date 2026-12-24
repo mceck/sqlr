@@ -56,7 +56,7 @@ Open the command palette with ⌘⇧P and choose **Transfer data…**. The wizar
 4. In **Options**, choose the batch size and write behavior.
 5. In **Review**, check both endpoints, column mappings, warnings and any new-table DDL. Choose **Run transfer**.
 
-Table and query sources cannot be copied into a table on the same saved connection through this wizard. Use `INSERT … SELECT` in an editor for that case. A table target needs a transaction-capable, writable session with no open transaction.
+The source and the target can be on the same connection: sqlr then reads every row before it writes the first one. The source table itself cannot be the target. A table target needs a transaction-capable, writable session with no open transaction.
 
 New-table type conversion can lose information. For example, a timestamp with a time zone may become a UTC timestamp without its zone, and an unfamiliar type may become text. Review every warning and the editable DDL before running.
 

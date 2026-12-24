@@ -49,6 +49,7 @@ fn editing(column_order: bool) -> ObjectEditing {
         column_types: vec!["integer".into(), "text".into()],
         comments: true,
         column_order,
+        forms: Default::default(),
     }
 }
 
@@ -147,6 +148,85 @@ fn a_new_column_is_ready_to_be_named() {
         matches!(&changes[..], [SchemaChange::AddColumn { column, .. }] if column.name == "status"),
         "{changes:?}"
     );
+}
+
+/// The line that says what is wrong appears and goes above the field being typed in.
+#[test]
+fn a_problem_line_does_not_take_the_focus() {
+    let mut h = harness(orders(&["id", "total"]), editing(true));
+    h.get(field("total")).click();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.key_press(Key::Backspace);
+    h.run_steps(3);
+    h.get_by_label("Column 2 has no name");
+    for letter in ["a", "b"] {
+        h.event(Event::Text(letter.into()));
+        h.run_steps(3);
+    }
+    h.get(field("ab"));
+}
+
+/// The forms offer what the database has, not every option some database has.
+#[test]
+fn the_forms_show_only_what_the_database_has() {
+    let mut own = editing(true);
+    own.create.extend([ObjectKind::Index, ObjectKind::Trigger]);
+    let forms = &mut own.forms;
+    forms.index_methods.clear();
+    forms.index_include = false;
+    forms.deferrable = false;
+    forms.on_update.clear();
+    forms.trigger_events = vec!["INSERT".into(), "UPDATE".into()];
+    forms.trigger_single_event = true;
+    forms.trigger_per_statement = false;
+    forms.trigger_when = false;
+    let mut h = harness(orders(&["id", "customer"]), own);
+    h.get_by_label("Indexes").click();
+    h.run_steps(2);
+    h.get_by_label("Add index").click();
+    h.run_steps(2);
+    h.get_by_label("Where");
+    assert!(h.query_by_label("Method").is_none());
+    assert!(h.query_by_label("Include").is_none());
+    h.get_by_label("Foreign keys").click();
+    h.run_steps(2);
+    h.get_by_label("Add foreign key").click();
+    h.run_steps(2);
+    h.get_by_label("On delete");
+    assert!(h.query_by_label("On update").is_none());
+    assert!(h.query_by_label("Deferrable").is_none());
+    h.get_by_label("Triggers").click();
+    h.run_steps(2);
+    h.get_by_label("Add trigger").click();
+    h.run_steps(2);
+    assert!(h.query_by_label("TRUNCATE").is_none());
+    assert!(h.query_by_label("When").is_none());
+    assert!(h.query_by_label("For each row").is_none());
+    // One event only: choosing another replaces it.
+    h.get_by_label("UPDATE").click();
+    h.run_steps(2);
+    h.get_by_label("trigger1 (BEFORE UPDATE)");
+}
+
+/// What the server would refuse is said before Apply.
+#[test]
+fn an_empty_check_or_trigger_cannot_be_applied() {
+    let mut own = editing(true);
+    own.create.push(ObjectKind::Trigger);
+    let mut h = harness(orders(&["id"]), own);
+    h.get_by_label("Constraints").click();
+    h.run_steps(2);
+    h.get_by_label("Add check").click();
+    h.run_steps(3);
+    h.get_by_label("A check has no condition");
+    assert!(h.get_by_label("Apply").accesskit_node().is_disabled());
+    h.get_by_label("Delete constraint").click();
+    h.get_by_label("Triggers").click();
+    h.run_steps(3);
+    h.get_by_label("Add trigger").click();
+    h.run_steps(3);
+    h.get_by_label("Trigger \"trigger1\" has no action");
 }
 
 #[test]

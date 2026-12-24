@@ -1746,7 +1746,7 @@ fn conn_row(
     );
     let response = row.response;
     response.dnd_set_drag_payload(TreeDrag::Connection(conn.id.to_string()));
-    if response.clicked() {
+    if response.clicked() || response.secondary_clicked() {
         state.selected = Some((conn.id.to_string(), root.clone()));
         state.selected_folder = None;
     }
@@ -2026,7 +2026,7 @@ fn node_row(
     );
     let response = row.response;
     if !renaming {
-        if response.clicked() {
+        if response.clicked() || response.secondary_clicked() {
             state.selected = Some((conn.to_string(), node.path.clone()));
             state.selected_folder = None;
         }

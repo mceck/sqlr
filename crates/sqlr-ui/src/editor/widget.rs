@@ -533,6 +533,11 @@ impl EditorState {
         self.popup.is_open()
     }
 
+    /// Closes the completion popup, as running the statement does.
+    pub fn close_completion(&mut self) {
+        self.popup.close();
+    }
+
     /// Where the completion popup was drawn, while it is open.
     pub fn completion_rect(&self) -> Option<egui::Rect> {
         self.popup.rect()

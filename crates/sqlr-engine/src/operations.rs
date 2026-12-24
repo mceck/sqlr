@@ -152,6 +152,12 @@ impl Operations {
         Some(*id)
     }
 
+    pub fn relabel(&self, id: OperationId, label: String) {
+        if let Some(entry) = self.0.lock().entries.get_mut(&id) {
+            entry.info.label = label;
+        }
+    }
+
     pub fn bind(&self, id: OperationId, run: u64, conn: Option<String>) {
         if let Some(entry) = self.0.lock().entries.get_mut(&id) {
             entry.run = Some(run);

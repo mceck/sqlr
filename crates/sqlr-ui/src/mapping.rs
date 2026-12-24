@@ -73,6 +73,8 @@ pub fn mapping_table(
     let muted = theme::palette(ui.ctx()).text_muted;
     egui::Grid::new("transfer_mapping")
         .num_columns(5)
+        // Text fields only get the room their column has.
+        .min_col_width(120.0)
         .spacing([Spacing::L, Spacing::S])
         .striped(true)
         .show(ui, |ui| {

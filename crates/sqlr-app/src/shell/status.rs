@@ -294,6 +294,8 @@ pub fn status_bar(
 ) -> Option<StatusAction> {
     let mut action = None;
     let palette = theme::palette(ui.ctx());
+    // How wide the left group was in the last frame.
+    let left_id = ui.id().with("status_left_width");
     // The right group first, so the left one gets what is left and never runs under it.
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = Spacing::S;
@@ -404,12 +406,18 @@ pub fn status_bar(
         if terminal.clicked() {
             action = Some(StatusAction::ToggleTerminal);
         }
-        // The editor's segments, only while an editor is in front.
+        // The editor's segments, only while an editor is in front and where the left group
+        // does not need their room.
+        let left = ui.data(|d| d.get_temp::<f32>(left_id)).unwrap_or(0.0);
         if let Some((line, col)) = view.caret {
-            ui.separator();
-            status_segment(ui, "UTF-8", None);
-            ui.separator();
-            status_segment(ui, &format!("Ln {line}, Col {col}"), None);
+            if fits(ui, left + 190.0) {
+                ui.separator();
+                status_segment(ui, "UTF-8", None);
+            }
+            if fits(ui, left + 110.0) {
+                ui.separator();
+                status_segment(ui, &format!("Ln {line}, Col {col}"), None);
+            }
         }
         if let Some(reason) = view.storage_warning {
             ui.separator();
@@ -420,7 +428,10 @@ pub fn status_bar(
         ui.separator();
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = Spacing::S;
+            let start = ui.cursor().left();
             left_group(ui, state, view, &palette, &mut action);
+            let width = ui.min_rect().right() - start;
+            ui.data_mut(|d| d.insert_temp(left_id, width));
         });
     });
     if let Some(value) = &mut state.custom {

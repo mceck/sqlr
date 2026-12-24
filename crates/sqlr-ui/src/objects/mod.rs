@@ -451,6 +451,15 @@ fn table_problems(t: &TableDef, column_types: &[String], out: &mut Vec<Problem>)
         }
     }
     for c in &t.constraints {
+        match c {
+            sqlr_core::ConstraintDef::Check { expression, .. } if expression.trim().is_empty() => {
+                out.push(Problem::error("A check has no condition"));
+            }
+            sqlr_core::ConstraintDef::Unique { columns, .. } if columns.is_empty() => {
+                out.push(Problem::error("A unique constraint has no column"));
+            }
+            _ => {}
+        }
         if let sqlr_core::ConstraintDef::ForeignKey {
             columns,
             target,
@@ -477,6 +486,24 @@ fn table_problems(t: &TableDef, column_types: &[String], out: &mut Vec<Problem>)
                 i.name
             )));
         }
+    }
+    for trigger in &t.triggers {
+        trigger_problems(trigger, out);
+    }
+}
+
+fn trigger_problems(t: &sqlr_core::TriggerDef, out: &mut Vec<Problem>) {
+    if t.events.is_empty() {
+        out.push(Problem::error(format!(
+            "Trigger \"{}\" has no event",
+            t.name
+        )));
+    }
+    if t.body.trim().is_empty() {
+        out.push(Problem::error(format!(
+            "Trigger \"{}\" has no action",
+            t.name
+        )));
     }
 }
 
@@ -586,6 +613,42 @@ pub(crate) fn expr_field(
         *value = (!text.is_empty()).then_some(text);
     }
     response
+}
+
+/// A list of words to choose from; a value outside the list stays as it is. `none` names
+/// the empty value, when there is one. Whether the value changed.
+pub(crate) fn choice(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut String,
+    options: &[String],
+    none: Option<&str>,
+) -> bool {
+    let mut changed = false;
+    let shown = match none {
+        Some(none) if value.is_empty() => none,
+        _ => value.as_str(),
+    }
+    .to_string();
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(shown)
+        .width(140.0)
+        .show_ui(ui, |ui| {
+            if let Some(none) = none
+                && ui.selectable_label(value.is_empty(), none).clicked()
+            {
+                value.clear();
+                changed = true;
+            }
+            for option in options {
+                let on = value.eq_ignore_ascii_case(option);
+                if ui.selectable_label(on, option).clicked() && !on {
+                    *value = option.clone();
+                    changed = true;
+                }
+            }
+        });
+    changed
 }
 
 /// A caption in the muted color, above or beside a field.
@@ -775,18 +838,24 @@ fn object_editor_body(
         }
     });
 
-    if let Some((text, error)) = ctx.message {
+    // What was applied stops being news once there is something new to apply.
+    if let Some((text, error)) = ctx.message.filter(|(_, error)| *error || pending == 0) {
         let color = if error { p.error } else { p.success };
         ui.label(RichText::new(text).color(color));
     }
-    for problem in problems.iter().take(3) {
+    // Nothing is wrong yet with a table whose first column is still to be added.
+    let blank =
+        state.is_new() && matches!(&state.after, ObjectDef::Table(t) if t.columns.is_empty());
+    for problem in problems.iter().filter(|_| !blank).take(3) {
         let color = if problem.error { p.error } else { p.warning };
         ui.horizontal(|ui| {
             icons::paint(ui, icons::WARNING, color);
             ui.label(RichText::new(&problem.text).color(color));
         });
     }
-    if problems.len() > 3 {
+    if blank {
+        caption(ui, "Add the first column");
+    } else if problems.len() > 3 {
         caption(ui, &format!("…and {} more", problems.len() - 3));
     }
 
@@ -823,7 +892,13 @@ fn object_editor_body(
             }
         }
         _ => {
-            let response = ui.add_enabled_ui(editable, |ui| content(ui, state, tab, editing, ctx));
+            // A fixed id: with an automatic one the fields would become other fields, and the
+            // one being typed in would lose the focus, when a line above comes or goes.
+            let page = egui::UiBuilder::new().id(ui.id().with(("object_page", tab)));
+            let response = ui.scope_builder(page, |ui| {
+                ui.add_enabled_ui(editable, |ui| content(ui, state, tab, editing, ctx))
+                    .inner
+            });
             if let Some(a) = response.inner {
                 action = action.or(Some(a));
             }
@@ -877,17 +952,31 @@ fn content(
         ),
         (ObjectSubTab::Indexes, ObjectDef::Table(t)) => {
             let columns: Vec<String> = t.columns.iter().map(|c| c.name.clone()).collect();
-            indexes::indexes_tab(ui, &mut t.indexes, index, &columns, &ctx.syntax)
+            indexes::indexes_tab(
+                ui,
+                &mut t.indexes,
+                index,
+                &columns,
+                &editing.forms,
+                &ctx.syntax,
+            )
         }
         (ObjectSubTab::Constraints, ObjectDef::Table(t)) => {
             constraints::constraints_tab(ui, t, constraint, &ctx.syntax)
         }
         (ObjectSubTab::ForeignKeys, ObjectDef::Table(t)) => {
-            return foreign_keys::foreign_keys_tab(ui, t, foreign_key, ctx);
+            return foreign_keys::foreign_keys_tab(ui, t, foreign_key, &editing.forms, ctx);
         }
         (ObjectSubTab::Triggers, ObjectDef::Table(t)) => {
             let table = t.table.clone();
-            triggers::triggers_tab(ui, &mut t.triggers, &table, trigger, &ctx.syntax)
+            triggers::triggers_tab(
+                ui,
+                &mut t.triggers,
+                &table,
+                trigger,
+                &editing.forms,
+                &ctx.syntax,
+            )
         }
         (ObjectSubTab::Partitions, ObjectDef::Table(t)) => {
             properties::partitions_tab(ui, t, attach, ctx)
@@ -899,10 +988,10 @@ fn content(
             properties::sequence_tab(ui, s, editing)
         }
         (ObjectSubTab::Definition, ObjectDef::Index { table, index }) => {
-            indexes::index_object_tab(ui, table, index, ctx)
+            indexes::index_object_tab(ui, table, index, &editing.forms, ctx)
         }
         (ObjectSubTab::Definition, ObjectDef::Trigger(t)) => {
-            triggers::trigger_object_tab(ui, t, ctx)
+            triggers::trigger_object_tab(ui, t, &editing.forms, ctx)
         }
         _ => {
             caption(ui, "Nothing to edit here");

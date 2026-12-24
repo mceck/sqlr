@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use sqlr_core::{
     Cell, ColumnMapping, ColumnMeta, DocValue, DriverError, Encoder, Endpoint, ErrorKind,
-    Execution, StatementClass, TableRef, TextFormat, TransferSpec, Value,
+    Execution, ResultChunk, StatementClass, TableRef, TextFormat, TransferSpec, Value,
 };
 use tokio::sync::mpsc;
 
@@ -58,6 +58,38 @@ fn sequence_after(start: i64, step: i64, last: i64) -> Option<i64> {
 
 /// Documents in batches, or why reading stopped.
 pub(crate) type DocBatch = Result<Vec<DocValue>, TransferFileError>;
+
+/// Every row of `stream`, kept in temporary storage rather than in memory.
+async fn read_whole(
+    stream: &mut dyn sqlr_core::RowStream,
+    job: &JobControl,
+) -> Result<Vec<ResultChunk>, DriverError> {
+    job.log("Reading every row first: the source and the target share a connection");
+    let store = Arc::new(crate::result_spill::SpillStore::default());
+    let mut chunks = Vec::new();
+    while let Some(chunk) = stream.next_chunk(super::EXPORT_CHUNK).await? {
+        if job.is_cancelled() {
+            return Err(DriverError::new(ErrorKind::Cancelled, "Cancelled"));
+        }
+        chunks.push(store.store(Arc::new(chunk)).await?);
+    }
+    Ok(chunks)
+}
+
+/// An endpoint in a word or two, for a label. A query is not quoted: SQL stays where the
+/// user put it.
+fn short_name(endpoint: &Endpoint) -> String {
+    match endpoint {
+        Endpoint::File { path, .. }
+        | Endpoint::Workbook { path, .. }
+        | Endpoint::Parquet { path } => crate::engine::file_name(path),
+        Endpoint::Table { table, .. } | Endpoint::NewTable { table, .. } => table.name.clone(),
+        Endpoint::Query { .. } => "a query".into(),
+        Endpoint::Collection { target, .. } => target.collection.clone(),
+        Endpoint::RedisKeys { .. } => "keys".into(),
+        Endpoint::Generator(_) => "generated rows".into(),
+    }
+}
 
 /// What a source sends.
 pub(crate) enum Records {
@@ -113,6 +145,14 @@ impl Engine {
             _ => JobKind::Import,
         };
         let job = self.shared.jobs.create(kind);
+        job.describe(match &source {
+            Endpoint::Generator(_) => format!("Generate rows for {}", short_name(&target)),
+            _ => format!(
+                "Transfer {} to {}",
+                short_name(&source),
+                short_name(&target)
+            ),
+        });
         let id = job.id;
         // The job writes on the target's session; a file is written in the source's turn.
         let turn_conn = target.conn().or(source.conn()).map(str::to_string);
@@ -354,8 +394,8 @@ impl Shared {
     }
 
     /// Opens a source's records. `target_conn` is the connection the rows will be written
-    /// on (one connection cannot read a statement and write at the same time); the error
-    /// is the outcome the job ends with.
+    /// on: one connection cannot read a statement and write at the same time, so a source on
+    /// it is read whole first. The error is the outcome the job ends with.
     // The error is the outcome the job ends with, which is large by nature.
     #[expect(
         clippy::result_large_err,
@@ -369,14 +409,7 @@ impl Shared {
         docs_wanted: bool,
         options: &ImportOptions,
     ) -> Result<Records, JobOutcome> {
-        let same = |conn: &str| {
-            (target_conn == Some(conn)).then(|| {
-                unsupported(
-                    "The source and the target are on the same connection: use a statement \
-                     such as INSERT … SELECT",
-                )
-            })
-        };
+        let whole = |conn: &str| (target_conn == Some(conn)).then_some(job);
         let batch = options.batch.clamp(1, 10_000);
         match source {
             Endpoint::File { path, format } => self
@@ -399,22 +432,14 @@ impl Shared {
                 conn,
                 database,
                 sql,
-            } => {
-                if let Some(outcome) = same(conn) {
-                    return Err(outcome);
-                }
-                self.query_rows(conn, database.as_deref(), sql)
-                    .await
-                    .map_err(|e| super::cancelled_or(job, e))
-            }
-            Endpoint::Table { conn, table } => {
-                if let Some(outcome) = same(conn) {
-                    return Err(outcome);
-                }
-                self.table_rows(conn, table)
-                    .await
-                    .map_err(|e| super::cancelled_or(job, e))
-            }
+            } => self
+                .query_rows(conn, database.as_deref(), sql, whole(conn))
+                .await
+                .map_err(|e| super::cancelled_or(job, e)),
+            Endpoint::Table { conn, table } => self
+                .table_rows(conn, table, whole(conn))
+                .await
+                .map_err(|e| super::cancelled_or(job, e)),
             Endpoint::NewTable { .. } => Err(unsupported("A new table is a target only")),
             Endpoint::Generator(spec) => self
                 .generator_rows(spec, target_conn, options.batch.clamp(1, 10_000))
@@ -598,6 +623,7 @@ impl Shared {
         self: &Arc<Self>,
         conn: &str,
         table: &TableRef,
+        whole: Option<&JobControl>,
     ) -> Result<Records, DriverError> {
         let key = SessionKey::meta(conn);
         let io = self
@@ -615,17 +641,20 @@ impl Shared {
             ..table.clone()
         };
         let sql = format!("SELECT * FROM {}", rel.dialect().qualified(&local));
-        self.query_rows(conn, table.database.as_deref(), &sql).await
+        self.query_rows(conn, table.database.as_deref(), &sql, whole)
+            .await
     }
 
     /// The rows of `sql` (a statement that only reads) on `conn`'s explorer session. A
     /// connection the server closed while idle is replaced and the read runs once more,
-    /// as a statement from the editor does.
+    /// as a statement from the editor does. With `whole`, a job that will write on the same
+    /// connection, every row is read into temporary storage before this returns.
     async fn query_rows(
         self: &Arc<Self>,
         conn: &str,
         database: Option<&str>,
         sql: &str,
+        whole: Option<&JobControl>,
     ) -> Result<Records, DriverError> {
         let key = SessionKey::meta(conn);
         let mut retried = false;
@@ -687,20 +716,41 @@ impl Shared {
             let columns: Vec<ColumnMeta> = stream.columns().to_vec();
             let (tx, rx) = mpsc::channel(2);
             let width = columns.len();
+            let to_rows = move |chunk: &ResultChunk, line: &mut u64| {
+                (0..chunk.len())
+                    .map(|r| {
+                        *line += 1;
+                        let row = (0..width)
+                            .map(|c| Value::from_cell(chunk.cell(r, c)))
+                            .collect();
+                        (*line, row)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            if let Some(job) = whole {
+                let chunks = read_whole(&mut *stream, job).await;
+                let _ = stream.close().await;
+                let chunks = chunks?;
+                tokio::spawn(async move {
+                    let mut line = 0u64;
+                    for chunk in chunks {
+                        if tx.send(Ok(to_rows(&chunk, &mut line))).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+                return Ok(Records::Rows {
+                    columns,
+                    reader: rx,
+                    typed_text: false,
+                });
+            }
             let shared = self.clone();
             tokio::spawn(async move {
                 let mut line = 0u64;
                 loop {
                     let batch = match stream.next_chunk(super::EXPORT_CHUNK).await {
-                        Ok(Some(chunk)) => Ok((0..chunk.len())
-                            .map(|r| {
-                                line += 1;
-                                let row = (0..width)
-                                    .map(|c| Value::from_cell(chunk.cell(r, c)))
-                                    .collect();
-                                (line, row)
-                            })
-                            .collect()),
+                        Ok(Some(chunk)) => Ok(to_rows(&chunk, &mut line)),
                         Ok(None) => break,
                         Err(e) => {
                             if e.kind == ErrorKind::Connection {

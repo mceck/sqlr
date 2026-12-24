@@ -48,39 +48,39 @@ Each line is ticked after the feature was used in the running app, not after rea
 
 ### Explorer and objects
 
-- [ ] Tree, filter, refresh, keyboard
+- [x] Tree, filter, refresh, keyboard
 - [ ] Context menus of connection, schema, folder, table, view, index
-- [ ] Table editor: columns, keys, indexes, preview, apply
-- [ ] Create, rename, truncate, drop
-- [ ] DDL viewer and Generate SQL
+- [x] Table editor: columns, keys, indexes, preview, apply
+- [x] Create, rename, truncate, drop
+- [x] DDL viewer and Generate SQL
 
 ### Query
 
 - [ ] Typing, completion, format, comment, find and replace, multiple cursors
 - [ ] Run statement, selection, script; stop
-- [ ] Errors and their position
+- [x] Errors and their position
 - [ ] Commit modes, transaction, savepoints
 - [ ] Confirmations and read-only
 - [ ] History and snippets
-- [ ] Explain and Explain Analyze
+- [x] Explain and Explain Analyze
 
 ### Results
 
-- [ ] Paging, fetch all, sort, filter
-- [ ] Selection, copy, copy as, paste
-- [ ] Inline edit, add, delete, undo, apply, conflict
-- [ ] Value panel
+- [x] Paging, fetch all, sort, filter
+- [x] Selection, copy, copy as, paste
+- [x] Inline edit, add, delete, undo, apply, conflict
+- [x] Value panel
 - [ ] Export
 
 ### Tools
 
-- [ ] Import a file
-- [ ] Transfer
-- [ ] Generate data
+- [x] Import a file
+- [x] Transfer
+- [x] Generate data
 - [ ] Compare schemas
-- [ ] ER diagram
+- [x] ER diagram
 - [ ] Dump and restore
-- [ ] Operations panel
+- [x] Operations panel
 - [ ] Administration: sessions, users, server properties
 
 ### Settings and help
@@ -125,8 +125,8 @@ Ticked when fixed.
 - [x] The toolbar says "No connection" while one is selected in the explorer.
 - [ ] The only schema of a new connection stays collapsed.
 - [ ] Accessibility: unnamed form fields, checkboxes and colour dots; dock tabs missing from the tree.
-- [ ] Transfer says "Reading the source preview…" while it shows "Load preview".
-- [ ] Operations entries do not say what the operation was.
+- [x] Transfer says "Reading the source preview…" while it shows "Load preview".
+- [x] Operations entries do not say what the operation was, or show the connection's internal id.
 - [x] "Go to a table" and completion show fewer rows than they found; completion is too wide.
 - [ ] Import says "Map at least one column" while the columns load.
 - [x] The filter bar loses the focus after Enter, also when the filter failed.
@@ -150,3 +150,19 @@ Ticked when fixed.
 - [x] Compare schemas from the Tools menu says "needs a connection" with one selected.
 - [x] ER diagram: a line passes behind the table between the two it joins, and does not reach the columns.
 - [x] View menu ends with an empty separator; Operations sat in File beside Quit; "New connection" without "…".
+- [x] "Add row" with rows still to load: the next page came in under the new row and what was typed landed on a row of the table.
+- [x] The time of a result counted the pauses between its pages: 1 ms became 1404 ms.
+- [x] Status bar: "Load all rows" and the caret's position overlap at 1280 px.
+- [x] Tab in the grid left it instead of going to the next cell.
+- [x] A new query started scrolled where the last one was, loading pages nobody asked for.
+- [x] The completion list stays open over the statement after ⌘↵.
+- [x] "Applied 1 change" covers Export…
+- [x] The restored tab of a table editor has a query's icon.
+- [x] A right-click in the explorer leaves another row selected.
+- [x] Import and transfer only find out at the first row that a required column has no value.
+- [x] Transfer on one connection could never work: five steps, then "use INSERT … SELECT". The target it proposed was the source itself.
+- [x] Transfer: options for a new table that make no sense, cut hints, a window that changes height at every step.
+- [x] A table made by a transfer does not appear in the explorer.
+- [x] The index, foreign key and trigger forms offer parts the database does not have; an empty check could be applied.
+- [x] A table without a key only said "Read-only": it now offers "Add a key…".
+- [x] The result bar said "No pending changes" before it knew whether the table can be edited.

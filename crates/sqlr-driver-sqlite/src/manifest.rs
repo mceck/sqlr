@@ -87,6 +87,21 @@ fn editing() -> ObjectEditing {
             .collect(),
         comments: false,
         column_order: true,
+        forms: forms(),
+    }
+}
+
+/// The options of the index, foreign key and trigger forms.
+fn forms() -> sqlr_core::EditingForms {
+    let list = |items: &[&str]| items.iter().map(|i| i.to_string()).collect::<Vec<_>>();
+    sqlr_core::EditingForms {
+        index_methods: Vec::new(),
+        index_include: false,
+        trigger_events: list(&["INSERT", "UPDATE", "DELETE"]),
+        trigger_single_event: true,
+        trigger_per_statement: false,
+        trigger_action: "UPDATE orders SET total = 0 WHERE id = NEW.id;".into(),
+        ..Default::default()
     }
 }
 

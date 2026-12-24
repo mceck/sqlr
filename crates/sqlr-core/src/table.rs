@@ -49,6 +49,14 @@ impl TableInfo {
         self.columns.iter().find(|c| c.name == name)
     }
 
+    /// The columns a new row must give a value to: `NOT NULL`, with no default and nothing
+    /// the server generates.
+    pub fn required(&self) -> impl Iterator<Item = &TableColumn> {
+        self.columns
+            .iter()
+            .filter(|c| !c.nullable && !c.generated && !c.automatic && c.default.is_none())
+    }
+
     /// The columns that identify one row: the primary key, else the first unique key whose
     /// columns are all `NOT NULL`. `None` means rows cannot be edited safely.
     pub fn row_key(&self) -> Option<&[String]> {

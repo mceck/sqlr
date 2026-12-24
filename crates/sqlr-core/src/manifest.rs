@@ -125,6 +125,67 @@ pub struct ObjectEditing {
     pub comments: bool,
     /// A table's columns can be reordered (MySQL `AFTER`, a SQLite rebuild).
     pub column_order: bool,
+    /// What the forms of indexes, foreign keys and triggers offer.
+    #[serde(default)]
+    pub forms: EditingForms,
+}
+
+/// The choices of the index, foreign key and trigger forms: only what the database has.
+/// The default offers everything, for a driver that does not say.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct EditingForms {
+    /// Index methods to choose from (`btree`, `FULLTEXT`…); empty when there is no choice.
+    pub index_methods: Vec<String>,
+    /// Indexes take a `WHERE` condition.
+    pub index_where: bool,
+    /// Indexes take `INCLUDE` columns.
+    pub index_include: bool,
+    /// Foreign keys can be `DEFERRABLE`.
+    pub deferrable: bool,
+    /// `ON UPDATE` actions, as SQL; empty when foreign keys have none.
+    pub on_update: Vec<String>,
+    /// `ON DELETE` actions, as SQL.
+    pub on_delete: Vec<String>,
+    /// When a trigger fires (`BEFORE`, `AFTER`, `INSTEAD OF`).
+    pub trigger_timings: Vec<String>,
+    /// The events of a trigger.
+    pub trigger_events: Vec<String>,
+    /// A trigger fires on exactly one event.
+    pub trigger_single_event: bool,
+    /// Triggers can fire once per statement.
+    pub trigger_per_statement: bool,
+    /// Triggers take a `WHEN` condition.
+    pub trigger_when: bool,
+    /// An example of a trigger's action, shown in the empty field.
+    pub trigger_action: String,
+}
+
+impl Default for EditingForms {
+    fn default() -> Self {
+        let list = |items: &[&str]| items.iter().map(|i| i.to_string()).collect::<Vec<_>>();
+        let actions = list(&[
+            "NO ACTION",
+            "RESTRICT",
+            "CASCADE",
+            "SET NULL",
+            "SET DEFAULT",
+        ]);
+        Self {
+            index_methods: list(&["btree", "hash", "gin", "gist", "spgist", "brin"]),
+            index_where: true,
+            index_include: true,
+            deferrable: true,
+            on_update: actions.clone(),
+            on_delete: actions,
+            trigger_timings: list(&["BEFORE", "AFTER", "INSTEAD OF"]),
+            trigger_events: list(&["INSERT", "UPDATE", "DELETE", "TRUNCATE"]),
+            trigger_single_event: false,
+            trigger_per_statement: true,
+            trigger_when: true,
+            trigger_action: "EXECUTE FUNCTION f()".into(),
+        }
+    }
 }
 
 impl DriverManifest {

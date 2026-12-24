@@ -40,6 +40,7 @@ struct App {
     state: GridState,
     rows: RowBuffer,
     more: bool,
+    need_more: bool,
     actions: Vec<GridAction>,
 }
 
@@ -50,6 +51,7 @@ fn harness_with(rows: RowBuffer, more: bool, edits: Option<EditBuffer>) -> Harne
         state,
         rows,
         more,
+        need_more: false,
         actions: Vec::new(),
     };
     let mut h = Harness::builder()
@@ -63,7 +65,7 @@ fn harness_with(rows: RowBuffer, more: bool, edits: Option<EditBuffer>) -> Harne
                     dialect: None,
                     table: Some("orders"),
                 };
-                data_grid(ui, &mut app.state, &input);
+                app.need_more = data_grid(ui, &mut app.state, &input).need_more;
                 app.actions.extend(app.state.take_actions());
             },
             app,
@@ -716,6 +718,53 @@ fn add_row_appends_an_inserted_row() {
     assert_eq!(h.get_all_by_label("name 1").count(), 2);
 }
 
+/// With rows still to load, a new row neither loads them nor loses the selection when they
+/// come: what is typed must not land on a row of the table.
+#[test]
+fn a_new_row_keeps_the_selection_while_more_rows_load() {
+    let mut h = harness_with(sequential(100), true, Some(editable()));
+    click(&mut h, "name 0");
+    press(&mut h, Modifiers::COMMAND, Key::I);
+    h.run_steps(3);
+    let new = sqlr_ui::INSERTED_ROW_BASE;
+    assert_eq!(h.state().state.selected, Some((new, 0)));
+    assert!(!h.state().need_more, "the new row at the end loads nothing");
+    h.state_mut().rows = sequential(200);
+    h.run_steps(3);
+    assert_eq!(h.state().state.selected, Some((new, 0)));
+    h.event(Event::Text("7".into()));
+    h.run_steps(2);
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    let edits = h.state().state.edits.as_ref().unwrap();
+    assert_eq!(edits.pending(), 1, "only the new row changed");
+}
+
+/// A new row is filled as in a spreadsheet: type, Tab, type, and Tab goes on to the next row.
+#[test]
+fn tab_goes_through_the_cells() {
+    let mut h = harness_with(sequential(2), false, Some(editable()));
+    click(&mut h, "name 0");
+    press(&mut h, Modifiers::COMMAND, Key::I);
+    h.run_steps(3);
+    let new = sqlr_ui::INSERTED_ROW_BASE;
+    press(&mut h, Modifiers::NONE, Key::Tab);
+    assert_eq!(h.state().state.selected, Some((new, 1)));
+    press(&mut h, Modifiers::SHIFT, Key::Tab);
+    assert_eq!(h.state().state.selected, Some((new, 0)));
+    h.event(Event::Text("7".into()));
+    h.run_steps(2);
+    press(&mut h, Modifiers::NONE, Key::Tab);
+    h.run_steps(2);
+    h.event(Event::Text("new".into()));
+    h.run_steps(2);
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    h.run_steps(2);
+    h.get_by_label("new");
+    click(&mut h, "name 0");
+    press(&mut h, Modifiers::NONE, Key::Tab);
+    assert_eq!(h.state().state.selected, Some((1, 0)), "on to the next row");
+}
+
 #[test]
 fn command_i_adds_a_row() {
     let mut h = harness_with(sequential(2), false, Some(editable()));
@@ -899,6 +948,7 @@ fn not_editable_explains_reason() {
                     exportable: true,
                     read_only: None,
                     can_open_table: true,
+                    can_add_key: false,
                 };
                 if let Some(a) = result_bar(ui, &view) {
                     *action = Some(a);
@@ -1401,6 +1451,7 @@ fn read_only_result_can_open_its_table() {
                     exportable: true,
                     read_only: Some("columns from several tables"),
                     can_open_table: true,
+                    can_add_key: false,
                 },
             );
         },
@@ -1442,7 +1493,24 @@ const BAR: ResultBarView<'static> = ResultBarView {
     exportable: true,
     read_only: None,
     can_open_table: true,
+    can_add_key: false,
 };
+
+/// While the table is being described nothing is said about changes: "Add row" would come in
+/// later and push the text away.
+#[test]
+fn the_bar_waits_for_the_table() {
+    let view = ResultBarView {
+        editable: false,
+        ..BAR
+    };
+    let mut h = Harness::new_ui(move |ui| {
+        result_bar(ui, &view);
+    });
+    h.run_steps(2);
+    h.get_by_label("Table data");
+    assert!(h.query_by_label("No pending changes").is_none());
+}
 
 #[test]
 fn add_row_stays_under_the_pointer_when_changes_appear() {
@@ -1465,6 +1533,19 @@ fn a_result_of_no_table_does_not_offer_to_open_one() {
         ..BAR
     });
     h.get_by_label("Read-only: computed columns");
+    assert!(h.query_by_label("Open table to edit").is_none());
+}
+
+/// Opening the table again would show the same read-only rows: the way out is a key.
+#[test]
+fn a_table_without_a_key_offers_to_add_one() {
+    let h = bar_harness(ResultBarView {
+        editable: false,
+        read_only: Some("no primary or unique key on orders"),
+        can_add_key: true,
+        ..BAR
+    });
+    h.get_by_label("Add a key…");
     assert!(h.query_by_label("Open table to edit").is_none());
 }
 

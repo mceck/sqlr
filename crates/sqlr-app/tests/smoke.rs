@@ -573,6 +573,59 @@ fn shift_cmd_enter_runs_script() {
     h.get_by_label("Output");
 }
 
+/// Another statement starts at its first row, whatever the last result was scrolled to; the
+/// same one run again (F5) keeps its place.
+#[test]
+fn a_new_result_starts_at_the_top_and_a_refresh_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = harness_with_driver(&dir);
+    open_orders(&mut h);
+    let grid = h.get_by_label("Row 3").rect().center() + egui::vec2(60.0, 0.0);
+    h.event(egui::Event::PointerMoved(grid));
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -2000.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    });
+    step_until(&mut h, "the scrolled rows", |h| {
+        h.query_by_label("Row 1").is_none() && h.query_by_label("Row 90").is_some()
+    });
+    let before = driver.executed().len();
+    press(&mut h, Modifiers::NONE, Key::F5);
+    step_until(&mut h, "the refresh", |h| {
+        driver.executed().len() > before && h.query_by_label("Row 90").is_some()
+    });
+    replace_text(&mut h, "SELECT * FROM other");
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    step_until(&mut h, "the first row", |h| {
+        h.query_by_label("Row 1").is_some()
+    });
+}
+
+#[test]
+fn running_closes_the_completion_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(&dir);
+    open_orders(&mut h);
+    focus_editor_end(&mut h);
+    type_text(&mut h, " WHERE orders.");
+    step_until(&mut h, "the column completion", |h| {
+        h.query_by_label_contains("total").is_some()
+    });
+    let open = |h: &Harness<'static, SqlrApp>| {
+        h.get_all_by_role(egui::accesskit::Role::Button).any(|n| {
+            n.accesskit_node()
+                .label()
+                .is_some_and(|l| l.contains("int4"))
+        })
+    };
+    assert!(open(&h));
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    h.run_steps(5);
+    assert!(!open(&h), "the list hides the statement that runs");
+}
+
 #[test]
 fn completion_uses_catalog() {
     let dir = tempfile::tempdir().unwrap();
@@ -2214,6 +2267,23 @@ fn explorer_import_runs_with_a_mapping() {
     );
 }
 
+/// A column the table cannot fill by itself is named before the server refuses the rows.
+#[test]
+fn import_warns_about_a_column_that_needs_a_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_script(&dir, orders_table_script());
+    let path = dir.path().join("in.csv");
+    std::fs::write(&path, "number,total\n7,70\n").unwrap();
+    h.state_mut().set_file_dialog_answer(Some(path));
+    expand_to_orders(&mut h);
+    context_menu_sub(&mut h, "orders", "Import/Export", "Import data…");
+    h.get_by_label("Choose file…").click();
+    wait_for_label(
+        &mut h,
+        "id needs a value and has no default: map a column to it, or the table may refuse the rows.",
+    );
+}
+
 #[test]
 fn import_asks_first_when_the_profile_confirms_writes() {
     let dir = tempfile::tempdir().unwrap();
@@ -2990,8 +3060,13 @@ fn chrome_fits_small_window() {
         }
     }
     let mut rects = Vec::new();
+    h.get_by_label("Connected");
     for label in ["Connected", "Ln 2, Col 5", "UTF-8"] {
-        let rect = h.get_by_label(label).rect();
+        // The caret and the encoding give way to the result's controls.
+        let Some(node) = h.query_by_label(label) else {
+            continue;
+        };
+        let rect = node.rect();
         assert!(
             window.contains_rect(rect),
             "{label} at {rect:?} leaves the window"

@@ -891,6 +891,9 @@ impl ImportDialog {
                             });
                             ui.separator();
                             mapping_ui(ui, &preview.columns, &mut self.mapping, targets.as_deref());
+                            let mapped: Vec<&str> =
+                                self.mapping.iter().flatten().map(String::as_str).collect();
+                            missing_values_ui(ui, engine, &self.conn, &self.target, &mapped);
                         }
                         ui.add_space(Spacing::M);
                         theme::hairline(ui);
@@ -1169,6 +1172,44 @@ impl JobDialog for ImportDialog {
     fn running_job(&self) -> Option<(JobId, String)> {
         self.run.map(|id| (id, self.name()))
     }
+}
+
+/// Warns under a mapping about the table's columns that need a value and get none: the
+/// server would refuse every row. It does not block: a trigger may fill them.
+pub(crate) fn missing_values_ui(
+    ui: &mut egui::Ui,
+    engine: &sqlr_engine::Engine,
+    conn: &str,
+    table: &TableRef,
+    mapped: &[&str],
+) {
+    // ClickHouse gives a column left out its type's default.
+    if engine.driver_of(conn).as_deref() == Some("clickhouse") {
+        return;
+    }
+    let Some(LoadState::Ready(info)) = engine.table_info(conn, table) else {
+        return;
+    };
+    let missing: Vec<&str> = info
+        .required()
+        .map(|c| c.name.as_str())
+        .filter(|name| !mapped.contains(name))
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    let (needs, it) = match missing.len() {
+        1 => ("needs a value and has", "it"),
+        _ => ("need a value and have", "them"),
+    };
+    ui.add_space(Spacing::S);
+    ui.colored_label(
+        theme::palette(ui.ctx()).warning,
+        format!(
+            "{} {needs} no default: map a column to {it}, or the table may refuse the rows.",
+            missing.join(", ")
+        ),
+    );
 }
 
 fn mapping_ui(

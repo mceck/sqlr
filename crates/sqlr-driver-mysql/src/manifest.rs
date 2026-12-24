@@ -153,6 +153,27 @@ fn editing() -> ObjectEditing {
         .collect(),
         comments: true,
         column_order: true,
+        forms: forms(),
+    }
+}
+
+/// The options of the index, foreign key and trigger forms.
+fn forms() -> sqlr_core::EditingForms {
+    let list = |items: &[&str]| items.iter().map(|i| i.to_string()).collect::<Vec<_>>();
+    sqlr_core::EditingForms {
+        index_methods: list(&["BTREE", "HASH", "FULLTEXT", "SPATIAL"]),
+        index_where: false,
+        index_include: false,
+        deferrable: false,
+        // InnoDB refuses SET DEFAULT.
+        on_update: list(&["NO ACTION", "RESTRICT", "CASCADE", "SET NULL"]),
+        on_delete: list(&["NO ACTION", "RESTRICT", "CASCADE", "SET NULL"]),
+        trigger_timings: list(&["BEFORE", "AFTER"]),
+        trigger_events: list(&["INSERT", "UPDATE", "DELETE"]),
+        trigger_single_event: true,
+        trigger_per_statement: false,
+        trigger_when: false,
+        trigger_action: "SET NEW.updated_at = NOW()".into(),
     }
 }
 

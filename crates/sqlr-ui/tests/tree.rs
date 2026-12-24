@@ -286,6 +286,14 @@ fn clicking_tree_icons_selects_their_rows() {
         ))
     );
     assert!(h.state().state.selected_folder.is_none());
+
+    // The row a context menu belongs to is the selected one.
+    h.get_by_label("prod-db").click_secondary();
+    h.run_steps(3);
+    assert_eq!(
+        h.state().state.selected,
+        Some(("prod".to_string(), NodePath::root()))
+    );
 }
 
 #[test]
@@ -1533,7 +1541,7 @@ fn connection_menu_ends_with_a_separated_danger_delete() {
         "menu {edit:?} covers row {row:?}"
     );
     assert!(
-        rects_filled(&h, palette.hover)
+        rects_filled(&h, palette.selection)
             .iter()
             .any(|r| r.contains(row.center())),
         "the row is not highlighted while its menu is open"

@@ -157,6 +157,8 @@ fn editing() -> ObjectEditing {
         .collect(),
         comments: true,
         column_order: false,
+        // PostgreSQL has everything the forms offer.
+        forms: Default::default(),
     }
 }
 

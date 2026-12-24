@@ -1,14 +1,13 @@
 //! The Triggers sub-tab and the form of a standalone trigger.
 
-use egui::{ComboBox, TextEdit};
-use sqlr_core::{SqlSyntax, TableRef, TriggerDef};
+use egui::TextEdit;
+use sqlr_core::{EditingForms, SqlSyntax, TableRef, TriggerDef};
 
 use super::indexes::table_picker;
-use super::{ObjectEditorContext, caption, code_editor, expr_field, form_grid, master_detail};
+use super::{
+    ObjectEditorContext, caption, choice, code_editor, expr_field, form_grid, master_detail,
+};
 use crate::theme::{Spacing, icons};
-
-const TIMINGS: [&str; 3] = ["BEFORE", "AFTER", "INSTEAD OF"];
-const EVENTS: [&str; 4] = ["INSERT", "UPDATE", "DELETE", "TRUNCATE"];
 
 pub(super) fn new_trigger(table: &TableRef, name: String) -> TriggerDef {
     TriggerDef {
@@ -27,6 +26,7 @@ pub(super) fn triggers_tab(
     triggers: &mut Vec<TriggerDef>,
     table: &TableRef,
     selected: &mut Option<usize>,
+    forms: &EditingForms,
     syntax: &SqlSyntax,
 ) {
     ui.horizontal(|ui| {
@@ -50,32 +50,40 @@ pub(super) fn triggers_tab(
         .map(|t| format!("{} ({} {})", t.name, t.timing, t.events.join(" OR ")))
         .collect();
     master_detail(ui, "triggers", &names, selected, "No triggers", |ui, i| {
-        trigger_form(ui, &mut triggers[i], syntax, "trigger");
+        trigger_form(ui, &mut triggers[i], forms, syntax, "trigger");
     });
 }
 
-pub(super) fn trigger_form(ui: &mut egui::Ui, t: &mut TriggerDef, syntax: &SqlSyntax, id: &str) {
+pub(super) fn trigger_form(
+    ui: &mut egui::Ui,
+    t: &mut TriggerDef,
+    forms: &EditingForms,
+    syntax: &SqlSyntax,
+    id: &str,
+) {
     form_grid(ui, id, |ui| {
         caption(ui, "Name");
         crate::text_menu::text_edit(ui, TextEdit::singleline(&mut t.name).desired_width(240.0));
         ui.end_row();
         caption(ui, "Timing");
-        ComboBox::from_id_salt((id, "timing"))
-            .selected_text(t.timing.clone())
-            .width(140.0)
-            .show_ui(ui, |ui| {
-                for timing in TIMINGS {
-                    if ui.selectable_label(t.timing == timing, timing).clicked() {
-                        t.timing = timing.to_string();
-                    }
-                }
-            });
+        choice(
+            ui,
+            (id, "timing"),
+            &mut t.timing,
+            &forms.trigger_timings,
+            None,
+        );
         ui.end_row();
-        caption(ui, "Events");
+        let single = forms.trigger_single_event;
+        caption(ui, if single { "Event" } else { "Events" });
         ui.horizontal(|ui| {
-            for event in EVENTS {
+            for event in &forms.trigger_events {
                 let mut on = t.events.iter().any(|e| e.eq_ignore_ascii_case(event));
-                if ui.checkbox(&mut on, event).changed() {
+                if single {
+                    if ui.radio(on, event).clicked() {
+                        t.events = vec![event.clone()];
+                    }
+                } else if ui.checkbox(&mut on, event).changed() {
                     if on {
                         t.events.push(event.to_string());
                     } else {
@@ -84,33 +92,43 @@ pub(super) fn trigger_form(ui: &mut egui::Ui, t: &mut TriggerDef, syntax: &SqlSy
                 }
             }
             // Events the checkboxes do not name (`UPDATE OF a`) stay as written.
-            for other in t
-                .events
-                .iter()
-                .filter(|e| !EVENTS.iter().any(|k| e.eq_ignore_ascii_case(k)))
-            {
+            for other in t.events.iter().filter(|e| {
+                !forms
+                    .trigger_events
+                    .iter()
+                    .any(|k| e.eq_ignore_ascii_case(k))
+            }) {
                 caption(ui, other);
             }
         });
         ui.end_row();
-        caption(ui, "For each row");
-        ui.checkbox(&mut t.for_each_row, "");
-        ui.end_row();
-        caption(ui, "When");
-        expr_field(ui, &mut t.condition, syntax, 360.0, "condition expression");
-        ui.end_row();
+        if forms.trigger_per_statement || !t.for_each_row {
+            caption(ui, "For each row");
+            ui.checkbox(&mut t.for_each_row, "");
+            ui.end_row();
+        }
+        if forms.trigger_when || t.condition.is_some() {
+            caption(ui, "When");
+            expr_field(ui, &mut t.condition, syntax, 360.0, "condition expression");
+            ui.end_row();
+        }
     });
     ui.add_space(Spacing::S);
-    caption(ui, "Action (a function call or statements, written as is)");
-    code_editor(ui, &mut t.body, syntax, 8, "EXECUTE FUNCTION f()");
+    caption(ui, "Action (written as is)");
+    code_editor(ui, &mut t.body, syntax, 8, &forms.trigger_action);
 }
 
 /// A standalone trigger: its table (chosen while it is new) and its fields.
-pub(super) fn trigger_object_tab(ui: &mut egui::Ui, t: &mut TriggerDef, ctx: &ObjectEditorContext) {
+pub(super) fn trigger_object_tab(
+    ui: &mut egui::Ui,
+    t: &mut TriggerDef,
+    forms: &EditingForms,
+    ctx: &ObjectEditorContext,
+) {
     form_grid(ui, "trigger_table", |ui| {
         caption(ui, "Table");
         table_picker(ui, "trigger_table_pick", &mut t.table, ctx);
         ui.end_row();
     });
-    trigger_form(ui, t, &ctx.syntax, "trigger_object");
+    trigger_form(ui, t, forms, &ctx.syntax, "trigger_object");
 }

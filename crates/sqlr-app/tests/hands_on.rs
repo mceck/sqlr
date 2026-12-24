@@ -223,6 +223,10 @@ fn run(h: &mut App, line: &str, shots: &Path, out: &mut String) {
                 let _ = writeln!(out, "BAD KEY: {rest}");
             }
         },
+        // The answer of the next file dialog, which has no window here.
+        "file" => h
+            .state_mut()
+            .set_file_dialog_answer((!rest.is_empty()).then(|| rest.into())),
         "scroll" => {
             let v: Vec<f32> = rest
                 .split_whitespace()

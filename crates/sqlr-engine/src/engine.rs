@@ -1083,6 +1083,11 @@ impl Engine {
         self.tx_op(key, TxOp::RollbackTo(name));
     }
 
+    /// The driver of a Connection used in this session.
+    pub fn driver_of(&self, conn: &str) -> Option<String> {
+        self.shared.inner.lock().driver_of(conn)
+    }
+
     /// Fetches one more page; ignored unless the result is `Ready { more: true }`.
     pub fn fetch_more(&self, q: QueryId) {
         self.start_fetch(q, false);
@@ -1377,6 +1382,7 @@ impl Engine {
     /// on its session (in the session's order); the file appears only once complete.
     pub fn export(&self, source: ExportSource, format: TextFormat, path: PathBuf) -> JobId {
         let job = self.shared.jobs.create(JobKind::Export);
+        job.describe(format!("Export to {}", file_name(&path)));
         let id = job.id;
         let work = match source {
             ExportSource::Loaded(q) => Work::ExportLoaded { q, format, path },
@@ -1419,6 +1425,7 @@ impl Engine {
         path: PathBuf,
     ) -> JobId {
         let job = self.shared.jobs.create(JobKind::Dump);
+        job.describe(format!("Dump {database} to {}", file_name(&path)));
         let id = job.id;
         self.send(Command::Tool {
             job,
@@ -1441,6 +1448,7 @@ impl Engine {
         path: PathBuf,
     ) -> JobId {
         let job = self.shared.jobs.create(JobKind::Restore);
+        job.describe(format!("Restore {} into {database}", file_name(&path)));
         let id = job.id;
         self.send(Command::Tool {
             job,
@@ -1476,6 +1484,7 @@ impl Engine {
         options: ImportOptions,
     ) -> JobId {
         let job = self.shared.jobs.create(JobKind::Import);
+        job.describe(format!("Import {} into {}", file_name(&path), target.name));
         let id = job.id;
         let io = {
             let mut inner = self.shared.inner.lock();
@@ -1595,12 +1604,17 @@ impl Engine {
         let Some(result) = self.result(q) else {
             return;
         };
-        {
+        let elapsed = {
             let mut r = result.write();
             if r.status != (QueryStatus::Ready { more: true }) {
                 return;
             }
             r.status = QueryStatus::Running;
+            r.elapsed
+        };
+        // The time goes on from where it was: rows waiting to be read took none.
+        if let Some(entry) = self.shared.inner.lock().results.get_mut(&q) {
+            entry.started = Instant::now().checked_sub(elapsed).unwrap_or(entry.started);
         }
         self.send(Command::Fetch { q, all });
         self.shared.repaint();
@@ -1638,6 +1652,14 @@ impl Drop for Engine {
             let _ = thread.join();
         }
     }
+}
+
+/// A path's last part, for a label.
+pub(crate) fn file_name(path: &std::path::Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
 }
 
 struct ResultEntry {
@@ -2620,7 +2642,7 @@ impl Shared {
         let cancel = io.connect_cancel.clone();
         let operation = self.operations.start(
             crate::OperationKind::Connect,
-            cfg.name.clone(),
+            "Connect".into(),
             Some(cfg.id.clone()),
             crate::operations::Target::Connect(cancel.clone()),
         );
@@ -2776,7 +2798,10 @@ impl Shared {
         let cancel = Arc::new(Notify::new());
         let operation = self.operations.start(
             crate::OperationKind::Browse,
-            format!("Browse {}", conn_id),
+            match path.segments().last() {
+                Some(name) => format!("Read {name}"),
+                None => "Read objects".into(),
+            },
             Some(conn_id.clone()),
             crate::operations::Target::Read(cancel.clone()),
         );

@@ -111,6 +111,7 @@ pub(crate) fn refresh_editability(
     };
     let edit = tab.edits.entry(q).or_default();
     let grid = tab.grids.entry(q).or_default();
+    edit.no_key = false;
     match state {
         Editability::ReadOnly(reason) => {
             edit.read_only = Some(reason);
@@ -132,6 +133,7 @@ pub(crate) fn refresh_editability(
                     }
                 }
                 Err(reason) => {
+                    edit.no_key = matches!(reason, sqlr_ui::EditError::NoRowKey { .. });
                     edit.read_only = Some(reason.to_string());
                     grid.discard_edits();
                     grid.edits = None;
@@ -197,6 +199,21 @@ impl SqlrApp {
             table.database,
             &sql,
         );
+    }
+
+    /// "Add a key…": the table's editor, where a column can become the primary key.
+    pub(crate) fn add_result_key(&mut self, tab: u64, q: QueryId) {
+        let target = tab_mut(&mut self.dock, tab)
+            .and_then(|t| Some((t.conn.clone()?, t.edits.get(&q)?.table.clone()?)));
+        if let Some((conn, table)) = target {
+            let object = sqlr_core::ObjectRef::relation(sqlr_core::ObjectKind::Table, &table);
+            self.reopen_object(
+                &conn,
+                object,
+                Vec::new(),
+                Some(sqlr_ui::ObjectSubTab::Columns),
+            );
+        }
     }
 
     /// The statements of the open Preview dialog.
@@ -429,19 +446,17 @@ impl SqlrApp {
             Some(TabRun::Single { q: current, origin }) if *current == q => *origin,
             _ => None,
         };
-        let seed = t
-            .grids
-            .get(&q)
-            .map(|g| (g.sort.clone(), g.where_filter.clone()));
+        let old = t.grids.remove(&q);
         let server = t.server.clone();
         let pane = t.pane;
         let new = t.run_sql(engine, &conn, sql, origin);
         t.server = server;
         t.pane = pane;
-        if let Some((sort, filter)) = seed {
+        if let Some(mut old) = old {
             let grid = t.grids.entry(new).or_default();
-            grid.sort = sort;
-            grid.where_filter = filter;
+            grid.continue_from(&mut old, true);
+            grid.sort = old.sort;
+            grid.where_filter = old.where_filter;
         }
     }
 

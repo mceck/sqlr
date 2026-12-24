@@ -6,7 +6,7 @@ Query execution is how a statement typed by the user reaches a database and how 
 
 - A **Session** is one live connection to a database that the engine opens for a Connection. It owns a transaction state, a commit mode and a read-only switch, and holds at most one open result stream at a time.
 - Each Connection has an **explorer Session**, used by the explorer, Catalog loads, Jobs and data tools. With per-editor sessions on, each Editor tab gets its own **Editor session**. Each MCP session gets its own Session per Connection (see [Agents and terminal](agents-and-terminal.md)).
-- A **Result** is what one statement returns: its rows (held as Result chunks), the rows affected for a statement without rows, its status, elapsed time, Page size, messages and whether it was cut short.
+- A **Result** is what one statement returns: its rows (held as Result chunks), the rows affected for a statement without rows, its status, elapsed time (running and loading pages, not the pauses between them), Page size, messages and whether it was cut short.
 - A **script** is a list of statements run one after another on one Session, each with its own Result.
 - An **Operation** is any in-flight piece of client work; a **Job** is a background Operation with progress and an outcome. Their registry is described in [Architecture](architecture.md).
 - A **Connection profile** decides how a Connection's Sessions commit and how carefully the app guards them: commit mode, read-only, confirmations, idle transaction timeout and color.

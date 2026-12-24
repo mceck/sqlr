@@ -182,6 +182,65 @@ fn transfer_wizard_end_to_end_sqlite() {
     );
 }
 
+/// With one connection the wizard proposes a copy beside the table, never the table itself.
+#[test]
+fn a_transfer_on_one_connection_makes_a_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(dir.path());
+    context_menu(&mut h, "db-b", "Delete");
+    h.run_steps(5);
+    h.get_all_by_label("Delete").last().unwrap().click();
+    let deadline = Instant::now() + TIMEOUT;
+    while h.query_by_label("Expand db-b").is_some() {
+        assert!(Instant::now() < deadline, "db-b is still there");
+        h.step();
+    }
+    open_wizard(&mut h);
+    wait_for_label(&mut h, "3 columns, first 3 rows");
+    h.get_by_label("Next").click();
+    h.run_steps(3);
+    assert!(h.query_all_by_value("src_copy").next().is_some());
+    let next = h.get_by_label("Next").rect();
+    // The table itself is refused as a target.
+    h.get_by_label("Existing table").click();
+    h.run_steps(3);
+    let retype = |h: &mut Harness<'static, SqlrApp>, old: &str, new: &str| {
+        let field = |n: &egui_kittest::Node<'_>| n.accesskit_node().role() == Role::TextInput;
+        h.query_all_by_value(old).find(field).unwrap().click();
+        h.run_steps(2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.event(egui::Event::Text(new.into()));
+        h.run_steps(3);
+    };
+    retype(&mut h, "src_copy", "src");
+    wait_for_label(&mut h, "This is the source table: choose another one");
+    // And so is its name for a new one.
+    h.get_by_label("New table").click();
+    wait_for_label_containing(&mut h, "src already exists");
+    retype(&mut h, "src", "src2");
+    h.get_by_label("Next").click();
+    wait_for_label(&mut h, "score");
+    h.run_steps(3);
+    assert_eq!(h.get_by_label("Next").rect(), next, "Next stays in place");
+    h.get_by_label("Next").click();
+    h.run_steps(3);
+    h.get_by_label("Skip bad rows and report them");
+    assert!(h.query_by_label("Delete the target's rows first").is_none());
+    h.get_by_label("Next").click();
+    h.run_steps(3);
+    h.get_by_label("Run transfer").click();
+    wait_for_label(&mut h, "Read 3 rows, wrote 3, rejected 0");
+    // The new table is in the explorer, and the panel says what was done.
+    h.get_by_label("Close").click();
+    wait_for_label(&mut h, "Expand src2");
+    h.run_steps(5);
+    h.get_by_label("View").click();
+    wait_for_label_containing(&mut h, "Operations");
+    h.get_by_label_contains("Operations").click();
+    wait_for_label(&mut h, "Transfer src to src2");
+    assert!(h.query_by_label("Read a preview").is_none());
+}
+
 #[test]
 fn transfer_runs_without_task_persistence() {
     let dir = tempfile::tempdir().unwrap();

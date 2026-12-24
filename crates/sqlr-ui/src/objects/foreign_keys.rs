@@ -2,22 +2,14 @@
 //! and actions.
 
 use egui::ComboBox;
-use sqlr_core::{ConstraintDef, FkAction, TableDef, TableRef};
+use sqlr_core::{ConstraintDef, EditingForms, FkAction, TableDef, TableRef};
 
 use super::indexes::table_picker;
 use super::{
-    ObjectEditorAction, ObjectEditorContext, caption, form_grid, master_detail, optional_text,
-    sql_view,
+    ObjectEditorAction, ObjectEditorContext, caption, choice, form_grid, master_detail,
+    optional_text, sql_view,
 };
 use crate::theme::{Spacing, icons};
-
-const ACTIONS: [FkAction; 5] = [
-    FkAction::NoAction,
-    FkAction::Restrict,
-    FkAction::Cascade,
-    FkAction::SetNull,
-    FkAction::SetDefault,
-];
 
 fn label(c: &ConstraintDef) -> String {
     match c {
@@ -27,8 +19,8 @@ fn label(c: &ConstraintDef) -> String {
             target,
             ..
         } => format!(
-            "{} ({}) → {}",
-            name.as_deref().unwrap_or("unnamed"),
+            "{}({}) → {}",
+            name.as_deref().map(|n| format!("{n} ")).unwrap_or_default(),
             columns.join(", "),
             if target.name.is_empty() {
                 "?"
@@ -45,6 +37,7 @@ pub(super) fn foreign_keys_tab(
     ui: &mut egui::Ui,
     table: &mut TableDef,
     selected: &mut Option<usize>,
+    forms: &EditingForms,
     ctx: &ObjectEditorContext,
 ) -> Option<ObjectEditorAction> {
     let shown: Vec<usize> = (0..table.constraints.len())
@@ -102,7 +95,7 @@ pub(super) fn foreign_keys_tab(
         &names,
         &mut position,
         "No foreign keys",
-        |ui, k| fk_form(ui, &mut table.constraints[shown[k]], &columns, ctx),
+        |ui, k| fk_form(ui, &mut table.constraints[shown[k]], &columns, forms, ctx),
     );
     *selected = position.map(|k| shown[k]);
     ctx.tables
@@ -110,15 +103,13 @@ pub(super) fn foreign_keys_tab(
         .then_some(ObjectEditorAction::PickTable)
 }
 
-fn action_combo(ui: &mut egui::Ui, id: &str, action: &mut FkAction) {
-    ComboBox::from_id_salt(id)
-        .selected_text(action.sql())
-        .width(130.0)
-        .show_ui(ui, |ui| {
-            for a in ACTIONS {
-                ui.selectable_value(action, a, a.sql());
-            }
-        });
+fn action_combo(ui: &mut egui::Ui, id: &str, action: &mut FkAction, options: &[String]) {
+    let mut text = action.sql().to_string();
+    if choice(ui, id, &mut text, options, None)
+        && let Some(chosen) = FkAction::parse(&text)
+    {
+        *action = chosen;
+    }
 }
 
 fn column_combo(ui: &mut egui::Ui, id: (&str, usize), value: &mut String, options: &[String]) {
@@ -143,6 +134,7 @@ fn fk_form(
     ui: &mut egui::Ui,
     c: &mut ConstraintDef,
     columns: &[String],
+    forms: &EditingForms,
     ctx: &ObjectEditorContext,
 ) {
     let ConstraintDef::ForeignKey {
@@ -170,12 +162,17 @@ fn fk_form(
         caption(ui, "Target table");
         retargeted = table_picker(ui, "fk_target", target, ctx);
         ui.end_row();
-        caption(ui, "On update");
-        action_combo(ui, "fk_on_update", on_update);
-        ui.end_row();
+        if !forms.on_update.is_empty() || *on_update != FkAction::NoAction {
+            caption(ui, "On update");
+            action_combo(ui, "fk_on_update", on_update, &forms.on_update);
+            ui.end_row();
+        }
         caption(ui, "On delete");
-        action_combo(ui, "fk_on_delete", on_delete);
+        action_combo(ui, "fk_on_delete", on_delete, &forms.on_delete);
         ui.end_row();
+        if !forms.deferrable && !*deferrable {
+            return;
+        }
         caption(ui, "Deferrable");
         ui.horizontal(|ui| {
             ui.checkbox(deferrable, "");

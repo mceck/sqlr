@@ -440,7 +440,7 @@ pub(crate) fn restored_ui(
             "Try again",
         ),
         _ => (
-            format!("This tab is from your last session and needs {name}."),
+            format!("This tab is from your last session. Connect to {name} to open it."),
             "Connect and open",
         ),
     };

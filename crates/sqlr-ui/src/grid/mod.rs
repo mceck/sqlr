@@ -20,6 +20,7 @@ use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use egui::text::{CCursor, CCursorRange, LayoutJob};
 use egui::{Color32, Event, Key, Modifiers, Rect, RichText, Sense, Stroke, TextEdit, pos2, vec2};
@@ -106,6 +107,8 @@ pub struct GridState {
     pub edits: Option<EditBuffer>,
     /// Rows inside the viewport during the last frame (without overscan).
     pub last_visible_rows: Range<usize>,
+    /// Which scroll position is this grid's: a new Result starts at its first row.
+    place: Option<u64>,
     /// Scrolls this row to the top on the next frame, then is cleared.
     pub scroll_to_row: Option<usize>,
     /// A source row to reveal (select and scroll to) once the view is rebuilt.
@@ -549,6 +552,15 @@ impl GridState {
         Ok(())
     }
 
+    /// Takes the column widths of `old`, the Result this one replaces, and with `scroll`
+    /// its scroll position too.
+    pub fn continue_from(&mut self, old: &mut GridState, scroll: bool) {
+        self.layout = old.layout.take();
+        if scroll {
+            self.place = old.place;
+        }
+    }
+
     fn refresh_view(&mut self, rows: &RowBuffer, local_sort: bool) {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for c in rows.columns() {
@@ -625,6 +637,23 @@ impl GridState {
             let view = sort::compute(rows, &key.sort, true, &key.inserted);
             self.extra.clear();
             self.view = Some((key, RowOrder::Sorted(view)));
+        }
+    }
+
+    /// Keeps the selection on the new row it is on when loaded rows come in before it:
+    /// what is typed next must not land on a row of the table.
+    fn follow_inserted(&mut self) {
+        let Some((source, _)) = self.selected.filter(|(row, _)| is_inserted_row(*row)) else {
+            return;
+        };
+        let cursor = self.selection.cursor.0;
+        if let Some(row) = self.view_row_of(source)
+            && row != cursor
+        {
+            self.selection.anchor.0 = (self.selection.anchor.0 + row).saturating_sub(cursor);
+            self.selection.cursor.0 = row;
+            self.extra.clear();
+            self.scroll_to_row = Some(row);
         }
     }
 
@@ -881,6 +910,7 @@ pub fn data_grid(ui: &mut egui::Ui, state: &mut GridState, input: &GridInput<'_>
     }
     state.sort_repaint = Some(ui.ctx().clone());
     state.refresh_view(rows, state.fixed_rows || !input.more_available);
+    state.follow_inserted();
     if state.is_sorting() {
         ui.horizontal(|ui| {
             ui.spinner();
@@ -969,8 +999,12 @@ pub fn data_grid(ui: &mut egui::Ui, state: &mut GridState, input: &GridInput<'_>
     let digits = view_len.max(1).to_string().len() as f32;
     let gutter = (digits * glyph_width + 2.0 * CELL_PADDING).max(MIN_GUTTER);
 
+    static PLACES: AtomicU64 = AtomicU64::new(0);
+    let place = *state
+        .place
+        .get_or_insert_with(|| PLACES.fetch_add(1, Ordering::Relaxed));
     let mut area = egui::ScrollArea::both()
-        .id_salt("result_grid_scroll")
+        .id_salt(("result_grid_scroll", place))
         .auto_shrink(false);
     if let Some(row) = state.scroll_to_row.take() {
         area = area.vertical_scroll_offset(row as f32 * ROW_HEIGHT);
@@ -1060,8 +1094,12 @@ pub fn data_grid(ui: &mut egui::Ui, state: &mut GridState, input: &GridInput<'_>
     });
 
     clipboard::mapping_ui(ui, state, input);
-    output.need_more =
-        input.more_available && state.last_visible_rows.end + NEED_MORE_MARGIN >= rows.row_count();
+    // New rows stay at the end: loading on the way to them would push them away, page after
+    // page. The status bar still loads more on request.
+    let adding = state.edits.as_ref().is_some_and(|e| e.inserted_rows() > 0);
+    output.need_more = input.more_available
+        && !adding
+        && state.last_visible_rows.end + NEED_MORE_MARGIN >= rows.row_count();
     output
 }
 
@@ -1262,6 +1300,8 @@ fn keyboard(
             egui::EventFilter {
                 horizontal_arrows: true,
                 vertical_arrows: true,
+                // Tab goes through the cells while they can be edited, as in a spreadsheet.
+                tab: state.edits.is_some(),
                 ..Default::default()
             },
         )
@@ -1287,6 +1327,15 @@ fn keyboard(
                 extend = true;
             } else if i.consume_key(Modifiers::NONE, key) {
                 step = Some(delta);
+            }
+        }
+        if state.edits.is_some() {
+            let back = i.consume_key(Modifiers::SHIFT, Key::Tab);
+            if (back || i.consume_key(Modifiers::NONE, Key::Tab)) && rows > 0 {
+                let (r, c) = state.selection.cursor;
+                let (nr, nc) = next_cell((r, c), (rows, cols), back);
+                step = Some((nr as isize - r as isize, nc as isize - c as isize));
+                extend = false;
             }
         }
         let all = keymap.consume(i, sqlr_core::ActionId::SelectAll);
@@ -1558,15 +1607,38 @@ fn cell_editor(
     if !response.lost_focus() {
         return;
     }
-    let (escape, tab) = ui.input(|i| (i.key_pressed(Key::Escape), i.key_pressed(Key::Tab)));
+    let (escape, tab, back) = ui.input(|i| {
+        (
+            i.key_pressed(Key::Escape),
+            i.key_pressed(Key::Tab),
+            i.modifiers.shift,
+        )
+    });
     let col = ed.col;
     if escape {
         state.editor = None;
         state.refocus = true;
         return;
     }
-    if state.commit_editor(input.rows) && tab && col + 1 < geo.columns() {
-        state.select(Selection::cell(view_row, col + 1));
+    if state.commit_editor(input.rows) && tab {
+        let (row, col) = next_cell((view_row, col), (geo.view_rows, geo.columns()), back);
+        state.select(Selection::cell(row, col));
+    }
+}
+
+/// The cell Tab goes to from `(row, column)`, or Shift+Tab with `back`: along the row, then
+/// on to the next one; the first and the last cell stay.
+fn next_cell(
+    (row, col): (usize, usize),
+    (rows, cols): (usize, usize),
+    back: bool,
+) -> (usize, usize) {
+    match back {
+        false if col + 1 < cols => (row, col + 1),
+        false if row + 1 < rows => (row + 1, 0),
+        true if col > 0 => (row, col - 1),
+        true if row > 0 => (row - 1, cols.saturating_sub(1)),
+        _ => (row, col),
     }
 }
 

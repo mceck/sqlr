@@ -333,6 +333,15 @@ impl SqlrApp {
                 .as_ref()
                 .is_some_and(|o| o.conn == conn && o.object == object)
         }) {
+            if let Some(page) = page
+                && let Ok(leaf) = self.dock.leaf_mut(path.node_path())
+                && let Some(open) = leaf
+                    .tabs
+                    .get_mut(path.tab.0)
+                    .and_then(|t| t.object.as_mut())
+            {
+                open.open_on(page);
+            }
             self.focus_path(path);
             return;
         }

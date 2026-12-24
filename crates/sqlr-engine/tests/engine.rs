@@ -276,6 +276,28 @@ fn a_refused_statement_does_not_cut_the_previous_result_short() {
     );
 }
 
+/// The time of a result is the time its rows took, not how long it stayed open before the
+/// user scrolled.
+#[test]
+fn the_time_between_pages_does_not_count() {
+    let (engine, _fake) = connected(FakeScript {
+        rows: 1200,
+        ..Default::default()
+    });
+    let q = engine.execute("c", "SELECT n".into(), 500);
+    settled(&engine, q);
+    let first = engine.result(q).unwrap().read().elapsed;
+    std::thread::sleep(Duration::from_millis(600));
+    engine.fetch_more(q);
+    settled(&engine, q);
+    let both = engine.result(q).unwrap().read().elapsed;
+    assert!(both >= first);
+    assert!(
+        both < first + Duration::from_millis(500),
+        "{first:?} then {both:?}"
+    );
+}
+
 #[test]
 fn execute_first_page_then_more() {
     let (engine, _fake) = connected(FakeScript {

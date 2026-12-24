@@ -1,11 +1,9 @@
 //! The Indexes sub-tab and the form of a standalone index.
 
 use egui::{ComboBox, TextEdit};
-use sqlr_core::{IndexColumn, IndexDef, SqlSyntax, TableRef};
+use sqlr_core::{EditingForms, IndexColumn, IndexDef, SqlSyntax, TableRef};
 
-use super::{
-    ObjectEditorContext, caption, expr_field, form_grid, master_detail, optional_text, sql_view,
-};
+use super::{ObjectEditorContext, caption, choice, expr_field, form_grid, master_detail, sql_view};
 use crate::theme::{self, Spacing, icons};
 
 fn index_label(i: &IndexDef) -> String {
@@ -19,6 +17,7 @@ pub(super) fn indexes_tab(
     indexes: &mut Vec<IndexDef>,
     selected: &mut Option<usize>,
     columns: &[String],
+    forms: &EditingForms,
     syntax: &SqlSyntax,
 ) {
     ui.horizontal(|ui| {
@@ -46,7 +45,7 @@ pub(super) fn indexes_tab(
     ui.add_space(Spacing::S);
     let names: Vec<String> = indexes.iter().map(index_label).collect();
     master_detail(ui, "indexes", &names, selected, "No indexes", |ui, i| {
-        index_form(ui, &mut indexes[i], columns, syntax, "index");
+        index_form(ui, &mut indexes[i], columns, forms, syntax, "index");
     });
 }
 
@@ -55,6 +54,7 @@ pub(super) fn index_form(
     ui: &mut egui::Ui,
     index: &mut IndexDef,
     columns: &[String],
+    forms: &EditingForms,
     syntax: &SqlSyntax,
     id: &str,
 ) {
@@ -84,18 +84,35 @@ pub(super) fn index_form(
         caption(ui, "Unique");
         ui.checkbox(&mut index.unique, "");
         ui.end_row();
-        caption(ui, "Method");
-        optional_text(ui, &mut index.method, 160.0, "default");
-        ui.end_row();
-        caption(ui, "Where");
-        expr_field(
-            ui,
-            &mut index.predicate,
-            syntax,
-            320.0,
-            "predicate expression",
-        );
-        ui.end_row();
+        // An option the database lacks is still shown when the index has it.
+        if !forms.index_methods.is_empty() || index.method.is_some() {
+            caption(ui, "Method");
+            let mut method = index.method.clone().unwrap_or_default();
+            if choice(
+                ui,
+                (id, "method"),
+                &mut method,
+                &forms.index_methods,
+                Some("default"),
+            ) {
+                index.method = (!method.is_empty()).then_some(method);
+            }
+            ui.end_row();
+        }
+        if forms.index_where || index.predicate.is_some() {
+            caption(ui, "Where");
+            expr_field(
+                ui,
+                &mut index.predicate,
+                syntax,
+                320.0,
+                "predicate expression",
+            );
+            ui.end_row();
+        }
+        if !forms.index_include && index.include.is_empty() {
+            return;
+        }
         caption(ui, "Include");
         let mut include = index.include.join(", ");
         let response = crate::text_menu::text_edit(
@@ -133,7 +150,7 @@ pub(super) fn index_form(
                     && part.expr.ends_with(')');
             }
             ComboBox::from_id_salt((id, "key", k))
-                .selected_text("column")
+                .selected_text("Choose")
                 .width(90.0)
                 .show_ui(ui, |ui| {
                     for c in columns {
@@ -168,6 +185,7 @@ pub(super) fn index_object_tab(
     ui: &mut egui::Ui,
     table: &mut TableRef,
     index: &mut IndexDef,
+    forms: &EditingForms,
     ctx: &ObjectEditorContext,
 ) {
     form_grid(ui, "index_table", |ui| {
@@ -179,7 +197,7 @@ pub(super) fn index_object_tab(
         .columns_of(table)
         .map(<[String]>::to_vec)
         .unwrap_or_default();
-    index_form(ui, index, &columns, &ctx.syntax, "index_object");
+    index_form(ui, index, &columns, forms, &ctx.syntax, "index_object");
 }
 
 /// A ComboBox over the catalog's tables; keeps the schema of `table` when it has one.
