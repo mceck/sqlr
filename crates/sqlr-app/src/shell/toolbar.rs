@@ -199,7 +199,7 @@ impl SqlrApp {
             command_item(ui, self, "Export result…", C::ExportResult);
             ui.separator();
             for tool in DataTool::ALL {
-                let blocked = self.data_tool(tool).err();
+                let blocked = self.data_tool_now(tool).err();
                 let item = menu::MenuItem::new(tool.label())
                     .enabled(blocked.is_none())
                     .ui(ui);
@@ -341,6 +341,8 @@ impl SqlrApp {
                     o.state,
                     sqlr_engine::OperationState::Running | sqlr_engine::OperationState::Cancelling
                 )
+                // The app's own reads count once they are slow enough to wonder about.
+                && (!o.kind.is_glance() || o.elapsed > std::time::Duration::from_secs(1))
             })
             .count();
         let active = self.active_key();

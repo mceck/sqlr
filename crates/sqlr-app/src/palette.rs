@@ -552,7 +552,7 @@ impl SqlrApp {
                 ];
                 // The explorer's data tools: on what, or what to select first.
                 for tool in DataTool::ALL {
-                    let detail = match self.data_tool(tool) {
+                    let detail = match self.data_tool(tool, active_conn) {
                         Ok((target, _)) => target,
                         Err(why) => why.to_string(),
                     };
@@ -781,7 +781,9 @@ impl SqlrApp {
     pub(crate) fn run_command(&mut self, command: AppCommand, ctx: &egui::Context) {
         match command {
             AppCommand::NewTab => {
-                self.new_tab(None, None, "");
+                // Like the tab bar's "+".
+                let conn = self.default_tab_connection();
+                self.new_tab(None, conn, "");
             }
             AppCommand::CloseTab => {
                 if let Some(key) = self.active_key() {
@@ -795,7 +797,7 @@ impl SqlrApp {
             AppCommand::TransferData => self.open_transfer_wizard(None),
             AppCommand::ShowOperations => self.show_operations = true,
             AppCommand::CompareSchemas => self.compare_from_selection(),
-            AppCommand::DataTool(tool) => match self.data_tool(tool) {
+            AppCommand::DataTool(tool) => match self.data_tool_now(tool) {
                 Ok((_, action)) => self.tree_action(ctx, action),
                 Err(why) => self.notify_as(ToastKind::Info, why),
             },

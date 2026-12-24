@@ -63,9 +63,9 @@ pub fn diff_tree(
     ui.horizontal_wrapped(|ui| {
         for (label, status) in [
             ("All", None),
-            ("Added", Some(DiffKind::Added)),
-            ("Removed", Some(DiffKind::Removed)),
-            ("Changed", Some(DiffKind::Changed)),
+            ("Create", Some(DiffKind::Added)),
+            ("Drop", Some(DiffKind::Removed)),
+            ("Change", Some(DiffKind::Changed)),
         ] {
             if ui
                 .selectable_label(!filter.views_only && filter.status == status, label)
@@ -264,33 +264,38 @@ pub fn text_diff(ui: &mut egui::Ui, left: &str, right: &str) {
         }
     };
     let row_height = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0;
-    egui::ScrollArea::both()
+    egui::ScrollArea::vertical()
         .id_salt("text-diff")
         .auto_shrink([false, false])
         .show_rows(ui, row_height, rows.len(), |ui, range| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             for row in &rows[range] {
-                ui.horizontal(|ui| {
-                    for (side, cell) in [(true, &row.left), (false, &row.right)] {
-                        let width = if side {
-                            (ui.available_width() / 2.0).max(120.0)
-                        } else {
-                            ui.available_width().max(120.0)
-                        };
-                        let text = match cell {
-                            Some((n, line)) => format!("{n:>4}  {line}"),
-                            None => String::new(),
-                        };
-                        ui.add_sized(
-                            [width, row_height],
-                            egui::Label::new(
-                                RichText::new(text)
-                                    .monospace()
-                                    .background_color(tint(row.kind, side)),
-                            )
-                            .truncate(),
-                        );
-                    }
-                });
+                let size = egui::vec2(ui.available_width(), row_height);
+                let (line, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                for (is_left, cell) in [(true, &row.left), (false, &row.right)] {
+                    // Half each, with a gap: the tint fills the whole half.
+                    let half = (line.width() - Spacing::S) / 2.0;
+                    let left = if is_left {
+                        line.left()
+                    } else {
+                        line.right() - half
+                    };
+                    let rect = egui::Rect::from_min_size(
+                        egui::pos2(left, line.top()),
+                        egui::vec2(half, row_height),
+                    );
+                    ui.painter().rect_filled(rect, 0.0, tint(row.kind, is_left));
+                    let Some((n, text)) = cell else {
+                        continue;
+                    };
+                    let mut cell = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(rect)
+                            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                    );
+                    let text = RichText::new(format!("{n:>4}  {text}")).monospace();
+                    cell.add(egui::Label::new(text).truncate());
+                }
             }
         });
 }

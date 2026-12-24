@@ -881,30 +881,39 @@ impl ConnDialog {
             let p = theme::palette(ui.ctx());
             let current = manifests.iter().find(|m| m.id == self.driver);
             let name = current.map_or("Unknown driver", |m| m.name.as_str());
-            let mut job = egui::text::LayoutJob::default();
-            job.append(
-                icons::DATABASE,
-                0.0,
-                egui::text::TextFormat::simple(theme::fonts::icons(ui.ctx(), 14.0), p.icon_table),
-            );
-            job.append(
-                name,
-                6.0,
-                egui::text::TextFormat::simple(FontId::proportional(13.0), p.text),
-            );
+            // The database's own mark, drawn in the room left before the name.
+            let entry = |name: &str, color| {
+                let mut job = egui::text::LayoutJob::default();
+                let format = egui::text::TextFormat::simple(FontId::proportional(13.0), color);
+                job.append(name, 22.0, format);
+                job
+            };
+            let mark = |ui: &egui::Ui, row: egui::Rect, driver: &str| {
+                let left = row.left() + ui.spacing().button_padding.x;
+                let at = egui::pos2(left + 8.0, row.center().y);
+                icons::paint_database_at(
+                    ui,
+                    egui::Rect::from_center_size(at, vec2(16.0, 16.0)),
+                    driver,
+                );
+            };
             let width = (ui.available_width() - 8.0).max(200.0);
-            ComboBox::from_id_salt("connection_driver")
-                .selected_text(job)
+            let combo = ComboBox::from_id_salt("connection_driver")
+                .selected_text(entry(name, p.text))
                 .width(width)
+                // Every bundled driver without scrolling.
+                .height(420.0)
                 .show_ui(ui, |ui| {
                     for m in manifests {
-                        if ui.selectable_label(m.id == self.driver, &m.name).clicked()
-                            && m.id != self.driver
-                        {
+                        let selected = m.id == self.driver;
+                        let row = ui.selectable_label(selected, entry(&m.name, p.text));
+                        mark(ui, row.rect, &m.id);
+                        if row.clicked() && !selected {
                             self.switch_driver(current, m);
                         }
                     }
                 });
+            mark(ui, combo.response.rect, &self.driver);
         });
     }
 

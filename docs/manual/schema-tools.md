@@ -12,7 +12,7 @@ The **Source** is the reference you want to reproduce. The **Target** is the sch
 2. Set **Source** to the reference connection, database and schema.
 3. Set **Target** to the connection, database and schema to update. Use **Swap source and target** if the sides are reversed.
 4. Choose **Compare**. This reads metadata without changing either database.
-5. Select a difference to inspect its definitions: target on the left, source on the right.
+5. The result replaces the form (**Change…** goes back to it). Select a difference to inspect its definitions: the target now on the left, after the migration on the right.
 6. Uncheck objects you want to exclude, then choose **Open migration script**.
 7. Review and adjust the script in its new editor tab before running it on the target.
 

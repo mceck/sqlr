@@ -998,7 +998,19 @@ impl RestoreDialog {
         };
         self.detected_ui(ui, formats);
         if self.state.kind == DumpKind::Sqlite {
-            ui.colored_label(theme::palette(ui.ctx()).error, "Restoring a database file replaces the entire connected database. You will confirm before it runs.");
+            if self.is_plain_sql() {
+                theme::hint(
+                    ui,
+                    "The script runs on the database as it is now: it stops at a table that \
+                     already exists.",
+                );
+            } else if !self.state.path.trim().is_empty() {
+                ui.colored_label(
+                    theme::palette(ui.ctx()).error,
+                    "Restoring a database file replaces the entire connected database. You \
+                     will confirm before it runs.",
+                );
+            }
         }
         ui.add_space(Spacing::L);
         match self.state.kind {
@@ -1120,7 +1132,7 @@ impl RestoreDialog {
     /// for the chosen file do not count.
     fn needs_confirmation(&self) -> bool {
         match self.state.kind {
-            DumpKind::Sqlite => true,
+            DumpKind::Sqlite => !self.is_plain_sql(),
             DumpKind::Postgres if self.is_plain_sql() => self.options.recreate,
             DumpKind::Postgres | DumpKind::Mysql | DumpKind::Mongo => self.options.clean,
         }
@@ -1634,6 +1646,26 @@ mod tests {
         h.get_by_label_contains("Detected: PostgreSQL custom archive");
         h.get_by_label("Drop them before restoring");
         assert!(h.query_by_label("Recreate the database first").is_none());
+    }
+
+    /// Only a database file takes the place of the connected one: a script adds to it.
+    #[test]
+    fn a_sqlite_script_does_not_claim_to_replace_the_database() {
+        use egui_kittest::kittest::Queryable;
+        let engine = engine();
+        for (path, kind, replaces) in [
+            ("/tmp/shop.sql", ArchiveKind::Sql, false),
+            ("/tmp/shop.sqlite", ArchiveKind::SqliteDatabase, true),
+        ] {
+            let mut dialog = RestoreDialog::new("c", "conn", "main", "sqlite").unwrap();
+            dialog.state.path = path.into();
+            dialog.archive = Some(probed(path, info(kind)));
+            let mut h = restore_harness(&engine, dialog);
+            h.run_steps(3);
+            let warned = h.query_by_label_contains("replaces the entire").is_some();
+            assert_eq!(warned, replaces, "{path}");
+            assert_eq!(h.state().needs_confirmation(), replaces, "{path}");
+        }
     }
 
     #[test]

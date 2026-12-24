@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use egui::{ComboBox, RichText, TextEdit};
+use egui::{Align, ComboBox, Layout, RichText, TextEdit, vec2};
 use sqlr_core::{DiffKind, ObjectDiff, ObjectRef};
 use sqlr_engine::{Engine, JobId, JobOutcome, SessionStatus};
 use sqlr_ui::theme::{self, Spacing};
@@ -52,15 +52,18 @@ impl CompareDialog {
             .map(str::to_string)
             .or_else(|| conns.first().map(|c| c.id.clone()))
             .unwrap_or_default();
+        // The other side needs the same database; without one, another schema of this one.
+        let driver = conns.iter().find(|c| c.id == first).map(|c| &c.driver);
         let other = conns
             .iter()
-            .find(|c| c.id != first)
+            .find(|c| c.id != first && Some(&c.driver) == driver)
             .map_or(first.clone(), |c| c.id.clone());
+        let target = schema.clone().filter(|_| other != first);
         Self {
             s_conn: first,
             s_database: database.unwrap_or_default(),
             // The target's schema usually has the same name.
-            t_schema: schema.clone().unwrap_or_default(),
+            t_schema: target.unwrap_or_default(),
             s_schema: schema.unwrap_or_default(),
             t_conn: other,
             t_database: String::new(),
@@ -163,17 +166,26 @@ impl CompareDialog {
                 .width(900.0)
                 .show(ctx, |d| {
                     d.body(|ui| {
-                        self.header(ui, engine, conns);
+                        if self.diffs.is_none() {
+                            self.header(ui, engine, conns);
+                        }
                         if let Some(e) = &self.error {
                             ui.colored_label(theme::palette(ui.ctx()).error, e);
                         }
                         if self.diffs.is_some() {
-                            ui.add_space(Spacing::M);
-                            event = self.results(ui, engine);
+                            self.results(ui, conns);
                         }
                     });
-                    let blocked = self.compare_blocked();
+                    let blocked = self.compare_blocked(conns);
+                    let script_blocked = self.script_blocked();
                     d.footer(|f| {
+                        if self.diffs.is_some() {
+                            if f.primary("Open migration script", script_blocked) {
+                                event = self.open_script(engine);
+                            }
+                            f.cancel_as("Close");
+                            return;
+                        }
                         if f.primary("Compare", blocked) {
                             self.error = None;
                             self.diffs = None;
@@ -195,7 +207,8 @@ impl CompareDialog {
     }
 
     /// Why Compare is disabled, if it is.
-    fn compare_blocked(&self) -> Option<&'static str> {
+    fn compare_blocked(&self, conns: &[ConnChoice]) -> Option<&'static str> {
+        let driver = |id: &str| conns.iter().find(|c| c.id == id).map(|c| &c.driver);
         if self.job.is_some() {
             Some("Comparing…")
         } else if self.s_conn.is_empty() {
@@ -206,6 +219,12 @@ impl CompareDialog {
             Some("Choose the target connection")
         } else if self.t_schema.trim().is_empty() {
             Some("Enter the target schema")
+        } else if driver(&self.s_conn) != driver(&self.t_conn) {
+            Some("Choose two connections of the same kind of database")
+        } else if Self::side(&self.s_conn, &self.s_database, &self.s_schema)
+            == Self::side(&self.t_conn, &self.t_database, &self.t_schema)
+        {
+            Some("Source and target are the same schema: choose another one")
         } else {
             None
         }
@@ -286,74 +305,123 @@ impl CompareDialog {
         );
     }
 
-    fn results(&mut self, ui: &mut egui::Ui, engine: &Engine) -> CompareEvent {
-        let mut event = CompareEvent::None;
+    /// Why there is no script to open, if so.
+    fn script_blocked(&self) -> Option<&'static str> {
+        let diffs = self.diffs.as_ref()?;
+        if diffs.is_empty() {
+            Some("The schemas are the same")
+        } else if diffs.iter().all(|d| self.excluded.contains(&d.object)) {
+            Some("Every object is left out: tick one")
+        } else {
+            None
+        }
+    }
+
+    fn open_script(&mut self, engine: &Engine) -> CompareEvent {
         let Some(diffs) = &self.diffs else {
-            return event;
+            return CompareEvent::None;
+        };
+        let header = format!(
+            "-- Migration of {} to match {}",
+            self.t_schema.trim(),
+            self.s_schema.trim()
+        );
+        match engine.migration_script(&self.t_conn, diffs, &self.excluded, &header) {
+            Ok(text) => CompareEvent::OpenScript {
+                conn: self.t_conn.clone(),
+                title: format!("Migrate {}.sql", self.t_schema.trim()),
+                text,
+            },
+            Err(e) => {
+                self.error = Some(e.message);
+                CompareEvent::None
+            }
+        }
+    }
+
+    /// "shop · main": one side as the result names it.
+    fn side_name(conns: &[ConnChoice], conn: &str, database: &str, schema: &str) -> String {
+        let name = conns.iter().find(|c| c.id == conn);
+        [name.map_or("", |c| c.name.as_str()), database, schema]
+            .iter()
+            .map(|part| part.trim())
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    fn results(&mut self, ui: &mut egui::Ui, conns: &[ConnChoice]) {
+        let p = theme::palette(ui.ctx());
+        let source = Self::side_name(conns, &self.s_conn, &self.s_database, &self.s_schema);
+        let target = Self::side_name(conns, &self.t_conn, &self.t_database, &self.t_schema);
+        let mut change = false;
+        ui.horizontal(|ui| {
+            ui.label("To make");
+            ui.label(RichText::new(&target).strong());
+            ui.label("like");
+            ui.label(RichText::new(&source).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                change = ui
+                    .button("Change…")
+                    .on_hover_text("Choose other schemas, or swap these")
+                    .clicked();
+            });
+        });
+        let Some(diffs) = &self.diffs else {
+            return;
         };
         if diffs.is_empty() {
-            ui.label("The schemas are the same.");
-            return event;
-        }
-        let counts = |kind: DiffKind| diffs.iter().filter(|d| d.kind == kind).count();
-        ui.label(format!(
-            "{} to create, {} to change, {} to drop",
-            counts(DiffKind::Added),
-            counts(DiffKind::Changed),
-            counts(DiffKind::Removed)
-        ));
-        ui.horizontal(|ui| {
-            let script = ui.button("Open migration script");
-            if script.clicked() {
-                let header = format!(
-                    "-- Migration of {} to match {}",
-                    self.t_schema.trim(),
-                    self.s_schema.trim()
-                );
-                match engine.migration_script(&self.t_conn, diffs, &self.excluded, &header) {
-                    Ok(text) => {
-                        event = CompareEvent::OpenScript {
-                            conn: self.t_conn.clone(),
-                            title: format!("Migrate {}.sql", self.t_schema.trim()),
-                            text,
-                        };
-                    }
-                    Err(e) => self.error = Some(e.message),
-                }
-            }
-        });
-        ui.add_space(Spacing::S);
-        // A scrolled body has no height limit: size the panes from the window.
-        let height = (ui.ctx().content_rect().height() * 0.45).clamp(240.0, 480.0);
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui(egui::vec2(300.0, height), |ui| {
-                ui.set_width(300.0);
-                diff_tree(ui, diffs, &mut self.excluded, &mut self.selected);
-            });
-            ui.separator();
-            ui.vertical(|ui| {
-                ui.set_height(height);
-                match self.selected.and_then(|i| diffs.get(i)) {
-                    Some(d) => {
-                        ui.label(RichText::new(&d.object.name).strong());
-                        ui.label(
-                            RichText::new("Target now (left) → source (right)")
-                                .small()
-                                .color(theme::palette(ui.ctx()).text_muted),
-                        );
-                        text_diff(
-                            ui,
-                            d.target_ddl.as_deref().unwrap_or(""),
-                            d.source_ddl.as_deref().unwrap_or(""),
-                        );
-                    }
-                    None => {
+            ui.add_space(Spacing::M);
+            ui.label("Nothing to do: the schemas are the same.");
+        } else {
+            let counts = |kind: DiffKind| diffs.iter().filter(|d| d.kind == kind).count();
+            ui.label(
+                RichText::new(format!(
+                    "{} to create, {} to change, {} to drop",
+                    counts(DiffKind::Added),
+                    counts(DiffKind::Changed),
+                    counts(DiffKind::Removed)
+                ))
+                .color(p.text_muted),
+            );
+            ui.add_space(Spacing::M);
+            // A scrolled body has no height limit: size the panes from the window.
+            let height = (ui.ctx().content_rect().height() * 0.5).clamp(240.0, 560.0);
+            let pane = Layout::top_down(Align::Min);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(vec2(320.0, height), pane, |ui| {
+                    ui.set_min_size(vec2(320.0, height));
+                    diff_tree(ui, diffs, &mut self.excluded, &mut self.selected);
+                });
+                ui.separator();
+                let rest = vec2(ui.available_width(), height);
+                ui.allocate_ui_with_layout(rest, pane, |ui| {
+                    ui.set_min_size(rest);
+                    let Some(d) = self.selected.and_then(|i| diffs.get(i)) else {
                         ui.label("Select an object to see its definitions.");
-                    }
-                }
+                        return;
+                    };
+                    ui.label(RichText::new(&d.object.name).strong());
+                    ui.columns(2, |sides| {
+                        for (ui, side) in sides.iter_mut().zip([
+                            format!("Now, in {target}"),
+                            format!("After, as in {source}"),
+                        ]) {
+                            let text = RichText::new(side).small().color(p.text_muted);
+                            ui.add(egui::Label::new(text).truncate());
+                        }
+                    });
+                    text_diff(
+                        ui,
+                        d.target_ddl.as_deref().unwrap_or(""),
+                        d.source_ddl.as_deref().unwrap_or(""),
+                    );
+                });
             });
-        });
-        event
+        }
+        if change {
+            self.diffs = None;
+        }
     }
 }
 
@@ -361,7 +429,9 @@ impl SqlrApp {
     /// "Compare schemas…" from the Tools menu or ⌘⇧P: the source is the schema selected in
     /// the explorer, else the selected connection.
     pub(crate) fn compare_from_selection(&mut self) {
-        if let Ok((_, TreeAction::ErDiagram { conn, node })) = self.data_tool(DataTool::ErDiagram) {
+        if let Ok((_, TreeAction::ErDiagram { conn, node })) =
+            self.data_tool_now(DataTool::ErDiagram)
+        {
             let (database, schema) = self.schema_target(&conn, &node);
             self.open_compare(Some(&conn), database, Some(schema));
             return;
@@ -405,5 +475,57 @@ impl SqlrApp {
                 self.compare_dialog = None;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn conns(drivers: &[(&str, &str)]) -> Vec<ConnChoice> {
+        drivers
+            .iter()
+            .map(|(id, driver)| ConnChoice {
+                id: (*id).into(),
+                name: id.to_uppercase(),
+                driver: (*driver).into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_target_is_another_connection_of_the_same_database() {
+        let conns = conns(&[("a", "sqlite"), ("b", "postgres"), ("c", "sqlite")]);
+        let dialog = CompareDialog::new(&conns, Some("a"), None, Some("main".into()));
+        assert_eq!(
+            (dialog.t_conn.as_str(), dialog.t_schema.as_str()),
+            ("c", "main")
+        );
+        assert_eq!(dialog.compare_blocked(&conns), None);
+    }
+
+    #[test]
+    fn a_schema_is_not_compared_with_itself_or_across_databases() {
+        let conns = conns(&[("a", "sqlite"), ("b", "postgres")]);
+        let mut dialog = CompareDialog::new(&conns, Some("a"), None, Some("main".into()));
+        // The only SQLite connection: another of its schemas, still to be named.
+        assert_eq!(
+            (dialog.t_conn.as_str(), dialog.t_schema.as_str()),
+            ("a", "")
+        );
+        dialog.t_schema = "main".into();
+        assert!(
+            dialog
+                .compare_blocked(&conns)
+                .is_some_and(|b| b.contains("the same schema"))
+        );
+        dialog.t_schema = "other".into();
+        assert_eq!(dialog.compare_blocked(&conns), None);
+        dialog.t_conn = "b".into();
+        assert!(
+            dialog
+                .compare_blocked(&conns)
+                .is_some_and(|b| b.contains("same kind of database"))
+        );
     }
 }

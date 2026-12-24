@@ -345,7 +345,7 @@ fn snippet_row(
 }
 
 /// Edits `draft`; `conns` are `(id, name)` pairs for the scope picker. Save stays disabled
-/// while the name is empty.
+/// while the name or the SQL is empty.
 pub fn snippet_dialog(
     ctx: &egui::Context,
     draft: &mut SnippetDraft,
@@ -362,7 +362,7 @@ pub fn snippet_dialog(
     let title = if draft.id.is_some() {
         "Edit snippet"
     } else {
-        "Save snippet"
+        "New snippet"
     };
     let subtitle = if draft.id.is_some() {
         "Update the saved SQL and where it belongs"
@@ -391,7 +391,7 @@ pub fn snippet_dialog(
                     crate::text_menu::text_edit(
                         ui,
                         TextEdit::singleline(&mut draft.folder)
-                            .hint_text("e.g. reports/monthly")
+                            .hint_text("Optional, e.g. reports/monthly")
                             .desired_width(f32::INFINITY),
                     );
                     theme::field_label(ui, "Scope");
@@ -432,7 +432,11 @@ pub fn snippet_dialog(
                         });
                 }
             });
-            let blocked = draft.name.trim().is_empty().then_some("Enter a name");
+            let blocked = if draft.name.trim().is_empty() {
+                Some("Enter a name")
+            } else {
+                draft.sql.trim().is_empty().then_some("Enter the SQL")
+            };
             d.footer(|f| {
                 if f.primary("Save", blocked) {
                     result = DraftResult::Save;

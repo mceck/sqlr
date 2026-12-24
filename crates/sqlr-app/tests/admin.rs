@@ -672,7 +672,10 @@ fn panels_follow_the_drivers_support() {
     let (mut h, _driver, _dir) = harness(sqlite_like);
     connect(&mut h);
     h.run_steps(100);
-    h.get_by_label("fake-conn").click_secondary();
+    h.get_all_by_label("fake-conn")
+        .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+        .unwrap()
+        .click_secondary();
     h.run_steps(2);
     wait_for_label(&mut h, "Server properties");
     assert!(h.query_by_label("Users and roles").is_none());

@@ -401,6 +401,17 @@ fn snippet_dialog_save_disabled_without_name() {
     assert!(h.state().results.contains(&DraftResult::Save));
 }
 
+/// A snippet with no SQL inserts nothing: it cannot be saved.
+#[test]
+fn snippet_dialog_save_disabled_without_sql() {
+    let h = dialog_harness(SnippetDraft {
+        name: "mine".into(),
+        ..Default::default()
+    });
+    assert!(h.get_by_label("Save").accesskit_node().is_disabled());
+    h.get_by_label("Enter the SQL");
+}
+
 #[test]
 fn snippet_dialog_cancel() {
     let mut h = dialog_harness(SnippetDraft::default());

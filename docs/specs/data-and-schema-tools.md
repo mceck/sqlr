@@ -27,7 +27,7 @@ These are the tools that work on whole databases rather than on a single result:
 
 ### Where the tools start
 
-The Tools menu and the Palette hold every tool: Data transfer, Compare, Export result, and Import data, Generate data, ER diagram, Dump and Restore. Compare starts from the selected schema or Connection. The last five act on the Explorer's selection, as the Explorer's context menus do: Import and Generate on the selected table, the others on the database or schema the selection is in, or on the Connection's own database when the Connection itself is selected. When the selection does not fit, the menu entry is disabled with what to select as its hint; the Palette shows the target or that hint beside the command, and the macOS menu answers with a Toast.
+The Tools menu and the Palette hold every tool: Data transfer, Compare, Export result, and Import data, Generate data, ER diagram, Dump and Restore. Compare starts from the selected schema or Connection. The last five act on the Explorer's selection, as the Explorer's context menus do (with nothing selected, ER diagram, Dump and Restore act on the Connection of the tab in front, when it has a single database or schema to act on): Import and Generate on the selected table, the others on the database or schema the selection is in, or on the Connection's own database when the Connection itself is selected. When the selection does not fit, the menu entry is disabled with what to select as its hint; the Palette shows the target or that hint beside the command, and the macOS menu answers with a Toast.
 
 ### Dump
 
@@ -80,7 +80,7 @@ The command display omits the password, and the environment and file contents ne
 A Restore starts from the same database nodes, on a Driver that declares native dump support. The file's content, not its name, determines the path. The engine reads its start: `PGDMP` is a PostgreSQL custom archive, `ustar` at offset 257 a tar archive, `SQLite format 3` a SQLite database file, a directory holding `toc.dat` a PostgreSQL directory archive, and anything else a SQL script. A gzip header marks the file as compressed, and the kind is read again from the decompressed start. When the user picks a file, the dialog asks the engine for its Archive info and shows "Detected: …" with the options that apply; until the answer arrives it goes by the extension. The restore itself detects the kind again when it starts.
 
 - A PostgreSQL plain SQL script runs through the client program; a custom archive, tar or directory runs through the restore program. A SQL script for MySQL runs through the MySQL client.
-- A SQLite SQL script runs through the SQLite program with bail-on-error. A SQLite binary copy replaces the database file through the online backup interface.
+- A SQLite SQL script runs through the SQLite program with bail-on-error on the database as it is, with no confirmation. A SQLite binary copy replaces the database file through the online backup interface, after a confirmation.
 - A MongoDB archive starts with mongodump's archive magic number, possibly inside a whole-file gzip; it always reaches `mongorestore --archive` through standard input, decompressed on the way, which gives the Job a percentage. A MongoDB directory holds `.bson` or `.bson.gz` files, directly or in one level of database folders, and is passed as it is, with `--gzip` when its files are compressed. Every collection is restored into the target database, whatever database it was dumped from: namespaces are renamed with `$db$.$coll$` patterns, or with the target database name for a directory of one database's files. A backup of several databases therefore lands entirely in the target.
 - A plain PostgreSQL script, a MySQL script and every compressed file reach the program through its standard input: the engine reads the file, decompresses gzip on the fly, passes it through the Restore filter and counts the bytes read against the file's size, which gives the Job a percentage. A compressed custom or tar archive goes to the restore program the same way, so it cannot use parallel jobs.
 - The client program runs a plain PostgreSQL script quietly and echoes each failing statement with its SQLSTATE, so the log holds notices and errors rather than one line per statement.
@@ -263,11 +263,12 @@ A preview of 20 rows shows the result before anything is written; value-from-tab
 
 ### Schema compare
 
-Compare takes a source and a target Schema side: a Connection, an optional database and a schema. The two sides must be Connections of the same Driver. The dialog offers Swap, and enables Compare once both sides are complete.
+Compare takes a source and a target Schema side: a Connection, an optional database and a schema. The two sides must be Connections of the same Driver. The dialog proposes another Connection of the same Driver as the target, or the source's own Connection with its schema left to fill in. It offers Swap, and enables Compare once both sides are complete, are of the same Driver and are not the same schema.
 
 A compare reads both schemas into snapshots and computes the Diff without writing to either database. The result shows:
 
-- Counts of added, removed and changed objects.
+- Which schema changes to be like which, in the place of the form, with Change… to go back to it.
+- Counts of the objects to create, change and drop, which are also the filters of the tree.
 - A tree of differences grouped by object kind, each with a checkbox; unchecking an object leaves it out of the migration script.
 - A side-by-side definition diff for the selected object, with the target on the left and the source on the right.
 

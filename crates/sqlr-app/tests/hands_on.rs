@@ -134,7 +134,7 @@ fn find(h: &App, what: &str) -> Option<Pos2> {
             .filter(|(l, r, ..)| visible(r) && if exact { l == label } else { l.contains(label) })
             .map(|(_, r, ..)| r.center())
             .collect();
-        nth.map_or_else(|| hits.last().copied(), |n| hits.get(n - 1).copied())
+        nth.map_or_else(|| hits.last().copied(), |n| hits.get(n.max(1) - 1).copied())
     };
     pick(true).or_else(|| pick(false))
 }

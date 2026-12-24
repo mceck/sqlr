@@ -197,11 +197,19 @@ fn double_click(h: &mut Harness<'static, SqlrApp>, label: &str) {
     }
 }
 
+/// The explorer row of `label`: the leftmost node of that name (the toolbar's chip and the
+/// breadcrumb name the tab's connection too).
+fn explorer_row<'a>(h: &'a Harness<'static, SqlrApp>, label: &'a str) -> egui_kittest::Node<'a> {
+    h.get_all_by_label(label)
+        .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+        .unwrap()
+}
+
 /// Drags `from`'s row onto `to` and releases there.
 fn drag_onto(h: &mut Harness<'static, SqlrApp>, from: &str, to: &str) {
     h.run_steps(100);
-    let start = h.get_by_label(from).rect().center();
-    let end = h.get_by_label(to).rect().center();
+    let start = explorer_row(h, from).rect().center();
+    let end = explorer_row(h, to).rect().center();
     h.event(egui::Event::PointerMoved(start));
     h.step();
     h.event(egui::Event::PointerButton {
@@ -280,7 +288,7 @@ fn open_orders(h: &mut Harness<'static, SqlrApp>) {
 fn shows_saved_connection() {
     let dir = tempfile::tempdir().unwrap();
     let h = harness(&dir);
-    h.get_by_label("fake-conn");
+    explorer_row(&h, "fake-conn");
 }
 
 #[test]
@@ -489,7 +497,7 @@ fn reconnect_reloads_expanded_nodes() {
     let (mut h, driver) = harness_with_driver(&dir);
     expand_to_orders(&mut h);
     let before = driver.connects().len();
-    h.get_by_label("fake-conn").hover();
+    explorer_row(&h, "fake-conn").hover();
     h.run_steps(2);
     h.get_by_label("Reconnect").click();
     step_until(&mut h, "the reconnecting session", |_| {
@@ -830,6 +838,15 @@ fn the_tools_menu_and_the_palette_act_on_the_explorer_selection() {
     press(&mut h, Modifiers::NONE, Key::Escape);
 
     expand_to_orders(&mut h);
+    // Still nothing selected, but the tab in front runs on a connection with one schema.
+    replace_text(&mut h, "select 1");
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    h.run_steps(5);
+    open_tools(&mut h);
+    assert!(!disabled(&h, "ER diagram"));
+    assert!(disabled(&h, "Import data…"), "a table is still a choice");
+    press(&mut h, Modifiers::NONE, Key::Escape);
+
     h.run_steps(100);
     h.get_by_label("orders").click();
     h.run_steps(2);
@@ -943,7 +960,7 @@ fn saving_from_an_empty_editor_opens_a_new_snippet_draft() {
     wait_for_label(&mut h, "Save as snippet…");
     h.get_by_label("Save as snippet…").click();
     h.run_steps(3);
-    h.get_by_label("Save snippet");
+    h.get_by_label("New snippet");
     h.get_by_label("Cancel");
 }
 
@@ -1144,9 +1161,8 @@ fn production_confirms_writes_and_runs_on_confirm() {
 fn commit_rollback_buttons_follow_state() {
     let dir = tempfile::tempdir().unwrap();
     let (mut h, driver) = harness_with_profile(&dir, "production");
-    // No tab on the connection yet: the toolbar has no transaction controls.
-    assert!(h.query_by_label("Commit").is_none());
-    assert!(h.query_by_label("Rollback").is_none());
+    // Nothing ran yet: there is nothing to end.
+    assert!(is_disabled(&h, "Commit") && is_disabled(&h, "Rollback"));
     open_orders(&mut h);
     // Manual commit: the explorer's query opened a transaction.
     step_until(&mut h, "Commit to enable", |h| !is_disabled(h, "Commit"));
@@ -1178,7 +1194,8 @@ fn profile_color_tints_tab() {
     let dir = tempfile::tempdir().unwrap();
     let (mut h, _) = harness_with_profile(&dir, "test");
     open_orders(&mut h);
-    assert_eq!(h.state().tab_tints(), [None, Some([0xE0, 0xA0, 0x30])]);
+    // The blank tab took the only connection there is.
+    assert_eq!(h.state().tab_tints(), [Some([0xE0, 0xA0, 0x30]); 2]);
 }
 
 /// Types `password` into the secrets prompt and connects.
@@ -2646,7 +2663,7 @@ fn connections_can_be_organized_in_folders_by_dragging() {
             .is_ok_and(|list| list[0].group.as_deref() == Some("Prod"))
     });
     assert_eq!(repo.folders().unwrap(), vec!["Prod"]);
-    h.get_by_label("fake-conn");
+    explorer_row(&h, "fake-conn");
 }
 
 #[test]
@@ -2997,9 +3014,8 @@ fn chrome_fits_small_window() {
     h.run_steps(5);
     assert_eq!(h.ctx.zoom_factor(), 1.5);
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
-    // Without a tab on a connection the run and transaction controls are left out.
     let labels = [
-        "No connection",
+        "fake-conn",
         "Command palette",
         "Toggle history panel",
         "Toggle value panel",
@@ -3008,8 +3024,14 @@ fn chrome_fits_small_window() {
     let mut rects = Vec::new();
     for label in labels {
         // The toolbar chip and the breadcrumb share this label: the chip is the ComboBox.
-        let rect = if label == "No connection" {
-            h.get_by_role_and_label(Role::ComboBox, label).rect()
+        let rect = if label == "fake-conn" {
+            h.query_all(By::new().role(Role::ComboBox))
+                .find(|n| {
+                    let node = n.accesskit_node();
+                    node.label().is_some_and(|l| l.starts_with(label))
+                })
+                .expect("the connection chip")
+                .rect()
         } else {
             h.get_by_label(label).rect()
         };
@@ -3355,7 +3377,7 @@ fn history_context_menu_saves_the_query_as_a_snippet() {
     wait_for_label(&mut h, "Save as snippet…");
     h.run_steps(2);
     h.get_by_label("Save as snippet…").click();
-    wait_for_label(&mut h, "Save snippet");
+    wait_for_label(&mut h, "New snippet");
     h.get(text_field("select 42"));
     h.get(By::new().role(Role::MultilineTextInput).value(sql));
     h.get(By::new().role(Role::ComboBox).value("fake-conn"));
@@ -3575,14 +3597,13 @@ fn missing_driver_offers_install() {
     let mut h = harness_missing_driver(&dir);
     // The connection stays in the tree, with the reason and the way out; it does not vanish
     // or crash, and it does not look like a connection that failed.
-    wait_for_label(&mut h, "ghost-conn");
     wait_for_label(&mut h, "Driver ghost is not installed");
     h.get_by_label("driver missing");
     h.state_mut().answer_driver_file(None);
     h.get_by_label("Install…").click();
     // The Drivers window opens, where the driver installs from a local file.
     wait_for_label(&mut h, "Install from file…");
-    h.get_by_label("ghost-conn");
+    explorer_row(&h, "ghost-conn");
 }
 
 #[test]
@@ -3616,7 +3637,7 @@ fn connecting_a_connection_without_its_driver_offers_the_install() {
     let mut h = harness_missing_driver(&dir);
     wait_for_label(&mut h, "Driver ghost is not installed");
     h.state_mut().answer_driver_file(None);
-    h.get_by_label("ghost-conn").click_secondary();
+    explorer_row(&h, "ghost-conn").click_secondary();
     h.run_steps(2);
     h.get_by_label("Connect").click();
     wait_for_label(&mut h, "Install from file…");
@@ -3904,6 +3925,8 @@ fn cancel_hung_connect_from_operations() {
             ..Default::default()
         },
     );
+    // Without a tab on it, connecting is the only operation.
+    press(&mut h, Modifiers::COMMAND, Key::W);
     h.state_mut().connect_for_tests("c1");
     step_until(&mut h, "activity chip", |h| {
         h.query_by_label_contains("Operations (1)").is_some()

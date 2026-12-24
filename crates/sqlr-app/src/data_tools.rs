@@ -50,15 +50,23 @@ impl DataTool {
 
 impl SqlrApp {
     /// What `tool` would do on the explorer's selection, with the name of its target; or
-    /// what to select first.
-    pub(crate) fn data_tool(&self, tool: DataTool) -> Result<(String, TreeAction), &'static str> {
+    /// what to select first. `tab_conn`: the connection of the tab in front.
+    pub(crate) fn data_tool(
+        &self,
+        tool: DataTool,
+        tab_conn: Option<&str>,
+    ) -> Result<(String, TreeAction), &'static str> {
         let on_table = matches!(tool, DataTool::Import | DataTool::Generate);
         let select = if on_table {
             "Select a table in the explorer first"
         } else {
             "Select a database or schema in the explorer first"
         };
-        let (conn, path) = self.tree.selected.as_ref().ok_or(select)?;
+        // With nothing selected, a tool for a whole database means the tab in front's.
+        let of_tab = tab_conn
+            .filter(|_| !on_table)
+            .map(|conn| (conn.to_string(), NodePath::root()));
+        let (conn, path) = &self.tree.selected.clone().or(of_tab).ok_or(select)?;
         let cfg = self.connection(conn).ok_or(select)?;
         if !matches!(
             self.engine.session_status(conn),
@@ -101,6 +109,14 @@ impl SqlrApp {
             .or_else(|| {
                 let own = NodePath(vec![own.clone()?]);
                 self.explorer_node(&conn, &own).filter(|n| wanted(n))
+            })
+            // The only one there is needs no choice.
+            .or_else(|| match self.engine.children(&conn, &NodePath::root()) {
+                Some(LoadState::Ready(nodes)) => {
+                    let mut all = nodes.into_iter().filter(|n| wanted(n));
+                    all.next().filter(|_| all.next().is_none())
+                }
+                _ => None,
             });
         if tool == DataTool::ErDiagram {
             let node = node.ok_or(select)?;
@@ -113,6 +129,15 @@ impl SqlrApp {
             _ => TreeAction::RestoreDatabase { conn, database },
         };
         Ok((name, action))
+    }
+
+    /// [`Self::data_tool`] with the tab in front.
+    pub(crate) fn data_tool_now(
+        &mut self,
+        tool: DataTool,
+    ) -> Result<(String, TreeAction), &'static str> {
+        let conn = self.active_tab().and_then(|t| t.conn.clone());
+        self.data_tool(tool, conn.as_deref())
     }
 
     /// A loaded explorer node by its path.

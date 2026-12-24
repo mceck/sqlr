@@ -1114,6 +1114,29 @@ mod tests {
     }
 
     #[test]
+    fn a_new_tab_takes_the_connection_of_the_one_in_front() {
+        let fake = FakeDriver::new(FakeScript::default());
+        let (mut app, _dir) = app_with_fake(fake);
+        let mut other = app.connections[0].clone();
+        other.id = "c2".into();
+        app.connections.push(other);
+        // Two connections and nothing in front: a choice, unless only one is connected.
+        assert_eq!(app.default_tab_connection(), None);
+        app.connect("c2");
+        wait("the connect", || app.is_live("c2"));
+        assert_eq!(app.default_tab_connection().as_deref(), Some("c2"));
+        app.new_tab(None, Some("c1".into()), "");
+        app.run_command(
+            crate::palette::AppCommand::NewTab,
+            &egui::Context::default(),
+        );
+        assert_eq!(
+            app.active_tab().and_then(|t| t.conn.clone()).as_deref(),
+            Some("c1")
+        );
+    }
+
+    #[test]
     fn switching_a_tab_ends_its_transaction_and_continues() {
         let fake = FakeDriver::new(FakeScript {
             affected: Some(1),

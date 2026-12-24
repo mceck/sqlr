@@ -1779,7 +1779,8 @@ impl SqlrApp {
     }
 
     /// The connection a tab without one takes: the one selected in the explorer, else the
-    /// active SQL tab's, else the only saved connection that runs SQL.
+    /// active SQL tab's, else the only connection that runs SQL among the connected ones, or
+    /// among all of them.
     pub(crate) fn default_tab_connection(&mut self) -> Option<String> {
         let sql = |app: &Self, id: &str| app.connection(id).is_some() && !app.is_nosql(id);
         if let Some((id, _)) = self.tree.selected.clone()
@@ -1793,13 +1794,17 @@ impl SqlrApp {
         {
             return Some(id);
         }
-        let mut sql_connections = self
+        let all: Vec<&str> = self
             .connections
             .iter()
-            .map(|c| c.id.clone())
-            .filter(|id| sql(self, id));
-        let only = sql_connections.next()?;
-        sql_connections.next().is_none().then_some(only)
+            .map(|c| c.id.as_str())
+            .filter(|id| sql(self, id))
+            .collect();
+        let live: Vec<&str> = all.iter().copied().filter(|id| self.is_live(id)).collect();
+        match (live.as_slice(), all.as_slice()) {
+            ([only], _) | ([], [only]) => Some((*only).to_string()),
+            _ => None,
+        }
     }
 
     /// Connects the connection of a Redis, object, document or administration tab the first

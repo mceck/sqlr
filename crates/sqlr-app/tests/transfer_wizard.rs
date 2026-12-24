@@ -282,6 +282,14 @@ fn compare_wizard_opens_script_tab() {
     wait_for_label(&mut h, "Compare");
     h.get_by_label("Compare").click_accesskit();
     wait_for_label_containing(&mut h, "1 to create");
+    h.run_steps(3);
+    // The filters are on one line above the objects, and the definitions beside them.
+    let rect = |h: &Harness<'static, SqlrApp>, label: &str| h.get_by_label(label).rect();
+    let all = rect(&h, "All");
+    assert!((rect(&h, "Drop").center().y - all.center().y).abs() < 2.0);
+    assert!(rect(&h, "Include src").top() > all.bottom());
+    let now = h.get_by_label_contains("Now, in").rect();
+    assert!(now.left() > rect(&h, "Drop").right() && now.width() > 100.0);
     h.get_by_label("Open migration script").click_accesskit();
     wait_for_label(&mut h, "Migrate main.sql");
     // The dialog does not stay over the script it opened.

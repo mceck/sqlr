@@ -29,8 +29,8 @@ Each line is ticked after the feature was used in the running app, not after rea
 
 - [ ] Welcome screen, empty and with recent connections
 - [ ] Toolbar, breadcrumb, status bar, toasts
-- [ ] Tabs: open, close, reorder, split, reopen, close all
-- [ ] Session restore after quitting
+- [x] Tabs: open, close, reorder, split, reopen, close all
+- [x] Session restore after quitting
 - [ ] Command palette and Go to a table
 - [ ] Native menu bar
 - [ ] Narrow window and UI scale
@@ -49,7 +49,7 @@ Each line is ticked after the feature was used in the running app, not after rea
 ### Explorer and objects
 
 - [x] Tree, filter, refresh, keyboard
-- [ ] Context menus of connection, schema, folder, table, view, index
+- [x] Context menus of connection, schema, folder, table, view, index
 - [x] Table editor: columns, keys, indexes, preview, apply
 - [x] Create, rename, truncate, drop
 - [x] DDL viewer and Generate SQL
@@ -57,11 +57,11 @@ Each line is ticked after the feature was used in the running app, not after rea
 ### Query
 
 - [ ] Typing, completion, format, comment, find and replace, multiple cursors
-- [ ] Run statement, selection, script; stop
+- [x] Run statement, selection, script; stop
 - [x] Errors and their position
 - [ ] Commit modes, transaction, savepoints
 - [ ] Confirmations and read-only
-- [ ] History and snippets
+- [x] History and snippets
 - [x] Explain and Explain Analyze
 
 ### Results
@@ -70,16 +70,16 @@ Each line is ticked after the feature was used in the running app, not after rea
 - [x] Selection, copy, copy as, paste
 - [x] Inline edit, add, delete, undo, apply, conflict
 - [x] Value panel
-- [ ] Export
+- [x] Export
 
 ### Tools
 
 - [x] Import a file
 - [x] Transfer
 - [x] Generate data
-- [ ] Compare schemas
+- [x] Compare schemas
 - [x] ER diagram
-- [ ] Dump and restore
+- [x] Dump and restore
 - [x] Operations panel
 - [ ] Administration: sessions, users, server properties
 
@@ -166,3 +166,11 @@ Ticked when fixed.
 - [x] The index, foreign key and trigger forms offer parts the database does not have; an empty check could be applied.
 - [x] A table without a key only said "Read-only": it now offers "Add a key…".
 - [x] The result bar said "No pending changes" before it knew whether the table can be edited.
+- [x] ER diagram, Dump and Restore are off with a connection's tab in front and nothing selected in the explorer.
+- [x] Restore warned that it replaces the whole SQLite database, and asked to confirm it, for a script that only runs on it.
+- [x] Compare proposed to compare a schema with itself, or with another kind of database.
+- [x] The result of a comparison was unreadable: objects side by side over the filters, definitions one letter wide.
+- [x] The driver list of the connection form showed 7 of 9 databases, without their marks.
+- [x] A snippet with no SQL could be saved; using it did nothing.
+- [x] Cmd+T opened a tab with no connection where "+" takes the one in front.
+- [x] The Operations count included the reads the app does by itself.

@@ -80,7 +80,7 @@ fn diff_tree_filters_and_excludes() {
     h.get_by_label("Destructive: legacy");
 
     // The status filter narrows the list.
-    h.get_by_label("Removed").click();
+    h.get_by_label("Drop").click();
     h.run_steps(2);
     assert!(h.query_by_label("fresh").is_none());
     h.get_by_label("legacy");
