@@ -341,6 +341,29 @@ pub fn known_databases() -> &'static [KnownDatabase] {
     KNOWN
 }
 
+/// The database a URL belongs to when its driver is one to install: `duckdb:/…`,
+/// `mongodb+srv://…`, `jdbc:db2://…`.
+pub fn installable_for_url(url: &str) -> Option<&'static KnownDatabase> {
+    let scheme = |text: &str| {
+        let (scheme, _) = text.trim().split_once(':')?;
+        Some(scheme.split('+').next()?.to_ascii_lowercase())
+    };
+    let of = |scheme: String| {
+        let name = if scheme == "sap" { "hana" } else { &scheme };
+        KNOWN.iter().find(|db| match db.status {
+            KnownStatus::Installable { driver } => {
+                driver.strip_prefix("jdbc-").unwrap_or(driver) == name
+            }
+            _ => false,
+        })
+    };
+    let first = scheme(url)?;
+    let inner = (first == "jdbc")
+        .then(|| scheme(url.trim().get("jdbc:".len()..)?))
+        .flatten();
+    inner.and_then(of).or_else(|| of(first))
+}
+
 /// The known database with `id`.
 pub fn known_database(id: &str) -> Option<&'static KnownDatabase> {
     KNOWN.iter().find(|k| k.id == id)
@@ -464,5 +487,18 @@ mod tests {
             &[("port", "26257"), ("database", "defaultdb")]
         );
         assert_eq!(known_database("mariadb").unwrap().driver(), Some("mysql"));
+    }
+
+    #[test]
+    fn a_url_names_the_driver_to_install() {
+        let id = |url| installable_for_url(url).map(|db| db.id);
+        assert_eq!(id("duckdb:/data/a.duckdb"), Some("duckdb"));
+        assert_eq!(id("MongoDB+srv://h/db"), Some("mongodb"));
+        assert_eq!(id("jdbc:db2://h:50000/db"), Some("db2"));
+        assert_eq!(id("jdbc:h2:mem:x"), Some("h2"));
+        assert_eq!(id("jdbc:sap://h:30015"), Some("sap-hana"));
+        assert_eq!(id("jdbc:derby:x"), Some("jdbc"));
+        assert_eq!(id("mysql://h/db"), None);
+        assert_eq!(id("words"), None);
     }
 }

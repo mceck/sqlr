@@ -124,12 +124,10 @@ impl SqlrApp {
             && let Some(chosen) = pick.poll()
         {
             self.drivers_ui.pick = None;
-            match chosen {
-                Some(path) => self.engine.inspect_manual_install(path),
-                None => {
-                    // Dismissing the file dialog cancels the install that opened it.
-                    self.drivers_ui.pending = None;
-                }
+            // What waits for the driver outlives a dismissed file dialog: the window is still
+            // open to choose again, and closing it gives up.
+            if let Some(path) = chosen {
+                self.engine.inspect_manual_install(path);
             }
         }
     }
@@ -180,7 +178,10 @@ impl SqlrApp {
             Some(DriverManagerAction::ClearJob(id)) => self.engine.clear_driver_job(&id),
             Some(DriverManagerAction::Restart(id)) => {
                 self.engine.restart_driver(&id);
-                self.notify_as(ToastKind::Info, format!("Restarted the {id} driver"));
+                self.notify_as(
+                    ToastKind::Info,
+                    format!("Restarted the {} driver", self.driver_name(&id)),
+                );
             }
         }
     }
@@ -192,8 +193,9 @@ impl SqlrApp {
         match self.engine.manual_install() {
             ManualState::None | ManualState::Inspecting => {}
             ManualState::Failed(message) => {
+                // Another file can be chosen: what waits for the driver goes on waiting until
+                // the window closes.
                 self.engine.cancel_manual_install();
-                self.drivers_ui.pending = None;
                 self.notify_as(
                     ToastKind::Error,
                     format!("Cannot install the driver: {message}"),
@@ -248,10 +250,7 @@ impl SqlrApp {
                 };
                 match decision {
                     Some(true) => self.engine.confirm_manual_install(),
-                    Some(false) => {
-                        self.drivers_ui.pending = None;
-                        self.engine.cancel_manual_install();
-                    }
+                    Some(false) => self.engine.cancel_manual_install(),
                     None => {}
                 }
             }
@@ -262,7 +261,10 @@ impl SqlrApp {
         let Some(id) = self.drivers_ui.confirm_remove.clone() else {
             return;
         };
-        let prompt = format!("Remove the driver \"{id}\" and all its versions?");
+        let prompt = format!(
+            "Remove the {} driver and all its versions?",
+            self.driver_name(&id)
+        );
         let ask = DeleteAsk {
             title: "Remove driver",
             action: "Remove",

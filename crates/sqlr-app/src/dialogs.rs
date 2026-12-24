@@ -162,6 +162,10 @@ pub struct ConnDialog {
     pub manage_profiles: bool,
     /// "More databases…" was clicked; the app opens the known-databases catalog.
     pub open_catalog: bool,
+    /// The known database whose driver the user asked to install.
+    pub install: Option<&'static str>,
+    /// The URL that needs that driver, entered once it is there. It can hold a password.
+    waiting_url: Option<String>,
     /// A native file dialog for a `File` field, polled every frame.
     pick: Option<PendingPick>,
     /// The drafts of the other data sources shown in the left list, keyed by connection id
@@ -327,6 +331,8 @@ impl ConnDialog {
             stored_secrets: Vec::new(),
             manage_profiles: false,
             open_catalog: false,
+            install: None,
+            waiting_url: None,
             pick: None,
             others: HashMap::new(),
             outbox: Vec::new(),
@@ -372,6 +378,11 @@ impl ConnDialog {
         let fresh = Self::create_known(manifest, known);
         self.driver = fresh.driver;
         self.form = fresh.form;
+        if let Some(url) = self.waiting_url.take()
+            && sqlr_core::installable_for_url(&url).is_some_and(|db| db.id == known.id)
+        {
+            self.form.enter_url(url, manifest);
+        }
         self.error = None;
         self.stored_secrets = Vec::new();
         self.pick = None;
@@ -407,6 +418,8 @@ impl ConnDialog {
                 .collect(),
             manage_profiles: false,
             open_catalog: false,
+            install: None,
+            waiting_url: None,
             pick: None,
             others: HashMap::new(),
             outbox: Vec::new(),
@@ -862,6 +875,14 @@ impl ConnDialog {
                 self.follow_url_scheme(&scheme, from, &manifests);
                 DialogEvent::None
             }
+            (FormAction::InstallDriver, _) => {
+                self.install = self
+                    .waiting_url
+                    .as_deref()
+                    .and_then(sqlr_core::installable_for_url)
+                    .map(|known| known.id);
+                DialogEvent::None
+            }
             (FormAction::Cancel, _) if self.has_unsaved_edits() && !self.saving => {
                 self.confirm_discard = true;
                 DialogEvent::None
@@ -912,7 +933,10 @@ impl ConnDialog {
         from: &DriverManifest,
         manifests: &[DriverManifest],
     ) {
-        let url = self.form.take_other_url();
+        self.waiting_url = None;
+        let Some(url) = self.form.take_other_url() else {
+            return;
+        };
         if self.editing.is_some() {
             return;
         }
@@ -922,19 +946,12 @@ impl ConnDialog {
             .iter()
             .find(first)
             .or_else(|| manifests.iter().find(takes));
-        if let (Some(target), Some(url)) = (target, url) {
+        if let Some(target) = target {
             self.switch_driver(Some(from), target);
             self.form.enter_url(url, target);
-        } else if target.is_none()
-            && let Some(db) = sqlr_core::known_databases().iter().find(|db| {
-                matches!(db.status, sqlr_core::KnownStatus::Installable { .. })
-                    && db.driver() == scheme.split('+').next()
-            })
-        {
-            self.form.url_error = Some(format!(
-                "{} needs its driver: choose it in the driver list, under More databases…",
-                db.name
-            ));
+        } else if let Some(known) = sqlr_core::installable_for_url(&url) {
+            self.form.missing_driver = Some(known.name.to_string());
+            self.waiting_url = Some(url);
         }
     }
 
@@ -1199,6 +1216,7 @@ impl SqlrApp {
                 self.store.send(op);
             }
             let catalog = std::mem::take(&mut dialog.open_catalog);
+            let install = dialog.install.take();
             if std::mem::take(&mut dialog.manage_profiles) {
                 self.open_profiles();
             }
@@ -1208,6 +1226,9 @@ impl SqlrApp {
             match event {
                 DialogEvent::None => {}
                 DialogEvent::Closed => self.conn_dialog = None,
+            }
+            if let Some(known) = install {
+                self.open_known_connection(known);
             }
         }
         self.profiles_ui(ctx);
@@ -1721,23 +1742,6 @@ mod tests {
         let manifests = [postgres.manifest().clone(), mysql.manifest().clone()];
         let url = "mysql://bob:secret@db.example:3307/shop";
 
-        // A database whose driver is not installed: the form says where to get it.
-        let mut dialog = ConnDialog::create(&manifests[0]);
-        dialog
-            .form
-            .enter_url("mongodb+srv://db.example".into(), &manifests[0]);
-        dialog.follow_url_scheme("mongodb+srv", &manifests[0], &manifests);
-        assert_eq!(dialog.driver, "postgres");
-        assert!(
-            dialog
-                .form
-                .url_error
-                .as_ref()
-                .is_some_and(|e| e.starts_with("MongoDB needs its driver")),
-            "{:?}",
-            dialog.form.url_error
-        );
-
         let mut dialog = ConnDialog::create(&manifests[0]);
         dialog.form.name = "Shop".into();
         dialog.form.enter_url(url.into(), &manifests[0]);
@@ -1750,6 +1754,33 @@ mod tests {
         assert_eq!(cfg.values["user"], "bob");
         assert_eq!(secrets.0["password"], "secret");
         assert!(!dialog.form.url.contains("secret"));
+
+        // DuckDB is known, its driver is not here: the URL waits for it.
+        let mut dialog = ConnDialog::create(&manifests[0]);
+        dialog
+            .form
+            .enter_url("duckdb:/data/a.duckdb".into(), &manifests[0]);
+        dialog.follow_url_scheme("duckdb", &manifests[0], &manifests);
+        assert_eq!(dialog.form.missing_driver.as_deref(), Some("DuckDB"));
+        let engine = Engine::new(sqlr_engine::DriverRegistry::default(), Arc::new(|| {}));
+        let installed = DriverManifest {
+            id: "duckdb".into(),
+            url_schemes: vec!["duckdb".into()],
+            ..sqlr_driver_sqlite::SqliteDriver::new().manifest().clone()
+        };
+        let known = sqlr_core::known_database("duckdb").unwrap();
+        dialog.start_known(&engine, &installed, known);
+        assert_eq!(dialog.driver, "duckdb");
+        assert_eq!(dialog.form.values["path"], "/data/a.duckdb");
+
+        // The password of a waiting URL is not left on screen.
+        let mut dialog = ConnDialog::create(&manifests[0]);
+        dialog
+            .form
+            .enter_url("mongodb://ada:hunter2@h/db".into(), &manifests[0]);
+        dialog.follow_url_scheme("mongodb", &manifests[0], &manifests);
+        assert_eq!(dialog.form.missing_driver.as_deref(), Some("MongoDB"));
+        assert!(!dialog.form.url.contains("hunter2"), "{}", dialog.form.url);
 
         // A saved connection keeps its driver.
         let (cfg, _) = FormState::new(&manifests[0]).to_config("c".into(), &manifests[0]);

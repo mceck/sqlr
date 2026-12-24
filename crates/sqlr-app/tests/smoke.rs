@@ -4069,7 +4069,7 @@ fn an_available_driver_downloads_only_when_asked() {
         h.state()
             .toast_texts()
             .iter()
-            .any(|t| t.contains("Could not install the mongodb driver") && t.contains("no build"))
+            .any(|t| t.contains("Could not install the MongoDB driver") && t.contains("no build"))
     });
 }
 
@@ -4196,9 +4196,9 @@ fn driver_manager_opens_from_the_palette_and_lists_bundled_drivers() {
     h.get_by_label("Install from file…");
 }
 
-/// App dependencies with the sidecar driver `id` packaged by `scripts/package-driver.sh`
-/// from the workspace's `exe` and installed from that file, like a user would.
-fn deps_with_driver_file(dir: &std::path::Path, id: &str, exe: &str) -> AppDeps {
+/// The sidecar driver `id` packaged by `scripts/package-driver.sh` from the workspace's
+/// `exe`.
+fn driver_file(dir: &std::path::Path, id: &str, exe: &str) -> std::path::PathBuf {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let binary = sqlr_testkit::workspace_binary(exe);
     let archive = dir.join(format!("{id}.tar.gz"));
@@ -4215,7 +4215,12 @@ fn deps_with_driver_file(dir: &std::path::Path, id: &str, exe: &str) -> AppDeps 
         "{}",
         String::from_utf8_lossy(&packed.stderr)
     );
+    archive
+}
 
+/// App dependencies with the sidecar driver `id` installed from its file, like a user would.
+fn deps_with_driver_file(dir: &std::path::Path, id: &str, exe: &str) -> AppDeps {
+    let archive = driver_file(dir, id, exe);
     let (deps, _driver) = deps_with(dir, FakeScript::default());
     deps.engine.configure_drivers(&dir.join("data"), 5);
     deps.engine.inspect_manual_install(archive);
@@ -4290,6 +4295,55 @@ fn duckdb_installs_from_a_driver_file() {
         Some(":memory:"),
         "{values:?}"
     );
+}
+
+#[test]
+fn a_url_waits_for_the_driver_it_needs() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = driver_file(dir.path(), "duckdb", "sqlr-driver-duckdb");
+    let (deps, _driver) = deps_with(dir.path(), FakeScript::default());
+    let postgres = sqlr_driver_postgres::PostgresDriver::new();
+    deps.engine.drivers().register_shared(postgres);
+    deps.engine.configure_drivers(&dir.path().join("data"), 5);
+    let app = SqlrApp::new(deps, &egui::Context::default());
+    let mut h = Harness::builder()
+        .with_size((1400.0, 900.0))
+        .with_step_dt(0.01)
+        .build_ui_state(|ui, app: &mut SqlrApp| app.ui(ui), app);
+    h.run_steps(2);
+    h.state_mut().open_known_connection_for_tests("postgresql");
+    h.run_steps(3);
+    h.get(By::new().role(Role::TextInput).label("URL")).click();
+    h.run_steps(2);
+    h.event(egui::Event::Paste("duckdb:/data/shop.duckdb".into()));
+    h.run_steps(3);
+    h.get_by_label("Install it…").click();
+    wait_for_label(&mut h, "Install from file…");
+
+    // A wrong file is told as such, and the right one can still be chosen.
+    let wrong = dir.path().join("shop.csv");
+    std::fs::write(&wrong, "id,name\n1,Ada\n").unwrap();
+    h.state_mut().answer_driver_file(Some(wrong));
+    h.get_by_label("Install from file…").click_accesskit();
+    step_until(&mut h, "the wrong file to be refused", |h| {
+        let toasts = h.state().toast_texts();
+        toasts
+            .iter()
+            .any(|t| t.contains("shop.csv is not a driver file"))
+    });
+    h.state_mut().answer_driver_file(Some(archive));
+    h.get_by_label("Install from file…").click_accesskit();
+    wait_for_label(&mut h, "Install anyway");
+    h.get_by_label("Install anyway").click_accesskit();
+    step_until(&mut h, "the form to open on the driver", |h| {
+        let form = h.state().conn_dialog_form();
+        form.is_some_and(|(driver, _, _)| driver == "duckdb")
+    });
+    h.run_steps(3);
+    let (_, values, _) = h.state().conn_dialog_form().unwrap();
+    assert_eq!(values["path"], "/data/shop.duckdb");
+    // The form is in front.
+    assert!(h.query_by_label("Install from file…").is_none());
 }
 
 #[test]

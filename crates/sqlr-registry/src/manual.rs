@@ -75,13 +75,21 @@ impl Registry {
 }
 
 async fn read_manual_archive(file: &std::path::Path) -> Result<Vec<u8>, RegistryError> {
-    read_bounded_file(file, MAX_ARTIFACT_BYTES)
+    let bytes = read_bounded_file(file, MAX_ARTIFACT_BYTES)
         .await
         .map_err(|e| {
             if e.kind() == std::io::ErrorKind::InvalidData {
                 RegistryError::UnsafeArchive(e.to_string())
             } else {
-                e.into()
+                RegistryError::from(e)
             }
-        })
+        })?;
+    // Every gzip file starts so.
+    if !bytes.starts_with(&[0x1f, 0x8b]) {
+        let name = file.file_name().unwrap_or(file.as_os_str());
+        return Err(RegistryError::NotAnArchive(
+            name.to_string_lossy().into_owned(),
+        ));
+    }
+    Ok(bytes)
 }

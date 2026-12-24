@@ -49,6 +49,8 @@ pub enum FormAction {
     OtherDriver {
         scheme: String,
     },
+    /// The link beside a URL whose driver is not installed ([`FormState::missing_driver`]).
+    InstallDriver,
 }
 
 /// What the user can lose by closing the form. No `Debug`: it holds secrets.
@@ -86,6 +88,8 @@ pub struct FormState {
     pub url_error: Option<String>,
     /// The password of the entered URL went to the Password field.
     url_password_moved: bool,
+    /// The database of a URL whose driver is not installed: the URL box offers to.
+    pub missing_driver: Option<String>,
     /// A URL of another driver, as entered, for the caller to switch to.
     other_url: Option<String>,
     /// The next frame focuses the URL box, or the first empty field without one.
@@ -161,6 +165,7 @@ impl FormState {
             url: String::new(),
             url_error: None,
             url_password_moved: false,
+            missing_driver: None,
             other_url: None,
             focus_first: false,
             clean: None,
@@ -479,6 +484,7 @@ impl FormState {
     fn apply_url(&mut self, manifest: &DriverManifest, pasted: bool) -> Option<String> {
         self.url_error = None;
         self.url_password_moved = false;
+        self.missing_driver = None;
         self.other_url = None;
         let mut text = self.url.trim().to_string();
         if text.is_empty() {
@@ -672,6 +678,16 @@ fn field_edit(
                 })
                 .inner
             });
+            if value == ":memory:" {
+                ui.horizontal(|ui| {
+                    ui.add_space(FORM_LABEL_WIDTH + Spacing::M);
+                    ui.label(
+                        egui::RichText::new("Kept in memory: it is empty at every connection.")
+                            .small()
+                            .color(theme::palette(ui.ctx()).text_muted),
+                    );
+                });
+            }
         }
         FieldType::Choice(options) => {
             form_row(ui, &caption, |ui| {
@@ -755,7 +771,15 @@ fn url_box(ui: &mut egui::Ui, state: &mut FormState, manifest: &DriverManifest) 
             add(ui);
         });
     };
-    if let Some(error) = &state.url_error {
+    if let Some(name) = &state.missing_driver {
+        note(ui, &mut |ui| {
+            let error = theme::palette(ui.ctx()).error;
+            ui.colored_label(error, format!("The {name} driver is not installed."));
+            if ui.link("Install it…").clicked() {
+                action = FormAction::InstallDriver;
+            }
+        });
+    } else if let Some(error) = &state.url_error {
         note(ui, &mut |ui| {
             ui.colored_label(theme::palette(ui.ctx()).error, error);
         });
@@ -892,6 +916,7 @@ pub fn connection_form_body(
         state.url = sqlr_core::connection_url(&cfg, manifest).unwrap_or_default();
         state.url_error = None;
         state.url_password_moved = false;
+        state.missing_driver = None;
     }
 
     if tab == "Properties"

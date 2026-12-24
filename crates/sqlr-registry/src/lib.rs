@@ -46,6 +46,8 @@ pub enum RegistryError {
     NoBuildForPlatform { id: String, platform: String },
     #[error("not a usable driver archive: {0}")]
     UnsafeArchive(String),
+    #[error("{0} is not a driver file: drivers come as .tar.gz archives")]
+    NotAnArchive(String),
     #[error("the driver does not start: {0}")]
     Probe(DriverError),
     #[error("{id} {version} is already installed")]

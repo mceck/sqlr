@@ -424,6 +424,17 @@ fn form_file_field_emits_pick() {
 }
 
 #[test]
+fn an_in_memory_database_is_explained() {
+    let mut h = rich_harness();
+    let note = "Kept in memory: it is empty at every connection.";
+    assert!(h.query_by_label(note).is_none());
+    let values = &mut h.state_mut().state.values;
+    values.insert("path".into(), ":memory:".into());
+    h.run_steps(2);
+    h.get_by_label(note);
+}
+
+#[test]
 fn form_choice_field() {
     let mut h = rich_harness();
     assert_eq!(h.state().state.values["ssl_mode"], "disable");

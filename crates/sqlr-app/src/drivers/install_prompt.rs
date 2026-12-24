@@ -62,6 +62,17 @@ impl SqlrApp {
                 .any(|(_, state)| matches!(state, DriverJobState::Running { .. }))
     }
 
+    /// What the user calls the driver `id`: "DuckDB", or its id when nothing names it.
+    pub(super) fn driver_name(&self, id: &str) -> String {
+        if let Some(driver) = self.engine.drivers().get(id) {
+            return driver.manifest().name.clone();
+        }
+        sqlr_core::known_databases()
+            .iter()
+            .find(|db| db.driver() == Some(id))
+            .map_or_else(|| id.to_string(), |db| db.name.to_string())
+    }
+
     /// A sidecar driver's dialect is known only after its first connection: give it to the
     /// saved connections that were waiting for it (sort and filter, quoting, highlighting).
     fn adopt_new_dialects(&mut self) {
@@ -122,7 +133,10 @@ impl SqlrApp {
             self.drivers_ui.pending = None;
             self.notify_as(
                 ToastKind::Error,
-                format!("Could not install the {driver} driver: {message}"),
+                format!(
+                    "Could not install the {} driver: {message}",
+                    self.driver_name(&driver)
+                ),
             );
         }
     }

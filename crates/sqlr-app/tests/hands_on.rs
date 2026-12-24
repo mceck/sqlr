@@ -225,9 +225,11 @@ fn run(h: &mut App, line: &str, shots: &Path, out: &mut String) {
             }
         },
         // The answer of the next file dialog, which has no window here.
-        "file" => h
-            .state_mut()
-            .set_file_dialog_answer((!rest.is_empty()).then(|| rest.into())),
+        "file" => {
+            let path: Option<std::path::PathBuf> = (!rest.is_empty()).then(|| rest.into());
+            h.state_mut().answer_driver_file(path.clone());
+            h.state_mut().set_file_dialog_answer(path);
+        }
         "scroll" => {
             let v: Vec<f32> = rest
                 .split_whitespace()

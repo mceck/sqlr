@@ -47,6 +47,21 @@ async fn oversized_local_download_is_refused_before_opening_destination() {
 }
 
 #[tokio::test]
+async fn a_file_that_is_no_archive_is_told_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("shop.csv");
+    std::fs::write(&file, "id,name\n1,Ada\n").unwrap();
+    let error = registry(dir.path())
+        .install_manual(&file)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "shop.csv is not a driver file: drivers come as .tar.gz archives"
+    );
+}
+
+#[tokio::test]
 async fn manual_inspection_refuses_oversized_entries_before_skipping_their_body() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("oversized-entry.tar.gz");

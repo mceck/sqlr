@@ -66,7 +66,7 @@ The form's URL box accepts `scheme://[user@]host[:port][/database][?key=value&�
 - A password in the URL moves to the masked field: a `user:password@` part goes to the `password` field, and a parameter named like a secret field (or `pass`, `passwd`, `pwd`) to that field. The box keeps the URL without it and says "The password moved to the Password field". A parameter is only taken from a URL that was pasted whole, since a typed one is not complete at its first character.
 - A password that cannot be moved is refused with "Remove the password from the URL; enter it in the Password field": the Driver has no such secret field, the password holds an unescaped `/` or `?` so its end cannot be told, or the URL is still being typed. A parameter counts as a password when its name is `pass`, `apikey` or contains `password`, `passwd`, `pwd`, `secret` or `token`. The box then keeps only the redacted URL, so a password does not stay on screen.
 - Redaction replaces a password with `***`: the part after `user:`, password-like parameters, and the whole authority while it could still be a half-typed `user:password` (no `@` yet and text after the last `:` that is not a port). Error messages never echo the port text or an unbracketed IPv6 address, since either may be a password being typed.
-- The URL of a database whose driver is not installed (`mongodb://…`) changes nothing in the form; a line under the box names the driver to install from **More databases…**.
+- A URL of a Known database whose Driver is not installed (`duckdb:…`, `mongodb://…`, `jdbc:db2:…`) says "The `<name>` driver is not installed." with **Install it…**, which opens the Driver Manager on that Driver. The URL waits in memory, without its password on screen, and fills the form once the Driver is installed.
 - IPv6 hosts go in brackets (`[::1]:5432`). A file URL with another host (`sqlite://foo.db`) is refused, because it would name a file on another host or a path relative to the working directory.
 - Opening a saved Connection shows its URL rebuilt from its fields, without secrets. SQLite and DuckDB file URLs preserve relative paths and encode reserved path characters, so parsing the displayed URL selects the same file. A URL in the box is rebuilt in the same way when a field is edited, so the two never name different servers. Password redaction also covers malformed URLs whose scheme separator is missing.
 
@@ -112,6 +112,8 @@ The new-connection catalog ("More databases…") and the Databases matrix list e
 - **Planned**: BigQuery and Cassandra.
 
 ClickHouse uses the bundled Rust Driver for new Connections. Its welcome card opens the connection form directly. Saved Connections using `jdbc-clickhouse` retain that Driver and its settings.
+
+The search field of the catalog has the focus when it opens; Enter picks the first database found. A Database file field that holds `:memory:` says that the database is empty at every connection.
 
 Only what works is listed as working.
 
