@@ -20,7 +20,8 @@ pub(crate) struct ProfilesState {
 impl Shared {
     /// The secrets a session connects with: those given to `connect` (entered by the user),
     /// then, for a connection that saves its secrets, the keychain's for every other secret
-    /// field (the SSH ones included). Read once per `connect`; tab sessions reuse them.
+    /// field (the SSH ones included). A given empty value is an answer, an account without a
+    /// password: it is not looked up. Read once per `connect`; tab sessions reuse them.
     pub(crate) async fn connect_secrets(
         &self,
         cfg: &ConnectionConfig,
@@ -37,7 +38,7 @@ impl Shared {
         let missing: Vec<String> = with_ssh_fields(manifest.clone())
             .fields
             .into_iter()
-            .filter(|f| f.secret && given.0.get(&f.key).is_none_or(String::is_empty))
+            .filter(|f| f.secret && !given.0.contains_key(&f.key))
             .map(|f| f.key)
             .collect();
         let id = cfg.id.clone();

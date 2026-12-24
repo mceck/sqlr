@@ -90,12 +90,18 @@ fn entered_secrets_win_and_unsaved_ones_skip_the_keychain() {
     connected(&engine);
     assert_eq!(password(&fake.connects()[0].1), Some("typed"));
 
+    // An empty password is an answer too: the account has none, whatever was saved.
+    let empty = Secrets([("password".to_string(), String::new())].into());
+    engine.connect(config("c", "fake"), empty, dev());
+    assert!(wait_until(TIMEOUT, || fake.connects().len() == 2));
+    assert_eq!(password(&fake.connects()[1].1), Some(""));
+
     let mut unsaved = config("c", "fake");
     unsaved.save_secrets = false;
     let before = store.reads.lock().len();
     engine.connect(unsaved, Secrets::default(), dev());
-    assert!(wait_until(TIMEOUT, || fake.connects().len() == 2));
-    assert_eq!(password(&fake.connects()[1].1), None);
+    assert!(wait_until(TIMEOUT, || fake.connects().len() == 3));
+    assert_eq!(password(&fake.connects()[2].1), None);
     assert_eq!(store.reads.lock().len(), before);
 }
 
