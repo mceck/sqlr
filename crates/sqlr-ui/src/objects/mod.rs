@@ -449,6 +449,27 @@ impl ObjectEditorState {
         Some(column_types.iter().cloned().chain(own).collect())
     }
 
+    /// What a new object still misses to be one, instead of a problem.
+    fn next_step(&self) -> Option<&'static str> {
+        if !self.is_new() || self.name().trim().is_empty() {
+            return None;
+        }
+        match &self.after {
+            ObjectDef::Table(t) if t.columns.is_empty() => Some("Add the first column"),
+            ObjectDef::Index { table, index }
+                if !table.name.is_empty()
+                    && index.columns.is_empty()
+                    && index.definition.is_none() =>
+            {
+                Some("Add the first key column")
+            }
+            ObjectDef::Trigger(t) if !t.table.name.is_empty() && t.body.trim().is_empty() => {
+                Some("Write the trigger's action")
+            }
+            _ => None,
+        }
+    }
+
     fn check(&self, column_types: &[String]) -> Vec<Problem> {
         let own = self.with_own_types(column_types);
         let column_types = own.as_deref().unwrap_or(column_types);
@@ -931,9 +952,8 @@ fn object_editor_body(
     let blocking = problems.iter().any(|p| p.error);
     let p = theme::palette(ui.ctx());
 
-    // Nothing is wrong yet with a table whose first column is still to be added.
-    let blank =
-        state.is_new() && matches!(&state.after, ObjectDef::Table(t) if t.columns.is_empty());
+    // Nothing is wrong yet with a new object whose first part is still to be added.
+    let next_step = state.next_step();
 
     let mut go_to = None;
     // Name line.
@@ -961,8 +981,8 @@ fn object_editor_body(
             ui.label(RichText::new("new").color(p.success));
         }
         // Beside the name, where it can come and go without moving what is being edited.
-        if blank {
-            caption(ui, "Add the first column");
+        if let Some(step) = next_step {
+            caption(ui, step);
         } else {
             go_to = problem_note(ui, &problems, state.tab);
         }
@@ -984,8 +1004,8 @@ fn object_editor_body(
                 "Apply the pending changes",
                 sqlr_core::ActionId::Apply,
             ));
-        let wrong = problems.iter().find(|p| p.error).filter(|_| !blank);
-        let apply = match ctx.apply_blocked.or(wrong.map(|p| p.text.as_str())) {
+        let wrong = problems.iter().find(|p| p.error).map(|p| p.text.as_str());
+        let apply = match ctx.apply_blocked.or(next_step).or(wrong) {
             Some(reason) => apply.on_disabled_hover_text(reason),
             None => apply,
         };
@@ -1267,10 +1287,10 @@ fn content(
             page_scroll(ui, |ui| properties::sequence_tab(ui, s, editing))
         }
         (ObjectSubTab::Definition, ObjectDef::Index { table, index }) => {
-            indexes::index_object_tab(ui, table, index, &editing.forms, ctx)
+            indexes::index_object_tab(ui, table, index, &editing.forms, ctx, is_new)
         }
         (ObjectSubTab::Definition, ObjectDef::Trigger(t)) => {
-            triggers::trigger_object_tab(ui, t, &editing.forms, ctx)
+            triggers::trigger_object_tab(ui, t, &editing.forms, ctx, is_new)
         }
         _ => {
             caption(ui, "Nothing to edit here");

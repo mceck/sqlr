@@ -48,11 +48,25 @@ pub(super) fn indexes_tab(
     ui.add_space(Spacing::S);
     let names: Vec<String> = indexes.iter().map(index_label).collect();
     master_detail(ui, "indexes", &names, selected, "No indexes", |ui, i| {
-        index_form(ui, &mut indexes[i], columns, forms, syntax, "index");
+        index_form(
+            ui,
+            &mut indexes[i],
+            columns,
+            forms,
+            syntax,
+            "index",
+            |ui, i| {
+                caption(ui, "Name");
+                let name = TextEdit::singleline(&mut i.name).desired_width(240.0);
+                let name = text_field(ui, name);
+                take_new_part_focus(ui, &name, &i.name);
+            },
+        );
     });
 }
 
-/// The fields of one index; `columns` are the table's columns.
+/// The fields of one index; `columns` are the table's columns and `head` draws the first
+/// row: the name of a table's index, the table of a standalone one.
 pub(super) fn index_form(
     ui: &mut egui::Ui,
     index: &mut IndexDef,
@@ -60,14 +74,11 @@ pub(super) fn index_form(
     forms: &EditingForms,
     syntax: &SqlSyntax,
     id: &str,
+    head: impl FnOnce(&mut egui::Ui, &mut IndexDef),
 ) {
     if let Some(definition) = index.definition.clone() {
         form_grid(ui, id, |ui| {
-            caption(ui, "Name");
-            text_field(
-                ui,
-                TextEdit::singleline(&mut index.name).desired_width(240.0),
-            );
+            head(ui, index);
             ui.end_row();
         });
         caption(
@@ -78,12 +89,7 @@ pub(super) fn index_form(
         return;
     }
     form_grid(ui, id, |ui| {
-        caption(ui, "Name");
-        let name = text_field(
-            ui,
-            TextEdit::singleline(&mut index.name).desired_width(240.0),
-        );
-        take_new_part_focus(ui, &name, &index.name);
+        head(ui, index);
         ui.end_row();
         check_field(ui, "Unique", &mut index.unique);
         ui.end_row();
@@ -184,24 +190,45 @@ pub(super) fn index_form(
     }
 }
 
-/// A standalone index: its table (chosen while it is new) and its fields.
+/// A standalone index: its table (chosen while it is new) and its fields. The editor's name
+/// line has its name.
 pub(super) fn index_object_tab(
     ui: &mut egui::Ui,
     table: &mut TableRef,
     index: &mut IndexDef,
     forms: &EditingForms,
     ctx: &ObjectEditorContext,
+    is_new: bool,
 ) {
-    form_grid(ui, "index_table", |ui| {
-        caption(ui, "Table");
-        table_picker(ui, "index_table_pick", table, ctx);
-        ui.end_row();
-    });
     let columns = ctx
         .columns_of(table)
         .map(<[String]>::to_vec)
         .unwrap_or_default();
-    index_form(ui, index, &columns, forms, &ctx.syntax, "index_object");
+    index_form(
+        ui,
+        index,
+        &columns,
+        forms,
+        &ctx.syntax,
+        "index_object",
+        |ui, _| table_row(ui, "index_table_pick", table, ctx, is_new),
+    );
+}
+
+/// The table of a standalone index or trigger: chosen while it is new, then only named.
+pub(super) fn table_row(
+    ui: &mut egui::Ui,
+    id: &str,
+    table: &mut TableRef,
+    ctx: &ObjectEditorContext,
+    is_new: bool,
+) {
+    caption(ui, "Table");
+    if is_new {
+        table_picker(ui, id, table, ctx);
+    } else {
+        ui.label(&table.name);
+    }
 }
 
 /// A picker over the catalog's tables; keeps the schema of `table` when it has one.

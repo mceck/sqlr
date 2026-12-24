@@ -103,7 +103,7 @@ impl CreateDialog {
 
     fn form(&mut self, ui: &mut egui::Ui) {
         {
-            let label = ui.label("Name");
+            let label = theme::field_label(ui, "Name");
             let field = text_edit(
                 ui,
                 TextEdit::singleline(&mut self.name).desired_width(f32::INFINITY),

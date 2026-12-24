@@ -3,7 +3,7 @@
 use egui::TextEdit;
 use sqlr_core::{EditingForms, SqlSyntax, TableRef, TriggerDef};
 
-use super::indexes::table_picker;
+use super::indexes::table_row;
 use super::{
     ObjectEditorContext, caption, check_field, choice, code_editor, expr_field, focus_new_part,
     form_grid, master_detail, part_name, take_new_part_focus, text_field,
@@ -51,7 +51,11 @@ pub(super) fn triggers_tab(
         .map(|t| format!("{} ({} {})", t.name, t.timing, t.events.join(" OR ")))
         .collect();
     master_detail(ui, "triggers", &names, selected, "No triggers", |ui, i| {
-        trigger_form(ui, &mut triggers[i], forms, syntax, "trigger");
+        trigger_form(ui, &mut triggers[i], forms, syntax, "trigger", |ui, t| {
+            caption(ui, "Name");
+            let name = text_field(ui, TextEdit::singleline(&mut t.name).desired_width(240.0));
+            take_new_part_focus(ui, &name, &t.name);
+        });
     });
 }
 
@@ -61,11 +65,10 @@ pub(super) fn trigger_form(
     forms: &EditingForms,
     syntax: &SqlSyntax,
     id: &str,
+    head: impl FnOnce(&mut egui::Ui, &mut TriggerDef),
 ) {
     form_grid(ui, id, |ui| {
-        caption(ui, "Name");
-        let name = text_field(ui, TextEdit::singleline(&mut t.name).desired_width(240.0));
-        take_new_part_focus(ui, &name, &t.name);
+        head(ui, t);
         ui.end_row();
         caption(ui, "Timing");
         choice(
@@ -119,17 +122,16 @@ pub(super) fn trigger_form(
     code_editor(ui, &mut t.body, syntax, 8, &forms.trigger_action);
 }
 
-/// A standalone trigger: its table (chosen while it is new) and its fields.
+/// A standalone trigger: its table (chosen while it is new) and its fields. The editor's
+/// name line has its name.
 pub(super) fn trigger_object_tab(
     ui: &mut egui::Ui,
     t: &mut TriggerDef,
     forms: &EditingForms,
     ctx: &ObjectEditorContext,
+    is_new: bool,
 ) {
-    form_grid(ui, "trigger_table", |ui| {
-        caption(ui, "Table");
-        table_picker(ui, "trigger_table_pick", &mut t.table, ctx);
-        ui.end_row();
+    trigger_form(ui, t, forms, &ctx.syntax, "trigger_object", |ui, t| {
+        table_row(ui, "trigger_table_pick", &mut t.table, ctx, is_new);
     });
-    trigger_form(ui, t, forms, &ctx.syntax, "trigger_object");
 }

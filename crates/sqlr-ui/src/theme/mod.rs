@@ -155,10 +155,10 @@ pub fn primary_button_state(
 }
 
 /// A field caption, shown above its field in dialogs.
-pub fn field_label(ui: &mut egui::Ui, text: &str) {
+pub fn field_label(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let muted = palette(ui.ctx()).text_muted;
     ui.add_space(Spacing::XS);
-    ui.label(egui::RichText::new(text).color(muted));
+    ui.label(egui::RichText::new(text).color(muted))
 }
 
 /// A section title inside a dialog or a panel.

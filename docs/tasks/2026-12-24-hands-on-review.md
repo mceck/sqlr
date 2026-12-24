@@ -313,3 +313,4 @@ Ticked when fixed.
 - [x] Applying a change to a table whose Data page (or an Open data tab) had more rows to load waited for ever: the app's own open cursor kept the table locked. The same with a DDL typed in another tab, and with a clean Manual transaction. "Applying…" had no way out.
 - [x] A refused Drop said "other objects depend on it" without naming them, closed the question and left the user to start again to choose Cascade. Failed single statements said "Statement 1 of 1 failed".
 - [x] An editor left open on an object renamed or dropped in the explorer kept the old name and then showed a bare "not found" stuck to the window's edge; the renamed row lost its selection.
+- [x] A new index or trigger opened with a red error, showed its name twice and had its Table field out of line with the others.

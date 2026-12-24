@@ -127,6 +127,37 @@ fn pending(h: &mut Harness<'static, App>) -> usize {
     h.state_mut().state.pending()
 }
 
+/// The name is in the editor's first line only, and what is still to do is no error.
+#[test]
+fn a_new_index_or_trigger_says_what_comes_next() {
+    let index = ObjectDef::Index {
+        table: t("orders"),
+        index: sqlr_core::IndexDef {
+            name: "orders_new".into(),
+            ..Default::default()
+        },
+    };
+    let trigger = ObjectDef::Trigger(sqlr_core::TriggerDef {
+        name: "orders_new".into(),
+        table: t("orders"),
+        timing: "BEFORE".into(),
+        events: vec!["INSERT".into()],
+        for_each_row: true,
+        condition: None,
+        body: String::new(),
+    });
+    for (def, step) in [
+        (index, "Add the first key column"),
+        (trigger, "Write the trigger's action"),
+    ] {
+        let mut h = harness(orders(&["id"]), editing(true));
+        h.state_mut().state = ObjectEditorState::new_object(def);
+        h.run_steps(3);
+        h.get_by_label(step);
+        assert_eq!(h.get_all(field("orders_new")).count(), 1, "{step}");
+    }
+}
+
 #[test]
 fn column_edit_produces_alter_change() {
     let mut h = harness(orders(&["id", "total"]), editing(true));
