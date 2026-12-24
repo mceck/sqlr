@@ -99,6 +99,7 @@ fn editing() -> ObjectEditing {
 fn forms() -> sqlr_core::EditingForms {
     let list = |items: &[&str]| items.iter().map(|i| i.to_string()).collect::<Vec<_>>();
     sqlr_core::EditingForms {
+        identities: vec![sqlr_core::Identity::AutoIncrement],
         index_methods: list(&["CLUSTERED", "NONCLUSTERED"]),
         deferrable: false,
         on_update: list(&["NO ACTION", "CASCADE", "SET NULL", "SET DEFAULT"]),

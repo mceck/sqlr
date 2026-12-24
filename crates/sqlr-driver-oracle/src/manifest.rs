@@ -78,6 +78,7 @@ fn editing() -> ObjectEditing {
 fn forms() -> sqlr_core::EditingForms {
     let list = |items: &[&str]| items.iter().map(|i| i.to_string()).collect::<Vec<_>>();
     sqlr_core::EditingForms {
+        identities: vec![sqlr_core::Identity::Always, sqlr_core::Identity::ByDefault],
         index_methods: list(&["NORMAL", "BITMAP"]),
         index_where: false,
         index_include: false,

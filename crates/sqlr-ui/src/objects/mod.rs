@@ -505,21 +505,41 @@ impl ObjectEditorState {
     }
 }
 
-/// The base of a type name (`varchar(20)` → `varchar`), lowercase.
+/// The first word of a type name (`varchar(20)` → `varchar`, `int unsigned` → `int`),
+/// lowercase.
 fn type_base(type_name: &str) -> String {
     type_name
-        .split('(')
+        .trim()
+        .split(|c: char| c == '(' || c.is_whitespace())
         .next()
         .unwrap_or("")
-        .trim()
         .to_lowercase()
 }
 
-/// `type_name` is one of the suggestions (or there are none).
+/// Short names most databases take for their types; the server has the last word.
+const COMMON_TYPES: [&str; 14] = [
+    "int",
+    "int2",
+    "int4",
+    "int8",
+    "serial",
+    "bigserial",
+    "decimal",
+    "numeric",
+    "float",
+    "char",
+    "varchar",
+    "bool",
+    "boolean",
+    "timestamptz",
+];
+
+/// `type_name` starts like one of the suggestions (or there are none).
 pub(crate) fn known_type(type_name: &str, column_types: &[String]) -> bool {
     let base = type_base(type_name);
     column_types.is_empty()
         || base.ends_with("[]")
+        || COMMON_TYPES.contains(&base.as_str())
         || column_types.iter().any(|t| type_base(t) == base)
 }
 
@@ -551,7 +571,7 @@ fn table_problems(t: &TableDef, column_types: &[String], out: &mut Vec<Problem>)
             on(Problem::error(format!("Column \"{}\" has no type", c.name)));
         } else if !known_type(&c.type_name, column_types) {
             on(Problem::warning(format!(
-                "Unknown type \"{}\" for column \"{}\"",
+                "Check the type \"{}\" of column \"{}\": it is not a usual one",
                 c.type_name, c.name
             )));
         }

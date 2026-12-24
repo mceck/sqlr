@@ -170,6 +170,55 @@ fn rename_all(names: &[String], renames: &HashMap<&str, &str>) -> Vec<String> {
         .collect()
 }
 
+/// Whether `new` is the constraint `old` the server has. One written without a name got one
+/// from the server, which also prints its condition its own way: without this, a constraint
+/// that an interrupted Apply did add would be dropped and added again.
+fn same_constraint(old: &ConstraintDef, new: &ConstraintDef) -> bool {
+    /// A condition without its outer parentheses, quotes, spaces and letter case.
+    fn plain(expression: &str) -> String {
+        let mut text = expression.trim();
+        while let Some(inner) = text.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
+            let mut depth = 0i32;
+            let closes_early = inner.chars().any(|c| {
+                depth += i32::from(c == '(') - i32::from(c == ')');
+                depth < 0
+            });
+            if closes_early {
+                break;
+            }
+            text = inner.trim();
+        }
+        text.chars()
+            .filter(|c| !c.is_whitespace() && !matches!(c, '`' | '"' | '[' | ']'))
+            .flat_map(char::to_lowercase)
+            .collect()
+    }
+    if old == new {
+        return true;
+    }
+    if new.name().is_some() || old.name().is_none() {
+        return false;
+    }
+    let unnamed = |c: &ConstraintDef| {
+        let mut c = c.clone();
+        match &mut c {
+            ConstraintDef::Check { name, expression } => {
+                *name = None;
+                // A text keeps its spaces and case.
+                if !expression.contains('\'') {
+                    *expression = plain(expression);
+                }
+            }
+            ConstraintDef::PrimaryKey { name, .. }
+            | ConstraintDef::Unique { name, .. }
+            | ConstraintDef::ForeignKey { name, .. }
+            | ConstraintDef::Raw { name, .. } => *name = None,
+        }
+        c
+    };
+    unnamed(old) == unnamed(new)
+}
+
 /// `c` with its own-table column names renamed.
 fn renamed_constraint(c: &ConstraintDef, renames: &HashMap<&str, &str>) -> ConstraintDef {
     let mut c = c.clone();
@@ -232,12 +281,17 @@ pub fn diff_table(before: &TableDef, after: &TableDef) -> Vec<SchemaChange> {
         .collect();
     let dropped_constraints: Vec<&ConstraintDef> = old_constraints
         .iter()
-        .filter(|c| !after.constraints.contains(c))
+        .filter(|old| {
+            !after
+                .constraints
+                .iter()
+                .any(|new| same_constraint(old, new))
+        })
         .collect();
     let added_constraints: Vec<&ConstraintDef> = after
         .constraints
         .iter()
-        .filter(|c| !old_constraints.contains(c))
+        .filter(|new| !old_constraints.iter().any(|old| same_constraint(old, new)))
         .collect();
 
     // Indexes: unchanged, renamed (same definition, new name), dropped or added.
@@ -849,6 +903,33 @@ mod tests {
             c,
             SchemaChange::Create(ObjectDef::Trigger(t)) if t.body == "EXECUTE FUNCTION g()"
         )));
+    }
+
+    #[test]
+    fn a_constraint_the_server_named_is_not_added_again() {
+        let check = |name: Option<&str>, expression: &str| ConstraintDef::Check {
+            name: name.map(String::from),
+            expression: expression.into(),
+        };
+        let unique = |name: Option<&str>| ConstraintDef::Unique {
+            name: name.map(String::from),
+            columns: vec!["total".into()],
+        };
+        let mut before = base();
+        before.constraints = vec![
+            check(Some("orders_chk_1"), "((`total` < 100))"),
+            unique(Some("total")),
+        ];
+        let mut after = base();
+        after.constraints = vec![check(None, "Total < 100"), unique(None)];
+        assert_eq!(diff_table(&before, &after), []);
+        for other in ["total < 10", "(total < 100) or (total > 200)"] {
+            after.constraints[0] = check(None, other);
+            assert_eq!(diff_table(&before, &after).len(), 2, "{other}");
+        }
+        // Another name is another constraint.
+        after.constraints[0] = check(Some("mine"), "((`total` < 100))");
+        assert_eq!(diff_table(&before, &after).len(), 2);
     }
 
     #[test]

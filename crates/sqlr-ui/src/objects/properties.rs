@@ -279,21 +279,32 @@ fn bound_hint(partition_by: Option<&str>) -> &'static str {
 }
 
 fn number(ui: &mut egui::Ui, value: &mut Option<i64>, hint: &str) {
+    number_field(ui, value, hint, 160.0);
+}
+
+pub(super) fn number_field(
+    ui: &mut egui::Ui,
+    value: &mut Option<i64>,
+    hint: &str,
+    width: f32,
+) -> egui::Response {
     let mut text = value.map(|v| v.to_string()).unwrap_or_default();
     let ok = text.is_empty() || text.parse::<i64>().is_ok();
     let mut edit = TextEdit::singleline(&mut text)
-        .desired_width(160.0)
+        .desired_width(width)
         .hint_text(hint);
     if !ok {
         edit = edit.text_color(theme::palette(ui.ctx()).error);
     }
-    if text_field(ui, edit).changed() {
+    let response = text_field(ui, edit);
+    if response.changed() {
         if text.trim().is_empty() {
             *value = None;
         } else if let Ok(v) = text.trim().parse() {
             *value = Some(v);
         }
     }
+    response
 }
 
 /// A sequence's fields; only a new sequence changes them (existing ones are renamed and

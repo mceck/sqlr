@@ -148,7 +148,16 @@ fn editing() -> ObjectEditing {
             "json",
             "jsonb",
             "bytea",
+            "xml",
             "inet",
+            "cidr",
+            "macaddr",
+            "money",
+            "bit(8)",
+            "point",
+            "tsvector",
+            "int4range",
+            "tstzrange",
             "integer[]",
             "text[]",
         ]
@@ -159,6 +168,7 @@ fn editing() -> ObjectEditing {
         column_order: false,
         // PostgreSQL has everything the forms offer.
         forms: sqlr_core::EditingForms {
+            identities: vec![sqlr_core::Identity::Always, sqlr_core::Identity::ByDefault],
             options: Some(options()),
             ..Default::default()
         },

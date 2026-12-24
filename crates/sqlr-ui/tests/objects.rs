@@ -606,6 +606,99 @@ fn the_types_a_table_already_has_are_no_problem() {
 }
 
 #[test]
+fn a_column_is_numbered_the_ways_the_driver_has() {
+    let mut own = editing(true);
+    own.forms.identities = vec![sqlr_core::Identity::AutoIncrement];
+    let mut h = harness(orders(&["id"]), own);
+    h.get_all_by_role(Role::ComboBox).next().unwrap().click();
+    h.run_steps(3);
+    h.get_by_label("Auto increment");
+    assert!(h.query_by_label("Always").is_none());
+    assert!(h.query_by_label("By default").is_none());
+}
+
+/// What is wrong shows in a line that is always there: the tabs stay under the mouse.
+#[test]
+fn a_problem_does_not_move_the_tabs() {
+    let mut h = harness(orders(&["id", "total"]), editing(true));
+    let before = h.get_by_label("Foreign keys").rect();
+    for name in ["total", "id"] {
+        h.get(field(name)).click();
+        h.run_steps(2);
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.key_press(Key::Backspace);
+        h.run_steps(3);
+    }
+    h.get_by_label("Column 1 has no name (and 1 more)");
+    assert_eq!(h.get_by_label("Foreign keys").rect(), before);
+}
+
+/// MySQL indexes a long text by its first characters.
+#[test]
+fn an_index_takes_a_prefix_length_where_the_database_has_it() {
+    for has in [true, false] {
+        let mut own = editing(true);
+        own.create.push(ObjectKind::Index);
+        own.forms.index_prefix = has;
+        let mut h = harness(orders(&["id"]), own);
+        h.get_by_label("Indexes").click();
+        h.run_steps(2);
+        h.get_by_label("Add index").click();
+        h.run_steps(3);
+        assert_eq!(h.query_by_label("Prefix length").is_some(), has);
+        if has {
+            h.get_by_label("Prefix length").click();
+            h.run_steps(2);
+            h.event(Event::Text("12".into()));
+            h.run_steps(2);
+            let changes = h.state_mut().state.changes().to_vec();
+            assert!(
+                matches!(&changes[..], [SchemaChange::AddIndex { index, .. }]
+                    if index.columns[0].prefix == Some(12)),
+                "{changes:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_a_type_nobody_uses_here_is_doubted() {
+    let column = |type_name: &str| ColumnDef {
+        name: type_name.into(),
+        type_name: type_name.into(),
+        ..Default::default()
+    };
+    let suggested = [
+        "int".to_string(),
+        "double precision".into(),
+        "timestamp".into(),
+    ];
+    let mut def = TableDef::new(t("things"));
+    // The server gave this one, so it knows it.
+    def.columns = vec![column("shop.mood")];
+    let mut state = ObjectEditorState::new(ObjectDef::Table(def.clone()));
+    for known in [
+        "shop.mood",
+        "INT(11) unsigned",
+        "timestamp(3) without time zone",
+    ] {
+        def.columns.push(column(known));
+    }
+    def.columns[1].name = "again".into();
+    state.after = ObjectDef::Table(def.clone());
+    assert_eq!(state.problems(&suggested), []);
+    def.columns.push(column("intt"));
+    state.after = ObjectDef::Table(def);
+    let problems = state.problems(&suggested);
+    assert_eq!(problems.len(), 1);
+    assert!(!problems[0].error);
+    assert_eq!(
+        problems[0].text,
+        "Check the type \"intt\" of column \"intt\": it is not a usual one"
+    );
+}
+
+#[test]
 fn new_object_counts_its_creation_and_validates() {
     let mut def = TableDef::new(t("fresh"));
     def.columns.clear();

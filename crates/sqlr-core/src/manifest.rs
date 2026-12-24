@@ -1,6 +1,6 @@
 //! Static description of a driver: identity, capabilities and connection form.
 
-use crate::schema::ObjectKind;
+use crate::schema::{Identity, ObjectKind};
 
 /// The shape of a driver's data and operations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -135,8 +135,12 @@ pub struct ObjectEditing {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct EditingForms {
+    /// How the server can number a column.
+    pub identities: Vec<Identity>,
     /// Index methods to choose from (`btree`, `FULLTEXT`…); empty when there is no choice.
     pub index_methods: Vec<String>,
+    /// An index can take only the first characters of a column.
+    pub index_prefix: bool,
     /// Indexes take a `WHERE` condition.
     pub index_where: bool,
     /// Indexes take `INCLUDE` columns.
@@ -215,7 +219,13 @@ impl Default for EditingForms {
             "SET DEFAULT",
         ]);
         Self {
+            identities: vec![
+                Identity::Always,
+                Identity::ByDefault,
+                Identity::AutoIncrement,
+            ],
             index_methods: list(&["btree", "hash", "gin", "gist", "spgist", "brin"]),
+            index_prefix: false,
             index_where: true,
             index_include: true,
             deferrable: true,

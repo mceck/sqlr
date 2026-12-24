@@ -118,7 +118,7 @@ impl ObjectRef {
 }
 
 /// How the server fills a column's value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Identity {
     /// `GENERATED ALWAYS AS IDENTITY`: written values are refused.
     Always,

@@ -109,6 +109,7 @@ fn editing() -> ObjectEditing {
 fn forms() -> sqlr_core::EditingForms {
     let list = |items: &[&str]| items.iter().map(|i| i.to_string()).collect::<Vec<_>>();
     sqlr_core::EditingForms {
+        identities: vec![sqlr_core::Identity::AutoIncrement],
         index_methods: Vec::new(),
         index_include: false,
         trigger_events: list(&["INSERT", "UPDATE", "DELETE"]),

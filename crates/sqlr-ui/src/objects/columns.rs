@@ -478,7 +478,7 @@ fn column_row(
             *selected = Some(i);
         }
         if !known {
-            response.on_hover_text("Not a type this database suggests");
+            response.on_hover_text("Not a usual type of this database");
         } else if !response.has_focus() {
             on_hover_if_cut(ui, response, &c.type_name);
         }
@@ -529,12 +529,8 @@ fn column_row(
             .width(W_IDENTITY - 22.0)
             .selected_text(identity_label(c.identity))
             .show_ui(ui, |ui| {
-                for identity in [
-                    None,
-                    Some(Identity::Always),
-                    Some(Identity::ByDefault),
-                    Some(Identity::AutoIncrement),
-                ] {
+                let offered = editing.forms.identities.iter().copied().map(Some);
+                for identity in std::iter::once(None).chain(offered) {
                     ui.selectable_value(&mut c.identity, identity, identity_label(identity));
                 }
             })

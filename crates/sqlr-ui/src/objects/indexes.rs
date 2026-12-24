@@ -170,6 +170,17 @@ pub(super) fn index_form(
                 part.expr = columns[c].clone();
                 part.expression = false;
             }
+            if forms.index_prefix || part.prefix.is_some() {
+                let mut length = part.prefix.map(i64::from);
+                let field = super::properties::number_field(ui, &mut length, "whole", 60.0)
+                    .on_hover_text("Index only this many characters of the column");
+                field.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, "Prefix length")
+                });
+                part.prefix = length
+                    .and_then(|n| u32::try_from(n).ok())
+                    .filter(|n| *n > 0);
+            }
             ui.checkbox(&mut part.desc, "descending");
             if icons::row_button(ui, icons::CLOSE, "Remove").clicked() {
                 remove = Some(k);
