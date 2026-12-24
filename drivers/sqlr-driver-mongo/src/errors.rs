@@ -71,7 +71,8 @@ fn auth_message(message: &str) -> String {
     if message.contains("Authentication failed") {
         "Authentication failed: check the user, the password and the authentication database".into()
     } else {
-        format!("Authentication failed: {message}")
+        let reason = message.trim_start_matches("SCRAM failure: ");
+        format!("Authentication failed: {reason}")
     }
 }
 
@@ -86,8 +87,8 @@ mod tests {
             "Authentication failed: check the user, the password and the authentication database"
         );
         assert_eq!(
-            auth_message("no mechanism"),
-            "Authentication failed: no mechanism"
+            auth_message("SCRAM failure: no password supplied"),
+            "Authentication failed: no password supplied"
         );
     }
 

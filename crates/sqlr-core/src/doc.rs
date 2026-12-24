@@ -149,7 +149,16 @@ impl DocValue {
     /// Reads relaxed or canonical Extended JSON text, also accepting the mongo shell's
     /// literals (`ObjectId("…")`, unquoted keys, comments, …). Duplicate keys are kept.
     pub fn from_relaxed_json(text: &str) -> Result<DocValue, crate::ShellError> {
-        crate::mongo_shell::parse_shell_value(text)
+        crate::mongo_shell::parse_shell_value(text).map_err(|e| {
+            // The shell parser speaks of statements; here only a value was written.
+            match e.message.split_once(" is not supported: variables") {
+                Some((word, _)) => crate::ShellError::new(
+                    format!("{word} is not a JSON value: text goes in double quotes"),
+                    e.position,
+                ),
+                None => e,
+            }
+        })
     }
 
     /// What this value holds that [`DocValue`] cannot write back without loss: drivers show
@@ -900,6 +909,16 @@ pub fn parse_iso_date(s: &str) -> Result<i64, DocParseError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bare_word_is_not_a_json_value() {
+        let e = DocValue::from_relaxed_json("{\"a\": oops}").unwrap_err();
+        assert_eq!(
+            e.message,
+            "`oops` is not a JSON value: text goes in double quotes"
+        );
+        assert_eq!(e.position, 6);
+    }
 
     #[test]
     fn parse_errors_keep_their_messages() {
