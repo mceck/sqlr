@@ -141,7 +141,7 @@ fn history_shows_loading_and_entries() {
 fn history_double_click_opens() {
     let e = entry(7, "select *\nfrom orders", HistoryOutcome::Rows(500));
     let mut h = history_harness(Some(vec![e.clone()]));
-    let pos = h.get_by_label("select *").rect().center();
+    let pos = h.get_by_label("select * from orders").rect().center();
     double_click_at(&mut h, pos);
     assert!(h.state().actions.contains(&HistoryAction::Open(e)));
 }
@@ -456,4 +456,61 @@ fn empty_snippets_can_be_created_from_the_empty_state() {
 fn empty_history_does_not_offer_a_destructive_action() {
     let h = history_harness(Some(Vec::new()));
     assert!(h.query_by_label("Clear history").is_none());
+}
+
+#[test]
+fn a_history_search_without_a_match_says_so() {
+    let mut h = history_harness(Some(Vec::new()));
+    h.get_by_label("No history");
+    h.state_mut().state.search = "nothing".into();
+    h.run_steps(2);
+    h.get_by_label("No matching queries");
+    assert!(h.query_by_label("No history").is_none());
+}
+
+#[test]
+fn history_columns_line_up() {
+    let mut other = entry(2, "select b", HistoryOutcome::Rows(123_456));
+    other.conn_id = "c2".into();
+    other.duration_ms = 62_000;
+    let h = history_harness(Some(vec![
+        entry(1, "select a", HistoryOutcome::Cancelled),
+        other,
+    ]));
+    let left = |label: &str| h.get_by_label(label).rect().left();
+    assert_eq!(left("select a"), left("select b"));
+    assert_eq!(left("local"), left("prod"));
+}
+
+#[test]
+fn history_works_from_the_keyboard() {
+    let mut h = history_harness(Some(vec![
+        entry(1, "select a", HistoryOutcome::Rows(1)),
+        entry(2, "select b", HistoryOutcome::Rows(1)),
+    ]));
+    h.get_by_role(egui::accesskit::Role::TextInput).click();
+    h.run_steps(2);
+    for _ in 0..2 {
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(2);
+    }
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    let opened: Vec<_> = h
+        .state()
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            HistoryAction::Open(e) => Some(e.id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, [2]);
+}
+
+#[test]
+fn snippets_of_another_connection_are_explained_without_a_filter() {
+    let h = snippets_harness(vec![snippet("1", "prod only", "", Some("elsewhere"))]);
+    h.get_by_label("No snippets for this connection");
+    assert!(h.query_by_label("No matching snippets").is_none());
 }

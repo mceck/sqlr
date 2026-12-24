@@ -188,15 +188,21 @@ pub fn snippets_panel(
         .collect();
     visible.sort_by_cached_key(|s| s.name.to_lowercase());
     if visible.is_empty() {
-        let text = if snippets.is_empty() {
-            "No snippets yet"
+        let (text, description) = if snippets.is_empty() {
+            (
+                "No snippets yet",
+                "Save SQL you use often, then open it or insert it into a query.",
+            )
+        } else if filter.is_empty() {
+            (
+                "No snippets for this connection",
+                "The saved ones belong to other connections: open a tab on one of them to see its snippets.",
+            )
         } else {
-            "No matching snippets"
-        };
-        let description = if snippets.is_empty() {
-            "Save SQL you use often, then open it or insert it into a query."
-        } else {
-            "Try a different filter or switch to the connection this snippet belongs to."
+            (
+                "No matching snippets",
+                "Try a different filter, or a tab on the connection the snippet belongs to.",
+            )
         };
         theme::empty_panel(ui, icons::SNIPPET, text, description);
         if snippets.is_empty() {

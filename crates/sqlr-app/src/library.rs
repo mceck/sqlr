@@ -87,6 +87,8 @@ impl SqlrApp {
             });
         });
         theme::hairline(ui);
+        // Keep the panel's height while the entries load.
+        ui.set_min_height(ui.available_height());
         ui.add_space(theme::Spacing::S);
         if let Some(view) = self.engine.history(HistoryChannel::Panel) {
             match view.entries {
@@ -153,9 +155,12 @@ impl SqlrApp {
         }
     }
 
-    /// Inserts `text` at the active editor's carets.
+    /// Inserts `text` at the active editor's carets; without an editor it opens in a new tab.
     pub(crate) fn insert_into_active(&mut self, text: &str) {
-        if let Some(tab) = self.active_tab() {
+        if !self.availability().editor {
+            let conn = self.active_tab().and_then(|t| t.conn.clone());
+            self.open_text(None, conn, text);
+        } else if let Some(tab) = self.active_tab() {
             tab.editor.insert_text(text);
             tab.editor.request_focus();
         }

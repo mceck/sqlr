@@ -712,7 +712,7 @@ impl SqlrApp {
                         push(
                             format!(
                                 "History: {}",
-                                first_line(sqlr_core::statement_line(&e.sql), HISTORY_LABEL_CHARS)
+                                first_line(&sqlr_core::statement_line(&e.sql), HISTORY_LABEL_CHARS)
                             ),
                             format!("{conn} · {}", format_when(e.started_at_ms)),
                             PaletteGroup::History,

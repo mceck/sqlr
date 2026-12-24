@@ -5,7 +5,7 @@
 
 use std::sync::OnceLock;
 
-use egui::{ComboBox, RichText, TextEdit};
+use egui::{ComboBox, Key, RichText, TextEdit};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use sqlr_core::{HistoryEntry, HistoryOutcome, HistoryQuery, statement_line};
@@ -15,7 +15,7 @@ use crate::theme::{self, Spacing, icons};
 
 /// Entries asked for per search.
 const SEARCH_LIMIT: usize = 200;
-/// Chars of the first SQL line shown in a row.
+/// Chars of a statement shown in a row.
 const LINE_CHARS: usize = 200;
 
 #[derive(Default)]
@@ -24,6 +24,8 @@ pub struct HistoryPanelState {
     /// The connection id to show; `None` shows every connection.
     pub conn_filter: Option<String>,
     selected: Option<i64>,
+    /// The selection moved by key: its row is scrolled into view.
+    reveal: bool,
     /// The `(search, conn_filter)` of the last emitted `Search`; `None` before the first.
     issued: Option<(String, Option<String>)>,
 }
@@ -51,13 +53,15 @@ pub fn history_panel(
     entries: Option<&[HistoryEntry]>,
 ) -> Vec<HistoryAction> {
     let mut actions = Vec::new();
+    let mut to_list = false;
     ui.horizontal_wrapped(|ui| {
-        crate::text_menu::text_edit(
+        let search = crate::text_menu::text_edit(
             ui,
             TextEdit::singleline(&mut state.search)
                 .hint_text("Search history")
                 .desired_width(ui.available_width().min(320.0)),
         );
+        to_list = search.has_focus() && ui.input(|i| i.key_pressed(Key::ArrowDown));
         let current = state
             .conn_filter
             .as_ref()
@@ -106,6 +110,15 @@ pub fn history_panel(
         });
         return actions;
     };
+    if entries.is_empty() && !state.search.trim().is_empty() {
+        theme::empty_panel(
+            ui,
+            icons::HISTORY,
+            "No matching queries",
+            "Try another search, or all connections.",
+        );
+        return actions;
+    }
     if entries.is_empty() {
         theme::empty_panel(
             ui,
@@ -121,16 +134,118 @@ pub fn history_panel(
         ui.vertical_centered(|ui| theme::hint(ui, &hint));
         return actions;
     }
-    let row_height = ui.spacing().interact_size.y;
-    egui::ScrollArea::vertical()
+    let list = ui.id().with("history_list");
+    if to_list {
+        ui.memory_mut(|m| m.request_focus(list));
+        select(state, entries, 0);
+    }
+    // A focusable place of no size: the rows are many and only some are drawn.
+    let corner = egui::Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO);
+    let focus = ui.interact(corner, list, egui::Sense::focusable_noninteractive());
+    if focus.has_focus() {
+        list_keys(ui, list, state, entries, to_list, &mut actions);
+    }
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let row_height = Spacing::ROW_TREE;
+    let mut area = egui::ScrollArea::vertical()
         .id_salt("history_rows")
-        .auto_shrink(false)
-        .show_rows(ui, row_height, entries.len(), |ui, range| {
-            for entry in &entries[range] {
-                entry_row(ui, state, conns, entry, &mut actions);
-            }
-        });
+        .auto_shrink(false);
+    if std::mem::take(&mut state.reveal)
+        && let Some(at) = position(state, entries)
+    {
+        let id = ui.make_persistent_id(egui::IdSalt::new("history_rows"));
+        let top = at as f32 * row_height;
+        let shown = egui::scroll_area::State::load(ui.ctx(), id).map_or(0.0, |s| s.offset.y);
+        let height = ui.available_height();
+        if top < shown {
+            area = area.vertical_scroll_offset(top);
+        } else if top + row_height > shown + height {
+            area = area.vertical_scroll_offset(top + row_height - height);
+        }
+    }
+    area.show_rows(ui, row_height, entries.len(), |ui, range| {
+        for entry in &entries[range] {
+            entry_row(ui, state, conns, entry, list, &mut actions);
+        }
+    });
     actions
+}
+
+fn position(state: &HistoryPanelState, entries: &[HistoryEntry]) -> Option<usize> {
+    let id = state.selected?;
+    entries.iter().position(|e| e.id == id)
+}
+
+fn select(state: &mut HistoryPanelState, entries: &[HistoryEntry], at: usize) {
+    state.selected = entries.get(at.min(entries.len() - 1)).map(|e| e.id);
+    state.reveal = true;
+}
+
+/// The arrows, Home, End and Page keys move the selection; Enter opens it.
+fn list_keys(
+    ui: &egui::Ui,
+    list: egui::Id,
+    state: &mut HistoryPanelState,
+    entries: &[HistoryEntry],
+    entered: bool,
+    actions: &mut Vec<HistoryAction>,
+) {
+    ui.memory_mut(|m| {
+        m.set_focus_lock_filter(
+            list,
+            egui::EventFilter {
+                vertical_arrows: true,
+                ..Default::default()
+            },
+        );
+    });
+    if entered {
+        return;
+    }
+    let page = ((ui.available_height() / Spacing::ROW_TREE) as usize).max(1);
+    let pressed = |key| ui.input(|i| i.key_pressed(key));
+    let at = position(state, entries);
+    let to = if pressed(Key::ArrowDown) {
+        Some(at.map_or(0, |i| i + 1))
+    } else if pressed(Key::ArrowUp) {
+        Some(at.map_or(0, |i| i.saturating_sub(1)))
+    } else if pressed(Key::PageDown) {
+        Some(at.map_or(0, |i| i + page))
+    } else if pressed(Key::PageUp) {
+        Some(at.map_or(0, |i| i.saturating_sub(page)))
+    } else if pressed(Key::Home) {
+        Some(0)
+    } else if pressed(Key::End) {
+        Some(entries.len() - 1)
+    } else {
+        None
+    };
+    if let Some(to) = to {
+        select(state, entries, to);
+    } else if pressed(Key::Enter)
+        && let Some(at) = at
+    {
+        actions.push(HistoryAction::Open(entries[at].clone()));
+    }
+}
+
+/// The widths of the columns before the statement, which takes the rest.
+const WHEN_W: f32 = 132.0;
+const CONN_W: f32 = 110.0;
+const TOOK_W: f32 = 60.0;
+const OUTCOME_W: f32 = 104.0;
+
+fn column<R>(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, ui.available_height()),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_width(width);
+            ui.set_max_width(width);
+            add(ui)
+        },
+    )
+    .inner
 }
 
 fn entry_row(
@@ -138,6 +253,7 @@ fn entry_row(
     state: &mut HistoryPanelState,
     conns: &[(String, String)],
     entry: &HistoryEntry,
+    list: egui::Id,
     actions: &mut Vec<HistoryAction>,
 ) {
     let palette = theme::palette(ui.ctx());
@@ -152,17 +268,17 @@ fn entry_row(
         egui::Sense::click(),
         |ui| {
             ui.add_space(Spacing::XS);
-            ui.add(plain(
-                RichText::new(format_when(entry.started_at_ms)).color(muted),
-            ));
+            let when = plain(RichText::new(format_when(entry.started_at_ms)).color(muted));
+            column(ui, WHEN_W, |ui| ui.add(when.truncate()));
             let conn = conns
                 .iter()
                 .find(|(id, _)| *id == entry.conn_id)
                 .map_or(entry.conn_id.as_str(), |(_, name)| name.as_str());
-            ui.add(plain(RichText::new(conn)));
-            ui.add(plain(
-                RichText::new(format_duration(entry.duration_ms)).color(muted),
-            ));
+            column(ui, CONN_W, |ui| {
+                ui.add(plain(RichText::new(conn)).truncate());
+            });
+            let took = plain(RichText::new(format_duration(entry.duration_ms)).color(muted));
+            column(ui, TOOK_W, |ui| ui.add(took.truncate()));
             let (icon, icon_color, badge, color) = match &entry.outcome {
                 HistoryOutcome::Rows(n) => (
                     icons::SUCCESS,
@@ -186,16 +302,17 @@ fn entry_row(
                     (icons::CANCELLED, muted, "cancelled".to_string(), muted)
                 }
             };
-            icons::paint(ui, icon, icon_color);
-            let badge = ui.add(plain(RichText::new(badge).small().color(color)));
+            let badge = column(ui, OUTCOME_W, |ui| {
+                icons::paint(ui, icon, icon_color);
+                ui.add(plain(RichText::new(badge).small().color(color)).truncate())
+            });
             if let HistoryOutcome::Failed(message) = &entry.outcome {
                 badge.on_hover_text(message);
             }
             ui.add(
-                plain(RichText::new(first_line(
-                    statement_line(&entry.sql),
-                    LINE_CHARS,
-                )))
+                plain(
+                    RichText::new(first_line(&statement_line(&entry.sql), LINE_CHARS)).monospace(),
+                )
                 .truncate(),
             )
             .on_hover_text(&entry.sql);
@@ -204,6 +321,7 @@ fn entry_row(
     .response;
     if response.clicked() {
         state.selected = Some(entry.id);
+        ui.memory_mut(|m| m.request_focus(list));
     }
     if response.double_clicked() {
         actions.push(HistoryAction::Open(entry.clone()));

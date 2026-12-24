@@ -262,12 +262,12 @@ pub(crate) fn confirm_modal(
     }
 }
 
-/// The first line of each statement, cut; at most `LISTED`, then how many more.
+/// Each statement on one line, cut; at most `LISTED`, then how many more.
 fn lines(statements: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = statements
         .iter()
         .take(LISTED)
-        .map(|s| sqlr_ui::first_line(sqlr_core::statement_line(s), LINE_CHARS).into_owned())
+        .map(|s| sqlr_ui::first_line(&sqlr_core::statement_line(s), LINE_CHARS).into_owned())
         .collect();
     if statements.len() > LISTED {
         out.push(format!("…and {} more", statements.len() - LISTED));

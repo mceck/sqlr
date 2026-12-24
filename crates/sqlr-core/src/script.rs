@@ -24,14 +24,58 @@ pub fn starts_routine(line: &str) -> bool {
     words.next().is_some_and(is_definition) && words.any(is_routine)
 }
 
-/// The line that names a statement in a list: the first one that is not a comment.
-pub fn statement_line(sql: &str) -> &str {
-    let mut start = 0;
+/// The most chars [`statement_line`] returns; every list cuts it further to its width.
+const STATEMENT_LINE_CHARS: usize = 500;
+
+/// The line that names a statement in a list: its start on one line, without comments. A
+/// text of comments alone is named by its first line.
+pub fn statement_line(sql: &str) -> String {
+    let mut line = OneLine::default();
+    let mut from = 0;
     SqlSyntax::ansi().lex_with(sql, LexState::Normal, &mut |token| {
-        start = token.start;
-        token.kind == TokenKind::Comment
+        if token.kind == TokenKind::Comment {
+            line.push(&sql[from..token.start]);
+            line.gap = true;
+            from = token.end;
+        } else {
+            line.push(&sql[from..token.end]);
+            from = token.end;
+        }
+        line.chars < STATEMENT_LINE_CHARS
     });
-    sql[start..].lines().next().unwrap_or_default().trim_end()
+    line.push(&sql[from..]);
+    if line.text.is_empty() {
+        line.push(sql.trim_start().lines().next().unwrap_or_default());
+    }
+    line.text
+}
+
+/// Text with every run of whitespace as one space, up to [`STATEMENT_LINE_CHARS`].
+#[derive(Default)]
+struct OneLine {
+    text: String,
+    chars: usize,
+    gap: bool,
+}
+
+impl OneLine {
+    fn push(&mut self, text: &str) {
+        for c in text.chars() {
+            if self.chars >= STATEMENT_LINE_CHARS {
+                return;
+            }
+            if c.is_whitespace() {
+                self.gap = true;
+                continue;
+            }
+            if std::mem::take(&mut self.gap) && !self.text.is_empty() {
+                self.text.push(' ');
+                self.chars += 1;
+            }
+            self.text.push(c);
+            self.chars += 1;
+        }
+    }
 }
 
 fn is_definition(word: &str) -> bool {
@@ -244,8 +288,16 @@ mod tests {
     }
 
     #[test]
-    fn a_statement_is_named_by_its_first_line_of_code() {
-        assert_eq!(statement_line("\n  select 1  \nfrom t"), "select 1");
+    fn a_statement_is_named_on_one_line_without_its_comments() {
+        assert_eq!(statement_line("\n  select 1  \nfrom t"), "select 1 from t");
+        assert_eq!(
+            statement_line("select\n    a, -- the key\n\tb\nfrom t;\n"),
+            "select a, b from t;"
+        );
+        assert_eq!(statement_line("select a/* x */from t"), "select a from t");
+        assert_eq!(statement_line("select 'a\n b'"), "select 'a b'");
+        let long = format!("select {}", "é, ".repeat(5000));
+        assert!(statement_line(&long).len() < 2000);
         assert_eq!(
             statement_line("-- why\n/* a\n b */ drop table t"),
             "drop table t"

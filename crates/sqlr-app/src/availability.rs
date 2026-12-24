@@ -13,7 +13,7 @@ use crate::{
 pub(crate) struct Availability {
     tab: bool,
     /// The active tab has a text that runs: a SQL or a document editor.
-    editor: bool,
+    pub(crate) editor: bool,
     sql: bool,
     running: bool,
     result: bool,
