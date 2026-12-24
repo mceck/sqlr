@@ -80,6 +80,7 @@ fn harness(def: TableDef, editing: ObjectEditing) -> Harness<'static, App> {
         .build_ui_state(
             |ui, app: &mut App| {
                 let ctx = ObjectEditorContext {
+                    applying: false,
                     tables: &app.tables,
                     schema: Some("public"),
                     no_tables: "Loading tables…",

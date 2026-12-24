@@ -253,6 +253,9 @@ pub struct FakeScript {
     /// When set, `execute` never answers for any SQL containing this text, not even when
     /// cancelled, as over a network that dropped without closing the socket.
     pub hang_matching: Option<String>,
+    /// When set, `execute` waits for a cancel for any SQL containing this text and then fails
+    /// with `ErrorKind::Cancelled`, as a statement that waits for another client's lock.
+    pub lock_matching: Option<String>,
     /// The dialect's `ddl_commits_transaction()` (MySQL-like).
     pub ddl_commits_transaction: bool,
     /// The dialect's `error_aborts_transaction()` (PostgreSQL-like); the dialect then also
@@ -1094,6 +1097,19 @@ impl RelationalConn for FakeConnection {
             return Err(DriverError::new(
                 ErrorKind::Connection,
                 "server closed the connection unexpectedly",
+            ));
+        }
+        if let Some(pattern) = &self.shared.script.lock_matching
+            && sql.contains(pattern.as_str())
+        {
+            let mut notified = pin!(self.shared.cancel.notified());
+            notified.as_mut().enable();
+            if !self.shared.cancelled.load(Ordering::SeqCst) {
+                notified.await;
+            }
+            return Err(DriverError::new(
+                ErrorKind::Cancelled,
+                "canceling statement due to user request",
             ));
         }
         if let Some(effect) = self.shared.ddl.effect(sql) {

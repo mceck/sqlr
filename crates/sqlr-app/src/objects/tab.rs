@@ -331,7 +331,9 @@ impl ObjectTab {
                     }
                 }
                 JobOutcome::Failed(e) => a.message = Some((e.message, true)),
-                JobOutcome::Cancelled => a.message = Some(("Cancelled".into(), true)),
+                JobOutcome::Cancelled => {
+                    a.message = Some(("Cancelled: nothing was applied".into(), true))
+                }
                 _ => {}
             }
         }
@@ -504,7 +506,9 @@ impl ObjectTab {
                     }
                 }
                 JobOutcome::Failed(e) => self.message = Some((e.message, true)),
-                JobOutcome::Cancelled => self.message = Some(("Cancelled".into(), true)),
+                JobOutcome::Cancelled => {
+                    self.message = Some(("Cancelled: nothing was applied".into(), true))
+                }
                 _ => {}
             }
         }
@@ -710,6 +714,7 @@ impl ObjectTab {
         });
         let message = self.message.as_ref().map(|(t, e)| (t.as_str(), *e));
         let ctx = ObjectEditorContext {
+            applying: self.apply.is_some(),
             tables: &tables,
             schema: self.object.schema.as_deref(),
             no_tables: &no_tables,

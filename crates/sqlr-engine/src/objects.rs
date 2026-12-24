@@ -254,8 +254,9 @@ impl Engine {
     /// Runs DDL `statements` (as a [`DdlGen`] wrote them) on the session `key`, in its execute
     /// order, as a [`JobKind::ApplyDdl`] job: [`JobOutcome::DdlApplied`] with the report,
     /// [`JobOutcome::Failed`] when it is refused (no live session, read-only, an open
-    /// transaction), or [`JobOutcome::Cancelled`] when cancelled before it started. A cancel
-    /// while it runs interrupts the running statement, which then fails.
+    /// transaction), or [`JobOutcome::Cancelled`] when cancelled and nothing was applied. A
+    /// cancel while it runs interrupts the running statement; what was applied before it is
+    /// in the report.
     pub fn apply_ddl(
         &self,
         key: &SessionKey,
@@ -464,7 +465,17 @@ impl Shared {
                         self.refresh_explorer(&key.conn, path);
                     }
                 }
-                JobOutcome::DdlApplied(report)
+                // The user stopped it and nothing stayed: that is no failure to explain.
+                let kept = |o: &DdlStepOutcome| *o == DdlStepOutcome::Applied;
+                if job.is_cancelled()
+                    && !report.ok()
+                    && report.control.is_empty()
+                    && !report.statements.iter().any(|(_, o)| kept(o))
+                {
+                    JobOutcome::Cancelled
+                } else {
+                    JobOutcome::DdlApplied(report)
+                }
             }
             Err(e) if e.kind == ErrorKind::Cancelled => JobOutcome::Cancelled,
             Err(e) => JobOutcome::Failed(e),
@@ -544,6 +555,7 @@ impl Shared {
             },
             _ => base,
         };
+        self.release_readers(key).await;
         // A cancel interrupts the statement that runs.
         job.set_cancel(Some(conn.cancel_handle()));
         let placements: Vec<Placement> = {

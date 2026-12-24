@@ -3319,6 +3319,9 @@ impl Shared {
         if let Some(entry) = self.inner.lock().results.get_mut(&q) {
             entry.ran_on = Some(Arc::downgrade(conn));
         }
+        if changes_schema(&stmt.class, dialect.syntax().is_ddl(sql)) {
+            self.release_readers(key).await;
+        }
         let outcome = rel.execute(sql).await;
         // A read on a connection the server closed while idle is run again on a new one.
         // The whole script must be a read: a batch whose first statement reads but which
@@ -3955,6 +3958,66 @@ impl Shared {
         self.stop(q).unwrap_or(PageEnd::More)
     }
 
+    /// Lets go of what the Connection's other sessions hold only because they read: a DDL
+    /// statement of `key` would wait for them without end. A Result with rows still to come
+    /// keeps its table locked (PostgreSQL's cursor, MySQL's metadata lock), and so does a
+    /// transaction that only read. The Result ends cut short and the transaction is rolled
+    /// back, as when a Clean transaction ends elsewhere. A session that is running, or whose
+    /// transaction needs a decision, is left alone.
+    pub(crate) async fn release_readers(self: &Arc<Self>, key: &SessionKey) {
+        let others: Vec<_> = {
+            let inner = self.inner.lock();
+            inner
+                .sessions
+                .iter()
+                .filter(|(k, s)| k.conn == key.conn && *k != key && s.is_connected())
+                .map(|(k, s)| (k.clone(), s.io.clone()))
+                .collect()
+        };
+        for (other, io) in others {
+            // Held while something runs there: that is not ours to stop.
+            let Ok(mut slot) = io.stream.try_lock() else {
+                continue;
+            };
+            let open = {
+                let mut inner = self.inner.lock();
+                inner
+                    .session(&other, &io)
+                    .filter(|s| s.active.is_none())
+                    .map(|s| {
+                        let conn = s.tx_conn.clone().or_else(|| s.conn.clone());
+                        (s.tx.is_open(), s.tx.needs_decision(), conn)
+                    })
+            };
+            let Some((in_transaction, undecided, conn)) = open else {
+                continue;
+            };
+            if undecided {
+                continue;
+            }
+            if let Some((owner, mut stream)) = slot.take() {
+                let _ = tokio::time::timeout(RELEASE_TIMEOUT, stream.close()).await;
+                self.mark_complete(owner);
+            }
+            if in_transaction && let Some(conn) = conn {
+                match tokio::time::timeout(RELEASE_TIMEOUT, run_sql(&conn, "ROLLBACK")).await {
+                    Ok(Ok(())) => {
+                        if let Some(s) = self.inner.lock().session(&other, &io) {
+                            s.tx.close(now_ms());
+                            s.tx_conn = None;
+                        }
+                        self.writes_ended(&other, WritesEnded::Undone);
+                    }
+                    Ok(Err(e)) => {
+                        self.on_error(&other, &io, &e);
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+        self.repaint();
+    }
+
     pub(crate) async fn close_stream(&self, io: Arc<SessionIo>, only: Option<QueryId>) {
         let mut slot = io.stream.lock().await;
         let Some(owner) = slot.as_ref().map(|(owner, _)| *owner) else {
@@ -4421,6 +4484,19 @@ pub(crate) fn log_query_settled(
 }
 
 /// Closes and drops the slot's stream if it belongs to `q`: what the server said last.
+/// How long a session may take to give up what it read before a DDL statement goes on.
+const RELEASE_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Whether a statement needs its tables to itself: DDL, and a `DROP` or `TRUNCATE`.
+fn changes_schema(class: &sqlr_core::StatementClass, ddl: bool) -> bool {
+    use sqlr_core::StatementClass;
+    match class {
+        StatementClass::Ddl => true,
+        StatementClass::Destructive(reason) => ddl || reason.starts_with("TRUNCATE"),
+        _ => ddl,
+    }
+}
+
 async fn close_if_owned(slot: &mut StreamSlot, q: QueryId) -> Vec<String> {
     if slot.as_ref().is_some_and(|(owner, _)| *owner == q)
         && let Some((_, mut stream)) = slot.take()

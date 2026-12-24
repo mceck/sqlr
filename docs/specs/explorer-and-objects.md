@@ -205,6 +205,8 @@ An apply is refused:
 - when the explorer session is read-only, or the tab's own Session, which is the one the toolbar's Read-only switch is about ("The session is read-only"); the same holds for grants and for the administration tabs;
 - when a transaction is open on the explorer session, or a transaction that wrote is open on another Session of the Connection, since it may hold locks the DDL would wait on ("A transaction is open in tab N: commit or roll back first"; a transaction that only read is ignored).
 
+An apply waits only for others, never for sqlr itself: before it runs, the Connection's other Sessions close the Results that still had rows to come (they end "stopped early", with **Run again**) and roll back a Clean transaction, since both keep the tables they read locked on the server. A Session that is running, or whose transaction needs a decision, is left alone. A DDL statement run from an Editor tab does the same. While it runs, **Cancel** beside "Applying…" stops the running statement, for example when another client holds a lock; when nothing was applied the editor says "Cancelled: nothing was applied" and keeps the edits.
+
 Once something was applied, the Connection's Catalog is invalidated and the Explorer paths the editor came from are reloaded (a loaded Node is browsed again; expanded descendants follow when shown). After a partial, non-transactional apply the editor reloads the definition and keeps the edits that did not apply as pending. A failed apply keeps every edit pending. A failed reload is shown in the editor.
 
 **Pending edits are never dropped silently.** Refreshing the definition, closing the tab, or reloading a stale Data page with pending edits asks first.

@@ -438,6 +438,69 @@ fn a_transaction_that_only_read_elsewhere_does_not_block_applies() {
         JobOutcome::DdlApplied(report) => assert!(report.ok(), "{report:?}"),
         other => panic!("{other:?}"),
     }
+    // It held the tables it read, and there was nothing in it to decide.
+    let tx = engine.transaction(&tab).unwrap();
+    assert_eq!(tx.phase, sqlr_engine::TxPhase::Idle);
+}
+
+/// A page with rows still to come keeps its table locked on the server: the DDL would wait
+/// for the app's own grid without end.
+#[test]
+fn ddl_lets_go_of_the_results_other_tabs_still_read() {
+    let script = FakeScript {
+        rows: 50,
+        ..editing_script(FakeScript::default())
+    };
+    for typed in [false, true] {
+        let (engine, fake) = setup(script.clone(), dev());
+        let reader = engine.session("c", Some(1));
+        let q = engine.execute_in(&reader, None, "select * from t".into(), 10);
+        let status = || engine.result(q).unwrap().read().status.clone();
+        assert!(wait_until(TIMEOUT, || status()
+            == sqlr_engine::QueryStatus::Ready { more: true }));
+        let closed = fake.closed_streams();
+        if typed {
+            let other = engine.session("c", Some(2));
+            let ddl = engine.execute_in(&other, None, "alter table t add b int".into(), 10);
+            assert!(wait_until(TIMEOUT, || matches!(
+                engine.result(ddl).unwrap().read().status,
+                sqlr_engine::QueryStatus::Ready { .. }
+            )));
+        } else {
+            apply(&engine, &["ALTER TABLE t ADD b int"], true);
+        }
+        assert_eq!(
+            status(),
+            sqlr_engine::QueryStatus::Ready { more: false },
+            "typed: {typed}"
+        );
+        assert!(engine.result(q).unwrap().read().cut_short);
+        assert!(fake.closed_streams() > closed);
+    }
+}
+
+#[test]
+fn a_cancelled_apply_that_changed_nothing_is_no_failure() {
+    let script = FakeScript {
+        lock_matching: Some("CREATE a".into()),
+        ..Default::default()
+    };
+    let (engine, fake) = setup(script, dev());
+    let id = engine.apply_ddl(
+        &SessionKey::meta("c"),
+        vec!["CREATE a".into()],
+        ApplyOptions {
+            transactional: true,
+            ..Default::default()
+        },
+    );
+    assert!(wait_until(TIMEOUT, || fake
+        .executed()
+        .iter()
+        .any(|s| s == "CREATE a")));
+    engine.cancel_job(id);
+    assert_eq!(finished(&engine, id), JobOutcome::Cancelled);
+    assert_eq!(fake.executed().last().map(String::as_str), Some("ROLLBACK"));
 }
 
 #[test]

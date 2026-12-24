@@ -71,6 +71,8 @@ pub enum ObjectEditorAction {
     /// Show the pending DDL in a dialog.
     Preview,
     Apply,
+    /// Stop the apply that runs.
+    CancelApply,
     /// Already applied to the state: `after` is `before` again.
     Revert,
     /// Load the definition again (pending edits are dropped).
@@ -95,6 +97,8 @@ pub enum ObjectEditorAction {
 
 /// What the editor shows besides its own state.
 pub struct ObjectEditorContext<'a> {
+    /// The pending changes are being applied.
+    pub applying: bool,
     /// Tables of the catalog with their columns: foreign key targets, index tables.
     pub tables: &'a [(TableRef, Vec<String>)],
     /// The schema the object is in: its tables are named without it.
@@ -1031,6 +1035,17 @@ fn object_editor_body(
         if let Some(busy) = ctx.busy {
             ui.spinner();
             caption(ui, busy);
+            if ctx.applying
+                && ui
+                    .button("Cancel")
+                    .on_hover_text(
+                        "Stop the statement that runs. A change waits while another client \
+                         holds a lock on the table.",
+                    )
+                    .clicked()
+            {
+                action = Some(ObjectEditorAction::CancelApply);
+            }
         }
     });
 

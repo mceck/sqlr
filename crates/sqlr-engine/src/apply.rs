@@ -108,6 +108,7 @@ impl Shared {
                 s.tx.close(crate::library::now_ms());
                 s.tx_conn = None;
             }
+            self.writes_ended(key, crate::tx::WritesEnded::Undone);
             // Say so: the changes made before the failure are gone with the rollback the
             // failed transaction could only end in.
             self.notice(format!(

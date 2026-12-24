@@ -240,7 +240,9 @@ impl UsersTab {
                 }
                 JobOutcome::DdlApplied(report) => self.message = Some((report.summary(), true)),
                 JobOutcome::Failed(e) => self.message = Some((e.message, true)),
-                JobOutcome::Cancelled => self.message = Some(("Cancelled".into(), true)),
+                JobOutcome::Cancelled => {
+                    self.message = Some(("Cancelled: nothing was applied".into(), true))
+                }
                 _ => {}
             }
         }

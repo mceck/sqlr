@@ -659,6 +659,11 @@ impl SqlrApp {
                 self.objects.preview = Some((key, statements));
             }
             ObjectEditorAction::Apply => self.apply_object_tab(key),
+            ObjectEditorAction::CancelApply => {
+                if let Some(job) = tab.apply {
+                    engine.cancel_job(job);
+                }
+            }
             ObjectEditorAction::Revert => tab.message = None,
             ObjectEditorAction::Refresh if tab.pending() + rows_pending > 0 => {
                 self.objects.discard = Some((key, Discard::Refresh));
