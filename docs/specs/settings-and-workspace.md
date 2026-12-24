@@ -49,7 +49,7 @@ The central area is a dockable tab area. Tabs can be reordered and split into si
 
 A tab holds an Editor script, an object editor, a result with its panes, an ER diagram, a migration script or another tool surface. Closing the last tab brings back the welcome screen.
 
-A tab's context menu closes it, the other tabs of its group, those to its left or right, or all of them; renames it (not an object's tab, which carries the object's name); splits it to the right or below its group; and moves it to its own window. With more tabs than fit, the strip scrolls to the tab that becomes active. The tab bar has no button that closes every tab: it sat beside "+" without a name. The neighbour closes use the clicked tab as the reference, are disabled when there is nothing on that side, and take the same path as the tab's close button, so an open transaction or pending edits are asked about first.
+A tab's context menu closes it, the other tabs of its group, those to its left or right, or all of them; renames it (not an object's tab, which carries the object's name); splits it to the right or below its group; and moves it to its own window. With more tabs than fit, the strip scrolls to the tab that becomes active, and keeps it in sight when the window or the panels beside it change size. The tab bar has no button that closes every tab: it sat beside "+" without a name. The neighbour closes use the clicked tab as the reference, are disabled when there is nothing on that side, and take the same path as the tab's close button, so an open transaction or pending edits are asked about first.
 
 ### Chrome
 

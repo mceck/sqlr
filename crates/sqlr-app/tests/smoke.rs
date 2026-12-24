@@ -1982,6 +1982,33 @@ fn the_active_tab_is_always_in_sight() {
     assert!(title(&h, 0).left() >= explorer, "{:?}", title(&h, 0));
 }
 
+/// A restored window starts with its tabs, and may get its saved size a frame later.
+#[test]
+fn the_active_tab_stays_in_sight_after_a_restart_and_in_a_narrower_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let tab = |i: usize| {
+        format!(
+            r#"{{"title":"a query {i}","tab":{{"Editor":{{"title":"a query {i}","conn":"c1","database":null,"text":"select {i}"}}}}}}"#
+        )
+    };
+    let tabs = (0..20).map(tab).collect::<Vec<_>>().join(",");
+    std::fs::write(
+        dir.path().join("open-tabs.json"),
+        format!(r#"{{"active":12,"tabs":[{tabs}]}}"#),
+    )
+    .unwrap();
+    let (mut h, _driver) = start_again(dir.path());
+    h.run_steps(5);
+    for width in [1400.0, 900.0] {
+        h.set_size(egui::vec2(width, 600.0));
+        h.run_steps(5);
+        let title = h.get_by_label("Tab: a query 12").rect();
+        let explorer = explorer_row(&h, "fake-conn").rect().right();
+        assert!(title.left() >= explorer, "{width}: {title:?}");
+        assert!(title.right() <= width, "{width}: {title:?}");
+    }
+}
+
 /// The restored tab nobody looked at yet opens in its place, not a second one beside it.
 #[test]
 fn opening_what_a_restored_tab_waits_for_does_not_open_it_twice() {
@@ -4760,4 +4787,33 @@ fn a_menu_command_leaves_the_keyboard_in_the_editor() {
     h.run_steps(3);
     type_text(&mut h, "z");
     assert_eq!(h.state_mut().active_text().unwrap(), "-- select 1xyz");
+}
+
+#[test]
+fn inserting_a_past_query_without_a_tab_opens_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(&dir);
+    replace_text(&mut h, "select 1");
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    step_until(&mut h, "the run", |h| {
+        h.query_all_by_label("Connected").next().is_some()
+    });
+    h.run_steps(5);
+    h.get_by_label("Toggle history panel").click();
+    step_until(&mut h, "the entry", |h| {
+        h.query_all_by_label("Insert into editor").next().is_some() || {
+            h.query_all_by_label("select 1").next().is_some()
+        }
+    });
+    press(&mut h, Modifiers::COMMAND, Key::W);
+    h.run_steps(3);
+    assert!(h.state_mut().active_text().is_none());
+    h.get_all_by_label("select 1")
+        .last()
+        .unwrap()
+        .click_secondary();
+    h.run_steps(3);
+    h.get_by_label("Insert into editor").click();
+    h.run_steps(3);
+    assert_eq!(h.state_mut().active_text().unwrap(), "select 1");
 }

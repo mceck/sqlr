@@ -202,7 +202,7 @@ pub struct SqlrApp {
     /// The tab whose name is being changed.
     pub(crate) tab_rename: Option<crate::tab_layout::TabRename>,
     /// The active tab of each group whose title was brought into sight.
-    revealed_tabs: std::collections::HashSet<u64>,
+    revealed_tabs: HashMap<u64, egui::Vec2>,
     /// Keeps the open tabs on disk for the next start.
     pub(crate) open_tabs: crate::open_tabs::OpenTabs,
     pub(crate) show_value_panel: bool,
@@ -1137,29 +1137,26 @@ impl SqlrApp {
         self.value_ui(ui);
     }
 
-    /// Scrolls the strip of each group whose active tab changed until its title is in
-    /// sight: with more tabs than fit, a new one opens beyond the edge.
-    fn reveal_active_tabs(
-        &mut self,
-        ctx: &egui::Context,
-        active: std::collections::HashSet<u64>,
-        titles: &HashMap<u64, egui::Rect>,
-    ) {
+    /// Scrolls the strip of each group whose active tab changed, or whose room did, until
+    /// its title is in sight: with more tabs than fit, a new one opens beyond the edge, and a
+    /// narrower window leaves it there.
+    fn reveal_active_tabs(&mut self, ctx: &egui::Context, titles: &HashMap<u64, egui::Rect>) {
         /// The room of the "+" button, at the right end of the strip.
         const ADD_BUTTON: f32 = 24.0;
-        let known = std::mem::replace(&mut self.revealed_tabs, active);
+        let known = std::mem::take(&mut self.revealed_tabs);
         for (_, leaf) in self.dock.iter_leaves_mut() {
             let Some(key) = leaf.tabs.get(leaf.active.0).map(|t| t.key) else {
                 continue;
             };
-            if known.contains(&key) {
-                continue;
-            }
             let Some(title) = titles.get(&key) else {
                 // Not drawn yet: next frame.
-                self.revealed_tabs.remove(&key);
                 continue;
             };
+            let room = egui::vec2(leaf.rect.width(), title.width());
+            self.revealed_tabs.insert(key, room);
+            if known.get(&key) == Some(&room) {
+                continue;
+            }
             let (left, right) = (leaf.rect.left(), leaf.rect.right() - ADD_BUTTON);
             let shift = if title.left() < left {
                 left - title.left()
@@ -1237,10 +1234,9 @@ impl SqlrApp {
             // It sits beside "+" and closes every tab; the tab menu has it by name.
             .show_leaf_close_all_buttons(false)
             .show_inside(ui, &mut viewer);
-        let active = std::mem::take(&mut viewer.active);
         let titles = std::mem::take(&mut viewer.title_rects);
         let commands = std::mem::take(&mut viewer.commands);
-        self.reveal_active_tabs(ui.ctx(), active, &titles);
+        self.reveal_active_tabs(ui.ctx(), &titles);
         // Grids outside the tabs (previews, dialogs) use the global formats.
         sqlr_ui::set_data_formats(ui.ctx(), self.formats.global().clone());
         // Applied with no result guard held: some of these lock the result.
