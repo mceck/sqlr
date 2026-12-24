@@ -429,7 +429,11 @@ impl SqlrApp {
         } else {
             Vec::new()
         };
-        let refresh = vec![node.map_or_else(NodePath::root, |n| n.path)];
+        // A new database is a sibling of the one its menu was opened on.
+        let refresh = vec![match node {
+            Some(node) if kind != ObjectKind::Database => node.path,
+            _ => NodePath::root(),
+        }];
         self.objects.create = Some(CreateDialog::new(
             conn, kind, schema, database, table, tables, refresh, &dialect,
         ));

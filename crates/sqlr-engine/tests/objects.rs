@@ -336,6 +336,39 @@ fn apply_refreshes_explorer_and_catalog() {
 }
 
 #[test]
+fn apply_reads_again_the_other_nodes_in_view() {
+    let (engine, _fake) = setup(FakeScript::default(), dev());
+    let schema = NodePath::root().child("s");
+    let tables = schema.child("tables");
+    for path in [NodePath::root(), schema.clone(), tables.clone()] {
+        engine.browse("c", path);
+    }
+    assert!(wait_until(TIMEOUT, || matches!(
+        engine.children("c", &tables),
+        Some(LoadState::Ready(_))
+    )));
+    let new = SchemaChange::Create(ObjectDef::Table(table("customers", &["id"])));
+    let statements = engine.preview_ddl("c", &[new]).unwrap();
+    let id = engine.apply_ddl(
+        &SessionKey::meta("c"),
+        statements,
+        ApplyOptions {
+            transactional: true,
+            database: None,
+            refresh: vec![schema.child("views")],
+            masking: None,
+        },
+    );
+    assert!(matches!(finished(&engine, id), JobOutcome::DdlApplied(_)));
+    assert!(wait_until(TIMEOUT, || {
+        match engine.children("c", &tables) {
+            Some(LoadState::Ready(nodes)) => nodes.iter().any(|n| n.name == "customers"),
+            _ => false,
+        }
+    }));
+}
+
+#[test]
 fn apply_refused_on_read_only() {
     let read_only = ConnectionProfile {
         read_only: true,

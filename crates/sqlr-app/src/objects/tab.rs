@@ -9,7 +9,9 @@ use sqlr_core::{
     AdminSupport, CatalogNeed, Dialect, Grant, ObjectDef, ObjectEditing, ObjectKind, ObjectRef,
     RelationKind, RoleDef, SchemaChange, SqlSyntax, SqlTemplate, TableRef, TableStats,
 };
-use sqlr_engine::{AdminQuery, AdminSnapshot, ApplyOptions, Engine, JobId, JobOutcome, SessionKey};
+use sqlr_engine::{
+    AdminQuery, AdminSnapshot, ApplyOptions, Engine, JobId, JobOutcome, LoadState, SessionKey,
+};
 use sqlr_ui::theme::{self, Spacing, icons};
 use sqlr_ui::{
     ObjectEditorAction, ObjectEditorContext, ObjectEditorState, ObjectSubTab, PickerGroup,
@@ -67,6 +69,9 @@ pub struct ObjectTab {
     admin: ObjectAdmin,
     /// The page to show once the definition loads (a reopened tab).
     open_on: Option<ObjectSubTab>,
+    /// A database was just created: once the explorer's root is read again, the message
+    /// says so if it does not list it.
+    find_in_tree: bool,
 }
 
 /// An object tab's administration: its grants per role (Permissions) and its statistics.
@@ -141,6 +146,7 @@ impl ObjectTab {
             tables: None,
             admin: ObjectAdmin::default(),
             open_on: None,
+            find_in_tree: false,
         }
     }
 
@@ -494,6 +500,8 @@ impl ObjectTab {
             match job {
                 JobOutcome::DdlApplied(report) if report.ok() => {
                     self.message = Some((report.summary(), false));
+                    self.find_in_tree = self.object.kind == ObjectKind::Database
+                        && self.state.as_ref().is_some_and(|s| s.is_new());
                     // The applied definition names the object now.
                     if let Some(state) = &self.state {
                         self.object = ObjectRef {
@@ -522,6 +530,22 @@ impl ObjectTab {
                     self.message = Some(("Cancelled: nothing was applied".into(), true))
                 }
                 _ => {}
+            }
+        }
+        if self.find_in_tree
+            && let Some(LoadState::Ready(nodes)) =
+                engine.children(&self.conn, &sqlr_core::NodePath::root())
+        {
+            self.find_in_tree = false;
+            if !nodes
+                .iter()
+                .any(|n| n.name.eq_ignore_ascii_case(&self.object.name))
+                && let Some((text, false)) = &mut self.message
+            {
+                text.push_str(
+                    ". The explorer shows only this connection's database: turn on \
+                     \"Show all databases\" in the connection to see the new one.",
+                );
             }
         }
         if let Some(id) = self.load

@@ -105,9 +105,11 @@ impl GridState {
             return;
         };
         let before = edits.clone();
-        for &source in &selected {
-            edits.duplicate(rows, source);
-        }
+        let first = selected
+            .iter()
+            .map(|&source| edits.duplicate(rows, source))
+            .min();
+        self.reveal = first;
         self.record_edits(before);
         self.actions
             .extend(selected.into_iter().map(GridAction::DuplicateRow));

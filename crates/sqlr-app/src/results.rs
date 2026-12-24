@@ -5,11 +5,10 @@
 
 use sqlr_core::{Changeset, SqlSyntax, TableRef};
 use sqlr_engine::{Engine, JobOutcome, LoadState, QueryId};
-use sqlr_ui::ToastKind;
 use sqlr_ui::theme::{self, Spacing};
 use sqlr_ui::{
-    ChangesAction, CopyFormat, EditBuffer, EditorState, GridAction, MAX_COPY_CELLS, NoCatalog,
-    ValueEdit, ValueEditAction, query_editor, value_editor, value_panel,
+    ChangesAction, CopyFormat, EditBuffer, GridAction, MAX_COPY_CELLS, ToastKind, ValueEdit,
+    ValueEditAction, sql_view, value_editor, value_panel,
 };
 
 use crate::app::{SqlrApp, tab_mut};
@@ -181,7 +180,6 @@ pub(crate) struct ChangesDialog {
     tab: u64,
     q: QueryId,
     text: String,
-    editor: EditorState,
     syntax: std::sync::Arc<SqlSyntax>,
     /// Opened by Apply because the profile asks before writing.
     confirm: bool,
@@ -337,7 +335,6 @@ impl SqlrApp {
         self.changes_dialog = Some(ChangesDialog {
             tab,
             q,
-            editor: EditorState::new(&text, syntax.clone()),
             text,
             syntax,
             confirm,
@@ -383,13 +380,13 @@ impl SqlrApp {
                         );
                         ui.add_space(Spacing::S);
                     }
-                    ui.allocate_ui(egui::vec2(ui.available_width(), 220.0), |ui| {
-                        query_editor(ui, &mut dialog.editor, &NoCatalog);
-                    });
-                    // Read-only: typing is undone.
-                    if dialog.editor.text() != dialog.text {
-                        dialog.editor = EditorState::new(&dialog.text, dialog.syntax.clone());
-                    }
+                    sql_view(
+                        ui,
+                        "pending_changes_sql",
+                        dialog.text.trim_end(),
+                        &dialog.syntax,
+                        320.0,
+                    );
                 });
                 d.footer(|f| {
                     let apply = f.primary("Apply changes", None);

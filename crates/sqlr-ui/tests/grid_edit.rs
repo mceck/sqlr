@@ -822,6 +822,11 @@ fn command_d_duplicates_the_selected_rows() {
     );
     assert_eq!(h.state().state.edits.as_ref().unwrap().pending(), 2);
     assert_eq!(h.get_all_by_label("name 1").count(), 2);
+    // The first copy is selected and in view.
+    assert_eq!(
+        h.state().state.selected.unwrap().0,
+        sqlr_ui::INSERTED_ROW_BASE
+    );
     // One undo takes both copies back, as for the menu.
     press(&mut h, Modifiers::COMMAND, Key::Z);
     assert_eq!(h.state().state.edits.as_ref().unwrap().pending(), 0);

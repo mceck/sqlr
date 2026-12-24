@@ -485,6 +485,9 @@ impl Shared {
                     for path in options.refresh {
                         self.refresh_explorer(&key.conn, path);
                     }
+                    // What else shows the object: a trigger of a table is in the folder of
+                    // the schema too, whose row says how many there are.
+                    self.refresh_loaded_nodes(&key.conn);
                 }
                 // The user stopped it and nothing stayed: that is no failure to explain.
                 let kept = |o: &DdlStepOutcome| *o == DdlStepOutcome::Applied;

@@ -353,6 +353,27 @@ fn a_failed_drop_asks_again_with_the_reason() {
 }
 
 #[test]
+fn a_new_database_the_tree_does_not_list_says_why() {
+    let mut support = editing(false);
+    support.create.push(ObjectKind::Database);
+    let (mut h, _driver, _dir) = harness(FakeScript {
+        editing: Some(support),
+        ..Default::default()
+    });
+    expand_to_orders(&mut h);
+    context_menu(&mut h, "fake-conn", Some("New"), "Database");
+    h.event(egui::Event::Text("other".into()));
+    h.run_steps(2);
+    click_in_modal(&mut h, "Create");
+    h.run_steps(3);
+    h.get_by_label("Apply").click();
+    step_until(&mut h, "the reason", |h| {
+        h.query_by_label_contains("The explorer shows only this connection's database")
+            .is_some()
+    });
+}
+
+#[test]
 fn drop_table_confirms() {
     let (mut h, driver, _dir) = harness(FakeScript::default());
     expand_to_orders(&mut h);

@@ -207,7 +207,7 @@ An apply is refused:
 
 An apply waits only for others, never for sqlr itself: before it runs, the Connection's other Sessions close the Results that still had rows to come (they end "stopped early", with **Run again**) and roll back a Clean transaction, since both keep the tables they read locked on the server. A Session that is running, or whose transaction needs a decision, is left alone. A DDL statement run from an Editor tab does the same. While it runs, **Cancel** beside "Applying…" stops the running statement, for example when another client holds a lock; when nothing was applied the editor says "Cancelled: nothing was applied" and keeps the edits.
 
-Once something was applied, the Connection's Catalog is invalidated and the Explorer paths the editor came from are reloaded (a loaded Node is browsed again; expanded descendants follow when shown). After a partial, non-transactional apply the editor reloads the definition and keeps the edits that did not apply as pending. A failed apply keeps every edit pending. A failed reload is shown in the editor.
+Once something was applied, the Connection's Catalog is invalidated and the Explorer paths the editor came from are reloaded (a loaded Node is browsed again; expanded descendants follow when shown). The other loaded Nodes are read again too, keeping what they show until the answer comes: a trigger made from its table also changes the triggers folder of the schema and its count. After a partial, non-transactional apply the editor reloads the definition and keeps the edits that did not apply as pending. A failed apply keeps every edit pending. A failed reload is shown in the editor.
 
 **Pending edits are never dropped silently.** Refreshing the definition, closing the tab, or reloading a stale Data page with pending edits asks first.
 
@@ -221,7 +221,7 @@ Once something was applied, the Connection's Catalog is invalidated and the Expl
 - a trigger `BEFORE INSERT` for each row;
 - an index, sequence, schema or database with just its name.
 
-Roles are created in the administration panel ("Roles are created in the administration panel"). Applying a new object runs its `CREATE` as any apply, then reloads the parent Node.
+Roles are created in the administration panel ("Roles are created in the administration panel"). Applying a new object runs its `CREATE` as any apply, then reloads the parent Node. A new database that the refreshed Explorer does not list, because the Connection shows only its own, says so and names the setting.
 
 ### Explorer object actions
 
