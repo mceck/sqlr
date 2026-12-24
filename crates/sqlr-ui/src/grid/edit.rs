@@ -512,6 +512,38 @@ impl EditBuffer {
         self.revision += 1;
     }
 
+    /// The changed row a message about the changeset names (`row id=42`, `new row 1`).
+    pub fn labelled_row(&self, rows: &RowBuffer, label: &str) -> Option<usize> {
+        let new = (1..).zip(&self.inserted);
+        if let Some((_, (row, _))) = new
+            .into_iter()
+            .find(|(n, _)| sqlr_core::new_row_label(*n) == label)
+        {
+            return Some(*row);
+        }
+        let columns = rows.columns();
+        let names: Vec<String> = self
+            .key_cols
+            .iter()
+            .map(|&c| {
+                let origin = columns[c].origin.as_ref();
+                origin.map_or(columns[c].name.clone(), |o| o.column.clone())
+            })
+            .collect();
+        self.deleted
+            .iter()
+            .chain(self.updates.keys())
+            .copied()
+            .find(|&row| {
+                let key: Option<Vec<Value>> = self
+                    .key_cols
+                    .iter()
+                    .map(|&c| rows.cell(row, c).map(Value::from_cell))
+                    .collect();
+                key.is_some_and(|key| sqlr_core::key_label(&names, &key) == label)
+            })
+    }
+
     /// The pending changes as DML input: deletes, then updates, then inserts (so a deleted
     /// key can be inserted again). Columns are named after the table columns they were
     /// read from.

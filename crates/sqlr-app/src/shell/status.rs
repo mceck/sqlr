@@ -172,14 +172,15 @@ fn segment_leaving(ui: &mut egui::Ui, text: &str, color: Option<egui::Color32>, 
 }
 
 /// The connection, transaction, result, fetch and job segments, in priority order: each
-/// one is shown only while there is room left for it.
+/// one is shown only while there is room left for it. Returns where the group would end with
+/// its page size control, so the right group can give up its room for it.
 fn left_group(
     ui: &mut egui::Ui,
     state: &mut StatusBarState,
     view: &StatusView<'_>,
     palette: &Palette,
     action: &mut Option<StatusAction>,
-) {
+) -> f32 {
     // Priority: the state word, the row count, the transaction line, then the connection's
     // name. The earlier segments leave room for the more important later ones.
     let reserve = if view.info.is_some() { 230.0 } else { 0.0 };
@@ -244,6 +245,8 @@ fn left_group(
         ui.separator();
         segment(ui, selection, Some(palette.text));
     }
+    // Where the group ends with its paging controls, drawn or not.
+    let wanted = ui.cursor().left() + paging;
     if let Some(page_size) = view.page_size.filter(|_| rows_result)
         && fits(ui, FETCH_WIDTH)
     {
@@ -297,6 +300,7 @@ fn left_group(
             *action = Some(StatusAction::CancelJob);
         }
     }
+    wanted
 }
 
 pub fn status_bar(
@@ -441,8 +445,8 @@ pub fn status_bar(
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = Spacing::S;
             let start = ui.cursor().left();
-            left_group(ui, state, view, &palette, &mut action);
-            let width = ui.min_rect().right() - start;
+            let wanted = left_group(ui, state, view, &palette, &mut action);
+            let width = ui.min_rect().right().max(wanted) - start;
             ui.data_mut(|d| d.insert_temp(left_id, width));
         });
     });
@@ -555,6 +559,51 @@ mod tests {
             }
             if width >= 1250 {
                 h.get_by_label("Load all rows");
+            }
+        }
+    }
+
+    #[test]
+    fn a_selection_does_not_take_the_page_size_away() {
+        use egui_kittest::kittest::Queryable;
+        let info = info(QueryStatus::Ready { more: true }, 200, None);
+        let conn = ConnInfo {
+            name: "my-uxmy".into(),
+            driver: "MySQL / MariaDB".into(),
+            status: None,
+        };
+        for width in [900.0, 1000.0, 1100.0, 1200.0, 1280.0] {
+            let mut state = StatusBarState::default();
+            let mut selected = false;
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(width, 30.0))
+                .build_ui_state(
+                    |ui, selected: &mut bool| {
+                        let view = StatusView {
+                            conn: Some(conn.clone()),
+                            caret: Some((1, 1)),
+                            page_size: Some(200),
+                            info: Some(&info),
+                            selection: selected.then_some("Row 3 · Column 2 · 32 bytes"),
+                            ..Default::default()
+                        };
+                        status_bar(ui, &mut state, &view);
+                    },
+                    selected,
+                );
+            h.run();
+            let shown = h.query_by_label_contains("Fetch 200 rows").is_some();
+            selected = true;
+            *h.state_mut() = selected;
+            h.run_steps(4);
+            // The editor's segments give way first, and nothing flickers.
+            for _ in 0..3 {
+                h.step();
+                assert_eq!(
+                    h.query_by_label_contains("Fetch 200 rows").is_some(),
+                    shown && width >= 1000.0,
+                    "at {width}"
+                );
             }
         }
     }

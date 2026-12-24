@@ -1713,3 +1713,31 @@ fn reverting_cells_needs_a_changed_one() {
             .is_disabled()
     );
 }
+
+#[test]
+fn a_failure_brings_the_row_it_names_into_view() {
+    let rows = sequential(300);
+    let mut edits = editable();
+    edits
+        .set(&rows, 250, 1, sqlr_core::Value::Text("x".into()))
+        .unwrap();
+    let new = edits.add_row();
+    let mut h = harness_with(rows, false, Some(edits));
+    h.run_steps(3);
+    assert!(h.query_by_label("Row 251").is_none());
+    let app = h.state_mut();
+    app.state.reveal_labelled(&app.rows, "row id=250");
+    h.run_steps(3);
+    h.get_by_label("Row 251");
+    assert_eq!(h.state().state.selected, Some((250, 0)));
+    // The cell the caret is on stays, when it is in that row.
+    h.state_mut().state.selected = Some((250, 1));
+    let app = h.state_mut();
+    app.state.reveal_labelled(&app.rows, "row id=250");
+    h.run_steps(3);
+    assert_eq!(h.state().state.selected, Some((250, 1)));
+    let app = h.state_mut();
+    app.state.reveal_labelled(&app.rows, "new row 1");
+    h.run_steps(3);
+    assert_eq!(h.state().state.selected, Some((new, 0)));
+}

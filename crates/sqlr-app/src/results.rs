@@ -439,6 +439,12 @@ impl SqlrApp {
                         self.rerun_ordered(tab, q, order, false);
                     }
                     Some((row, mut e)) => {
+                        if let Some(result) = self.engine.result(q)
+                            && let Some(grid) =
+                                tab_mut(&mut self.dock, tab).and_then(|t| t.grids.get_mut(&q))
+                        {
+                            grid.reveal_labelled(&result.read().rows, &row);
+                        }
                         if !e.message.contains(&row) {
                             e.message = format!("{row}: {}", e.message);
                         }

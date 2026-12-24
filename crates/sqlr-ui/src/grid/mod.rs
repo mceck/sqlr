@@ -535,6 +535,17 @@ impl GridState {
         self.refocus = true;
     }
 
+    /// Brings the changed row a message names (`row id=42`, `new row 1`) into view.
+    pub fn reveal_labelled(&mut self, rows: &RowBuffer, label: &str) {
+        let row = self
+            .edits
+            .as_ref()
+            .and_then(|e| e.labelled_row(rows, label));
+        if row.is_some() {
+            self.reveal = row;
+        }
+    }
+
     /// Appends a row of defaults and reveals it (the result bar's "Add row").
     pub fn add_row(&mut self) {
         let Some(edits) = &mut self.edits else {
@@ -948,8 +959,12 @@ pub fn data_grid(ui: &mut egui::Ui, state: &mut GridState, input: &GridInput<'_>
         state.reveal = None;
     }
     if let Some((source, row)) = reveal {
-        state.selected = Some((source, 0));
-        state.selection = Selection::cell(row, 0);
+        let col = match state.selected {
+            Some((selected, col)) if selected == source => col,
+            _ => 0,
+        };
+        state.selected = Some((source, col));
+        state.selection = Selection::cell(row, col);
         state.scroll_to_row = Some(row);
         state.refocus = true;
     }

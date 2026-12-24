@@ -76,6 +76,21 @@ pub struct DmlStatement {
     pub row_label: String,
 }
 
+/// How messages name the row with this key: `row id=42`.
+pub fn key_label(columns: &[String], key: &[Value]) -> String {
+    let parts: Vec<String> = columns
+        .iter()
+        .zip(key)
+        .map(|(c, v)| format!("{c}={}", v.display()))
+        .collect();
+    format!("row {}", parts.join(", "))
+}
+
+/// How messages name the `n`th added row, from 1: `new row 1`.
+pub fn new_row_label(n: usize) -> String {
+    format!("new row {n}")
+}
+
 /// `value` as an SQL literal of `dialect`, for display (previews, filters typed into the
 /// WHERE field). Generated DML binds values instead.
 pub fn sql_literal(dialect: &dyn Dialect, value: &Value) -> String {
@@ -295,15 +310,9 @@ impl Changeset {
     fn label(&self, planned: &Planned<'_>) -> String {
         match planned {
             Planned::Update(RowUpdate { key, .. }) | Planned::Delete(key) => {
-                let parts: Vec<String> = self
-                    .key_columns
-                    .iter()
-                    .zip(key.iter())
-                    .map(|(c, v)| format!("{c}={}", v.display()))
-                    .collect();
-                format!("row {}", parts.join(", "))
+                key_label(&self.key_columns, key)
             }
-            Planned::Insert(_, n) => format!("new row {n}"),
+            Planned::Insert(_, n) => new_row_label(*n),
         }
     }
 }
