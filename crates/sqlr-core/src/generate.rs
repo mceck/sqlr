@@ -78,8 +78,8 @@ fn key_condition(rel: &Relation, d: &dyn Dialect) -> String {
     }
 }
 
-/// The statement that drops `def`, with `IF EXISTS` (indexes drop without it: MySQL
-/// has none).
+/// The statement that drops `def`, with `IF EXISTS` where the dialect has it (indexes drop
+/// without it: MySQL has none).
 fn drop_sql(def: &ObjectDef, d: &dyn Dialect) -> Result<String, DriverError> {
     let generator = d
         .ddl_gen()
@@ -93,6 +93,7 @@ fn drop_sql(def: &ObjectDef, d: &dyn Dialect) -> Result<String, DriverError> {
     let mut sql = statements.join(";\n");
     let prefix = format!("DROP {} ", kind.keyword());
     if kind != ObjectKind::Index
+        && generator.drops_if_exists()
         && sql.starts_with(&prefix)
         && !sql[prefix.len()..].starts_with("IF EXISTS")
     {

@@ -541,6 +541,10 @@ pub trait DdlGen: Send + Sync {
     fn table_ddl(&self, before: &TableDef, after: &TableDef) -> Result<Vec<String>, DriverError> {
         self.ddl(&diff_table(before, after))
     }
+    /// Whether a `DROP` can say `IF EXISTS`.
+    fn drops_if_exists(&self) -> bool {
+        true
+    }
     /// Where `statement`, one this generator wrote, must run.
     fn placement(&self, _statement: &str) -> Placement {
         Placement::Transaction

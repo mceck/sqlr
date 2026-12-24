@@ -331,27 +331,43 @@ fn json_text(r: &mut Rng, fields: u32) -> String {
     Json::Object(object).to_string()
 }
 
-/// Whether a type name is an integer type, without matching `interval` or `point`.
-fn is_integer_type(ty: &str) -> bool {
-    let base = ty.split(['(', ' ', '[']).next().unwrap_or(ty);
-    matches!(
-        base,
-        "int"
-            | "integer"
-            | "int2"
-            | "int4"
-            | "int8"
-            | "bigint"
-            | "smallint"
-            | "tinyint"
-            | "mediumint"
-            | "serial"
-            | "bigserial"
-            | "smallserial"
-            | "serial2"
-            | "serial4"
-            | "serial8"
-    )
+/// The largest value to put in a column of the integer type `ty` (lower case, as written in
+/// `raw`), without matching `interval` or `point`. `None` for another type.
+fn integer_max(raw: &str, ty: &str, size: Option<(u32, u32)>) -> Option<i64> {
+    const LARGE: i64 = 100_000;
+    // ClickHouse counts bits (`Int8`), PostgreSQL bytes (`int8`).
+    if matches!(raw, "Int8" | "UInt8") {
+        return Some(100);
+    }
+    match ty.split(['(', ' ', '[']).next().unwrap_or(ty) {
+        "tinyint" | "utinyint" => Some(100),
+        "smallint" | "usmallint" | "int2" | "smallserial" | "serial2" | "int16" | "uint16" => {
+            Some(30_000)
+        }
+        "int" | "integer" | "int4" | "int8" | "bigint" | "mediumint" | "serial" | "bigserial"
+        | "serial4" | "serial8" | "uinteger" | "ubigint" | "hugeint" | "uhugeint" | "int32"
+        | "int64" | "int128" | "int256" | "uint32" | "uint64" | "uint128" | "uint256" => {
+            Some(LARGE)
+        }
+        "number" | "numeric" | "decimal" | "dec" => match size {
+            Some((digits, 0)) => Some((10i64.pow(digits.clamp(1, 6)) - 1).min(LARGE)),
+            Some(_) => None,
+            None => (ty == "number").then_some(LARGE),
+        },
+        _ => None,
+    }
+}
+
+/// The numbers in the parentheses of a type: `(10,2)`; the second is 0 when left out.
+fn type_size(ty: &str) -> Option<(u32, u32)> {
+    let (_, args) = ty.split_once('(')?;
+    let (args, _) = args.split_once(')')?;
+    let mut numbers = args.split(',').map(|n| {
+        let digits = n.split_whitespace().next().unwrap_or_default();
+        digits.parse::<u32>().ok()
+    });
+    let first = numbers.next()??;
+    Some((first, numbers.next().unwrap_or(Some(0))?))
 }
 
 /// The generator that suits `column` by its name and type; a foreign key picks from its
@@ -382,7 +398,16 @@ pub fn default_generator(column: &TableColumn, fk: Option<&ConstraintDef>) -> Ge
         return Generator::Default;
     }
     let name = column.name.to_lowercase();
-    let ty = column.type_name.to_lowercase();
+    // ClickHouse wraps the type: `LowCardinality(Nullable(String))`.
+    let mut raw = column.type_name.as_str();
+    while let Some(inner) = ["Nullable(", "LowCardinality("]
+        .iter()
+        .find_map(|wrap| raw.strip_prefix(wrap)?.strip_suffix(')'))
+    {
+        raw = inner;
+    }
+    let ty = raw.to_lowercase();
+    let size = type_size(&ty);
     let base_type = ty.split(['(', ' ']).next().unwrap_or(&ty);
     // A JSON column needs a JSON document: plain text is rejected by the server.
     if (base_type == "json" || base_type == "jsonb") && !ty.contains('[') {
@@ -435,20 +460,22 @@ pub fn default_generator(column: &TableColumn, fk: Option<&ConstraintDef>) -> Ge
     if ty.contains("bool") || ty == "tinyint(1)" || ty == "bit" {
         return Generator::Bool { true_ratio: 0.5 };
     }
-    if is_integer_type(&ty) {
+    if let Some(max) = integer_max(raw, &ty, size) {
         return if name == "id" {
             Generator::Sequence { start: 1, step: 1 }
         } else {
-            Generator::IntRange {
-                min: 1,
-                max: 100_000,
-            }
+            Generator::IntRange { min: 1, max }
         };
     }
-    if ty.contains("numeric") || ty.contains("decimal") || ty.contains("money") {
+    if ["numeric", "decimal", "number", "money"]
+        .iter()
+        .any(|t| ty.contains(t))
+    {
+        // Eight digits before the point are plenty.
+        let (precision, scale) = size.unwrap_or((10, 2));
         return Generator::Decimal {
-            precision: 10,
-            scale: 2,
+            precision: precision.min(scale + 8),
+            scale,
         };
     }
     if ty.contains("float") || ty.contains("double") || ty.contains("real") {
@@ -458,7 +485,14 @@ pub fn default_generator(column: &TableColumn, fk: Option<&ConstraintDef>) -> Ge
             decimals: 2,
         };
     }
-    Generator::Lorem { words: 3 }
+    // The longest word has 11 letters.
+    match size.filter(|_| is_text) {
+        Some((length @ 1..11, _)) => Generator::Pattern("?".repeat(length as usize)),
+        Some((length @ 11..35, _)) => Generator::Lorem {
+            words: (length + 1) / 12,
+        },
+        _ => Generator::Lorem { words: 3 },
+    }
 }
 
 /// Generates rows of a [`DataGenSpec`]: the same spec (seed included) gives the same rows.
@@ -787,6 +821,35 @@ mod tests {
         assert_eq!(g.next_batch(20).unwrap().len(), 20);
         assert_eq!(g.next_batch(20).unwrap().len(), 5);
         assert!(g.next_batch(20).unwrap().is_empty());
+    }
+
+    #[test]
+    fn defaults_fit_the_size_of_the_column() {
+        let g = |n: &str, t: &str| default_generator(&col(n, t, None), None);
+        let up_to = |max: i64| Generator::IntRange { min: 1, max };
+        assert_eq!(
+            g("ID", "NUMBER(10)"),
+            Generator::Sequence { start: 1, step: 1 }
+        );
+        assert_eq!(g("QTY", "NUMBER(3)"), up_to(999));
+        assert_eq!(g("QTY", "NUMBER"), up_to(100_000));
+        assert_eq!(g("QTY", "numeric(8,0)"), up_to(100_000));
+        assert_eq!(g("qty", "smallint"), up_to(30_000));
+        assert_eq!(g("qty", "tinyint"), up_to(100));
+        assert_eq!(g("qty", "Nullable(UInt8)"), up_to(100));
+        assert_eq!(g("qty", "Int64"), up_to(100_000));
+        assert_eq!(g("qty", "HUGEINT"), up_to(100_000));
+        let decimal = |precision, scale| Generator::Decimal { precision, scale };
+        assert_eq!(g("rate", "NUMBER(5,2)"), decimal(5, 2));
+        assert_eq!(g("rate", "Decimal(38, 4)"), decimal(12, 4));
+        assert_eq!(g("rate", "numeric"), decimal(10, 2));
+        assert_eq!(g("code", "char(2)"), Generator::Pattern("??".into()));
+        assert_eq!(g("status", "VARCHAR2(20)"), Generator::Lorem { words: 1 });
+        assert_eq!(g("title", "nvarchar(max)"), Generator::Lorem { words: 3 });
+        assert_eq!(
+            g("title", "LowCardinality(String)"),
+            Generator::Lorem { words: 3 }
+        );
     }
 
     #[test]

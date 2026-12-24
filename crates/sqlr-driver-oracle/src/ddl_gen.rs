@@ -394,6 +394,11 @@ impl OracleDialect {
 }
 
 impl DdlGen for OracleDialect {
+    /// Only from Oracle 23 on.
+    fn drops_if_exists(&self) -> bool {
+        false
+    }
+
     fn ddl(&self, changes: &[SchemaChange]) -> Result<Vec<String>, DriverError> {
         let mut out = Vec::new();
         for change in changes {
@@ -534,6 +539,22 @@ mod tests {
                 .unwrap(),
             "CREATE VIEW \"S\"\"x\".\"v\" (\"a\", \"b\") AS SELECT 1 a, 2 b FROM dual;"
         );
+    }
+
+    #[test]
+    fn a_generated_drop_runs_on_every_version() {
+        let view = ObjectDef::View(ViewDef {
+            view: table("v"),
+            query: "SELECT 1 a FROM dual".into(),
+            materialized: false,
+            columns: Vec::new(),
+            comment: None,
+            options: Vec::new(),
+            indexes: Vec::new(),
+        });
+        let dialect = OracleDialect::default();
+        let sql = sqlr_core::generate_sql(sqlr_core::SqlTemplate::Drop, &view, &dialect).unwrap();
+        assert!(sql.starts_with("DROP VIEW \""), "{sql}");
     }
 
     #[test]

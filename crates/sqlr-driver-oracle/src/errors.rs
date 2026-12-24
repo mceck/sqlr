@@ -50,10 +50,12 @@ pub(crate) fn map_error(error: Error) -> DriverError {
     let (detail, message): (Vec<&str>, Vec<&str>) = message
         .lines()
         .partition(|line| line.contains(" details) "));
-    let error = DriverError::new(kind, message.join("\n").trim());
+    let message = message.join("\n");
     if detail.is_empty() {
-        return error;
+        return DriverError::new(kind, message.trim());
     }
+    // "unable to convert string value containing 't' to a number:" announces the detail.
+    let error = DriverError::new(kind, message.trim().trim_end_matches(':'));
     let detail: Vec<&str> = detail
         .iter()
         .map(|line| {
@@ -87,6 +89,19 @@ pub(crate) fn connect_error(error: Error, service: &str, by_sid: bool) -> Driver
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_lines_that_quote_the_data_are_the_detail() {
+        let error = map_error(Error::OracleError {
+            code: 1722,
+            message: "ORA-01722: unable to convert string value containing 't' to a number:\n\
+                      ORA-03302: (ORA-01722 details) invalid string value: true"
+                .into(),
+        });
+        let expected = "ORA-01722: unable to convert string value containing 't' to a number";
+        assert_eq!(error.message, expected);
+        assert_eq!(error.detail.as_deref(), Some("invalid string value: true"));
+    }
 
     #[test]
     fn a_refused_connection_says_what_to_look_at() {

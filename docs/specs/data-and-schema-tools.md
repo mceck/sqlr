@@ -252,7 +252,7 @@ Truncate and disabling constraints are marked as risky and ask for confirmation 
 
 ### Test-data generator
 
-The generator opens from a table in the Explorer. It reads the table's columns and picks a generator for each from the column name and type:
+The generator opens from a table in the Explorer. It reads the table's columns and picks a generator for each from the column name and type; ranges, digits and text lengths stay within the declared size:
 
 - Sequence, integer range, float range, decimal, boolean, date range, timestamp range, UUID.
 - First name, last name, full name, email, phone, city, country, company, lorem text.
