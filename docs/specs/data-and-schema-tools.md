@@ -38,7 +38,7 @@ A Dump starts from the database node in the Explorer, or from SQLite's `main` sc
 - SQLite: a SQL script written by its dump command, or a binary copy of the database file taken through its online backup interface.
 - MongoDB, through the MongoDB Database Tools: one archive file written by `mongodump --archive`, gzip-compressed by default, or a directory of BSON files written by `mongodump --out`, optionally gzip-compressed. Either holds the chosen database only.
 
-The user picks the output. A suggested name combines the database and the date, and the extension follows the format: `sql` for a plain script, `dump` for a custom archive, `tar`, `dir` for a directory, `db` for a SQLite binary copy, `archive` for a MongoDB archive (`archive.gz` compressed). A directory dump writes into a directory that is new or empty.
+The user picks the output. A suggested name combines the database and the date, and the extension follows the format: `sql` for a plain script, `dump` for a custom archive, `tar`, `dir` for a directory, `db` for a SQLite binary copy, `archive` for a MongoDB archive (`archive.gz` compressed). Choosing another format changes that extension in the chosen path too. A directory dump writes into a directory that is new or empty.
 
 The options are:
 

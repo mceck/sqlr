@@ -511,6 +511,16 @@ impl DumpDialog {
         self.state.outcome = None;
     }
 
+    /// Changes the format, and the chosen file's extension with it: a custom archive would
+    /// otherwise take the name of the script written a moment ago, and replace it.
+    fn set_format(&mut self, format: DumpFormat) {
+        let before = format!(".{}", self.suggested_extension());
+        self.options.format = format;
+        if let Some(stem) = self.state.path.trim_end().strip_suffix(&before) {
+            self.state.path = format!("{stem}.{}", self.suggested_extension());
+        }
+    }
+
     fn body(&mut self, ui: &mut egui::Ui, answer: Option<&PathBuf>) {
         ui.label(
             RichText::new(
@@ -533,9 +543,11 @@ impl DumpDialog {
                     }
                 });
         });
-        self.options.format = format;
-
         let running = self.state.running();
+        if format != self.options.format && !running {
+            self.set_format(format);
+        }
+
         let mut browse = false;
         option_group(ui, "Save to", |ui| {
             ui.horizontal(|ui| {
@@ -615,15 +627,15 @@ impl DumpDialog {
             option_group(ui, "Compression", |ui| {
                 ui.horizontal(|ui| {
                     let mut enabled = self.options.compression.is_some();
-                    ui.checkbox(&mut enabled, "Compress, level");
+                    ui.checkbox(&mut enabled, "Set the level").on_hover_text(
+                        "From 0, no compression, to 9, the smallest and slowest. When off, \
+                         pg_dump chooses.",
+                    );
+                    let mut level = self.options.compression.unwrap_or(6);
                     if enabled {
-                        let mut level = self.options.compression.unwrap_or(6);
-                        if ui.add(DragValue::new(&mut level).range(0..=9)).changed() {
-                            self.options.compression = Some(level);
-                        }
-                    } else {
-                        self.options.compression = None;
+                        ui.add(DragValue::new(&mut level).range(0..=9));
                     }
+                    self.options.compression = enabled.then_some(level);
                 });
             });
         }
@@ -1734,6 +1746,37 @@ mod tests {
             Some(ArchiveKind::PgCustom)
         );
         assert!(!dialog.is_plain_sql());
+    }
+
+    #[test]
+    fn the_compression_level_can_be_turned_on() {
+        use egui_kittest::kittest::Queryable;
+        let mut dialog = DumpDialog::new("c", "conn", "app", "postgres").unwrap();
+        dialog.set_format(DumpFormat::Custom);
+        let mut h = egui_kittest::Harness::new_ui_state(
+            |ui, dialog: &mut DumpDialog| dialog.postgres_options(ui),
+            dialog,
+        );
+        h.get_by_label("Set the level").click();
+        h.run();
+        assert_eq!(h.state().options.compression, Some(6));
+        h.get_by_label("Set the level").click();
+        h.run();
+        assert_eq!(h.state().options.compression, None);
+    }
+
+    #[test]
+    fn another_format_changes_the_extension_of_the_chosen_file() {
+        let mut dialog = DumpDialog::new("c", "conn", "app", "postgres").unwrap();
+        dialog.state.path = "/tmp/app.sql".into();
+        dialog.set_format(DumpFormat::Custom);
+        assert_eq!(dialog.state.path, "/tmp/app.dump");
+        dialog.set_format(DumpFormat::Directory);
+        assert_eq!(dialog.state.path, "/tmp/app.dir");
+        // A name of the user's own stays.
+        dialog.state.path = "/tmp/monday".into();
+        dialog.set_format(DumpFormat::Tar);
+        assert_eq!(dialog.state.path, "/tmp/monday");
     }
 
     #[test]
