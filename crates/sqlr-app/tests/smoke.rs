@@ -2077,7 +2077,7 @@ fn a_driver_without_editing_shows_the_result_read_only() {
         },
     );
     open_orders(&mut h);
-    wait_for_label(&mut h, "Read-only: driver does not support editing");
+    wait_for_label(&mut h, "Read-only: this driver cannot edit rows");
 }
 
 #[test]

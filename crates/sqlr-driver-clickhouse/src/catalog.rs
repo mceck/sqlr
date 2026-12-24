@@ -34,6 +34,13 @@ impl ClickHouseConnection {
                 let rows = self
                     .rows("SELECT name FROM system.databases ORDER BY name", &[])
                     .await?;
+                // The connection's own database first, the server's own last.
+                let mut rows = rows;
+                rows.sort_by_key(|row| match row.first() {
+                    Some(Value::Text(name)) if *name == self.dialect.database => 0,
+                    Some(Value::Text(name)) if self.dialect.is_system_schema(name) => 2,
+                    _ => 1,
+                });
                 for r in 0..rows.len() {
                     let name = text(&rows, r, 0)?.to_owned();
                     nodes.push(Node {

@@ -40,6 +40,13 @@ pub enum DdlAction {
 /// Split a table definition at top-level column commas, preserving quoted text and nested
 /// type/default expressions through the driver's lexer.
 fn formatted_ddl(syntax: &SqlSyntax, text: &str) -> String {
+    // The server or the generator laid it out, one column per line.
+    if text
+        .find('(')
+        .is_some_and(|at| text[at + 1..].starts_with('\n'))
+    {
+        return text.to_string();
+    }
     let text = sqlr_core::format_sql(syntax, text, &sqlr_core::FormatOptions::default());
     if !text
         .trim_start()
@@ -295,6 +302,17 @@ mod tests {
         app.ddl_action(ddl, DdlAction::OpenInEditor("CREATE TABLE t ()".into()));
         let editor = app.active_key().unwrap();
         assert_eq!(app.tab(editor).unwrap().database.as_deref(), Some("other"));
+    }
+
+    #[test]
+    fn a_definition_the_server_laid_out_is_left_alone() {
+        let syntax = SqlSyntax::ansi();
+        let text = "CREATE TABLE t\n(\n    a Int32,\n    INDEX i a TYPE set(100)\n)\nENGINE = Log;";
+        assert_eq!(formatted_ddl(&syntax, text), text);
+        assert_eq!(
+            formatted_ddl(&syntax, "create table t(a int, b int)"),
+            "CREATE TABLE t (\n    a int,\n    b int\n)"
+        );
     }
 
     #[test]

@@ -3,7 +3,9 @@ use clickhouse::query::BytesCursor;
 use tokio::io::AsyncBufReadExt;
 
 pub(super) struct ClickHouseStream {
-    reader: BytesCursor,
+    /// Gone once the query is over or cancelled: the server cannot end a query whose
+    /// response nobody reads until its connection closes.
+    reader: Option<BytesCursor>,
     columns: Arc<[ColumnMeta]>,
     guard: Option<QueryGuard>,
 }
@@ -13,14 +15,15 @@ impl ClickHouseStream {
         guard: QueryGuard,
     ) -> Result<Execution, DriverError> {
         let mut stream = Self {
-            reader: cursor,
+            reader: Some(cursor),
             columns: Arc::from([]),
             guard: Some(guard),
         };
         let Some(names) = stream.line().await? else {
             let affected = stream
                 .reader
-                .summary()
+                .as_ref()
+                .and_then(BytesCursor::summary)
                 .and_then(|s| s.written_rows())
                 .unwrap_or(0);
             stream.finish();
@@ -47,22 +50,31 @@ impl ClickHouseStream {
         let Some(guard) = &self.guard else {
             return Ok(None);
         };
+        let cancelled = || DriverError::new(ErrorKind::Cancelled, "ClickHouse query cancelled");
         if guard.query.cancelled.load(Ordering::SeqCst) {
-            return Err(DriverError::new(
-                ErrorKind::Cancelled,
-                "ClickHouse query cancelled",
-            ));
+            self.reader = None;
+            return Err(cancelled());
         }
-        let _active = guard.activate()?;
+        let Some(reader) = &mut self.reader else {
+            return Ok(None);
+        };
+        let _active = guard.activate();
         let mut line = String::new();
-        tokio::select! {
+        let result = tokio::select! {
             biased;
-            _ = guard.query.notify.notified() => Err(DriverError::new(ErrorKind::Cancelled, "ClickHouse query cancelled")),
-            read = self.reader.read_line(&mut line).with_subscriber(tracing::subscriber::NoSubscriber::default()) => {
-                let read = read.map_err(|e| map_error(&e.into(), &guard.query.password))?;
-                if read == 0 { Ok(None) } else { Ok(Some(line)) }
+            _ = guard.query.notify.notified() => Err(cancelled()),
+            read = reader.read_line(&mut line).with_subscriber(tracing::subscriber::NoSubscriber::default()) => {
+                match read {
+                    Ok(0) => Ok(None),
+                    Ok(_) => Ok(Some(line)),
+                    Err(e) => Err(guard.query.error(&e.into())),
+                }
             }
+        };
+        if matches!(&result, Err(e) if e.kind == ErrorKind::Cancelled) {
+            self.reader = None;
         }
+        result
     }
     fn finish(&mut self) {
         if let Some(mut guard) = self.guard.take() {
@@ -100,6 +112,7 @@ impl RowStream for ClickHouseStream {
         Ok((count > 0).then(|| builder.finish()))
     }
     async fn close(&mut self) -> Result<(), DriverError> {
+        self.reader = None;
         if let Some(mut guard) = self.guard.take() {
             let result = guard.query.kill().await;
             guard.finished = result.is_ok();

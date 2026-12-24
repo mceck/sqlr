@@ -1799,7 +1799,12 @@ fn paint_rows(
                 None | Some(Cell::Null) => (null_text(formats), palette.null_text, true),
                 Some(cell) => (grid_text(formats, meta, cell), palette.text, false),
             };
-            let mut job = LayoutJob::default();
+            // What does not fit ends in an ellipsis, also in a column aligned to the right: a
+            // number that lost its first digits would read as another one.
+            let mut job = LayoutJob {
+                wrap: egui::text::TextWrapping::truncate_at_width(rect.width() - CELL_PADDING),
+                ..Default::default()
+            };
             job.append(
                 &text,
                 0.0,

@@ -87,7 +87,7 @@ Details per Driver are in [Drivers](drivers.md).
 
 - **Open editor**: when the Node stands for an object the Driver creates or alters (not for roles). An object it only reads offers **Open DDL** instead.
 - **Open data**: tables, views and materialized views. On a relational Connection it opens an Editor tab titled with the object (and its database when it is not the Connection's own) running the Dialect's `SELECT * FROM …` without a row limit; results page as usual, and the object becomes a Recent object in the Palette. Document and key-value Nodes open their own views (see [Results and editing](results-and-editing.md)).
-- **Open DDL**: when the Connection is connected, its Driver has object editing and the Node stands for an object.
+- **Open DDL**: when the Connection is connected and its Driver can tell the DDL of the object the Node stands for, also without object editing.
 - **Import/Export ▸**: **Export data…** on tables and views (Redis: on databases, prefix groups and keys); **Import data…** on tables and collections; **Generate data…** and **Transfer data…** on relational tables (see [Data and schema tools](data-and-schema-tools.md)).
 - **ER diagram** and **Compare with…** on schema and database Nodes, when a relational Driver has object editing or declares `dump`; a document Driver with `dump` (MongoDB) offers Dump and Restore only.
 - **Dump database…** and **Restore database…** on database Nodes, when the Driver declares `dump`. MySQL and MariaDB show each database as a top-level schema Node, which counts as a database Node here.
@@ -124,7 +124,7 @@ The next request loads it again from the server. An invalidation that arrives be
 
 ### The DDL viewer
 
-**Open DDL** opens a read-only DDL viewer tab titled "DDL · <name>"; opening it again for the same object focuses the existing tab. An Agent's `show_in_app` with the `ddl` view opens the same tab, and `get_ddl` returns the same statement as text. The statement is written by the engine as a Job ("Writing the DDL…" meanwhile):
+**Open DDL** opens a read-only DDL viewer tab titled "DDL · <name>"; opening it again for the same object focuses the existing tab. A table statement on one line is laid out with one column per line; one the server or the engine already laid out that way stays as it is. An Agent's `show_in_app` with the `ddl` view opens the same tab, and `get_ddl` returns the same statement as text. The statement is written by the engine as a Job ("Writing the DDL…" meanwhile):
 
 - **SQLite** returns the statements SQLite keeps for the object, exactly as written, comments and formatting included;
 - **SQL Server** and **Oracle** return the source their author wrote for a function, a procedure or a trigger, as `CREATE OR ALTER` and `CREATE OR REPLACE`, so it can be changed and run again; a source the server hides (encrypted, or not visible to the login) is said so;

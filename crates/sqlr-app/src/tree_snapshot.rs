@@ -230,9 +230,7 @@ impl SchemaSource for TreeSnapshot<'_> {
     }
 
     fn ddl(&self, conn: &str, node: &Node) -> bool {
-        self.editing.contains_key(conn)
-            && self.connected(conn)
-            && self.engine.object_ref(conn, node).is_some()
+        self.connected(conn) && self.engine.object_ref(conn, node).is_some()
     }
 
     fn node_menu(&self, conn: &str, node: &Node) -> NodeMenu {

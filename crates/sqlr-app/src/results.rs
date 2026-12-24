@@ -66,7 +66,7 @@ pub(crate) fn refresh_editability(
     let first = origins.next();
     let session_read_only = engine.transaction(&key).is_some_and(|t| t.read_only);
     let state = if !driver_edits {
-        Editability::ReadOnly("driver does not support editing".into())
+        Editability::ReadOnly("this driver cannot edit rows".into())
     } else if session_read_only {
         Editability::ReadOnly("session is read-only".into())
     } else {

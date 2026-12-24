@@ -413,3 +413,189 @@ async fn dropping_an_unfinished_result_stops_its_server_query() {
     }).await.unwrap();
     assert_eq!(conn.ping().await.unwrap().product, "ClickHouse");
 }
+
+/// The error of `sql`, wherever it comes: at once or while its rows are read.
+async fn failure(conn: &std::sync::Arc<dyn Connection>, sql: &str) -> DriverError {
+    let mut stream = match conn.relational().unwrap().execute(sql).await {
+        Err(error) => return error,
+        Ok(Execution::Rows(stream)) => stream,
+        Ok(_) => panic!("{sql} must fail"),
+    };
+    loop {
+        match stream.next_chunk(1000).await {
+            Err(error) => return error,
+            Ok(Some(_)) => {}
+            Ok(None) => panic!("{sql} must fail"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_error_is_told_in_the_servers_words_with_its_place() {
+    sqlr_testkit::skip_container_tests!("CLICKHOUSE");
+    let conn = connect().await;
+    let error = failure(&conn, "  SELECT 'è?' || 'x' frm y z").await;
+    assert_eq!(error.kind, ErrorKind::Syntax);
+    assert_eq!(error.message, "Syntax error near `y`");
+    assert_eq!(error.position, Some(25));
+    let expected = error.detail.unwrap();
+    assert!(expected.starts_with("Expected one of: "), "{expected}");
+    let error = failure(&conn, "SELECT 1 +").await;
+    assert_eq!(error.message, "Syntax error at the end of the query");
+    assert_eq!(error.position, Some(10));
+    let error = failure(&conn, "SELECT 1,\n nam FROM system.one").await;
+    assert_eq!(error.message, "Unknown expression identifier `nam`");
+    assert_eq!(error.position, Some(11));
+    // An error in the middle of the rows reads the same.
+    let late = "SELECT throwIf(number = 200000) FROM numbers(300000)";
+    let error = failure(&conn, late).await;
+    let start = "Value passed to 'throwIf' function is non-zero";
+    assert!(error.message.starts_with(start), "{error:?}");
+    assert!(!error.message.contains("DB::Exception"), "{error:?}");
+    // It is no row of a text column either.
+    let late = "SELECT toString(throwIf(number = 200000)) FROM numbers(300000)";
+    let error = failure(&conn, late).await;
+    assert!(error.message.starts_with(start), "{error:?}");
+}
+
+#[tokio::test]
+async fn a_refused_connection_says_why() {
+    sqlr_testkit::skip_container_tests!("CLICKHOUSE");
+    let refused = |key: &'static str, value: &'static str| async move {
+        let mut cfg = config();
+        cfg.values.insert(key.into(), value.into());
+        let secrets = Secrets([("password".into(), "sqlr-test".into())].into());
+        let connected = ClickHouseDriver::new().connect(&cfg, &secrets).await;
+        connected.err().unwrap()
+    };
+    let error = refused("user", "nobody").await;
+    assert_eq!(error.kind, ErrorKind::Auth);
+    assert!(error.message.starts_with("nobody: "), "{error:?}");
+    let error = refused("database", "no_such_db").await;
+    assert_eq!(error.kind, ErrorKind::Connection);
+    assert_eq!(error.message, "Database no_such_db does not exist");
+    let error = refused("port", "1").await;
+    assert_eq!(error.kind, ErrorKind::Connection);
+    assert!(error.message.contains("refused"), "{error:?}");
+    // A name with an underscore is common in Docker networks.
+    let error = refused("host", "no_such_host.invalid").await;
+    assert!(!error.message.contains("must be"), "{error:?}");
+}
+
+#[tokio::test]
+async fn a_read_only_session_still_takes_settings() {
+    sqlr_testkit::skip_container_tests!("CLICKHOUSE");
+    let conn = connect().await;
+    let db = conn.relational().unwrap();
+    db.execute(&db.dialect().read_only_sql(true).unwrap())
+        .await
+        .unwrap();
+    let rows = db.execute("SELECT 1 SETTINGS max_threads = 1").await;
+    assert!(rows.is_ok(), "{:?}", rows.err());
+    let error = failure(&conn, "SELECT 1 SETTINGS readonly = 0").await;
+    assert_eq!(error.kind, ErrorKind::Permission, "{error:?}");
+}
+
+#[tokio::test]
+async fn the_connections_database_comes_first_and_objects_have_their_ddl() {
+    sqlr_testkit::skip_container_tests!("CLICKHOUSE");
+    let admin = connect().await;
+    let name = sqlr_testkit::unique_name("zz_sqlr");
+    let run = |sql: String| {
+        let admin = admin.clone();
+        async move {
+            let db = admin.relational().unwrap();
+            db.execute(&sql)
+                .await
+                .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        }
+    };
+    run(format!("CREATE DATABASE `{name}`")).await;
+    run(format!(
+        "CREATE TABLE `{name}`.`odd ``t` (id Int64) ENGINE = MergeTree ORDER BY id"
+    ))
+    .await;
+    let conn = admin.connect_database(&name).await.unwrap();
+    let nodes = conn.browse(&NodePath::root()).await.unwrap();
+    assert_eq!(nodes[0].name, name);
+    let system = nodes.iter().position(|n| n.name == "system").unwrap();
+    assert!(nodes[system..].iter().all(|n| {
+        let dialect = conn.relational().unwrap().dialect();
+        dialect.is_system_schema(&n.name)
+    }));
+    let tables = conn.browse(&NodePath::root().child(&name)).await.unwrap();
+    let db = conn.relational().unwrap();
+    assert_eq!(db.object_ref(&tables[0]).unwrap().name, "odd `t");
+    let ddl = db.ddl(&tables[0]).await.unwrap();
+    assert!(ddl.starts_with("CREATE TABLE") && ddl.contains("ORDER BY id"));
+    assert!(ddl.contains('\n') && ddl.ends_with(';'), "{ddl}");
+    let columns = conn.browse(&tables[0].path).await.unwrap();
+    assert!(db.object_ref(&columns[0]).is_none());
+    run(format!("DROP DATABASE `{name}`")).await;
+}
+
+#[tokio::test]
+async fn requests_at_the_same_time_wait_for_nothing() {
+    sqlr_testkit::skip_container_tests!("CLICKHOUSE");
+    let conn = connect().await;
+    let db = conn.relational().unwrap();
+    let root = NodePath::root();
+    let (names, catalog, tables) = tokio::join!(
+        conn.browse(&root),
+        db.catalog("system"),
+        db.catalog("default"),
+    );
+    names.unwrap();
+    assert!(!catalog.unwrap().relations.is_empty());
+    tables.unwrap();
+}
+
+#[tokio::test]
+async fn closing_a_result_half_read_is_quick() {
+    sqlr_testkit::skip_container_tests!("CLICKHOUSE");
+    let conn = connect().await;
+    let db = conn.relational().unwrap();
+    let sql = "SELECT number, repeat('x', 100) FROM numbers(50000000)";
+    let Execution::Rows(mut stream) = db.execute(sql).await.unwrap() else {
+        panic!("rows");
+    };
+    stream.next_chunk(200).await.unwrap().unwrap();
+    let started = std::time::Instant::now();
+    stream.close().await.unwrap();
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(3), "{took:?}");
+}
+
+#[tokio::test]
+async fn stopping_a_result_while_it_streams_is_quick() {
+    sqlr_testkit::skip_container_tests!("CLICKHOUSE");
+    let conn = connect().await;
+    let sql = "SELECT number, repeat('x', 100) FROM numbers(500000000)";
+    let Execution::Rows(mut stream) = conn.relational().unwrap().execute(sql).await.unwrap() else {
+        panic!("rows");
+    };
+    let cancel = conn.cancel_handle();
+    let started = std::time::Instant::now();
+    let read = async {
+        loop {
+            if let Err(e) = stream.next_chunk(1000).await {
+                return e;
+            }
+        }
+    };
+    let stop = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        cancel.cancel().await
+    };
+    let (error, stopped) = tokio::join!(read, stop);
+    assert_eq!(error.kind, ErrorKind::Cancelled);
+    stopped.unwrap();
+    // What was cut short never reads as a complete result.
+    assert_eq!(
+        stream.next_chunk(1).await.unwrap_err().kind,
+        ErrorKind::Cancelled
+    );
+    stream.close().await.unwrap();
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(3), "{took:?}");
+}

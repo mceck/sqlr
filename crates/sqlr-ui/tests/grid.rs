@@ -447,3 +447,38 @@ fn selection_summary_uses_view_order_and_sums_numeric_cells() {
         Some("2 cells · Sum 1")
     );
 }
+
+/// A number wider than its column ends in an ellipsis: cut on the left it would read as
+/// another number, without its sign.
+#[test]
+fn a_number_too_wide_for_its_column_keeps_its_first_digits() {
+    let cols: Arc<[ColumnMeta]> = Arc::from(vec![ColumnMeta::new(
+        "n",
+        "Int256",
+        ColumnKind::Text,
+        DisplayHint::Decimal,
+    )]);
+    let number = format!("-5{}", "7896044618".repeat(8));
+    let mut b = ChunkBuilder::new(cols.clone());
+    b.push_row(&[Cell::Text(&number)]).unwrap();
+    b.push_row(&[Cell::Text("-42")]).unwrap();
+    let mut rows = RowBuffer::new(cols);
+    rows.push_chunk(b.finish());
+    let mut h = harness(0, false);
+    h.state_mut().rows = rows;
+    h.run_steps(2);
+    let shown = |text: &str| {
+        let mut found = None;
+        for clipped in &h.output().shapes {
+            visit_text(&clipped.shape, &mut |galley| {
+                if galley.text() == text {
+                    found = Some((galley.elided, galley.size().x));
+                }
+            });
+        }
+        found.unwrap()
+    };
+    let (elided, width) = shown(&number);
+    assert!(elided && width <= 400.0, "{elided} {width}");
+    assert!(!shown("-42").0);
+}
