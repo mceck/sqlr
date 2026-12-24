@@ -70,10 +70,7 @@ pub(crate) fn map_error(e: RedisError) -> DriverError {
             ),
             _ => DriverError::new(ErrorKind::Other, reply_text(&e)),
         },
-        RedisKind::Io if e.is_timeout() => DriverError::new(
-            ErrorKind::Timeout,
-            "The Redis server did not answer in time",
-        ),
+        RedisKind::Io if e.is_timeout() => DriverError::new(ErrorKind::Timeout, NO_ANSWER),
         RedisKind::Io => DriverError::new(
             ErrorKind::Connection,
             format!(
@@ -89,10 +86,16 @@ pub(crate) fn map_error(e: RedisError) -> DriverError {
     }
 }
 
+const NO_ANSWER: &str = "The Redis server did not answer in time";
+
 /// Adds what to do to a connection attempt that failed over TLS: a server that takes only TLS
-/// closes a plain connection without a word, and a certificate of a private authority needs
-/// the authority's own.
+/// closes a plain connection without a word, one without TLS waits for the rest of what it
+/// takes for a command, and a certificate of a private authority needs the authority's own.
 pub(crate) fn explain_connect(mut e: DriverError, tls: bool) -> DriverError {
+    if tls && e.kind == ErrorKind::Timeout {
+        e.message.push_str(". It may not use TLS: see the TLS tab");
+        return e;
+    }
     if e.kind != ErrorKind::Connection {
         return e;
     }
@@ -171,6 +174,10 @@ mod tests {
         assert!(!e.message.contains("only TLS"), "{}", e.message);
         let e = explain_connect(failed("invalid peer certificate: UnknownIssuer"), true);
         assert!(e.message.contains("CA certificate"), "{}", e.message);
+        let slow = || DriverError::new(ErrorKind::Timeout, NO_ANSWER);
+        let e = explain_connect(slow(), true);
+        assert!(e.message.contains("It may not use TLS"), "{}", e.message);
+        assert_eq!(explain_connect(slow(), false).message, NO_ANSWER);
         let e = explain_connect(failed("Connection refused"), false);
         assert_eq!(e.message, "Connection refused");
     }

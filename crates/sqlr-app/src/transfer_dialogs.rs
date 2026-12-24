@@ -467,7 +467,7 @@ impl ExportDialog {
                                 format!("Keys matching {}", sqlr_core::display_key(pattern))
                             };
                             ui.label(format!(
-                                "{which}: its name, type, TTL in milliseconds and value as JSON"
+                                "{which}: name, type, TTL in milliseconds and value as JSON"
                             ));
                         }
                         Some(_) => {
