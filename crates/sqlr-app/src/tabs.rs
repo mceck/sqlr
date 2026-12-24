@@ -1079,9 +1079,11 @@ impl egui_dock::TabViewer for Viewer<'_> {
         // The results get the larger share by default; the editor can still be dragged
         // taller.
         let editor_height = theme::editor_split_height(ui.available_height());
+        let editor_max = theme::editor_split_max(ui.available_height());
         egui::Panel::top(Id::new(("editor_split", tab.key)))
             .resizable(true)
             .default_size(editor_height)
+            .max_size(editor_max)
             .min_size(60.0)
             .frame(egui::Frame::NONE.fill(self.palette.bg_editor))
             .show(ui, |ui| {

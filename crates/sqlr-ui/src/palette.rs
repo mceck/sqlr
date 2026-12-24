@@ -9,6 +9,8 @@ use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 use crate::theme::{self, Palette, Spacing, icons};
 
+/// The rows Page Up and Page Down move by.
+const PAGE: usize = 10;
 /// The most fuzzy matches listed; the non-fuzzy items follow them.
 pub const PALETTE_ROWS: usize = 50;
 const WIDTH: f32 = 600.0;
@@ -52,6 +54,8 @@ pub struct PaletteState {
     /// `None` while the palette is closed.
     pub mode: Option<PaletteMode>,
     pub query: String,
+    /// What the list may lack and why ("Connect to prod…"), shown under it.
+    pub note: Option<String>,
     /// The highlighted row (an index into the rows, not the items).
     selected: usize,
     /// The rows (item indices) for `(query, revision, item count)`.
@@ -63,6 +67,7 @@ pub struct PaletteState {
 impl PaletteState {
     pub fn open(&mut self, mode: PaletteMode) {
         self.mode = Some(mode);
+        self.note = None;
         self.query.clear();
         self.selected = 0;
         self.ranked = None;
@@ -137,6 +142,12 @@ pub fn palette(
             i.consume_key(Modifiers::NONE, Key::Escape),
         )
     });
+    let (page_up, page_down) = ctx.input_mut(|i| {
+        (
+            i.consume_key(Modifiers::NONE, Key::PageUp),
+            i.consume_key(Modifiers::NONE, Key::PageDown),
+        )
+    });
     if escape {
         state.close();
         return PaletteOutput::Closed;
@@ -149,6 +160,13 @@ pub fn palette(
     if up {
         state.selected = state.selected.saturating_sub(1);
     }
+    if page_down {
+        state.selected += PAGE;
+    }
+    if page_up {
+        state.selected = state.selected.saturating_sub(PAGE);
+    }
+    let moved = up || down || page_up || page_down;
     state.selected = state.selected.min(listed.len().saturating_sub(1));
     if (enter || edit)
         && let Some(&chosen) = listed.get(state.selected)
@@ -204,14 +222,20 @@ pub fn palette(
                     }
                     ui.separator();
                     if listed.is_empty() {
-                        ui.label(RichText::new("No matches").color(colors.text_muted));
+                        // Nothing typed and nothing listed is no failed search.
+                        if !state.query.trim().is_empty() || state.note.is_none() {
+                            ui.label(RichText::new("No matches").color(colors.text_muted));
+                        }
+                        palette_note(ui, state.note.as_deref());
                         return;
                     }
-                    ui.label(
-                        RichText::new(format!("{} matches", listed.len()))
-                            .small()
-                            .color(colors.text_muted),
-                    );
+                    if !state.query.trim().is_empty() {
+                        let count = match listed.len() {
+                            1 => "1 match".to_string(),
+                            n => format!("{n} matches"),
+                        };
+                        ui.label(RichText::new(count).small().color(colors.text_muted));
+                    }
                     if state.mode == Some(PaletteMode::Objects) {
                         ui.label(
                             RichText::new(if ctx.os() == egui::os::OperatingSystem::Mac {
@@ -258,7 +282,7 @@ pub fn palette(
                                     |ui| item_row(ui, item, &colors),
                                 )
                                 .response;
-                                if selected && (up || down) {
+                                if selected && moved {
                                     response.scroll_to_me(None);
                                 }
                                 if response.clicked() {
@@ -266,6 +290,7 @@ pub fn palette(
                                 }
                             }
                         });
+                    palette_note(ui, state.note.as_deref());
                 });
         });
     match output {
@@ -315,6 +340,14 @@ fn group_icon(group: PaletteGroup) -> (&'static str, fn(&Palette) -> egui::Color
         PaletteGroup::Command => (icons::COMMAND, |p| p.text_muted),
         PaletteGroup::Snippet => (icons::SNIPPET, |p| p.icon_function),
         PaletteGroup::History => (icons::HISTORY, |p| p.text_muted),
+    }
+}
+
+/// The line that says what the list lacks.
+fn palette_note(ui: &mut egui::Ui, note: Option<&str>) {
+    if let Some(note) = note {
+        let muted = theme::palette(ui.ctx()).text_muted;
+        ui.label(RichText::new(note).small().color(muted));
     }
 }
 

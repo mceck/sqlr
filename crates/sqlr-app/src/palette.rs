@@ -297,6 +297,42 @@ impl SqlrApp {
         }
     }
 
+    /// Why ⌘P may not list a table the user looks for: its connection is closed, or its
+    /// tables are still coming.
+    fn palette_objects_note(&self) -> Option<String> {
+        if self.connections.is_empty() {
+            return Some("There are no connections yet".into());
+        }
+        let names = |of: &dyn Fn(&str) -> bool| -> Vec<&str> {
+            self.connections
+                .iter()
+                .filter(|c| of(&c.id))
+                .map(|c| c.name.as_str())
+                .collect()
+        };
+        let list = |names: &[&str]| match names {
+            [first, second] => format!("{first} and {second}"),
+            [first, second, rest @ ..] => format!("{first}, {second} and {} more", rest.len()),
+            names => names.concat(),
+        };
+        let loading = names(&|id| {
+            self.is_live(id)
+                && self.palette_catalogs(id).iter().any(|(_, catalog)| {
+                    matches!(catalog.schemas, Some(LoadState::Loading))
+                        || catalog
+                            .schema
+                            .values()
+                            .any(|s| matches!(s, LoadState::Loading))
+                })
+        });
+        if !loading.is_empty() {
+            return Some(format!("Loading the tables of {}…", list(&loading)));
+        }
+        let closed = names(&|id| !self.is_live(id));
+        (!closed.is_empty())
+            .then(|| format!("Connect to {} to find the tables there too", list(&closed)))
+    }
+
     pub(crate) fn palette_ui(&mut self, ctx: &egui::Context) {
         let Some(mode) = self.palette.state.mode else {
             return;
@@ -314,6 +350,10 @@ impl SqlrApp {
             self.palette.targets = targets;
             self.palette.built = Some(revision);
         }
+        self.palette.state.note = match mode {
+            PaletteMode::Objects => self.palette_objects_note(),
+            PaletteMode::Commands => None,
+        };
         let output = palette(ctx, &mut self.palette.state, &self.palette.items, revision);
         match output {
             PaletteOutput::QueryChanged if mode == PaletteMode::Commands => {

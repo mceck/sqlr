@@ -757,7 +757,10 @@ impl SqlrApp {
                 "Cancel",
             ),
             _ => (
-                format!("Open transactions on {}.", names.join(", ")),
+                match names.as_slice() {
+                    [one] => format!("There is an open transaction on {one}."),
+                    all => format!("There are open transactions on {}.", all.join(", ")),
+                },
                 "Cancel",
             ),
         };

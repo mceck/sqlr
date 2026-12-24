@@ -15,6 +15,7 @@ use sqlr_ui::theme::{self, Spacing};
 
 use crate::app::{SqlrApp, tab_mut};
 use crate::closed_tabs::ClosedTab;
+use crate::tab_layout::SavedLayout;
 use crate::tabs::{QueryTab, TabCommand};
 
 const FILE: &str = "open-tabs.json";
@@ -38,6 +39,9 @@ struct Snapshot {
     /// Index of the active tab in `tabs`.
     active: Option<usize>,
     tabs: Vec<SavedTab>,
+    /// How the tabs are arranged in groups; none for a single group.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    layout: Option<SavedLayout>,
 }
 
 /// The file as read: each tab is parsed on its own, so one this version does not know
@@ -46,6 +50,8 @@ struct Snapshot {
 struct Stored {
     active: Option<usize>,
     tabs: Vec<serde_json::Value>,
+    #[serde(default)]
+    layout: Option<serde_json::Value>,
 }
 
 /// A restored tab that shows an object, a diagram or a panel of its connection: it opens
@@ -187,9 +193,14 @@ impl SqlrApp {
                 return;
             }
         };
+        let layout = stored
+            .layout
+            .and_then(|l| serde_json::from_value::<SavedLayout>(l).ok());
+        let mut keys = Vec::new();
         let mut active = None;
         let mut number = 0;
         for (i, value) in stored.tabs.into_iter().enumerate() {
+            keys.push(None);
             let Ok(saved) = serde_json::from_value::<SavedTab>(value) else {
                 continue;
             };
@@ -199,14 +210,18 @@ impl SqlrApp {
                     .conn()
                     .is_some_and(|c| self.connection(c).is_none());
             number = number.max(query_number(&saved.title).unwrap_or(0));
-            if let Some(key) = self.restore_tab(saved, gone)
-                && (active.is_none() || stored.active == Some(i))
-            {
-                active = Some(key);
+            if let Some(key) = self.restore_tab(saved, gone) {
+                keys[i] = Some(key);
+                if active.is_none() || stored.active == Some(i) {
+                    active = Some(key);
+                }
             }
         }
         // A new tab's "Query n" does not repeat a restored one's.
         self.next_tab = self.next_tab.max(number);
+        if let Some(layout) = layout.and_then(|l| l.with_keys(&keys)) {
+            layout.apply(&mut self.dock);
+        }
         if let Some(key) = active {
             self.focus_tab(key);
         }
@@ -259,6 +274,7 @@ impl SqlrApp {
     fn open_tabs_mark(&mut self) -> u64 {
         let mut h = DefaultHasher::new();
         self.active_key().hash(&mut h);
+        SavedLayout::of(&self.dock, &|tab| Some(tab.key as usize)).hash(&mut h);
         for (_, tab) in self.dock.iter_all_tabs() {
             (tab.key, &tab.title, &tab.conn, &tab.database).hash(&mut h);
             tab.editor.revision().hash(&mut h);
@@ -276,6 +292,7 @@ impl SqlrApp {
         let focused = self.active_key();
         let mut active = None;
         let mut tabs = Vec::new();
+        let mut places = std::collections::HashMap::new();
         for (_, tab) in self.dock.iter_all_tabs() {
             let Some(closed) = ClosedTab::of(tab) else {
                 continue;
@@ -287,12 +304,18 @@ impl SqlrApp {
             if focused == Some(tab.key) {
                 active = Some(tabs.len());
             }
+            places.insert(tab.key, tabs.len());
             tabs.push(SavedTab {
                 title: tab.title.clone(),
                 tab: closed,
             });
         }
-        Snapshot { active, tabs }
+        let layout = SavedLayout::of(&self.dock, &|tab| places.get(&tab.key).copied());
+        Snapshot {
+            active,
+            tabs,
+            layout: layout.filter(|l| matches!(l, SavedLayout::Split { .. })),
+        }
     }
 
     /// Writes the open tabs a moment after they changed (every frame, drawn or not).

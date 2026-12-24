@@ -270,9 +270,11 @@ pub(crate) fn doc_ui(
     let p = theme::palette(ui.ctx());
     // The results get the larger share by default, as in a SQL tab.
     let editor_height = theme::editor_split_height(ui.available_height());
+    let editor_max = theme::editor_split_max(ui.available_height());
     egui::Panel::top(egui::Id::new(("editor_split", tab)))
         .resizable(true)
         .default_size(editor_height)
+        .max_size(editor_max)
         .min_size(60.0)
         .frame(egui::Frame::NONE.fill(p.bg_editor))
         .show(ui, |ui| {

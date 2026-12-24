@@ -180,6 +180,9 @@ pub fn dock_style(ctx: &egui::Context) -> egui_dock::Style {
     style.tab_bar.height = Spacing::TAB;
     style.tab_bar.bg_fill = p.bg_panel;
     style.tab_bar.hline_color = p.border;
+    // It would push the tab's content down; the wheel scrolls the strip, and the active tab
+    // is always brought into sight.
+    style.tab_bar.show_scroll_bar_on_overflow = false;
     style.tab_bar.corner_radius = CornerRadius::ZERO;
     style.separator.color_idle = p.border;
     style.separator.color_hovered = p.accent;

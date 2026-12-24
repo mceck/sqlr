@@ -287,3 +287,8 @@ Ticked when fixed.
 - [x] The tab menu had "Close tab" last, no way to rename a tab, and splitting only by dragging. "Reopen closed tab" was in no menu.
 - [x] The only schema of a connection stayed closed; the demo's connection too.
 - [x] In a narrow tab "Export…" was drawn over "No pending changes".
+- [x] Go to a table said "No matches" without telling that a closed connection's tables are not listed; "1 matches"; no Page Up and Page Down.
+- [x] The split groups were lost at a restart.
+- [x] In a split below, the editor kept its height and left no row of the result in sight.
+- [x] A strip with more tabs than fit pushed the tab's content down by a scroll bar.
+- [x] "Open transactions on …" for a single one.

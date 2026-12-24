@@ -212,3 +212,35 @@ fn the_list_grows_back_after_a_narrow_search() {
     let area = h.ctx.memory(|m| m.area_rect(egui::Id::new("sqlr_palette")));
     assert!(area.unwrap().contains_rect(last), "{last:?} in {area:?}");
 }
+
+#[test]
+fn the_palette_says_what_its_list_lacks() {
+    let mut h = harness(objects());
+    open(&mut h, PaletteMode::Objects);
+    h.state_mut().state.note = Some("Connect to prod to find the tables there too".into());
+    h.run_steps(2);
+    assert!(
+        h.query_by_label_contains("matches").is_none(),
+        "no search yet"
+    );
+    h.get_by_label("Connect to prod to find the tables there too");
+    type_text(&mut h, "customers");
+    h.get_by_label("1 match");
+    type_text(&mut h, "zzz");
+    h.get_by_label("No matches");
+    h.get_by_label("Connect to prod to find the tables there too");
+}
+
+#[test]
+fn page_keys_move_by_a_page() {
+    let items = (0..40)
+        .map(|n| item(&format!("t{n}"), PaletteGroup::Object, true))
+        .collect();
+    let mut h = harness(items);
+    open(&mut h, PaletteMode::Objects);
+    h.key_press(Key::PageDown);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    assert_eq!(h.state().outputs, vec![PaletteOutput::Chosen(10)]);
+}

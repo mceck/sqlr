@@ -785,7 +785,10 @@ fn closing_an_editor_after_a_row_apply_asks_to_end_the_transaction() {
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::W);
     wait_for_label(&mut h, "Discard the pending changes of orders?");
     click_in_modal(&mut h, "Discard");
-    wait_for_label(&mut h, "Open transactions on fake-conn (orders).");
+    wait_for_label(
+        &mut h,
+        "There is an open transaction on fake-conn (orders).",
+    );
     assert_eq!(h.state().tab_titles(), ["Query 1", "orders"]);
     assert!(!driver.executed().iter().any(|s| s == "ROLLBACK"));
 }

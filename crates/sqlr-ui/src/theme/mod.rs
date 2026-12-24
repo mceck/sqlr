@@ -185,6 +185,12 @@ pub fn editor_split_height(available: f32) -> f32 {
     (available * 0.27).clamp(128.0, 240.0)
 }
 
+/// The most an editor takes above its results in `available`: in a split or a small window
+/// some rows stay in sight, whatever height it had before.
+pub fn editor_split_max(available: f32) -> f32 {
+    (available - 190.0).max(60.0)
+}
+
 /// A muted, smaller line: hints, descriptions, empty states.
 pub fn hint(ui: &mut egui::Ui, text: &str) {
     let muted = palette(ui.ctx()).text_muted;

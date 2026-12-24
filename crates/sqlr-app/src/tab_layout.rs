@@ -1,12 +1,185 @@
 //! Where a tab sits and what it is called: renaming it, giving it a group or a window of its
 //! own.
-use egui_dock::{Node, Split, TabPath};
+use std::collections::HashMap;
+
+use egui_dock::{DockState, Node, NodeIndex, Split, TabPath, Tree};
 
 use crate::app::SqlrApp;
+use crate::tabs::QueryTab;
 use sqlr_ui::theme::{self, icons};
 
 /// The longest name a tab takes: more would fill the strip.
 const MAX_NAME: usize = 80;
+
+/// The groups of the main window as written with the open tabs. A tab is its index in the
+/// saved list, and its key once restored.
+#[derive(Clone, Debug, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SavedLayout {
+    Group {
+        tabs: Vec<usize>,
+        /// The tab in front.
+        active: Option<usize>,
+    },
+    Split {
+        /// The second part is below the first, not beside it.
+        down: bool,
+        /// What the first part takes, in hundredths.
+        percent: u8,
+        first: Box<SavedLayout>,
+        second: Box<SavedLayout>,
+    },
+}
+
+impl SavedLayout {
+    /// The arrangement of the main window, with the tabs `index` knows.
+    pub(crate) fn of(
+        dock: &DockState<QueryTab>,
+        index: &dyn Fn(&QueryTab) -> Option<usize>,
+    ) -> Option<Self> {
+        let tree = dock.main_surface();
+        (!tree.is_empty())
+            .then(|| Self::of_node(tree, NodeIndex::root(), index))
+            .flatten()
+    }
+
+    fn of_node(
+        tree: &Tree<QueryTab>,
+        at: NodeIndex,
+        index: &dyn Fn(&QueryTab) -> Option<usize>,
+    ) -> Option<Self> {
+        let (down, split) = match &tree[at] {
+            Node::Empty => return None,
+            Node::Leaf(leaf) => {
+                let tabs: Vec<usize> = leaf.tabs.iter().filter_map(index).collect();
+                let active = leaf.tabs.get(leaf.active.0).and_then(index);
+                return (!tabs.is_empty()).then_some(Self::Group { tabs, active });
+            }
+            Node::Vertical(split) => (true, split),
+            Node::Horizontal(split) => (false, split),
+        };
+        Self::split(
+            down,
+            (split.fraction * 100.0).round().clamp(5.0, 95.0) as u8,
+            Self::of_node(tree, at.left(), index),
+            Self::of_node(tree, at.right(), index),
+        )
+    }
+
+    /// Two parts side by side, or the one there is.
+    fn split(down: bool, percent: u8, first: Option<Self>, second: Option<Self>) -> Option<Self> {
+        match (first, second) {
+            (Some(first), Some(second)) => Some(Self::Split {
+                down,
+                percent,
+                first: Box::new(first),
+                second: Box::new(second),
+            }),
+            (one, other) => one.or(other),
+        }
+    }
+
+    /// The same arrangement of the tabs that came back, each by its key.
+    pub(crate) fn with_keys(self, keys: &[Option<u64>]) -> Option<Self> {
+        let key = |i: usize| keys.get(i).copied().flatten().map(|k| k as usize);
+        match self {
+            Self::Group { tabs, active } => {
+                let tabs: Vec<usize> = tabs.into_iter().filter_map(key).collect();
+                let active = active.and_then(key);
+                (!tabs.is_empty()).then_some(Self::Group { tabs, active })
+            }
+            Self::Split {
+                down,
+                percent,
+                first,
+                second,
+            } => Self::split(
+                down,
+                percent.clamp(5, 95),
+                first.with_keys(keys),
+                second.with_keys(keys),
+            ),
+        }
+    }
+
+    /// Arranges the tabs of `dock`, which sit in one group, by key. A tab this arrangement
+    /// does not name (it was in a window of its own) goes to the first group.
+    pub(crate) fn apply(&self, dock: &mut DockState<QueryTab>) {
+        let old = std::mem::replace(dock, DockState::new(Vec::new()));
+        let mut order = Vec::new();
+        let mut tabs = HashMap::new();
+        for tab in into_tabs(old) {
+            order.push(tab.key);
+            tabs.insert(tab.key, tab);
+        }
+        let mut named = Vec::new();
+        self.keys(&mut named);
+        let mut first = self.first_group(&mut tabs);
+        for key in order.iter().filter(|k| !named.contains(k)) {
+            first.extend(tabs.remove(key));
+        }
+        *dock = DockState::new(first);
+        self.place(dock.main_surface_mut(), NodeIndex::root(), &mut tabs);
+    }
+
+    fn keys(&self, keys: &mut Vec<u64>) {
+        match self {
+            Self::Group { tabs, .. } => keys.extend(tabs.iter().map(|t| *t as u64)),
+            Self::Split { first, second, .. } => {
+                first.keys(keys);
+                second.keys(keys);
+            }
+        }
+    }
+
+    /// Takes the tabs of the top left group out of `tabs`.
+    fn first_group(&self, tabs: &mut HashMap<u64, QueryTab>) -> Vec<QueryTab> {
+        match self {
+            Self::Group { tabs: keys, .. } => keys
+                .iter()
+                .filter_map(|k| tabs.remove(&(*k as u64)))
+                .collect(),
+            Self::Split { first, .. } => first.first_group(tabs),
+        }
+    }
+
+    /// Splits the group at `at`, which already holds this layout's first one.
+    fn place(&self, tree: &mut Tree<QueryTab>, at: NodeIndex, tabs: &mut HashMap<u64, QueryTab>) {
+        match self {
+            Self::Group { active, .. } => {
+                if let Some(leaf) = tree[at].get_leaf_mut()
+                    && let Some(i) = leaf
+                        .tabs
+                        .iter()
+                        .position(|t| Some(t.key as usize) == *active)
+                {
+                    leaf.active = egui_dock::TabIndex(i);
+                }
+            }
+            Self::Split {
+                down,
+                percent,
+                first,
+                second,
+            } => {
+                let side = if *down { Split::Below } else { Split::Right };
+                let group = Node::leaf_with(second.first_group(tabs));
+                let [a, b] = tree.split(at, side, f32::from(*percent) / 100.0, group);
+                first.place(tree, a, tabs);
+                second.place(tree, b, tabs);
+            }
+        }
+    }
+}
+
+/// Every tab of `dock`, out of its groups.
+fn into_tabs(mut dock: DockState<QueryTab>) -> Vec<QueryTab> {
+    let mut tabs = Vec::new();
+    for (_, leaf) in dock.iter_leaves_mut() {
+        tabs.append(&mut leaf.tabs);
+    }
+    tabs
+}
 
 /// The "Rename tab" dialog: the name typed so far.
 pub(crate) struct TabRename {
@@ -123,6 +296,60 @@ mod tests {
         h.run_steps(3);
         assert!(h.query_by_label("Rename tab").is_none());
         assert_eq!(h.state_mut().tab(key).unwrap().title, "Totals");
+    }
+
+    /// The keys of each group and the tab in front, in the order they are drawn.
+    fn groups(app: &SqlrApp) -> Vec<(Vec<u64>, u64)> {
+        app.dock
+            .iter_leaves()
+            .map(|(_, l)| {
+                (
+                    l.tabs.iter().map(|t| t.key).collect(),
+                    l.tabs[l.active.0].key,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_arrangement_is_written_and_comes_back() {
+        let (mut app, _dir) = bare_app();
+        for i in 0..5 {
+            app.new_tab(None, None, &format!("select {i}"));
+        }
+        let keys: Vec<u64> = app.dock.iter_all_tabs().map(|(_, t)| t.key).collect();
+        app.split_tab(keys[4], Split::Right);
+        app.focus_tab(keys[3]);
+        app.split_tab(keys[3], Split::Below);
+        app.focus_tab(keys[0]);
+        let before = groups(&app);
+        assert_eq!(before.len(), 3);
+
+        let at = |tab: &QueryTab| keys.iter().position(|k| *k == tab.key);
+        let saved = SavedLayout::of(&app.dock, &at).unwrap();
+        let text = serde_json::to_string(&saved).unwrap();
+        let read: SavedLayout = serde_json::from_str(&text).unwrap();
+        assert_eq!(read, saved);
+
+        // One group, as the tabs are restored.
+        let all = old_tabs(&mut app);
+        app.dock = DockState::new(all);
+        let known: Vec<Option<u64>> = keys.iter().copied().map(Some).collect();
+        read.clone().with_keys(&known).unwrap().apply(&mut app.dock);
+        assert_eq!(groups(&app), before);
+
+        // A tab that did not come back takes its empty group with it.
+        let all = old_tabs(&mut app).into_iter().filter(|t| t.key != keys[4]);
+        app.dock = DockState::new(all.collect());
+        let mut known = known;
+        known[4] = None;
+        read.with_keys(&known).unwrap().apply(&mut app.dock);
+        assert_eq!(groups(&app).len(), 2);
+    }
+
+    fn old_tabs(app: &mut SqlrApp) -> Vec<QueryTab> {
+        let dock = std::mem::replace(&mut app.dock, DockState::new(Vec::new()));
+        into_tabs(dock)
     }
 
     #[test]
