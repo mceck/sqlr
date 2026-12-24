@@ -2278,7 +2278,7 @@ fn error_panel(
                     match link {
                         ErrorLink::Up => {
                             ui.label(
-                                RichText::new("The connection is up: run the statement again")
+                                RichText::new("Run the statement again to retry")
                                     .color(p.text_muted),
                             );
                         }
