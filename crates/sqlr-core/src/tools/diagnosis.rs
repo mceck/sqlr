@@ -220,6 +220,10 @@ const OTHER_CLIENT: &str = "This client program cannot log in to the server: it 
      install mariadb-client), for an older MySQL, those of its version. Give the path under \
      Advanced if sqlr does not find them.";
 
+const ALREADY_THERE: &str = "The database already holds objects of this backup. Restore into \
+     an empty database, or write the backup again with \"Add DROP statements\", which \
+     replaces them.";
+
 const MARIADB_SCRIPT: &str = "This script was written by MariaDB's client, which MySQL's \
      client cannot read. Restore it with MariaDB's own client (macOS: brew install mariadb; \
      Debian/Ubuntu: apt install mariadb-client), or delete the script's first line.";
@@ -254,6 +258,9 @@ fn mysql(f: &Failure<'_>, job: ToolJob) -> (Option<String>, Option<ToolFix>) {
     // MariaDB's dumps start with a line only its own client reads.
     if f.lower.contains("unknown command '\\-'") {
         return (Some(MARIADB_SCRIPT.into()), None);
+    }
+    if matches!(code, Some(1050 | 1304 | 1359)) && matches!(job, ToolJob::Restore(_)) {
+        return (Some(ALREADY_THERE.into()), None);
     }
     if code == Some(1109) && f.lower.contains("column_statistics") {
         return (
@@ -613,6 +620,12 @@ mod tests {
             "ERROR at line 1: Unknown command '\\-'.\n",
         );
         assert!(d.hint.unwrap().contains("written by MariaDB"));
+        let d = restore(
+            "mysql",
+            ArchiveKind::Sql,
+            "ERROR 1050 (42S01) at line 23: Table 's1' already exists\n",
+        );
+        assert!(d.hint.unwrap().contains("empty database"));
     }
 
     #[test]

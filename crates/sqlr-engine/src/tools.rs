@@ -850,20 +850,18 @@ fn is_postgres_tool(program: &Path) -> bool {
 }
 
 /// What a program prints for `--version` or `--help`, cached by path and modification time
-/// so each installed program is asked once.
+/// so each installed program is asked once. One that did not answer is asked again: it may
+/// have been a slow start.
 async fn program_answer(program: &Path, arg: &'static str) -> Option<String> {
     type Answers = parking_lot::Mutex<
-        std::collections::HashMap<
-            (PathBuf, Option<std::time::SystemTime>, &'static str),
-            Option<String>,
-        >,
+        std::collections::HashMap<(PathBuf, Option<std::time::SystemTime>, &'static str), String>,
     >;
     static ANSWERS: std::sync::OnceLock<Answers> = std::sync::OnceLock::new();
     let modified = std::fs::metadata(program).and_then(|m| m.modified()).ok();
     let key = (program.to_path_buf(), modified, arg);
     let answers = ANSWERS.get_or_init(Default::default);
     if let Some(answer) = answers.lock().get(&key) {
-        return answer.clone();
+        return Some(answer.clone());
     }
     let mut command = Command::new(program);
     command
@@ -872,12 +870,14 @@ async fn program_answer(program: &Path, arg: &'static str) -> Option<String> {
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     english_messages(&mut command);
-    let answer = match tokio::time::timeout(PROBE_TIMEOUT, command.output()).await {
-        Ok(Ok(output)) => Some(String::from_utf8_lossy(&output.stdout).into_owned()),
-        _ => None,
+    let Ok(Ok(output)) = tokio::time::timeout(PROBE_TIMEOUT, command.output()).await else {
+        return None;
     };
-    answers.lock().insert(key, answer.clone());
-    answer
+    let answer = String::from_utf8_lossy(&output.stdout).into_owned();
+    if output.status.success() {
+        answers.lock().insert(key, answer.clone());
+    }
+    Some(answer)
 }
 
 /// The first line of a program's `--version` answer.
@@ -1329,6 +1329,25 @@ mod tests {
         assert_eq!(line, "pg_dump (PostgreSQL) 17.2");
         let lone = fake_version(dir.path(), "lone", "nothing");
         assert_eq!(newest_tool(vec![lone]).await, None);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_program_that_did_not_answer_is_asked_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("mariadb");
+        let ready = dir.path().join("ready");
+        let script = format!(
+            "#!/bin/sh\n[ -e '{}' ] || exit 1\necho 'mariadb from 11.4.14-MariaDB'\n",
+            ready.display()
+        );
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = program.display().to_string();
+        assert!(!mysql_client(&path, ["mysql", "mariadb"]).await.mariadb);
+        std::fs::write(&ready, "").unwrap();
+        assert!(mysql_client(&path, ["mysql", "mariadb"]).await.mariadb);
     }
 
     #[test]

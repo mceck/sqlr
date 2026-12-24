@@ -109,6 +109,7 @@ A failed Dump or Restore ends with a Tool diagnosis instead of an exit code. Its
 | Failure | Shown | Retry |
 |---|---|---|
 | Objects already exist | the error | Recreate the database first (plain script), or drop existing objects first with IF EXISTS (archive) |
+| Objects already exist, on MySQL and MariaDB | a hint: an empty database, or a backup written with DROP statements | — |
 | A role does not exist, on an ownership or privilege statement | the error | Leave out owners and privileges |
 | An extension needs a superuser or its owner | a hint naming the extension | Continue past errors, with on-error-stop and single transaction off |
 | The client is older than the server, or than the archive or script | a hint naming the client version needed and the executable option | — |

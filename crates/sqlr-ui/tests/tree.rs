@@ -648,6 +648,16 @@ fn a_filter_without_a_match_says_so_and_looks_further() {
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
     assert_eq!(h.state().state.filter, "");
+}
+
+#[test]
+fn an_open_node_the_filter_names_shows_what_it_holds() {
+    let mut h = harness(StubSource::new());
+    open_prod(&mut h);
+    h.state_mut().state.filter = "publ".into();
+    h.run_steps(2);
+    h.get_by_label("public");
+    h.get_by_label("orders");
     h.get_by_label("users");
 }
 

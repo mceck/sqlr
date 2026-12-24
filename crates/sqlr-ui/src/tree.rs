@@ -708,7 +708,14 @@ impl<'a> Flattener<'a, '_> {
                         open,
                     });
                     if open {
-                        self.children(
+                        // Inside a node that is itself the match, and holds no other,
+                        // everything shows: it was opened to be looked into.
+                        let inside = Flattener {
+                            source: self.source,
+                            state: self.state,
+                            filter: if below { self.filter } else { "" },
+                        };
+                        inside.children(
                             conn,
                             driver,
                             &node.path,
