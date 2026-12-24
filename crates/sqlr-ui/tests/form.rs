@@ -447,6 +447,29 @@ fn paste_url(h: &mut Harness<'static, App>, url: &str) {
     h.run_steps(2);
 }
 
+/// The box and the fields never name two different servers.
+#[test]
+fn the_url_follows_a_field_that_is_edited() {
+    let mut h = rich_harness();
+    paste_url(&mut h, "postgresql://bob@db.example:6543/shop");
+    h.get_by_label("Host").click();
+    h.run_steps(2);
+    h.event(Event::Text("2".into()));
+    h.run_steps(2);
+    let state = &h.state().state;
+    let host = state.values["host"].clone();
+    assert_ne!(host, "db.example");
+    assert_eq!(state.url, format!("postgresql://bob@{host}:6543/shop"));
+
+    // Nobody entered one: the box keeps its example.
+    let mut h = rich_harness();
+    h.get_by_label("Host").click();
+    h.run_steps(2);
+    h.event(Event::Text("2".into()));
+    h.run_steps(2);
+    assert_eq!(h.state().state.url, "");
+}
+
 #[test]
 fn form_url_paste_fills_fields() {
     let mut h = rich_harness();

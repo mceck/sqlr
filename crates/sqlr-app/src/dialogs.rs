@@ -371,6 +371,7 @@ impl ConnDialog {
 
     pub fn edit(cfg: &ConnectionConfig, secrets: &Secrets, manifest: &DriverManifest) -> Self {
         let mut form = FormState::from_config(cfg, secrets, manifest);
+        form.url = sqlr_core::connection_url(cfg, manifest).unwrap_or_default();
         form.mark_clean();
         Self {
             editing: Some(cfg.id.clone()),
@@ -1704,6 +1705,11 @@ mod tests {
         // A saved connection keeps its driver.
         let (cfg, _) = FormState::new(&manifests[0]).to_config("c".into(), &manifests[0]);
         let mut dialog = ConnDialog::edit(&cfg, &Secrets::default(), &manifests[0]);
+        assert_eq!(
+            dialog.form.url,
+            "postgresql://postgres@localhost:5432/postgres"
+        );
+        assert!(!dialog.has_unsaved_edits());
         dialog.form.enter_url(url.into(), &manifests[0]);
         dialog.follow_url_scheme("mysql", &manifests[0], &manifests);
         assert_eq!(dialog.driver, "postgres");

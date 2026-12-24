@@ -391,6 +391,12 @@ impl FormState {
         }
     }
 
+    /// The non-secret values, without the empty entries drawing a field adds.
+    fn filled_values(&self) -> BTreeMap<String, String> {
+        let filled = self.values.iter().filter(|(_, v)| !v.is_empty());
+        filled.map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+
     /// What the form holds, without the empty entries drawing a field adds.
     fn content(&self) -> FormContent {
         let filled = |map: &BTreeMap<String, String>| {
@@ -861,6 +867,7 @@ pub fn connection_form_body(
             })
         })
         .flatten();
+    let before = (!state.url.is_empty()).then(|| state.filled_values());
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = Spacing::M;
         for field in manifest.fields.iter().filter(|f| f.group == tab) {
@@ -876,6 +883,14 @@ pub fn connection_form_body(
             }
         }
     });
+
+    // The box never names another server than the fields.
+    if before.is_some_and(|before| before != state.filled_values()) {
+        let (cfg, _) = state.to_config(String::new(), manifest);
+        state.url = sqlr_core::connection_url(&cfg, manifest).unwrap_or_default();
+        state.url_error = None;
+        state.url_password_moved = false;
+    }
 
     if tab == "Properties"
         && manifest

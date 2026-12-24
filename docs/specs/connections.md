@@ -68,7 +68,7 @@ The form's URL box accepts `scheme://[user@]host[:port][/database][?key=value&�
 - Redaction replaces a password with `***`: the part after `user:`, password-like parameters, and the whole authority while it could still be a half-typed `user:password` (no `@` yet and text after the last `:` that is not a port). Error messages never echo the port text or an unbracketed IPv6 address, since either may be a password being typed.
 - The URL of a database whose driver is not installed (`mongodb://…`) changes nothing in the form; a line under the box names the driver to install from **More databases…**.
 - IPv6 hosts go in brackets (`[::1]:5432`). A file URL with another host (`sqlite://foo.db`) is refused, because it would name a file on another host or a path relative to the working directory.
-- Opening a saved Connection shows its URL rebuilt from its fields, without secrets. SQLite and DuckDB file URLs preserve relative paths and encode reserved path characters, so parsing the displayed URL selects the same file. Password redaction also covers malformed URLs whose scheme separator is missing.
+- Opening a saved Connection shows its URL rebuilt from its fields, without secrets. SQLite and DuckDB file URLs preserve relative paths and encode reserved path characters, so parsing the displayed URL selects the same file. A URL in the box is rebuilt in the same way when a field is edited, so the two never name different servers. Password redaction also covers malformed URLs whose scheme separator is missing.
 
 ### Test connection
 
