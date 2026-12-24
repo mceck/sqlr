@@ -2606,6 +2606,28 @@ fn explorer_import_runs_with_a_mapping() {
     );
 }
 
+/// The form is taller than the window: what became of the import is not left below it.
+#[test]
+fn an_import_brings_its_outcome_into_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_script(&dir, orders_table_script());
+    let path = dir.path().join("in.csv");
+    std::fs::write(&path, "id,total\n7,70\n8,80\n").unwrap();
+    h.state_mut().set_file_dialog_answer(Some(path));
+    expand_to_orders(&mut h);
+    context_menu_sub(&mut h, "orders", "Import/Export", "Import data…");
+    h.get_by_label("Choose file…").click();
+    wait_for_label(&mut h, "80");
+    h.set_size(egui::vec2(1000.0, 560.0));
+    h.run_steps(3);
+    h.get_by_label("Run import").click_accesskit();
+    wait_for_label(&mut h, "Read 2 rows, wrote 2, rejected 0");
+    h.run_steps(60);
+    let outcome = h.get_by_label("Read 2 rows, wrote 2, rejected 0").rect();
+    let footer = h.get_by_label("Close").rect();
+    assert!(outcome.bottom() <= footer.top(), "{outcome:?} {footer:?}");
+}
+
 /// A column the table cannot fill by itself is named before the server refuses the rows.
 #[test]
 fn import_warns_about_a_column_that_needs_a_value() {

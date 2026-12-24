@@ -173,6 +173,8 @@ When the target is an existing table, the target columns and their types come fr
 
 #### New tables and type mapping
 
+A table source gives its declared types, with their length and precision. A query gives the types of its result, which on SQL Server and MySQL have no length: those become the unbounded text, binary or decimal-as-text type, never the server's default of one character or no decimals.
+
 For a new table, the source column types are mapped to the target Driver's own types, with these losses reported as warnings next to the generated DDL:
 
 - PostgreSQL to MySQL: a time-zone timestamp becomes `datetime(6)` with its values stored as UTC and the zone dropped; an interval becomes `varchar(64)`; an enum becomes `varchar(255)`; an array becomes `json`.

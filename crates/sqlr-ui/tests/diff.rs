@@ -148,3 +148,13 @@ fn text_diff_marks_changed_lines() {
     h.get_by_label_contains("extra int");
     h.get_by_label_contains("id int");
 }
+
+#[test]
+fn a_long_name_does_not_widen_the_list() {
+    let mut h = harness();
+    let name = "a table with a very long name ".repeat(8);
+    h.state_mut().diffs = vec![diff(&name, DiffKind::Removed, ObjectKind::Table, true)];
+    h.run_steps(3);
+    let warning = h.get_by_label(&format!("Destructive: {name}")).rect();
+    assert!(warning.right() <= 500.0, "{warning:?}");
+}

@@ -652,8 +652,20 @@ impl Shared {
             ..table.clone()
         };
         let sql = format!("SELECT * FROM {}", rel.dialect().qualified(&local));
-        self.query_rows(conn, table.database.as_deref(), &sql, whole)
-            .await
+        let declared = rel.describe(&local).await.ok();
+        let mut records = self
+            .query_rows(conn, table.database.as_deref(), &sql, whole)
+            .await?;
+        // A result says `nvarchar` or `decimal` where the table has their length: a new
+        // table needs the whole type.
+        if let (Records::Rows { columns, .. }, Some(info)) = (&mut records, declared) {
+            for column in columns {
+                if let Some(c) = info.column(&column.name) {
+                    column.type_name = c.type_name.clone();
+                }
+            }
+        }
+        Ok(records)
     }
 
     /// The rows of `sql` (a statement that only reads) on `conn`'s explorer session. A

@@ -233,6 +233,7 @@ Every Bundled driver is registered at startup. Installed Sidecar drivers are reg
 - What `PRINT`, low severity `RAISERROR` and informational messages say reaches the Messages pane, at most 1,000 per statement. Only the first result of a statement with several is shown, and a message says how many were left out.
 - `money` and `smallmoney` are exact decimal text up to about 900 billion, the most the client delivers without rounding. A `NULL` parameter is written as `NULL` in the statement, because no typed one converts to every column type.
 - Tree: schema → `tables`, `views`, `functions`, `procedures`, `sequences`; tables have `columns`, `indexes`, `triggers`. Only the connection's own database is browsed. An empty schema is listed; the schemas of the fixed roles are not.
+- A load (Import, Transfer) that maps a column to an `IDENTITY` column keeps the values it brings: `IDENTITY_INSERT` is on for the table while it runs.
 - A whole schema is read for Schema compare in six queries. Showplans come back as a rowset only for a batch of their own, so explain runs its statements as separate batches.
 - Object editing: create, drop and rename schemas (create and drop only), tables, views and indexes; alter tables and views; drop functions, procedures, triggers and sequences, which are read as DDL and have no form; transactional DDL; no comments; no column reordering.
 

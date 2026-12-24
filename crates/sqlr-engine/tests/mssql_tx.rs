@@ -206,3 +206,150 @@ fn begin_end_blocks_do_not_add_a_transaction_level() {
     );
     run(&engine, &key, &format!("DROP TABLE dbo.[{name}]"));
 }
+
+/// A load that brings its own ids keeps them, with and without an upsert, and leaves the
+/// session as it was.
+#[test]
+fn a_load_writes_the_ids_of_an_identity_column() {
+    sqlr_testkit::skip_container_tests!();
+    let _lock = sqlr_testkit::TestLock::acquire("mssql");
+    let engine = engine();
+    let key = SessionKey::meta("writer");
+    let from = sqlr_testkit::unique_name("ids_from");
+    let to = sqlr_testkit::unique_name("ids_to");
+    for name in [&from, &to] {
+        run(
+            &engine,
+            &key,
+            &format!("CREATE TABLE dbo.[{name}] (id INT IDENTITY PRIMARY KEY, name VARCHAR(20))"),
+        );
+    }
+    run(
+        &engine,
+        &key,
+        &format!(
+            "SET IDENTITY_INSERT dbo.[{from}] ON; \
+             INSERT INTO dbo.[{from}] (id, name) VALUES (101, 'Grace'), (102, 'Kurt'); \
+             SET IDENTITY_INSERT dbo.[{from}] OFF"
+        ),
+    );
+    let table = |name: &str| sqlr_core::Endpoint::Table {
+        conn: "writer".into(),
+        table: sqlr_core::TableRef {
+            database: None,
+            schema: Some("dbo".into()),
+            name: name.into(),
+        },
+    };
+    for upsert_key in [None, Some(vec!["id".to_string()])] {
+        let job = engine.transfer(sqlr_core::TransferSpec {
+            source: table(&from),
+            target: table(&to),
+            mapping: Vec::new(),
+            options: sqlr_core::TransferOptions {
+                upsert_key,
+                ..Default::default()
+            },
+        });
+        assert!(wait_until(TIMEOUT, || engine
+            .job(job)
+            .is_some_and(|j| j.outcome.is_some())));
+        let outcome = engine.job(job).unwrap().outcome.unwrap();
+        assert!(
+            matches!(
+                outcome,
+                sqlr_engine::JobOutcome::Imported { written: 2, .. }
+            ),
+            "{outcome:?}"
+        );
+    }
+    // The server numbers the next row again.
+    run(
+        &engine,
+        &key,
+        &format!("INSERT INTO dbo.[{to}] (name) VALUES ('Ada')"),
+    );
+    assert_eq!(
+        run(
+            &engine,
+            &key,
+            &format!("SELECT id FROM dbo.[{to}] ORDER BY id")
+        ),
+        [101, 102, 103].map(|id| vec![Value::Int(id)])
+    );
+    for name in [&from, &to] {
+        run(&engine, &key, &format!("DROP TABLE dbo.[{name}]"));
+    }
+}
+
+/// `nvarchar` without a length is one character, and `decimal` has no decimals.
+#[test]
+fn a_new_table_gets_the_declared_types_of_its_source() {
+    sqlr_testkit::skip_container_tests!();
+    let _lock = sqlr_testkit::TestLock::acquire("mssql");
+    let engine = engine();
+    let key = SessionKey::meta("writer");
+    let from = sqlr_testkit::unique_name("typed_from");
+    let to = sqlr_testkit::unique_name("typed_to");
+    run(
+        &engine,
+        &key,
+        &format!("CREATE TABLE dbo.[{from}] (name NVARCHAR(40), total DECIMAL(12,3))"),
+    );
+    run(
+        &engine,
+        &key,
+        &format!("INSERT INTO dbo.[{from}] VALUES (N'Zoë Müller', 12.345)"),
+    );
+    let table = |name: &str| sqlr_core::TableRef {
+        database: None,
+        schema: Some("dbo".into()),
+        name: name.into(),
+    };
+    let job = engine.transfer(sqlr_core::TransferSpec {
+        source: sqlr_core::Endpoint::Table {
+            conn: "writer".into(),
+            table: table(&from),
+        },
+        target: sqlr_core::Endpoint::NewTable {
+            conn: "writer".into(),
+            table: table(&to),
+            ddl: None,
+        },
+        mapping: Vec::new(),
+        options: Default::default(),
+    });
+    assert!(wait_until(TIMEOUT, || engine
+        .job(job)
+        .is_some_and(|j| j.outcome.is_some())));
+    let outcome = engine.job(job).unwrap().outcome.unwrap();
+    assert!(
+        matches!(
+            outcome,
+            sqlr_engine::JobOutcome::Imported { written: 1, .. }
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        run(
+            &engine,
+            &key,
+            &format!(
+                "SELECT t.name, c.max_length, c.scale FROM sys.columns c \
+                 JOIN sys.types t ON t.user_type_id = c.user_type_id \
+                 WHERE c.object_id = OBJECT_ID('dbo.{to}') ORDER BY c.column_id"
+            )
+        ),
+        [
+            vec![
+                Value::Text("nvarchar".into()),
+                Value::Int(80),
+                Value::Int(0)
+            ],
+            vec![Value::Text("decimal".into()), Value::Int(9), Value::Int(3)],
+        ]
+    );
+    for name in [&from, &to] {
+        run(&engine, &key, &format!("DROP TABLE dbo.[{name}]"));
+    }
+}

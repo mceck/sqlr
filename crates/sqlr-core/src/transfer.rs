@@ -308,8 +308,67 @@ fn type_params(type_name: &str) -> Vec<u32> {
         .collect()
 }
 
+/// The types only one dialect has, or means in its own way.
+fn classify_own_type(dialect: &str, lower: &str) -> Option<TypeClass> {
+    let base = lower.split('(').next().unwrap_or("").trim();
+    Some(match (dialect, base) {
+        ("sqlserver", "bit") => TypeClass::Bool,
+        ("sqlserver", "money") => TypeClass::Numeric(Some((19, 4))),
+        ("sqlserver", "smallmoney") => TypeClass::Numeric(Some((10, 4))),
+        ("sqlserver", "smalldatetime") => TypeClass::Timestamp,
+        ("sqlserver", "datetimeoffset") => TypeClass::TimestampTz,
+        ("sqlserver", "uniqueidentifier") => TypeClass::Uuid,
+        ("sqlserver", "ntext" | "xml") => TypeClass::Text,
+        ("sqlserver", _) if matches!(lower, "varchar(max)" | "nvarchar(max)") => TypeClass::Text,
+        // `timestamp` is the old name of `rowversion`.
+        ("sqlserver", "image" | "timestamp" | "rowversion") => TypeClass::Bytes,
+        // It holds a time too.
+        ("oracle", "date") => TypeClass::Timestamp,
+        ("oracle", _) if lower.contains("local time zone") => TypeClass::TimestampTz,
+        // Up to 38 decimal digits, whatever its name.
+        ("oracle", "float") => TypeClass::Numeric(None),
+        ("oracle", "binary_float") => TypeClass::Float4,
+        ("oracle", "binary_double") => TypeClass::Float8,
+        ("oracle", "binary_integer") => TypeClass::Int4,
+        ("oracle", "nclob" | "long") => TypeClass::Text,
+        ("oracle", "raw" | "long raw") => TypeClass::Bytes,
+        ("oracle", _) if lower.starts_with("interval ") => TypeClass::Interval,
+        ("clickhouse", "nullable" | "lowcardinality") => {
+            let inner = lower.split_once('(')?.1.strip_suffix(')')?;
+            classify_type(dialect, inner)
+        }
+        ("clickhouse", "int8" | "int16" | "uint8") => TypeClass::Int2,
+        ("clickhouse", "int32" | "uint16") => TypeClass::Int4,
+        ("clickhouse", "int64" | "uint32") => TypeClass::Int8,
+        ("clickhouse", "uint64") => TypeClass::Numeric(Some((20, 0))),
+        ("clickhouse", "int128" | "uint128") => TypeClass::Numeric(Some((39, 0))),
+        ("clickhouse", "int256" | "uint256") => TypeClass::Numeric(Some((78, 0))),
+        ("clickhouse", "float32") => TypeClass::Float4,
+        ("clickhouse", "float64") => TypeClass::Float8,
+        ("clickhouse", "fixedstring") => TypeClass::Text,
+        ("clickhouse", "date32") => TypeClass::Date,
+        ("clickhouse", "datetime64") => TypeClass::Timestamp,
+        ("clickhouse", "enum8" | "enum16") => TypeClass::Enum,
+        ("clickhouse", "array") => TypeClass::Array,
+        ("clickhouse", "map" | "tuple" | "nested") => TypeClass::Json,
+        ("duckdb", _) if lower.ends_with(']') => TypeClass::Array,
+        ("duckdb", "struct" | "map" | "union") => TypeClass::Json,
+        ("duckdb", "utinyint") => TypeClass::Int2,
+        ("duckdb", "usmallint") => TypeClass::Int4,
+        ("duckdb", "uinteger") => TypeClass::Int8,
+        ("duckdb", "ubigint") => TypeClass::Numeric(Some((20, 0))),
+        ("duckdb", "hugeint" | "uhugeint") => TypeClass::Numeric(Some((39, 0))),
+        ("duckdb", "float") => TypeClass::Float4,
+        ("duckdb", "timestamp_s" | "timestamp_ms" | "timestamp_ns") => TypeClass::Timestamp,
+        _ => return None,
+    })
+}
+
 fn classify_type(dialect: &str, type_name: &str) -> TypeClass {
     let lower = type_name.trim().to_ascii_lowercase();
+    if let Some(own) = classify_own_type(dialect, &lower) {
+        return own;
+    }
     if lower.ends_with("[]") || (dialect == "postgres" && lower.starts_with('_')) {
         return TypeClass::Array;
     }
@@ -378,12 +437,30 @@ fn classify_type(dialect: &str, type_name: &str) -> TypeClass {
 
 /// `type_name` of `from_dialect` (`postgres`, `mysql`, `sqlite`) as the nearest type of
 /// `to_dialect`, with a warning when the mapping loses something or the type is unknown
-/// (it maps to text). The same dialect keeps the type as written.
+/// (it maps to text). The same dialect keeps the type as written, unless the length it
+/// needs is missing.
 pub fn map_type(from_dialect: &str, type_name: &str, to_dialect: &str) -> (String, Option<String>) {
-    if from_dialect == to_dialect {
+    // The columns of a query come without their length, which these dialects need.
+    let sizeless = matches!(from_dialect, "sqlserver" | "mysql")
+        && matches!(
+            type_name.trim().to_ascii_lowercase().as_str(),
+            "varchar"
+                | "nvarchar"
+                | "char"
+                | "nchar"
+                | "binary"
+                | "varbinary"
+                | "decimal"
+                | "numeric"
+        );
+    if from_dialect == to_dialect && !sizeless {
         return (type_name.to_string(), None);
     }
     let mut class = classify_type(from_dialect, type_name);
+    // Its length is not known, rather than one.
+    if sizeless && class == TypeClass::Char(None) {
+        class = TypeClass::Varchar(None);
+    }
     // SQLite's INTEGER holds 64 bits whatever its declared width.
     if from_dialect == "sqlite" && matches!(class, TypeClass::Int2 | TypeClass::Int4) {
         class = TypeClass::Int8;
@@ -839,6 +916,71 @@ mod tests {
             let (target, warning) = map_type("postgres", source, "sqlserver");
             assert_eq!(target, "nvarchar(max)", "{source}");
             assert!(warning.is_some(), "{source}");
+        }
+    }
+
+    #[test]
+    fn the_types_of_every_bundled_driver_are_known() {
+        for (from, ty, postgres) in [
+            ("sqlserver", "bit", "boolean"),
+            ("sqlserver", "money", "numeric(19,4)"),
+            ("sqlserver", "smallmoney", "numeric(10,4)"),
+            ("sqlserver", "datetimeoffset(3)", "timestamptz"),
+            ("sqlserver", "smalldatetime", "timestamp"),
+            ("sqlserver", "uniqueidentifier", "uuid"),
+            ("sqlserver", "nvarchar(max)", "text"),
+            ("sqlserver", "ntext", "text"),
+            ("sqlserver", "xml", "text"),
+            ("sqlserver", "image", "bytea"),
+            ("sqlserver", "timestamp", "bytea"),
+            // Oracle's DATE has a time.
+            ("oracle", "DATE", "timestamp"),
+            ("oracle", "TIMESTAMP(6) WITH LOCAL TIME ZONE", "timestamptz"),
+            ("oracle", "NUMBER(12,3)", "numeric(12,3)"),
+            ("oracle", "FLOAT(126)", "numeric"),
+            ("oracle", "BINARY_FLOAT", "real"),
+            ("oracle", "BINARY_DOUBLE", "double precision"),
+            ("oracle", "NCLOB", "text"),
+            ("oracle", "RAW(16)", "bytea"),
+            ("oracle", "INTERVAL DAY(2) TO SECOND(6)", "interval"),
+            ("clickhouse", "Int8", "smallint"),
+            ("clickhouse", "Int32", "integer"),
+            ("clickhouse", "Nullable(UInt32)", "bigint"),
+            ("clickhouse", "UInt64", "numeric(20,0)"),
+            ("clickhouse", "Nullable(Decimal(10, 2))", "numeric(10,2)"),
+            ("clickhouse", "LowCardinality(Nullable(String))", "text"),
+            ("clickhouse", "FixedString(3)", "text"),
+            ("clickhouse", "DateTime64(3, 'UTC')", "timestamp"),
+            ("clickhouse", "Date32", "date"),
+            ("clickhouse", "Array(Nullable(String))", "jsonb"),
+            ("clickhouse", "Map(String, UInt8)", "jsonb"),
+            ("clickhouse", "Enum8('a' = 1)", "text"),
+            ("duckdb", "HUGEINT", "numeric(39,0)"),
+            ("duckdb", "UBIGINT", "numeric(20,0)"),
+            ("duckdb", "FLOAT", "real"),
+            ("duckdb", "TIMESTAMP_NS", "timestamp"),
+            ("duckdb", "STRUCT(a INTEGER, b VARCHAR)", "jsonb"),
+            ("duckdb", "INTEGER[3]", "jsonb"),
+        ] {
+            assert_eq!(
+                map_type(from, ty, "postgres"),
+                (postgres.to_string(), None),
+                "{from} {ty}"
+            );
+        }
+    }
+
+    /// The columns of a query have no length: `nvarchar` alone is one character on SQL
+    /// Server, and `decimal` alone has no decimals.
+    #[test]
+    fn a_type_without_its_length_gets_room_on_its_own_dialect() {
+        assert_eq!(map("sqlserver", "nvarchar", "sqlserver"), "nvarchar(max)");
+        assert_eq!(map("sqlserver", "nchar", "sqlserver"), "nvarchar(max)");
+        assert_eq!(map("sqlserver", "varbinary", "sqlserver"), "varbinary(max)");
+        assert_eq!(map("mysql", "varchar", "mysql"), "longtext");
+        assert!(map_type("sqlserver", "decimal", "sqlserver").1.is_some());
+        for ty in ["nvarchar(20)", "int", "xml", "decimal(12,3)"] {
+            assert_eq!(map("sqlserver", ty, "sqlserver"), ty);
         }
     }
 

@@ -781,8 +781,17 @@ impl Shared {
             None
         };
         // The session's own settings the load relies on, set for its length.
-        let session = dialect.load_session_sql();
-        if let Some((set, _)) = &session {
+        let own_values = columns
+            .iter()
+            .any(|c| info.column(&c.name).is_some_and(|c| c.automatic))
+            .then(|| dialect.load_automatic_sql(&table))
+            .flatten();
+        let session: Vec<_> = dialect
+            .load_session_sql()
+            .into_iter()
+            .chain(own_values)
+            .collect();
+        for (set, _) in &session {
             for sql in set {
                 if let Err(e) = run_sql(&conn, sql).await {
                     return JobOutcome::Failed(DriverError::new(
@@ -828,7 +837,7 @@ impl Shared {
                 }
             }
         }
-        if let Some((_, reset)) = &session {
+        for (_, reset) in &session {
             for sql in reset {
                 if let Err(e) = run_sql(&conn, sql).await {
                     job.log(format!("Could not restore the session: {}", e.message));

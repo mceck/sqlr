@@ -434,6 +434,13 @@ pub trait Dialect: Send + Sync {
         None
     }
 
+    /// Statements that let a load write its own values in the columns `table` (already
+    /// quoted and qualified) numbers by itself, and the ones that put that back. They run
+    /// outside the load's transaction. `None` when nothing is needed.
+    fn load_automatic_sql(&self, _table: &str) -> Option<(Vec<String>, Vec<String>)> {
+        None
+    }
+
     /// The statements that explain `sql` (one statement), with `analyze` the server runs it:
     /// a data change is run inside a transaction that is rolled back.
     fn explain_spec(

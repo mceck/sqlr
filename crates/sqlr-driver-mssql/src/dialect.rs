@@ -249,6 +249,13 @@ impl Dialect for MsDialect {
         ))
     }
 
+    fn load_automatic_sql(&self, table: &str) -> Option<(Vec<String>, Vec<String>)> {
+        Some((
+            vec![format!("SET IDENTITY_INSERT {table} ON")],
+            vec![format!("SET IDENTITY_INSERT {table} OFF")],
+        ))
+    }
+
     fn ddl_gen(&self) -> Option<&dyn sqlr_core::DdlGen> {
         Some(self)
     }

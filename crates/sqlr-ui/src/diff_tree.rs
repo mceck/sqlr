@@ -151,7 +151,8 @@ pub fn diff_tree(
                     // Last, and cut where the list ends: a long name must not push the
                     // definitions aside.
                     let label = egui::Button::selectable(*selected == Some(i), &d.object.name);
-                    if ui.add(label.truncate()).clicked() {
+                    let label = ui.add(label.truncate());
+                    if label.on_hover_text(&d.object.name).clicked() {
                         *selected = Some(i);
                     }
                 });
