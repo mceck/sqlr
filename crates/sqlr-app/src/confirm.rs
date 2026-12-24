@@ -100,6 +100,15 @@ pub(crate) fn transaction_confirmation(
     Some((prompt, lines(&ending)))
 }
 
+/// The question for the changes of a table's editor. The editor never drops its table: one
+/// that `ALTER TABLE` cannot change (SQLite) is rebuilt, and dropping the old one is a step.
+pub(crate) fn with_rebuild(mut prompt: String) -> String {
+    if prompt.contains("DROP TABLE") {
+        prompt.push_str(" The table is rebuilt: a new one takes its rows, then its place.");
+    }
+    prompt
+}
+
 /// Like [`confirmation`], for statements already classified (by a driver that is not SQL).
 pub(crate) fn confirmation_for(
     profile: &ConnectionProfile,
@@ -374,6 +383,17 @@ mod tests {
 
     fn production() -> ConnectionProfile {
         ConnectionProfile::builtins().remove(2)
+    }
+
+    #[test]
+    fn a_table_rebuild_is_said() {
+        let drop = "This will DROP TABLE on db (production profile).".to_string();
+        assert_eq!(
+            with_rebuild(drop.clone()),
+            format!("{drop} The table is rebuilt: a new one takes its rows, then its place.")
+        );
+        let other = "This will DROP COLUMN on db (production profile).".to_string();
+        assert_eq!(with_rebuild(other.clone()), other);
     }
 
     #[test]

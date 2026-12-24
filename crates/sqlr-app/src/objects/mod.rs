@@ -22,7 +22,7 @@ use sqlr_ui::{ObjectEditorAction, TreeAction, kind_label, sql_view, template_lab
 use crate::admin::tab_actions_blocked;
 use crate::app::{SqlrApp, tab_mut};
 use crate::closed_tabs::ClosedTab;
-use crate::confirm::{ConfirmSpec, confirm_modal, confirmation, prompt_lines};
+use crate::confirm::{ConfirmSpec, confirm_modal, confirmation, prompt_lines, with_rebuild};
 use blocked_database::{DatabaseDrop, DatabaseDropDialog};
 use create::CreateDialog;
 
@@ -616,6 +616,10 @@ impl SqlrApp {
         let sql: Vec<&str> = shown.iter().map(String::as_str).collect();
         match confirmation(&profile, &cfg.name, &syntax, &sql) {
             Some((prompt, lines)) => {
+                let prompt = match then {
+                    AfterApply::Tab(_) => with_rebuild(prompt),
+                    _ => prompt,
+                };
                 self.objects.confirm = Some(ConfirmDdl {
                     conn: conn.to_string(),
                     prompt,
