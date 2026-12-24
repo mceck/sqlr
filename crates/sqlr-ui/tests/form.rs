@@ -66,6 +66,13 @@ fn a_connection_without_a_name_is_named_after_its_database() {
     assert_eq!(s.suggested_name(&file), None);
     s.values.insert("path".into(), "/data/shop.db".into());
     assert_eq!(s.suggested_name(&file).as_deref(), Some("shop"));
+
+    // Two connections with one name could not be told apart in a menu.
+    let kind = &file.name;
+    s.taken_names = vec!["shop".into()];
+    assert_eq!(s.suggested_name(&file), Some(format!("shop ({kind})")));
+    s.taken_names.push(format!("shop ({kind})"));
+    assert_eq!(s.suggested_name(&file), Some(format!("shop ({kind} 2)")));
 }
 
 #[test]

@@ -79,6 +79,8 @@ pub struct FormState {
     pub save_secrets: bool,
     /// Agent exposure. Human-only; the connection dialog is the only place that sets it.
     pub agent_access: sqlr_core::AgentAccess,
+    /// The names of the other connections, which a proposed name keeps clear of.
+    pub taken_names: Vec<String>,
     /// The URL box; a URL holding a password is replaced by its redacted form.
     pub url: String,
     pub url_error: Option<String>,
@@ -155,6 +157,7 @@ impl FormState {
             profile: None,
             save_secrets: true,
             agent_access: sqlr_core::AgentAccess::None,
+            taken_names: Vec::new(),
             url: String::new(),
             url_error: None,
             url_password_moved: false,
@@ -342,9 +345,22 @@ impl FormState {
     }
 
     /// The name a connection without one is saved under: `database@host` (Oracle:
-    /// `service@host`), or the file's
-    /// name for a file database.
+    /// `service@host`), or the file's name for a file database; with the driver's name when
+    /// another connection has it already.
     pub fn suggested_name(&self, manifest: &DriverManifest) -> Option<String> {
+        let name = self.target_name(manifest)?;
+        let taken = |name: &String| self.taken_names.contains(name);
+        if !taken(&name) {
+            return Some(name);
+        }
+        let driver = &manifest.name;
+        std::iter::once(format!("{name} ({driver})"))
+            .chain((2..).map(|n| format!("{name} ({driver} {n})")))
+            .find(|name| !taken(name))
+    }
+
+    /// What the connection leads to, in a few words.
+    fn target_name(&self, manifest: &DriverManifest) -> Option<String> {
         let value = |key: &str| {
             manifest
                 .fields

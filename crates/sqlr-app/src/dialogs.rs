@@ -635,6 +635,11 @@ impl ConnDialog {
         profiles: &[ConnectionProfile],
     ) -> DialogEvent {
         let manifests = engine.manifests();
+        self.form.taken_names = connections
+            .iter()
+            .filter(|c| self.editing.as_deref() != Some(c.id.as_str()))
+            .map(|c| c.name.clone())
+            .collect();
         if let Some(pick) = &mut self.pick {
             match pick.poll() {
                 Some(chosen) => {
