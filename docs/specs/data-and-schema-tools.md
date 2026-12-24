@@ -34,7 +34,7 @@ The Tools menu and the Palette hold every tool: Data transfer, Compare, Export r
 A Dump starts from the database node in the Explorer, or from SQLite's `main` schema, when the Driver declares native dump support. The dialog shows the native program it will use and the formats that program supports:
 
 - PostgreSQL: plain SQL, custom archive, directory, tar.
-- MySQL and MariaDB: a SQL script. `mysqldump` always gets `--no-tablespaces`, and `--column-statistics=0` and `--set-gtid-purged=OFF` when the program knows them, so a recent `mysqldump` works against MariaDB, MySQL 5.7 and managed servers, and its script restores on another server.
+- MySQL and MariaDB: a SQL script. `mysqldump` always gets `--no-tablespaces`, and `--column-statistics=0` and `--set-gtid-purged=OFF` when the program knows them, so a recent `mysqldump` works against MariaDB, MySQL 5.7 and managed servers, and its script restores on another server. On a MariaDB server the programs are MariaDB's own, `mariadb-dump` and `mariadb`, and MySQL's when those are not installed; a MySQL server prefers MySQL's. MariaDB's programs get their own TLS options, because they do not know `--ssl-mode`. Without Clean the script gets `--skip-add-drop-table` (the program would otherwise write a `DROP TABLE` before each table), and without triggers `--skip-triggers`.
 - SQLite: a SQL script written by its dump command, or a binary copy of the database file taken through its online backup interface.
 - MongoDB, through the MongoDB Database Tools: one archive file written by `mongodump --archive`, gzip-compressed by default, or a directory of BSON files written by `mongodump --out`, optionally gzip-compressed. Either holds the chosen database only.
 
@@ -60,7 +60,7 @@ The dump runs as one Job. A SQLite binary copy also reports pages copied out of 
 
 Output is first written to a hidden partial file next to the destination and renamed only when the tool succeeds. A failure or a cancel deletes the partial file, so the destination never holds a truncated dump. Cancel terminates the tool's whole process group, so no child of the dump program keeps running.
 
-The tool is searched on `PATH` and in the usual install locations: Homebrew and `/usr/local/bin` on macOS, Homebrew's versioned `postgresql@N` and `libpq` kegs, every Postgres.app version, the versioned PostgreSQL folders of Linux distributions (`/usr/lib/postgresql/N`, `/usr/pgsql-N`), `/usr/bin`, `/bin`, and the Windows program folders. For PostgreSQL every candidate answers `--version` once (cached by path and modification time) and the newest is used, because a newer client handles older servers and archives while an older one refuses newer ones; equal versions keep the search order. MySQL and SQLite programs keep the search order, with versioned folders sorted by number. The log names the program and the version it uses. When none is found the Job fails with an install hint: the PostgreSQL client through Homebrew with `libpq` or Postgres.app, through the system package manager on Linux, the MySQL client through Homebrew, or the SQLite program that ships with the system. The per-Connection executable, when set, is used as it is.
+The tool is searched on `PATH` and in the usual install locations: Homebrew and `/usr/local/bin` on macOS, Homebrew's versioned `postgresql@N` and `libpq` kegs, every Postgres.app version, the versioned PostgreSQL folders of Linux distributions (`/usr/lib/postgresql/N`, `/usr/pgsql-N`), `/usr/bin`, `/bin`, and the Windows program folders. For PostgreSQL every candidate answers `--version` once (cached by path and modification time) and the newest is used, because a newer client handles older servers and archives while an older one refuses newer ones; equal versions keep the search order. MySQL and SQLite programs keep the search order, with versioned folders sorted by number. The log names the program and the version it uses. When none is found the Job fails with an install hint: the PostgreSQL client through Homebrew with `libpq` or Postgres.app, through the system package manager on Linux, the MySQL or MariaDB client through Homebrew or the package manager, or the SQLite program that ships with the system. The per-Connection executable, when set, is used as it is.
 
 Every native program runs with `LC_MESSAGES=C`; an inherited `LC_ALL` is removed and kept as `LC_CTYPE`. The client's own messages are then in English and can be recognised, while its character encoding stays the user's.
 
@@ -118,6 +118,8 @@ A failed Dump or Restore ends with a Tool diagnosis instead of an exit code. Its
 | MongoDB duplicate keys (`E11000`) | the error | Drop existing collections first |
 | MongoDB cannot reach the server | a hint to check the host, the replica set and the SSH tunnel | — |
 | No program found | the install hint | — |
+| MySQL's program cannot log in because it lacks the server's authentication plugin (error 2059), as MySQL 9 programs on MariaDB | use the server's own client tools, with how to install them | — |
+| A script written by MariaDB's client given to MySQL's | restore it with MariaDB's client, or delete the first line | — |
 
 Any other failure shows its last error line. A Retry applies the fix to the options and starts the Job again; a destructive fix still asks for confirmation.
 

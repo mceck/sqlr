@@ -16,8 +16,8 @@ use sqlr_core::{
     ARCHIVE_SNIFF_BYTES, ArchiveInfo, ArchiveKind, DriverError, DumpFormat, DumpOptions, ErrorKind,
     RestoreInput, RestoreOptions, ToolCommand, ToolConnection, ToolFeatures, ToolInput, ToolJob,
     archive_info, archive_list_command, count_archive_entries, diagnose_tool_failure,
-    directory_archive_info, dump_command, is_gzip, is_restore_item_line, parse_tool_version,
-    prepare_restore_command, restore_command,
+    directory_archive_info, dump_command, is_gzip, is_restore_item_line, mysql_client_programs,
+    mysql_dump_programs, parse_tool_version, prepare_restore_command, restore_command,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -159,15 +159,19 @@ impl Shared {
         if endpoint.driver == "sqlite" && opts.format == DumpFormat::SqliteBinary {
             return self.sqlite_backup(job, endpoint, target, &partial).await;
         }
-        let features = if endpoint.driver == "mysql" {
-            mysqldump_features(&opts.executable).await
-        } else {
-            ToolFeatures::default()
-        };
+        let mut conn = endpoint.conn.clone();
+        let mut opts = opts.clone();
+        let mut features = ToolFeatures::default();
+        if endpoint.driver == "mysql" {
+            let client = mysql_client(&opts.executable, mysql_dump_programs(conn.mariadb)).await;
+            conn.mariadb_client = client.mariadb;
+            features = mysqldump_features(&client.executable).await;
+            opts.executable = client.executable;
+        }
         let command = match dump_command(
             &endpoint.driver,
-            &endpoint.conn,
-            opts,
+            &conn,
+            &opts,
             &partial,
             temp_dir,
             &features,
@@ -267,13 +271,20 @@ impl Shared {
             compressed: info.compressed,
         };
         let kind = ToolJob::Restore(info.kind);
-        let command =
-            match restore_command(&endpoint.driver, &endpoint.conn, opts, &input, temp_dir) {
-                Ok(command) => command,
-                Err(e) => return JobOutcome::Failed(config_error(e.to_string())),
-            };
+        let mut conn = endpoint.conn.clone();
+        let mut opts = opts.clone();
+        if endpoint.driver == "mysql" {
+            let client = mysql_client(&opts.executable, mysql_client_programs(conn.mariadb)).await;
+            conn.mariadb_client = client.mariadb;
+            opts.executable = client.executable;
+        }
+        let opts = &opts;
+        let command = match restore_command(&endpoint.driver, &conn, opts, &input, temp_dir) {
+            Ok(command) => command,
+            Err(e) => return JobOutcome::Failed(config_error(e.to_string())),
+        };
         if let Some(prepare) =
-            prepare_restore_command(&endpoint.driver, &endpoint.conn, opts, &input, temp_dir)
+            prepare_restore_command(&endpoint.driver, &conn, opts, &input, temp_dir)
         {
             job.log(format!("$ {}", prepare.display()));
             job.log(format!("Recreating {}", endpoint.conn.database));
@@ -447,6 +458,8 @@ impl Shared {
             user: field("user"),
             database: database.to_string(),
             password: secrets.0.get("password").cloned(),
+            mariadb: entry.product == "MariaDB",
+            mariadb_client: false,
             ssl_mode: field("ssl_mode").or_else(|| field("tls")),
             ssl_ca: field("ssl_root_cert")
                 .or_else(|| field("ssl_ca"))
@@ -874,6 +887,38 @@ async fn tool_version(program: &Path) -> Option<String> {
     (!line.is_empty()).then(|| line.to_string())
 }
 
+/// The MySQL client program a job runs.
+struct MysqlClient {
+    executable: String,
+    /// It is MariaDB's: it takes other TLS options.
+    mariadb: bool,
+}
+
+/// The program at `explicit`, else the first of `programs` that is installed, else the
+/// first one, whose absence the run reports.
+async fn mysql_client(explicit: &str, programs: [&'static str; 2]) -> MysqlClient {
+    let explicit = explicit.trim();
+    let executable = if explicit.is_empty() {
+        programs
+            .into_iter()
+            .find(|name| !tool_candidates(name).is_empty())
+            .unwrap_or(programs[0])
+            .to_string()
+    } else {
+        explicit.to_string()
+    };
+    let mariadb = match resolve_tool(Path::new(&executable)).await {
+        Ok((program, _)) => tool_version(&program)
+            .await
+            .is_some_and(|line| line.contains("MariaDB")),
+        Err(_) => false,
+    };
+    MysqlClient {
+        executable,
+        mariadb,
+    }
+}
+
 /// What the `mysqldump` a dump will use supports.
 async fn mysqldump_features(executable: &str) -> ToolFeatures {
     let program = if executable.trim().is_empty() {
@@ -947,6 +992,8 @@ fn known_tool_dirs() -> Vec<PathBuf> {
         PathBuf::from("/usr/local/opt/libpq/bin"),
         PathBuf::from("/opt/homebrew/opt/mysql-client/bin"),
         PathBuf::from("/usr/local/opt/mysql-client/bin"),
+        PathBuf::from("/opt/homebrew/opt/mariadb/bin"),
+        PathBuf::from("/usr/local/opt/mariadb/bin"),
         PathBuf::from("/Applications/Postgres.app/Contents/Versions/latest/bin"),
     ];
     // Versioned installs, newest first: Postgres.app, Homebrew kegs, Linux packages.
@@ -958,6 +1005,7 @@ fn known_tool_dirs() -> Vec<PathBuf> {
     for root in ["/opt/homebrew/opt", "/usr/local/opt"] {
         dirs.extend(versioned_dirs(Path::new(root), "postgresql@", "bin"));
         dirs.extend(versioned_dirs(Path::new(root), "mysql-client@", "bin"));
+        dirs.extend(versioned_dirs(Path::new(root), "mariadb@", "bin"));
     }
     dirs.extend(versioned_dirs(Path::new("/usr/lib/postgresql"), "", "bin"));
     dirs.extend(versioned_dirs(Path::new("/usr"), "pgsql-", "bin"));
@@ -1237,6 +1285,10 @@ fn missing_tool(program: &Path) -> DriverError {
             "Install the MySQL client tools (macOS: brew install mysql-client; \
              Debian/Ubuntu: apt install mysql-client) or give the executable's path in the \
              dialog."
+        }
+        "mariadb-dump" | "mariadb" => {
+            "Install MariaDB's client tools (macOS: brew install mariadb; Debian/Ubuntu: apt \
+             install mariadb-client) or give the executable's path in the dialog."
         }
         "sqlite3" => "Install the sqlite3 command-line tool or give its path in the dialog.",
         "mongodump" | "mongorestore" => {

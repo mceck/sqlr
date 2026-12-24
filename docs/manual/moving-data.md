@@ -82,7 +82,7 @@ Start from a database node in the explorer, or SQLite's `main` schema, and choos
 | Database | Backup formats | Native tools |
 |---|---|---|
 | PostgreSQL | SQL, custom archive, tar, directory | `pg_dump` |
-| MySQL and MariaDB | SQL | `mysqldump` |
+| MySQL and MariaDB | SQL | `mysqldump`, or `mariadb-dump` for MariaDB |
 | SQLite | SQL or database file | `sqlite3` for SQL; online backup for a database file |
 
 1. Choose the output path and format.

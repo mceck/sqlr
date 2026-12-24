@@ -1693,6 +1693,8 @@ struct ResultEntry {
 
 /// What a native tool needs from a connection, cloned out of [`Inner`].
 pub(crate) struct ToolConn {
+    /// What the server calls itself ("MariaDB"); empty while disconnected.
+    pub product: String,
     pub cfg: ConnectionConfig,
     pub manifest: DriverManifest,
     pub given: Secrets,
@@ -1773,7 +1775,16 @@ impl Inner {
     /// at least once.
     pub(crate) fn tool_conn(&self, conn: &str) -> Option<ToolConn> {
         let entry = self.conns.get(conn)?;
+        let product = match self
+            .sessions
+            .get(&SessionKey::meta(conn))
+            .map(|s| &s.status)
+        {
+            Some(SessionStatus::Connected(info)) => info.product.clone(),
+            _ => String::new(),
+        };
         Some(ToolConn {
+            product,
             cfg: entry.cfg.clone(),
             manifest: entry.driver.manifest().clone(),
             given: entry.secrets.clone(),

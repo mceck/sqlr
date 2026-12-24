@@ -285,6 +285,10 @@ pub struct ToolConnection {
     pub database: String,
     /// Password; handed over through the environment or a defaults file, never an argument.
     pub password: Option<String>,
+    /// The server is MariaDB, whose own client programs come first.
+    pub mariadb: bool,
+    /// The MySQL client programs to run are MariaDB's, which take other TLS options.
+    pub mariadb_client: bool,
     /// PostgreSQL `PGSSLMODE` values (`disable`, `require`, `verify-full`, …).
     pub ssl_mode: Option<String>,
     /// CA certificate file for TLS.
@@ -981,8 +985,36 @@ fn mysql_option_value(value: &str) -> String {
     format!("\"{escaped}\"")
 }
 
+/// The programs that can dump a MySQL or MariaDB server, the server's own first.
+pub fn mysql_dump_programs(mariadb: bool) -> [&'static str; 2] {
+    if mariadb {
+        ["mariadb-dump", "mysqldump"]
+    } else {
+        ["mysqldump", "mariadb-dump"]
+    }
+}
+
+/// The programs that can run a script on a MySQL or MariaDB server, the server's own first.
+pub fn mysql_client_programs(mariadb: bool) -> [&'static str; 2] {
+    if mariadb {
+        ["mariadb", "mysql"]
+    } else {
+        ["mysql", "mariadb"]
+    }
+}
+
 fn mysql_ssl_args(conn: &ToolConnection, args: &mut Vec<String>) {
-    if let Some(mode) = &conn.ssl_mode
+    if conn.mariadb_client {
+        // MariaDB's clients have no `--ssl-mode`, and newer ones verify the server's
+        // certificate unless told not to.
+        let flags: &[&str] = match conn.ssl_mode.as_deref() {
+            Some("disabled") => &["--skip-ssl"],
+            Some("required") => &["--ssl", "--skip-ssl-verify-server-cert"],
+            Some("verify_ca" | "verify_identity") => &["--ssl", "--ssl-verify-server-cert"],
+            _ => &["--skip-ssl-verify-server-cert"],
+        };
+        args.extend(flags.iter().map(|f| f.to_string()));
+    } else if let Some(mode) = &conn.ssl_mode
         && !mode.is_empty()
     {
         let mode = match mode.as_str() {
@@ -1046,9 +1078,12 @@ fn mysql_dump_command(
     if opts.mysql_events {
         args.push("--events".into());
     }
-    if opts.mysql_triggers {
-        args.push("--triggers".into());
-    }
+    // The program writes triggers unless told not to.
+    args.push(if opts.mysql_triggers {
+        "--triggers".into()
+    } else {
+        "--skip-triggers".into()
+    });
     if !conn.host.is_empty() {
         args.push(format!("--host={}", conn.host));
     }
@@ -1071,6 +1106,10 @@ fn mysql_dump_command(
         if opts.create {
             args.push("--add-drop-database".into());
         }
+    } else {
+        // On by default in the program: a script nobody asked to be destructive would drop
+        // the tables of the database it is restored into.
+        args.push("--skip-add-drop-table".into());
     }
     if opts.create {
         args.push("--databases".into());
@@ -1085,7 +1124,7 @@ fn mysql_dump_command(
     args.push("--".into());
     args.push(conn.database.clone());
     ToolCommand {
-        program: tool_program("mysqldump", &opts.executable),
+        program: tool_program(mysql_dump_programs(conn.mariadb)[0], &opts.executable),
         args,
         env: Vec::new(),
         files: vec![defaults],
@@ -1123,7 +1162,7 @@ fn mysql_restore_command(
     mysql_ssl_args(conn, &mut args);
     args.extend(split_args(&opts.extra_args));
     ToolCommand {
-        program: tool_program("mysql", &opts.executable),
+        program: tool_program(mysql_client_programs(conn.mariadb)[0], &opts.executable),
         args,
         env: Vec::new(),
         files: vec![defaults],
@@ -2115,6 +2154,59 @@ mod tests {
             "--default-character-set=utf8mb4",
         ] {
             assert!(cmd.args.iter().any(|a| a == arg), "missing {arg}");
+        }
+        assert!(!cmd.args.iter().any(|a| a == "--skip-add-drop-table"));
+    }
+
+    #[test]
+    fn a_mysql_dump_drops_nothing_unless_asked() {
+        let temp = tempfile::tempdir().unwrap();
+        let opts = DumpOptions {
+            format: DumpFormat::MysqlSql,
+            ..Default::default()
+        };
+        let out = Path::new("/tmp/app.sql");
+        let features = ToolFeatures::default();
+        let cmd = dump_command("mysql", &mysql(), &opts, out, temp.path(), &features).unwrap();
+        assert!(cmd.args.iter().any(|a| a == "--skip-add-drop-table"));
+    }
+
+    #[test]
+    fn a_mariadb_server_uses_its_own_programs_and_tls_options() {
+        let temp = tempfile::tempdir().unwrap();
+        let opts = DumpOptions {
+            format: DumpFormat::MysqlSql,
+            ..Default::default()
+        };
+        let out = Path::new("/tmp/app.sql");
+        for (mode, flags) in [
+            ("disabled", vec!["--skip-ssl"]),
+            ("preferred", vec!["--skip-ssl-verify-server-cert"]),
+            ("required", vec!["--ssl", "--skip-ssl-verify-server-cert"]),
+            ("verify_identity", vec!["--ssl", "--ssl-verify-server-cert"]),
+        ] {
+            let conn = ToolConnection {
+                mariadb: true,
+                mariadb_client: true,
+                ssl_mode: Some(mode.into()),
+                ..mysql()
+            };
+            let features = ToolFeatures::default();
+            let dump = dump_command("mysql", &conn, &opts, out, temp.path(), &features).unwrap();
+            assert_eq!(dump.program, PathBuf::from("mariadb-dump"));
+            let restore = restore_command(
+                "mysql",
+                &conn,
+                &RestoreOptions::default(),
+                &input("/tmp/in.sql"),
+                temp.path(),
+            )
+            .unwrap();
+            assert_eq!(restore.program, PathBuf::from("mariadb"));
+            for cmd in [dump, restore] {
+                let tls: Vec<&String> = cmd.args.iter().filter(|a| a.contains("ssl")).collect();
+                assert_eq!(tls, flags, "{mode}");
+            }
         }
     }
 

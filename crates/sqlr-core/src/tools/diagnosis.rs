@@ -214,6 +214,16 @@ fn postgres(f: &Failure<'_>, job: ToolJob) -> (Option<String>, Option<ToolFix>) 
 const PASSWORD_HINT: &str = "The tool connects with the Connection's saved password. Check the \
      password in the Connection's settings and save it, so the tool can use it.";
 
+const OTHER_CLIENT: &str = "This client program cannot log in to the server: it does not \
+     know how the user's password is checked there. Use the client tools of the server: for \
+     MariaDB, mariadb-dump and mariadb (macOS: brew install mariadb; Debian/Ubuntu: apt \
+     install mariadb-client), for an older MySQL, those of its version. Give the path under \
+     Advanced if sqlr does not find them.";
+
+const MARIADB_SCRIPT: &str = "This script was written by MariaDB's client, which MySQL's \
+     client cannot read. Restore it with MariaDB's own client (macOS: brew install mariadb; \
+     Debian/Ubuntu: apt install mariadb-client), or delete the script's first line.";
+
 fn mysql(f: &Failure<'_>, job: ToolJob) -> (Option<String>, Option<ToolFix>) {
     let code = mysql_code(f.line);
     if code == Some(1045) || f.lower.contains("access denied for user") {
@@ -237,6 +247,13 @@ fn mysql(f: &Failure<'_>, job: ToolJob) -> (Option<String>, Option<ToolFix>) {
         if definer && matches!(job, ToolJob::Restore(_)) {
             return (None, Some(ToolFix::LeaveOutDefiners));
         }
+    }
+    if code == Some(2059) || f.lower.contains("authentication plugin") {
+        return (Some(OTHER_CLIENT.into()), None);
+    }
+    // MariaDB's dumps start with a line only its own client reads.
+    if f.lower.contains("unknown command '\\-'") {
+        return (Some(MARIADB_SCRIPT.into()), None);
     }
     if code == Some(1109) && f.lower.contains("column_statistics") {
         return (
@@ -292,9 +309,13 @@ fn is_error_line(line: &str) -> bool {
         || lower.contains(": fatal:")
         || lower.contains(" error:  ")
         || line.starts_with("ERROR ")
-        || lower.starts_with("mysqldump: couldn't execute")
-        || lower.starts_with("mysqldump: got error")
-        || lower.starts_with("mysqldump: error")
+        || ["mysqldump: ", "mariadb-dump: "].iter().any(|program| {
+            lower.strip_prefix(program).is_some_and(|said| {
+                ["couldn't execute", "got error", "error"]
+                    .iter()
+                    .any(|e| said.starts_with(e))
+            })
+        })
         || lower.starts_with("invalid command \\")
         || line.starts_with("Failed: ")
         || line.contains("\tFailed: ")
@@ -571,6 +592,27 @@ mod tests {
         );
         assert_eq!(d.fix, Some(ToolFix::LeaveOutDefiners));
         assert!(d.message.starts_with("ERROR 1227"));
+    }
+
+    #[test]
+    fn a_client_of_another_server_says_which_one_to_install() {
+        for program in ["mysqldump", "mariadb-dump"] {
+            let d = diagnose_tool_failure(
+                "mysql",
+                ToolJob::Dump,
+                &log(&format!(
+                    "{program}: Got error: 2059: Authentication plugin 'mysql_native_password' cannot be loaded: no such file when trying to connect\n"
+                )),
+            )
+            .unwrap();
+            assert!(d.hint.unwrap().contains("mariadb-dump"));
+        }
+        let d = restore(
+            "mysql",
+            ArchiveKind::Sql,
+            "ERROR at line 1: Unknown command '\\-'.\n",
+        );
+        assert!(d.hint.unwrap().contains("written by MariaDB"));
     }
 
     #[test]
