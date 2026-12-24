@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use egui::{RichText, Sense, WidgetInfo, WidgetType, vec2};
-use sqlr_core::{DocChunk, DocValue};
+use sqlr_core::{DocChunk, DocValue, Value, doc_field_value};
 
 use crate::theme::{self, Spacing, icons, menu};
 
@@ -25,10 +25,14 @@ pub enum DocAction {
     Save(usize, DocValue),
     /// Insert a new document.
     Insert(DocValue),
+    /// Open a copy of the document, without its `_id`, as a new one.
+    Duplicate(usize),
     /// Delete the documents (after a confirmation).
     Delete(Vec<usize>),
     /// Copy the document as JSON.
     CopyJson(usize),
+    /// Show the value panel.
+    ShowValue,
     /// The table's selection has too many cells to copy.
     CopyTooLarge,
     /// Fetch the next page.
@@ -123,13 +127,26 @@ fn path_text(path: &[Seg]) -> String {
     out
 }
 
-/// A value on one line: scalars as relaxed JSON (cut), containers by size.
+/// A value on one line: containers by size, ids, dates and numbers bare, other scalars as
+/// relaxed JSON (cut).
 pub(crate) fn value_line(v: &DocValue) -> String {
     match v {
         DocValue::Document(f) => format!("{{ {} fields }}", f.len()),
         DocValue::Array(items) => format!("[ {} items ]", items.len()),
         other => {
-            let text = other.to_relaxed_json();
+            // The row names the type: `{"$oid": …}` around the value would only hide it.
+            let text = match other {
+                DocValue::ObjectId(_)
+                | DocValue::DateTime(_)
+                | DocValue::Decimal128(_)
+                | DocValue::Int64(_) => match doc_field_value(Some(other)) {
+                    Value::Text(t) => t,
+                    Value::Int(n) => n.to_string(),
+                    _ => other.to_relaxed_json(),
+                },
+                DocValue::Double(d) if !d.is_finite() => d.to_string().replace("inf", "Infinity"),
+                _ => other.to_relaxed_json(),
+            };
             match text.char_indices().nth(VALUE_CHARS) {
                 Some((cut, _)) => format!("{}…", &text[..cut]),
                 None => text,
@@ -318,11 +335,7 @@ pub fn doc_tree(
                             if editable
                                 && menu::item(ui, icons::DUPLICATE, "Duplicate", None).clicked()
                             {
-                                if let Some(DocValue::Document(fields)) = doc_at(chunks, doc) {
-                                    let copy =
-                                        fields.into_iter().filter(|(k, _)| k != "_id").collect();
-                                    action = Some(DocAction::Insert(DocValue::Document(copy)));
-                                }
+                                action = Some(DocAction::Duplicate(doc));
                                 ui.close();
                             }
                             if editable {
@@ -355,4 +368,24 @@ pub fn doc_tree(
         state.toggle(chunks, doc, path);
     }
     action
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_scalars_show_their_value_bare() {
+        for (value, text) in [
+            (DocValue::ObjectId([7; 12]), "070707070707070707070707"),
+            (DocValue::Int64(5), "5"),
+            (DocValue::Decimal128("1.50".into()), "1.50"),
+            (DocValue::DateTime(0), "1970-01-01T00:00:00Z"),
+            (DocValue::Double(f64::NAN), "NaN"),
+            (DocValue::Double(f64::NEG_INFINITY), "-Infinity"),
+            (DocValue::String("5".into()), "\"5\""),
+        ] {
+            assert_eq!(value_line(&value), text);
+        }
+    }
 }

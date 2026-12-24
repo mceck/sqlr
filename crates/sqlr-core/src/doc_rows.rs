@@ -18,7 +18,7 @@ use crate::doc::{DocValue, format_iso_date};
 use crate::rows::RowBuffer;
 use crate::value::Value;
 
-/// The column type name shown in the header of every document column.
+/// The column type name of a document column whose type is not known.
 pub const DOC_COLUMN_TYPE: &str = "field";
 
 /// The union of the top-level keys of `docs`, in first-seen order (a repeated key counts
@@ -62,6 +62,33 @@ pub fn doc_column_metas(columns: &[String]) -> Arc<[ColumnMeta]> {
     columns
         .iter()
         .map(|name| ColumnMeta::new(name, DOC_COLUMN_TYPE, ColumnKind::Mixed, DisplayHint::Plain))
+        .collect()
+}
+
+/// [`doc_column_metas`] typed by `docs`: the one type each field holds there (nulls aside),
+/// "mixed" for several and "null" for none, with numbers marked as such. The cells still
+/// take any value: a later document may hold another type.
+pub fn typed_doc_column_metas(columns: &[String], docs: &[DocValue]) -> Arc<[ColumnMeta]> {
+    columns
+        .iter()
+        .map(|name| {
+            let mut types = docs
+                .iter()
+                .filter_map(|d| d.get(name))
+                .filter(|v| !matches!(v, DocValue::Null | DocValue::Undefined))
+                .map(DocValue::type_name);
+            let type_name = match types.next() {
+                None => "null",
+                Some(first) if types.all(|t| t == first) => first,
+                Some(_) => "mixed",
+            };
+            let hint = match type_name {
+                "int" | "long" | "double" => DisplayHint::Number,
+                "decimal" => DisplayHint::Decimal,
+                _ => DisplayHint::Plain,
+            };
+            ColumnMeta::new(name, type_name, ColumnKind::Mixed, hint)
+        })
         .collect()
 }
 
@@ -182,6 +209,34 @@ mod tests {
         );
         assert_eq!(rows.row_count(), 3);
         assert_eq!(rows.cell(1, 1), Some(Cell::Null), "a missing key is NULL");
+    }
+
+    #[test]
+    fn columns_are_named_by_the_type_their_fields_hold() {
+        let docs = [
+            doc(vec![
+                ("a", DocValue::Int32(1)),
+                ("b", DocValue::Int32(1)),
+                ("c", DocValue::Null),
+            ]),
+            doc(vec![
+                ("a", DocValue::Null),
+                ("b", DocValue::String("x".into())),
+            ]),
+        ];
+        let metas = typed_doc_column_metas(&doc_columns(&docs), &docs);
+        let types: Vec<(&str, DisplayHint)> = metas
+            .iter()
+            .map(|m| (m.type_name.as_str(), m.hint))
+            .collect();
+        assert_eq!(
+            types,
+            [
+                ("int", DisplayHint::Number),
+                ("mixed", DisplayHint::Plain),
+                ("null", DisplayHint::Plain),
+            ]
+        );
     }
 
     #[test]

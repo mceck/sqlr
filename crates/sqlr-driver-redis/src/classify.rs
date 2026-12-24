@@ -236,30 +236,31 @@ fn migrate_option(word: &dyn Fn(usize) -> String, len: usize, flag: &str) -> boo
 
 /// Why a command is destructive beyond the wipe and delete commands: it overwrites data,
 /// changes the server's role, stops it, blocks it, or runs code whose effects are unknown.
+/// The reason completes "This will …".
 fn dangerous(name: &str, len: usize, word: &dyn Fn(usize) -> String) -> Option<String> {
     // Options start after the command's fixed arguments; a key or a password that happens
     // to spell an option is not that option.
     let has_from = |start: usize, flag: &str| (start..len).any(|i| word(i) == flag);
     let sub = word(1);
     let reason = match name {
-        "REPLICAOF" | "SLAVEOF" => "changes the server's role",
-        "SWAPDB" => "swaps two databases",
-        "FAILOVER" => "fails the server over",
-        "DEBUG" => "DEBUG can crash or stall the server",
-        "KEYS" => "KEYS blocks the server",
+        "REPLICAOF" | "SLAVEOF" => "change the server's role",
+        "SWAPDB" => "swap two databases",
+        "FAILOVER" => "fail the server over",
+        "DEBUG" => "run DEBUG, which can crash or stall the server,",
+        "KEYS" => "run KEYS, which blocks the server while it reads every key,",
         "MODULE" if matches!(sub.as_str(), "LOAD" | "LOADEX" | "UNLOAD") => {
-            "loads or unloads a module"
+            "load or unload a module"
         }
-        "SCRIPT" if sub == "FLUSH" => "SCRIPT FLUSH",
-        "MIGRATE" if !migrate_option(word, len, "COPY") => "MIGRATE moves the key off this server",
+        "SCRIPT" if sub == "FLUSH" => "remove every cached script",
+        "MIGRATE" if !migrate_option(word, len, "COPY") => "move the key off this server",
         // `RESTORE key ttl payload [REPLACE] …`, `COPY source destination [DB db] [REPLACE]`.
-        "RESTORE" if has_from(4, "REPLACE") => "overwrites an existing key",
-        "COPY" if has_from(3, "REPLACE") => "overwrites an existing key",
+        "RESTORE" if has_from(4, "REPLACE") => "overwrite an existing key",
+        "COPY" if has_from(3, "REPLACE") => "overwrite an existing key",
         // The read-only variants (`EVAL_RO`, ...) cannot write and are reads.
-        "EVAL" | "EVALSHA" | "FCALL" => "script: effects unknown",
+        "EVAL" | "EVALSHA" | "FCALL" => "run a script, whose effects are unknown,",
         _ => return None,
     };
-    Some(format!("{name}: {reason}"))
+    Some(reason.to_string())
 }
 
 /// The class of the console command `args` (case-insensitive; the first argument is the
@@ -281,7 +282,7 @@ pub(crate) fn classify(args: &[Vec<u8>]) -> StatementClass {
     if DELETE.contains(&name) {
         return match args.len() {
             0..=2 => StatementClass::Write,
-            n => StatementClass::Destructive(format!("{name} {} keys", n - 1)),
+            n => StatementClass::Destructive(format!("delete {} keys", n - 1)),
         };
     }
     if READ.contains(&name) {

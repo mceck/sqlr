@@ -327,11 +327,12 @@ impl MongoOp {
             | Use(_) => Read,
             Aggregate { pipeline, .. } if pipeline_writes(pipeline) => Write,
             Aggregate { .. } => Read,
-            UpdateMany { filter, .. } if is_empty_doc(filter) => {
-                Destructive("updateMany with an empty filter changes every document".into())
+            // The reasons complete "This will …".
+            UpdateMany { coll, filter, .. } if is_empty_doc(filter) => {
+                Destructive(format!("change every document of {coll}"))
             }
-            DeleteMany { filter, .. } if is_empty_doc(filter) => {
-                Destructive("deleteMany with an empty filter deletes every document".into())
+            DeleteMany { coll, filter, .. } if is_empty_doc(filter) => {
+                Destructive(format!("delete every document of {coll}"))
             }
             InsertOne { .. }
             | InsertMany { .. }
@@ -342,8 +343,8 @@ impl MongoOp {
             | DeleteMany { .. }
             | FindOneAndUpdate { .. } => Write,
             CreateIndex { .. } => Ddl,
-            DropIndex { .. } => Destructive("dropIndex drops an index".into()),
-            Drop { coll } => Destructive(format!("drop() drops the collection {coll}")),
+            DropIndex { coll, .. } => Destructive(format!("drop an index of {coll}")),
+            Drop { coll } => Destructive(format!("drop the collection {coll}")),
             RunCommand(cmd) => {
                 let DocValue::Document(fields) = cmd else {
                     return Other;
@@ -358,7 +359,7 @@ impl MongoOp {
                     },
                     n if READ_COMMANDS.contains(&n) => Read,
                     "drop" | "dropDatabase" | "dropIndexes" | "dropUser" | "dropRole" => {
-                        Destructive(format!("{name} drops data"))
+                        Destructive(format!("run {name}"))
                     }
                     "create"
                     | "createIndexes"
@@ -375,14 +376,14 @@ impl MongoOp {
                             ) || matches!(s.get("limit"), Some(DocValue::Double(l)) if *l == 0.0)
                         }) =>
                     {
-                        Destructive("delete with an empty filter deletes every document".into())
+                        Destructive("delete every document of a collection".into())
                     }
                     "update"
                         if every_document(cmd, "updates", |s| {
                             s.get("multi") == Some(&DocValue::Bool(true))
                         }) =>
                     {
-                        Destructive("update with an empty filter changes every document".into())
+                        Destructive("change every document of a collection".into())
                     }
                     "insert" | "update" | "delete" | "findAndModify" => Write,
                     _ => Other,

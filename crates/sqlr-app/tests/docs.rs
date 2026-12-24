@@ -9,7 +9,9 @@ use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use sqlr_app::{AppDeps, SqlrApp};
-use sqlr_core::{ConnectionConfig, DocValue, Node, NodeKind, NodePath, Secrets};
+use sqlr_core::{
+    ConnectionConfig, DocValue, DriverError, ErrorKind, Node, NodeKind, NodePath, Secrets,
+};
 use sqlr_engine::{DriverRegistry, Engine};
 use sqlr_store::{ConnectionRepo, MemorySecretStore, Settings};
 use sqlr_testkit::{FakeDocDriver, FakeDocScript};
@@ -60,7 +62,14 @@ fn script() -> FakeDocScript {
 }
 
 fn app(dir: &std::path::Path) -> (Harness<'static, SqlrApp>, Arc<FakeDocDriver>) {
-    let driver = FakeDocDriver::new(script());
+    app_with(dir, script())
+}
+
+fn app_with(
+    dir: &std::path::Path,
+    script: FakeDocScript,
+) -> (Harness<'static, SqlrApp>, Arc<FakeDocDriver>) {
+    let driver = FakeDocDriver::new(script);
     let mut drivers = DriverRegistry::default();
     drivers.register(driver.clone());
     let engine = Engine::new(drivers, Arc::new(|| {}));
@@ -173,10 +182,8 @@ fn mongo_tab_find_and_switch_views() {
     wait_for_label(&mut h, "2 documents");
     assert_eq!(
         driver.runs(),
-        [(
-            Some("app".to_string()),
-            "db.users.find({}).limit(200)".to_string()
-        )]
+        [(Some("app".to_string()), "db.users.find({})".to_string())],
+        "the whole collection, a page at a time"
     );
     // Table is the default view; the tree shows the documents collapsed.
     h.get_by_label("Table");
@@ -198,6 +205,84 @@ fn mongo_tab_find_and_switch_views() {
     step_until(&mut h, "the JSON again", |h| {
         h.query_by_label_contains("\"Rome\"").is_some()
     });
+}
+
+/// Opens `users` with `text` in its editor in place of the statement it opened with, and
+/// runs it.
+fn run_text(h: &mut Harness<'static, SqlrApp>, text: &str) {
+    h.key_press_modifiers(Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text(text.into()));
+    h.run_steps(3);
+    h.key_press_modifiers(Modifiers::COMMAND, egui::Key::Enter);
+    h.run_steps(3);
+}
+
+#[test]
+fn a_failed_statement_says_where_and_goes_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = DriverError::new(ErrorKind::Syntax, "unknown operator: $foo").with_position(14);
+    let (mut h, driver) = app_with(
+        dir.path(),
+        FakeDocScript {
+            run_error: Some(error),
+            ..script()
+        },
+    );
+    expand_to_users(&mut h);
+    context_menu(&mut h, "app", None, "New query");
+    step_until(&mut h, "the query tab", |h| {
+        h.state().tab_titles().iter().any(|t| t == "Query (app)")
+    });
+    h.run_steps(5);
+    run_text(&mut h, "// first\ndb.users.find({a: {$foo: 1}})");
+    step_until(&mut h, "the run", |_| !driver.runs().is_empty());
+    wait_for_label(&mut h, "Query failed");
+    h.get_by_label("unknown operator: $foo");
+    h.get_by_label("at line 2, column 15").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Ln 2, Col 15").is_some(), "{:?}", h.root());
+    // Rows and errors have no views to choose.
+    assert!(h.query_by_label("Tree").is_none());
+}
+
+#[test]
+fn enter_on_a_row_edits_its_document_and_the_json_view_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _) = app(dir.path());
+    expand_to_users(&mut h);
+    double_click(&mut h, "users");
+    wait_for_label(&mut h, "2 documents");
+    double_click(&mut h, "bob");
+    wait_for_label(&mut h, "Editing document 2");
+    h.get_by_label("Cancel").click();
+    wait_for_label(&mut h, "Document 2 of 2");
+    h.get_by_label("Previous document").click();
+    wait_for_label(&mut h, "Document 1 of 2");
+
+    // A second edit never replaces one that was changed.
+    h.get_by_label("Edit document").click();
+    wait_for_label(&mut h, "Editing document 1");
+    let pos = h.get_by_label("Editing document 1").rect().left_bottom() + egui::vec2(80.0, 40.0);
+    h.event(egui::Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    h.run_steps(2);
+    h.event(egui::Event::Text(" ".into()));
+    h.run_steps(2);
+    h.get_by_label("Table").click();
+    h.run_steps(5);
+    double_click(&mut h, "bob");
+    wait_for_label(
+        &mut h,
+        "This document has unsaved changes: save or cancel them first",
+    );
+    h.get_by_label("Editing document 1");
 }
 
 #[test]
@@ -243,6 +328,43 @@ fn create_and_drop_mongo_index() {
     );
 }
 
+#[test]
+fn an_index_that_fails_brings_its_form_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = app_with(
+        dir.path(),
+        FakeDocScript {
+            run_error: Some(DriverError::new(ErrorKind::Other, "duplicate values")),
+            ..script()
+        },
+    );
+    expand_to_users(&mut h);
+    context_menu(&mut h, "users", Some("New"), "Index");
+    wait_for_label(&mut h, "New index on users");
+    h.run_steps(3);
+    // The first field has the keyboard already.
+    h.event(egui::Event::Text("email".into()));
+    h.run_steps(2);
+    h.get_by_label("Create").click();
+    step_until(&mut h, "the createIndex run", |_| !driver.runs().is_empty());
+    wait_for_label(&mut h, "duplicate values");
+    h.get_by_label("New index on users");
+    assert!(driver.runs()[0].1.contains("email"));
+}
+
+#[test]
+fn a_collection_is_dropped_after_a_question() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = app(dir.path());
+    expand_to_users(&mut h);
+    context_menu(&mut h, "users", None, "Drop…");
+    wait_for_label(&mut h, "Drop collection users and all its documents?");
+    assert!(driver.runs().is_empty());
+    h.get_by_label("Drop").click();
+    step_until(&mut h, "the drop run", |_| driver.runs().len() == 1);
+    assert_eq!(driver.runs()[0].1, "db.getCollection(\"users\").drop()");
+}
+
 fn open_users_json(h: &mut Harness<'static, SqlrApp>) {
     expand_to_users(h);
     double_click(h, "users");
@@ -268,6 +390,7 @@ fn save_from_the_json_view_then_delete() {
     });
     step_until(&mut h, "the re-read", |_| driver.runs().len() > runs);
     assert_eq!(driver.docs().len(), 2);
+    wait_for_label(&mut h, "1 document saved");
 
     h.get_by_label("Tree").click();
     wait_for_label(&mut h, "Expand document 2");
@@ -276,11 +399,40 @@ fn save_from_the_json_view_then_delete() {
     h.run_steps(3);
     wait_for_label(&mut h, "Delete document…");
     h.get_by_label("Delete document…").click();
-    wait_for_label(&mut h, "Delete 1 document?");
+    wait_for_label(&mut h, "Delete 1 document of users?");
     // Let the modal settle where it is shown before clicking in it.
     h.run_steps(5);
     h.get_by_label("Delete").click();
     step_until(&mut h, "the delete", |_| driver.docs().len() == 1);
+}
+
+#[test]
+fn a_save_keeps_the_place_past_the_first_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let docs = (1..=700)
+        .map(|n| {
+            DocValue::Document(vec![
+                ("_id".into(), DocValue::Int32(n)),
+                ("name".into(), DocValue::String(format!("n{n}"))),
+            ])
+        })
+        .collect();
+    let (mut h, driver) = app_with(dir.path(), FakeDocScript { docs, ..script() });
+    expand_to_users(&mut h);
+    double_click(&mut h, "users");
+    wait_for_label(&mut h, "200 documents");
+    h.get_by_label("Fetch more").click();
+    wait_for_label(&mut h, "400 documents");
+    h.get_by_label("JSON").click();
+    wait_for_label(&mut h, "Document 1 of 400");
+    h.get_by_label("Next document").click();
+    wait_for_label(&mut h, "Document 2 of 400");
+    h.get_by_label("Edit document").click();
+    wait_for_label(&mut h, "Editing document 2");
+    let runs = driver.runs().len();
+    h.get_by_label("Save").click();
+    step_until(&mut h, "the re-read", |_| driver.runs().len() > runs);
+    wait_for_label(&mut h, "Document 2 of 400");
 }
 
 #[test]

@@ -92,7 +92,8 @@ pub trait DocumentConn: Send + Sync {
     }
     /// Index descriptions (MongoDB `listIndexes`; Elasticsearch: mappings and settings).
     async fn indexes(&self, target: &DocTarget) -> Result<Vec<DocValue>, DriverError>;
-    /// The text that opens `target`'s documents, `page` at a time.
+    /// The text that opens `target`'s documents: the first `page`, or all of them (read a
+    /// page at a time) when it is 0.
     fn open_target_text(&self, target: &DocTarget, page: usize) -> String;
     /// The collection (or index, alias, data stream) the explorer node at `path` stands
     /// for, or holds (an index node: its collection); `None` for other nodes.
@@ -108,7 +109,8 @@ pub trait DocumentConn: Send + Sync {
 }
 
 impl QueryLanguage {
-    /// The statement that opens a Document target in this language.
+    /// The statement that opens a Document target in this language, on its first `page`
+    /// documents (0: all of them).
     pub fn open_document_text(self, target: &DocTarget, page: usize) -> String {
         match self {
             Self::MongoShell => {
@@ -125,7 +127,11 @@ impl QueryLanguage {
                         DocValue::String(target.collection.clone()).to_relaxed_json()
                     )
                 };
-                format!("{coll}.find({{}}).limit({page})")
+                if page == 0 {
+                    format!("{coll}.find({{}})")
+                } else {
+                    format!("{coll}.find({{}}).limit({page})")
+                }
             }
             Self::EsConsole => format!(
                 "GET {}/_search\n{{\n  \"query\": {{\"match_all\": {{}}}}\n}}",

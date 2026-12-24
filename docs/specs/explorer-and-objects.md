@@ -97,7 +97,7 @@ Details per Driver are in [Drivers](drivers.md).
 - **Generate SQL ▸** and **Copy DDL** (below).
 - **Rename** (F2, inline on the row) when the Driver renames that kind; **Truncate…** on tables; **Refresh materialized view**, which runs its query again (**Refresh** only reads the Node again), and is reported as "Refreshed <name>"; **Drop…** when the Driver drops that kind. These need a writable explorer session.
 
-Document Connections offer index administration in the same place: **New ▸ Index** on a MongoDB collection (keys and directions, unique, TTL, partial filter) or on Elasticsearch's `Indices` folder (an index with settings and mappings JSON), and **Drop…** on a MongoDB index or an Elasticsearch index. They run the Connection's own commands (`createIndex`, `PUT /<index>`, …) as Jobs; creating follows the Connection profile's confirmation and dropping always asks. A read-only explorer session offers none of them.
+Document Connections offer index administration in the same place: **New ▸ Index** on a MongoDB collection (keys and directions, unique, TTL, partial filter) or on Elasticsearch's `Indices` folder (an index with settings and mappings JSON), and **Drop…** on a MongoDB index (except `_id_`) or collection, or an Elasticsearch index. When the server refuses a new index, its form comes back as it was filled, with the error. They run the Connection's own commands (`createIndex`, `PUT /<index>`, …) as Jobs; creating follows the Connection profile's confirmation and dropping always asks. A read-only explorer session offers none of them.
 
 ### Agent access
 

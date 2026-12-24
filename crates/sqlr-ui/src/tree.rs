@@ -2172,6 +2172,21 @@ fn node_row(
                 });
                 ui.close();
             }
+            // A key-value database has no queries: it opens the key browser.
+            let (open_label, open_icon) = if redis {
+                ("Open key browser", icons::KEY)
+            } else {
+                ("New query", icons::QUERY)
+            };
+            if node.kind == NodeKind::Database
+                && icons::menu_item(ui, open_icon, open_label).clicked()
+            {
+                actions.push(TreeAction::NewQuery {
+                    conn: conn.to_string(),
+                    database: node.name.clone(),
+                });
+                ui.close();
+            }
             let exports = if redis {
                 matches!(
                     node.kind,
@@ -2253,21 +2268,6 @@ fn node_row(
                     });
                     ui.close();
                 }
-            }
-            // A key-value database has no queries: it opens the key browser.
-            let (open_label, open_icon) = if redis {
-                ("Open key browser", icons::KEY)
-            } else {
-                ("New query", icons::QUERY)
-            };
-            if node.kind == NodeKind::Database
-                && icons::menu_item(ui, open_icon, open_label).clicked()
-            {
-                actions.push(TreeAction::NewQuery {
-                    conn: conn.to_string(),
-                    database: node.name.clone(),
-                });
-                ui.close();
             }
             menu::separator(ui);
             if menu::item(ui, icons::REFRESH, "Refresh", None).clicked() {

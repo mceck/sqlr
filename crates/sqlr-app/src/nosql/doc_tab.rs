@@ -6,18 +6,21 @@
 
 use std::collections::HashMap;
 
-use egui::{Margin, RichText};
-use sqlr_core::{Cell, ColumnKind, ColumnMeta, DisplayHint, DocTarget, DocValue, QueryLanguage};
+use egui::RichText;
+use sqlr_core::{
+    Cell, ColumnKind, ColumnMeta, ConnectionConfig, DisplayHint, DocTarget, DocValue, DriverError,
+    QueryLanguage,
+};
 use sqlr_engine::{DocResult, Engine, JobId, JobOutcome, QueryId, QueryStatus};
 use sqlr_ui::theme::{self, Spacing};
 use sqlr_ui::{
     DocAction, DocTableState, DocTreeState, EditorState, GridAction, GridInput, GridState,
-    JsonViewState, data_grid, doc_table, doc_tree, json_view, value_panel,
+    JsonViewState, Selection, data_grid, doc_table, doc_tree, json_view, value_panel,
 };
 
 use super::DocCommand;
 use crate::messages::messages_view;
-use crate::tabs::TabCommand;
+use crate::tabs::{Failure, TabCommand, failure_ui};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum DocView {
@@ -47,14 +50,64 @@ struct Views {
     selected: usize,
 }
 
+impl Views {
+    /// The views of a result read again, where `old` left them.
+    fn continue_from(mut old: Views) -> Self {
+        let mut views = Self {
+            selected: old.selected,
+            ..Self::default()
+        };
+        for (new, old) in [
+            (&mut views.table.grid, &mut old.table.grid),
+            (&mut views.grid, &mut old.grid),
+        ] {
+            new.continue_from(old, true);
+            new.sort = std::mem::take(&mut old.sort);
+            // One cell: after a delete, the rows below took the deleted ones' place.
+            if let Some((_, col)) = old.selected {
+                let row = *old.selection.rows().start();
+                new.selection = Selection::cell(row, col);
+                new.selected = Some((row, col));
+            }
+        }
+        views.tree.selected = old.tree.selected;
+        views
+    }
+}
+
 /// Document ids to delete, by target.
 type DeleteGroups = Vec<(DocTarget, Vec<DocValue>)>;
+
+/// What an edit does, for the status line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DocWork {
+    Save,
+    Insert,
+    Delete,
+}
+
+impl DocWork {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Save => "Save",
+            Self::Insert => "Insert",
+            Self::Delete => "Delete",
+        }
+    }
+
+    fn done(self) -> &'static str {
+        match self {
+            Self::Save => "saved",
+            Self::Insert => "inserted",
+            Self::Delete => "deleted",
+        }
+    }
+}
 
 /// An edit job of the tab.
 pub(crate) struct DocJob {
     pub id: JobId,
-    /// What it does, for the status line.
-    pub what: String,
+    pub what: DocWork,
     /// The user action it belongs to: the result is read again once all its jobs worked.
     pub action: u64,
     /// The result whose JSON editor it saves (closed once it worked).
@@ -69,6 +122,11 @@ pub(crate) struct DocTab {
     results: Vec<QueryId>,
     /// The statements of the last run, to read the result again after an edit.
     statements: Vec<String>,
+    /// Where each statement of the last run asked for starts in the editor (char offsets).
+    pub origins: Vec<usize>,
+    /// Failed statements of the last run already looked at: the 1-based line and column of
+    /// their error, when it has a position.
+    error_at: HashMap<usize, Option<(usize, usize)>>,
     /// The result shown (index into `results`); `None` shows the Messages pane.
     shown: Option<usize>,
     pub view: DocView,
@@ -101,6 +159,8 @@ impl DocTab {
             language,
             results: Vec::new(),
             statements: Vec::new(),
+            origins: Vec::new(),
+            error_at: HashMap::new(),
             shown: Some(0),
             view: DocView::default(),
             views: HashMap::new(),
@@ -126,22 +186,84 @@ impl DocTab {
             engine.close_docs(q);
         }
         self.views.clear();
+        self.error_at.clear();
         self.delete = None;
     }
 
-    /// Adopts a new run; a re-read after an edit (`keep_status`) keeps the edit's outcome.
+    /// Reads `n` documents at a time, from the next page on.
+    pub(crate) fn set_page_size(&mut self, engine: &Engine, n: usize) {
+        self.page_size = n;
+        for result in self.results.iter().filter_map(|q| engine.doc_result(*q)) {
+            result.write().page_size = n;
+        }
+    }
+
+    /// Finds where the errors that arrived are in the editor, and underlines them.
+    fn locate_errors(&mut self, editor: &mut EditorState, engine: &Engine) {
+        let quiet = self.error_at.is_empty();
+        for (i, q) in self.results.iter().enumerate() {
+            if self.error_at.contains_key(&i) {
+                continue;
+            }
+            let Some(result) = engine.doc_result(*q) else {
+                continue;
+            };
+            let r = result.read();
+            let QueryStatus::Failed(e) = &r.status else {
+                continue;
+            };
+            let at = e
+                .position
+                .zip(self.origins.get(i))
+                .map(|(pos, origin)| origin + pos);
+            if let Some(at) = at {
+                let mut markers = editor.markers().to_vec();
+                markers.push(sqlr_ui::Marker {
+                    at,
+                    message: e.message.clone(),
+                });
+                editor.set_markers(markers);
+            }
+            self.error_at
+                .insert(i, at.map(|at| crate::tabs::line_col(editor, at)));
+        }
+        // The first failure comes forward: the result before it would look like the whole
+        // script went well.
+        if quiet && let Some(first) = self.error_at.keys().min() {
+            self.shown = Some(*first);
+        }
+    }
+
+    /// Documents loaded in result `i`.
+    pub(crate) fn loaded(&self, engine: &Engine, i: usize) -> usize {
+        self.results
+            .get(i)
+            .and_then(|q| engine.doc_result(*q))
+            .map_or(0, |r| r.read().len())
+    }
+
+    /// Adopts a new run; the same statements read again (`again`) keep the last edit's
+    /// outcome and each result's place: the selected document, the scroll, the sort.
     pub(crate) fn set_run(
         &mut self,
         engine: &Engine,
         statements: Vec<String>,
         results: Vec<QueryId>,
-        keep_status: bool,
+        again: bool,
     ) {
+        let mut old: Vec<Option<Views>> =
+            self.results.iter().map(|q| self.views.remove(q)).collect();
         self.close(engine);
         self.statements = statements;
         self.results = results;
-        self.shown = Some(0);
-        if !keep_status {
+        if again {
+            for (q, old) in self.results.iter().zip(&mut old) {
+                if let Some(old) = old.take() {
+                    self.views.insert(*q, Views::continue_from(old));
+                }
+            }
+        } else {
+            self.shown = Some(0);
             self.status = None;
         }
     }
@@ -254,19 +376,37 @@ enum After {
     FetchAll(QueryId),
     Cancel(QueryId),
     RowsMore(QueryId),
+    /// Show the value panel for the result.
+    ShowValue(QueryId),
     Command(DocCommand),
+    /// Put the caret at a line and column of the editor.
+    GoTo(usize, usize),
 }
 
-/// Draws document tab `tab`: its editor above, the results below.
+/// What a document tab is drawn with.
+pub(crate) struct DocCx<'a> {
+    /// The tab's key.
+    pub tab: u64,
+    pub engine: &'a Engine,
+    /// Saved connections, for the names the error details carry.
+    pub connections: &'a [ConnectionConfig],
+    pub conn: &'a str,
+    pub database: Option<&'a str>,
+    /// Whether failed statements are copied with their details.
+    pub include_sql: bool,
+    pub show_value_panel: bool,
+    pub commands: &'a mut Vec<TabCommand>,
+}
+
+/// Draws a document tab: its editor above, the results below.
 pub(crate) fn doc_ui(
     ui: &mut egui::Ui,
-    tab: u64,
     editor: &mut EditorState,
     d: &mut DocTab,
-    engine: &Engine,
-    commands: &mut Vec<TabCommand>,
-    show_value_panel: bool,
+    cx: &mut DocCx<'_>,
 ) {
+    let tab = cx.tab;
+    d.locate_errors(editor, cx.engine);
     let p = theme::palette(ui.ctx());
     // The results get the larger share by default, as in a SQL tab.
     let editor_height = theme::editor_split_height(ui.available_height());
@@ -280,28 +420,32 @@ pub(crate) fn doc_ui(
         .show(ui, |ui| {
             let output = sqlr_ui::query_editor(ui, editor, &sqlr_ui::NoCatalog);
             if output.save_snippet {
-                commands.push(TabCommand::SaveSnippet(tab));
+                cx.commands.push(TabCommand::SaveSnippet(tab));
             }
         });
-    doc_results_ui(ui, tab, d, engine, commands, show_value_panel);
+    if let Some((line, column)) = doc_results_ui(ui, d, cx) {
+        crate::tabs::go_to(editor, line, column);
+    }
 }
 
-/// Draws the result area of document tab `tab`.
-fn doc_results_ui(
-    ui: &mut egui::Ui,
-    tab: u64,
-    d: &mut DocTab,
-    engine: &Engine,
-    commands: &mut Vec<TabCommand>,
-    show_value_panel: bool,
-) {
-    poll_jobs(d, engine, tab, commands);
+/// Draws the result area; returns the error position clicked (1-based line and column).
+fn doc_results_ui(ui: &mut egui::Ui, d: &mut DocTab, cx: &mut DocCx<'_>) -> Option<(usize, usize)> {
+    let (tab, engine) = (cx.tab, cx.engine);
+    poll_jobs(d, engine, tab, cx.commands);
     let p = theme::palette(ui.ctx());
     if d.results.is_empty() {
-        ui.add_space(Spacing::M);
-        theme::hint(ui, &crate::tabs::run_hint(ui.ctx()));
-        return;
+        crate::tabs::hint(ui, &crate::tabs::run_hint(ui.ctx()));
+        return None;
     }
+    // Rows (`distinct`, SQL) have one view.
+    let documents = d
+        .shown
+        .and_then(|i| d.results.get(i))
+        .and_then(|q| engine.doc_result(*q))
+        .is_some_and(|r| {
+            let r = r.read();
+            !r.tabular && !matches!(r.status, QueryStatus::Failed(_))
+        });
     // Panes: one per result, then Messages; the view switch on the right.
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = Spacing::S;
@@ -320,6 +464,10 @@ fn doc_results_ui(
             d.shown = None;
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if !documents {
+                return;
+            }
+            ui.add_space(Spacing::S);
             for (view, label) in DocView::ALL.iter().rev() {
                 if ui.selectable_label(d.view == *view, *label).clicked() {
                     d.view = *view;
@@ -329,33 +477,48 @@ fn doc_results_ui(
     });
     theme::hairline(ui);
     if let Some((ok, text)) = &d.status {
-        ui.colored_label(if *ok { p.text_muted } else { p.error }, text);
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(Spacing::M);
+            ui.colored_label(if *ok { p.text_muted } else { p.error }, text);
+        });
     }
     let Some(shown) = d.shown else {
         let messages: Vec<_> = d
             .results
             .iter()
-            .filter_map(|q| engine.doc_result(*q))
-            .flat_map(|r| r.read().messages.clone())
+            .filter_map(|q| {
+                let mut messages = engine.doc_result(*q)?.read().messages.clone();
+                if let Some(rows) = engine.result(*q) {
+                    messages.extend(rows.read().messages.iter().cloned());
+                }
+                Some(messages)
+            })
+            .flatten()
             .collect();
         messages_view(ui, ("doc_messages", tab), &messages);
-        return;
+        return None;
     };
-    let Some(&q) = d.results.get(shown.min(d.results.len() - 1)) else {
-        return;
-    };
+    let shown = shown.min(d.results.len() - 1);
     let mut after = Vec::new();
-    result_ui(ui, d, engine, q, &mut after, show_value_panel);
+    result_ui(ui, d, cx, shown, &mut after);
+    let mut go_to = None;
     for a in after {
         match a {
             After::FetchMore(q) => engine.fetch_more_docs(q),
             After::FetchAll(q) => engine.fetch_all_docs(q),
             After::Cancel(q) => engine.cancel_docs(q),
             After::RowsMore(q) => engine.fetch_more(q),
-            After::Command(command) => commands.push(TabCommand::Doc { tab, command }),
+            After::ShowValue(q) => cx.commands.push(TabCommand::Grid {
+                tab,
+                q,
+                action: GridAction::OpenValue { row: 0, col: 0 },
+            }),
+            After::Command(command) => cx.commands.push(TabCommand::Doc { tab, command }),
+            After::GoTo(line, column) => go_to = Some((line, column)),
         }
     }
-    delete_confirm(ui, d, tab, commands);
+    delete_confirm(ui, d, tab, cx.commands);
+    go_to
 }
 
 /// Ends the edits that finished: their outcome shows. Once every job of an action worked,
@@ -366,7 +529,7 @@ fn poll_jobs(d: &mut DocTab, engine: &Engine, tab: u64, commands: &mut Vec<TabCo
     d.jobs
         .retain(|job| match engine.job(job.id).and_then(|j| j.outcome) {
             Some(outcome) => {
-                done.push((job.id, job.what.clone(), job.action, job.result, outcome));
+                done.push((job.id, job.what, job.action, job.result, outcome));
                 false
             }
             None => engine.job(job.id).is_some(),
@@ -379,11 +542,21 @@ fn poll_jobs(d: &mut DocTab, engine: &Engine, tab: u64, commands: &mut Vec<TabCo
                 requested, written, ..
             } if written < requested => (
                 true,
-                format!("{what}: {written} of {requested} (the others no longer existed)"),
+                format!(
+                    "{written} of {requested} documents {} (the others no longer existed)",
+                    what.done()
+                ),
             ),
-            JobOutcome::DocsWritten { .. } => (true, format!("{what}: done")),
-            JobOutcome::Failed(e) => (false, format!("{what} failed: {}", e.message)),
-            _ => (false, format!("{what}: cancelled")),
+            JobOutcome::DocsWritten { written, .. } => {
+                let noun = if written == 1 {
+                    "document"
+                } else {
+                    "documents"
+                };
+                (true, format!("{written} {noun} {}", what.done()))
+            }
+            JobOutcome::Failed(e) => (false, format!("{} failed: {}", what.name(), e.message)),
+            _ => (false, format!("{}: cancelled", what.name())),
         });
         if !ok {
             d.failed_actions.push(action);
@@ -413,7 +586,9 @@ fn poll_jobs(d: &mut DocTab, engine: &Engine, tab: u64, commands: &mut Vec<TabCo
 }
 
 fn running_bar(ui: &mut egui::Ui, q: QueryId, after: &mut Vec<After>) {
+    ui.add_space(Spacing::M);
     ui.horizontal(|ui| {
+        ui.add_space(Spacing::M);
         ui.spinner();
         ui.label("Running…");
         if ui.button("Cancel").clicked() {
@@ -430,19 +605,22 @@ fn field_meta(name: &str) -> ColumnMeta {
 fn result_ui(
     ui: &mut egui::Ui,
     d: &mut DocTab,
-    engine: &Engine,
-    q: QueryId,
+    cx: &mut DocCx<'_>,
+    shown: usize,
     after: &mut Vec<After>,
-    show_value_panel: bool,
 ) {
     let p = theme::palette(ui.ctx());
+    let (engine, show_value_panel) = (cx.engine, cx.show_value_panel);
+    let Some(&q) = d.results.get(shown) else {
+        return;
+    };
     let Some(result) = engine.doc_result(q) else {
-        theme::hint(ui, "Result closed");
+        crate::tabs::hint(ui, "Result closed");
         return;
     };
     let tabular = result.read().tabular;
     if tabular {
-        rows_ui(ui, d, engine, q, after);
+        rows_ui(ui, d, cx, shown, after);
         return;
     }
     // The guard lives for this frame's drawing; engine calls are deferred (`after`).
@@ -450,14 +628,16 @@ fn result_ui(
     let views = d.views.entry(q).or_default();
     match &r.status {
         QueryStatus::Failed(e) => {
-            ui.add_space(Spacing::M);
-            ui.colored_label(p.error, &e.message);
-            if let Some(detail) = &e.detail {
-                ui.label(detail);
-            }
-            if let Some(hint) = &e.hint {
-                ui.label(format!("Hint: {hint}"));
-            }
+            let at = d.error_at.get(&shown).copied().flatten();
+            failed_ui(ui, e, at, &r.text, r.elapsed, cx, after);
+            return;
+        }
+        QueryStatus::Cancelled if r.skipped => {
+            crate::tabs::hint(ui, "Not run: an earlier statement failed");
+            return;
+        }
+        QueryStatus::Cancelled if r.is_empty() => {
+            crate::tabs::hint(ui, "Cancelled before the first document");
             return;
         }
         QueryStatus::Running if r.is_empty() => {
@@ -469,12 +649,16 @@ fn result_ui(
     // The status bar: counts, fetch, the reason the documents are read-only.
     let more = r.status == QueryStatus::Ready { more: true };
     egui::Panel::bottom(egui::Id::new(("doc_status", q.0)))
-        .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(Spacing::M as i8, 2)))
+        .exact_size(Spacing::STATUS)
+        .frame(sqlr_ui::result_bar_frame(ui.ctx()))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_centered(|ui| {
                 let n = r.len();
                 let noun = if n == 1 { "document" } else { "documents" };
-                ui.label(format!("{n} {noun}"));
+                match &r.written {
+                    Some(what) => ui.label(what),
+                    None => ui.label(format!("{n} {noun}")),
+                };
                 if more {
                     ui.label(RichText::new("more available").color(p.text_muted));
                     if ui.button("Fetch more").clicked() {
@@ -493,17 +677,29 @@ fn result_ui(
                 ui.label(
                     RichText::new(format!("{} ms", r.elapsed.as_millis())).color(p.text_muted),
                 );
-                if let Some(reason) = &r.read_only {
+                if r.cut_short {
+                    ui.label(RichText::new("Stopped early").color(p.text_muted))
+                        .on_hover_text(
+                            "Another statement ran on this connection, or it closed: run this \
+                             one again to read the other documents",
+                        );
+                }
+                if r.written.is_some() {
+                    // The counts say it all.
+                } else if let Some(reason) = &r.read_only {
                     ui.label(RichText::new(format!("Read-only: {reason}")).color(p.text_muted));
                 } else if ui.button("Insert document").clicked() {
-                    views.json.begin_insert(&DocValue::Document(Vec::new()));
-                    d.view = DocView::Json;
+                    open_insert(views, Vec::new(), &mut d.view, &mut d.status);
                 }
             });
         });
     let editable = r.read_only.is_none();
     let es = d.language == QueryLanguage::EsConsole;
     let action = match d.view {
+        DocView::Table | DocView::Tree if r.is_empty() => {
+            crate::tabs::hint(ui, "No documents");
+            None
+        }
         DocView::Table => {
             if show_value_panel {
                 egui::Panel::right(egui::Id::new(("doc_value", q.0)))
@@ -518,7 +714,7 @@ fn result_ui(
                         value_panel(ui, cell);
                     });
             }
-            doc_table(ui, &mut views.table, &r.chunks, r.page_size, more)
+            doc_table(ui, &mut views.table, &r.chunks, r.page_size, more, editable)
         }
         DocView::Tree => {
             if show_value_panel {
@@ -540,17 +736,17 @@ fn result_ui(
             match r.doc(i) {
                 Some(doc) => {
                     let can_edit = editable && doc.get("_id").is_some();
-                    json_view(ui, &mut views.json, i, &doc, can_edit)
+                    json_view(ui, &mut views.json, (i, r.len()), &doc, can_edit)
                 }
                 None if views.json.editing() => json_view(
                     ui,
                     &mut views.json,
-                    0,
+                    (0, 0),
                     &DocValue::Document(Vec::new()),
                     editable,
                 ),
                 None => {
-                    theme::hint(ui, "No documents");
+                    crate::tabs::hint(ui, "No documents");
                     None
                 }
             }
@@ -566,8 +762,14 @@ fn result_ui(
                 after.push(After::FetchMore(q));
             }
         }
+        DocAction::ShowValue => after.push(After::ShowValue(q)),
         DocAction::CopyTooLarge => d.status = Some((false, copy_too_large())),
         DocAction::Edit(i) => {
+            if views.json.changed() {
+                d.status = Some((false, finish_edit_first()));
+                d.view = DocView::Json;
+                return;
+            }
             views.selected = i;
             if let Some(doc) = r.doc(i) {
                 match identity(&r, &doc, es) {
@@ -599,19 +801,19 @@ fn result_ui(
         },
         DocAction::Insert(doc) => {
             if let Some(target) = r.target.clone() {
-                if d.view == DocView::Json {
-                    d.begin_action(Some(q));
-                    after.push(After::Command(DocCommand::Save {
-                        conn: d.conn.clone(),
-                        target,
-                        id: None,
-                        doc,
-                    }));
-                } else {
-                    // "Duplicate" opens the copy in the JSON view first.
-                    views.json.begin_insert(&doc);
-                    d.view = DocView::Json;
-                }
+                d.begin_action(Some(q));
+                after.push(After::Command(DocCommand::Save {
+                    conn: d.conn.clone(),
+                    target,
+                    id: None,
+                    doc,
+                }));
+            }
+        }
+        DocAction::Duplicate(i) => {
+            if let Some(DocValue::Document(mut fields)) = r.doc(i) {
+                fields.retain(|(k, _)| k != "_id");
+                open_insert(views, fields, &mut d.view, &mut d.status);
             }
         }
         DocAction::Delete(docs) => {
@@ -645,6 +847,57 @@ fn result_ui(
     }
 }
 
+/// Opens the JSON view on a new document of `fields`, unless it holds unsaved changes.
+fn open_insert(
+    views: &mut Views,
+    fields: Vec<(String, DocValue)>,
+    view: &mut DocView,
+    status: &mut Option<(bool, String)>,
+) {
+    if views.json.changed() {
+        *status = Some((false, finish_edit_first()));
+    } else {
+        views.json.begin_insert(&DocValue::Document(fields));
+    }
+    *view = DocView::Json;
+}
+
+fn finish_edit_first() -> String {
+    "This document has unsaved changes: save or cancel them first".to_string()
+}
+
+/// A failed statement, as in a SQL tab.
+fn failed_ui(
+    ui: &mut egui::Ui,
+    error: &DriverError,
+    at: Option<(usize, usize)>,
+    text: &str,
+    elapsed: std::time::Duration,
+    cx: &mut DocCx<'_>,
+    after: &mut Vec<After>,
+) {
+    let conn = cx.conn.to_string();
+    let failure = Failure {
+        error,
+        at,
+        conn: Some(&conn),
+        database: cx.database,
+        text,
+        elapsed_ms: elapsed.as_millis() as u64,
+    };
+    if failure_ui(
+        ui,
+        &failure,
+        cx.engine,
+        cx.connections,
+        cx.include_sql,
+        cx.commands,
+    ) && let Some((line, column)) = at
+    {
+        after.push(After::GoTo(line, column));
+    }
+}
+
 fn copy_too_large() -> String {
     format!(
         "Select fewer cells to copy (at most {}), or export the data to a file",
@@ -653,15 +906,25 @@ fn copy_too_large() -> String {
 }
 
 /// A tabular result (`distinct`, ES|QL, SQL): the ordinary grid.
-fn rows_ui(ui: &mut egui::Ui, d: &mut DocTab, engine: &Engine, q: QueryId, after: &mut Vec<After>) {
+fn rows_ui(
+    ui: &mut egui::Ui,
+    d: &mut DocTab,
+    cx: &mut DocCx<'_>,
+    shown: usize,
+    after: &mut Vec<After>,
+) {
     let p = theme::palette(ui.ctx());
-    let Some(result) = engine.result(q) else {
-        theme::hint(ui, "Result closed");
+    let Some(&q) = d.results.get(shown) else {
+        return;
+    };
+    let Some(result) = cx.engine.result(q) else {
+        crate::tabs::hint(ui, "Result closed");
         return;
     };
     let r = result.read();
     if let QueryStatus::Failed(e) = &r.status {
-        ui.colored_label(p.error, &e.message);
+        let at = d.error_at.get(&shown).copied().flatten();
+        failed_ui(ui, e, at, &r.sql, r.elapsed, cx, after);
         return;
     }
     if r.status == QueryStatus::Running && r.rows.row_count() == 0 {
@@ -669,11 +932,29 @@ fn rows_ui(ui: &mut egui::Ui, d: &mut DocTab, engine: &Engine, q: QueryId, after
         return;
     }
     let more = r.status == QueryStatus::Ready { more: true };
-    ui.label(format!(
-        "{}{}",
-        sqlr_core::counted(r.rows.row_count(), "row"),
-        if more { " (more available)" } else { "" }
-    ));
+    egui::Panel::bottom(egui::Id::new(("doc_rows_status", q.0)))
+        .exact_size(Spacing::STATUS)
+        .frame(sqlr_ui::result_bar_frame(ui.ctx()))
+        .show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.label(sqlr_core::counted(r.rows.row_count(), "row"));
+                if more {
+                    ui.label(RichText::new("more available").color(p.text_muted));
+                    if ui.button("Fetch more").clicked() {
+                        after.push(After::RowsMore(q));
+                    }
+                }
+                if r.status == QueryStatus::Running {
+                    ui.spinner();
+                    if ui.button("Cancel").clicked() {
+                        after.push(After::Cancel(q));
+                    }
+                }
+                ui.label(
+                    RichText::new(format!("{} ms", r.elapsed.as_millis())).color(p.text_muted),
+                );
+            });
+        });
     let views = d.views.entry(q).or_default();
     views.grid.fixed_rows = true;
     let out = data_grid(
@@ -698,10 +979,14 @@ fn rows_ui(ui: &mut egui::Ui, d: &mut DocTab, engine: &Engine, q: QueryId, after
 /// "Delete N documents?": confirmed deletes go to the app, grouped by their target, as one
 /// action (one re-read).
 fn delete_confirm(ui: &mut egui::Ui, d: &mut DocTab, tab: u64, commands: &mut Vec<TabCommand>) {
-    let Some((_, n)) = &d.delete else {
+    let Some((groups, n)) = &d.delete else {
         return;
     };
     let n = *n;
+    let from = match groups.as_slice() {
+        [(target, _)] => format!(" of {}", target.collection),
+        _ => String::new(),
+    };
     let noun = if n == 1 { "document" } else { "documents" };
     let spec = crate::confirm::ConfirmSpec::new(
         egui::Id::new(("doc_delete", tab)),
@@ -717,7 +1002,7 @@ fn delete_confirm(ui: &mut egui::Ui, d: &mut DocTab, tab: u64, commands: &mut Ve
         ui.ctx(),
         spec,
         |ui| {
-            ui.label(format!("Delete {n} {noun}?"));
+            ui.label(format!("Delete {n} {noun}{from}?"));
         },
         |_| {},
     );

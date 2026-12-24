@@ -9,7 +9,7 @@ mod reopen;
 
 use sqlr_core::{DocTarget, DocValue, KvEdit, NodePath};
 
-pub(crate) use doc_tab::{DocTab, doc_editor, doc_ui};
+pub(crate) use doc_tab::{DocCx, DocTab, doc_editor, doc_ui};
 pub(crate) use redis_tab::{RedisTab, redis_ui};
 
 /// A change or run a document tab (or an index dialog) asks the app to make: the app asks

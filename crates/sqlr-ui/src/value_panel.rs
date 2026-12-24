@@ -34,7 +34,7 @@ pub(crate) const HEX_DUMP_MAX: usize = 64 * 1024;
 const PRETTY_MAX: usize = 4 * 1024 * 1024;
 /// Larger JSON is checked on Save only: parsing it after every keystroke would stall the
 /// frame.
-const LIVE_JSON_MAX: usize = 1024 * 1024;
+pub(crate) const LIVE_JSON_MAX: usize = 1024 * 1024;
 
 /// Shows the column name, its type and the full value of the selected cell.
 pub fn value_panel(ui: &mut egui::Ui, value: Option<(&ColumnMeta, Cell<'_>)>) {

@@ -12,7 +12,7 @@ use crate::mongo_shell::ShellError;
 #[derive(Debug, thiserror::Error)]
 pub enum DocAdminError {
     /// A MongoDB index without keys.
-    #[error("An index needs at least one key")]
+    #[error("An index needs at least one field")]
     NoIndexKeys,
     /// A TTL index must have exactly one key.
     #[error("A TTL index has exactly one key (a date field)")]
@@ -198,6 +198,11 @@ pub fn mongo_drop_index(target: &DocTarget, name: &str) -> String {
     format!("{}.dropIndex({})", collection_expr(target), quoted(name))
 }
 
+/// `db.getCollection("…").drop()`.
+pub fn mongo_drop_collection(target: &DocTarget) -> String {
+    format!("{}.drop()", collection_expr(target))
+}
+
 /// Whether `name` is a valid Elasticsearch index name: lowercase, without `\ / * ? " < > |`,
 /// spaces, `,` or `#`, not starting with `-`, `_` or `+`, not `.` or `..`, at most 255 bytes.
 pub fn es_index_name_ok(name: &str) -> bool {
@@ -369,7 +374,7 @@ mod tests {
             mongo_create_index(&users(), &MongoIndexSpec::default())
                 .unwrap_err()
                 .to_string(),
-            "An index needs at least one key"
+            "An index needs at least one field"
         );
         let bad = MongoIndexSpec {
             partial_filter: "{a:".into(),

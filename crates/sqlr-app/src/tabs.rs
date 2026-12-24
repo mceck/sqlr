@@ -753,21 +753,12 @@ impl QueryTab {
 
     /// Puts the caret at a 1-based line and column of the editor, and the keyboard there.
     fn go_to(&mut self, line: usize, column: usize) {
-        let text = self.editor.text();
-        let offset = text
-            .split('\n')
-            .take(line.saturating_sub(1))
-            .map(|l| l.chars().count() + 1)
-            .sum::<usize>()
-            + column.saturating_sub(1);
-        self.editor.set_caret_char(offset);
-        self.editor.request_focus();
+        go_to(&mut self.editor, line, column);
     }
 
     /// 1-based line and column of buffer char offset `at`.
     fn line_col(&self, at: usize) -> (usize, usize) {
-        let p = self.editor.model().buffer().pos_of_char(at);
-        (p.line + 1, p.col + 1)
+        line_col(&self.editor, at)
     }
 }
 
@@ -778,6 +769,25 @@ fn analyze_writes(dialect: Option<&dyn Dialect>, sql: &str) -> bool {
         d.syntax().classify(sql) != StatementClass::Read
             && !matches!(d.explain_spec(sql, true), Err(e) if e.kind == ErrorKind::Unsupported)
     })
+}
+
+/// Puts the caret of `editor` at a 1-based line and column, and the keyboard there.
+pub(crate) fn go_to(editor: &mut EditorState, line: usize, column: usize) {
+    let text = editor.text();
+    let offset = text
+        .split('\n')
+        .take(line.saturating_sub(1))
+        .map(|l| l.chars().count() + 1)
+        .sum::<usize>()
+        + column.saturating_sub(1);
+    editor.set_caret_char(offset);
+    editor.request_focus();
+}
+
+/// 1-based line and column of char offset `at` of `editor`'s buffer.
+pub(crate) fn line_col(editor: &EditorState, at: usize) -> (usize, usize) {
+    let p = editor.model().buffer().pos_of_char(at);
+    (p.line + 1, p.col + 1)
 }
 
 /// Work the dock area asks for; applied once the dock is drawn (and no result guard is held).
@@ -1075,16 +1085,17 @@ impl egui_dock::TabViewer for Viewer<'_> {
             return;
         }
         if let Some(doc) = tab.doc.as_deref_mut() {
-            let commands = &mut self.commands;
-            crate::nosql::doc_ui(
-                ui,
-                tab.key,
-                &mut tab.editor,
-                doc,
-                self.engine,
-                commands,
-                self.show_value_panel,
-            );
+            let mut cx = crate::nosql::DocCx {
+                tab: tab.key,
+                engine: self.engine,
+                connections: self.connections,
+                conn: tab.conn.as_deref().unwrap_or_default(),
+                database: tab.database.as_deref(),
+                include_sql: self.include_sql,
+                show_value_panel: self.show_value_panel,
+                commands: &mut self.commands,
+            };
+            crate::nosql::doc_ui(ui, &mut tab.editor, doc, &mut cx);
             return;
         }
         if let Some(er) = tab.er.as_deref_mut() {
@@ -1838,49 +1849,22 @@ fn result_view(
     match &r.status {
         QueryStatus::Failed(e) => {
             let at = tab.error_at(statement);
-            let connection = tab.conn.as_deref().map(|id| {
-                cx.connections
-                    .iter()
-                    .find(|connection| connection.id == id)
-                    .map_or_else(
-                        || id.to_string(),
-                        |connection| format!("{} ({id})", connection.name),
-                    )
-            });
-            let details = ErrorDetails {
+            let failure = Failure {
                 error: e,
                 at,
-                connection,
+                conn: tab.conn.as_deref(),
                 database: r.database.as_deref(),
-                sql: cx.include_sql.then_some(r.sql.as_str()),
+                text: &r.sql,
                 elapsed_ms: r.elapsed.as_millis() as u64,
             };
-            let unreachable = matches!(e.kind, ErrorKind::Connection | ErrorKind::Auth);
-            let link = match tab.conn.as_deref().filter(|_| unreachable) {
-                None => ErrorLink::None,
-                Some(id) => match engine.session_status(id) {
-                    Some(SessionStatus::Connected(_)) => ErrorLink::Up,
-                    Some(SessionStatus::Connecting) => ErrorLink::Connecting,
-                    _ => ErrorLink::Down,
-                },
-            };
-            let action = error_panel(ui, &details, link);
-            if let (Some(conn), Some(command)) = (
-                tab.conn.clone(),
-                match action {
-                    Some(ErrorAction::Reconnect) => {
-                        Some(TabCommand::Reconnect as fn(String) -> TabCommand)
-                    }
-                    Some(ErrorAction::EditConnection) => {
-                        Some(TabCommand::EditConnection as fn(String) -> TabCommand)
-                    }
-                    _ => None,
-                },
-            ) {
-                cx.commands.push(command(conn));
-            }
-            if action == Some(ErrorAction::Reveal)
-                && let Some((line, column)) = at
+            if failure_ui(
+                ui,
+                &failure,
+                engine,
+                cx.connections,
+                cx.include_sql,
+                cx.commands,
+            ) && let Some((line, column)) = at
             {
                 tab.go_to(line, column);
             }
@@ -2035,7 +2019,7 @@ pub(crate) fn run_hint(ctx: &egui::Context) -> String {
     }
 }
 
-fn hint(ui: &mut egui::Ui, text: &str) {
+pub(crate) fn hint(ui: &mut egui::Ui, text: &str) {
     ui.add_space(Spacing::M);
     ui.horizontal(|ui| {
         ui.add_space(Spacing::M);
@@ -2158,6 +2142,68 @@ enum ErrorAction {
     EditConnection,
 }
 
+/// A run that failed, for [`failure_ui`].
+pub(crate) struct Failure<'a> {
+    pub error: &'a DriverError,
+    /// The 1-based line and column of the error position, in the editor's buffer.
+    pub at: Option<(usize, usize)>,
+    pub conn: Option<&'a str>,
+    pub database: Option<&'a str>,
+    /// The statement.
+    pub text: &'a str,
+    pub elapsed_ms: u64,
+}
+
+/// Draws a failed run: the error with everything needed to report it, and the way back when
+/// the connection is down. Returns whether the error's position was clicked.
+pub(crate) fn failure_ui(
+    ui: &mut egui::Ui,
+    failure: &Failure<'_>,
+    engine: &Engine,
+    connections: &[ConnectionConfig],
+    include_sql: bool,
+    commands: &mut Vec<TabCommand>,
+) -> bool {
+    let e = failure.error;
+    let connection = failure.conn.map(|id| {
+        connections
+            .iter()
+            .find(|connection| connection.id == id)
+            .map_or_else(
+                || id.to_string(),
+                |connection| format!("{} ({id})", connection.name),
+            )
+    });
+    let details = ErrorDetails {
+        error: e,
+        at: failure.at,
+        connection,
+        database: failure.database,
+        sql: include_sql.then_some(failure.text),
+        elapsed_ms: failure.elapsed_ms,
+    };
+    let unreachable = matches!(e.kind, ErrorKind::Connection | ErrorKind::Auth);
+    let link = match failure.conn.filter(|_| unreachable) {
+        None => ErrorLink::None,
+        Some(id) => match engine.session_status(id) {
+            Some(SessionStatus::Connected(_)) => ErrorLink::Up,
+            Some(SessionStatus::Connecting) => ErrorLink::Connecting,
+            _ => ErrorLink::Down,
+        },
+    };
+    let action = error_panel(ui, &details, link);
+    if let Some(conn) = failure.conn {
+        match action {
+            Some(ErrorAction::Reconnect) => commands.push(TabCommand::Reconnect(conn.to_string())),
+            Some(ErrorAction::EditConnection) => {
+                commands.push(TabCommand::EditConnection(conn.to_string()));
+            }
+            _ => {}
+        }
+    }
+    action == Some(ErrorAction::Reveal)
+}
+
 /// `details.at` is the 1-based line and column of the error position, in the editor's buffer.
 fn error_panel(
     ui: &mut egui::Ui,
@@ -2189,7 +2235,7 @@ fn error_panel(
                 if let Some((line, column)) = details.at {
                     let link = ui
                         .link(format!("at line {line}, column {column}"))
-                        .on_hover_text("Go to the error in the SQL editor");
+                        .on_hover_text("Go to the error in the editor");
                     if link.clicked() {
                         action = Some(ErrorAction::Reveal);
                     }

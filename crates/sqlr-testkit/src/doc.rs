@@ -293,7 +293,7 @@ impl DocumentConn for FakeDocConnection {
     }
 
     fn open_target_text(&self, target: &DocTarget, page: usize) -> String {
-        format!("db.{}.find({{}}).limit({page})", target.collection)
+        QueryLanguage::MongoShell.open_document_text(target, page)
     }
 
     /// MongoDB's layout: `[db, folder, collection]` and `[db, folder, collection, index]`.

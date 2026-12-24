@@ -7,8 +7,8 @@ use egui::RichText;
 use sqlr_core::{DocValue, QueryLanguage, SqlSyntax};
 
 use crate::doc_tree::DocAction;
-use crate::editor::{EditorState, NoCatalog, query_editor};
-use crate::theme::{self, Spacing};
+use crate::editor::{EditorState, Marker, NoCatalog, query_editor};
+use crate::theme::{self, Spacing, icons};
 
 /// Why the text of a document editor cannot be saved.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -61,7 +61,26 @@ fn editor_for(text: &str) -> Box<EditorState> {
     editor.set_language(QueryLanguage::MongoShell);
     // A document has no names to complete.
     editor.set_completion(false);
+    editor.set_markers(markers(text));
+    editor.request_focus();
     Box::new(editor)
+}
+
+/// The first error of `text` as an editor marker. An empty text is not marked until the user
+/// types; Save still refuses it.
+fn markers(text: &str) -> Vec<Marker> {
+    if text.trim().is_empty() || text.len() > crate::value_panel::LIVE_JSON_MAX {
+        return Vec::new();
+    }
+    match DocValue::from_relaxed_json(text) {
+        Ok(_) => Vec::new(),
+        Err(e) => vec![Marker {
+            at: text[..text.floor_char_boundary(e.position.min(text.len()))]
+                .chars()
+                .count(),
+            message: e.message,
+        }],
+    }
 }
 
 /// `position` (a byte offset of `text`) as a 1-based line and column.
@@ -165,11 +184,12 @@ impl JsonViewState {
     }
 }
 
-/// Draws the document at `index`; with `editable`, it can be edited and saved.
+/// Draws the document at `index` of `count`, with buttons for the one before and after;
+/// with `editable`, it can be edited and saved.
 pub fn json_view(
     ui: &mut egui::Ui,
     state: &mut JsonViewState,
-    index: usize,
+    (index, count): (usize, usize),
     doc: &DocValue,
     editable: bool,
 ) -> Option<DocAction> {
@@ -179,7 +199,10 @@ pub fn json_view(
     if let Some(edit) = &mut state.edit {
         let mut save = requested;
         let mut cancel = false;
+        let mut beautify = false;
+        ui.add_space(Spacing::XS);
         ui.horizontal(|ui| {
+            ui.add_space(Spacing::M);
             let what = match edit.index {
                 Some(i) => format!("Editing document {}", i + 1),
                 None => "New document".to_string(),
@@ -187,12 +210,36 @@ pub fn json_view(
             ui.label(RichText::new(what).strong());
             save |= ui.button("Save").clicked();
             cancel = ui.button("Cancel").clicked();
+            beautify = ui
+                .button("Beautify")
+                .on_hover_text("Lay the document out again, indented by two spaces")
+                .clicked();
         });
         if let Some(error) = &state.error {
-            ui.colored_label(p.error, error);
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(Spacing::M);
+                ui.colored_label(p.error, error);
+            });
         }
         ui.add_space(Spacing::S);
-        query_editor(ui, &mut edit.editor, &NoCatalog);
+        let out = query_editor(ui, &mut edit.editor, &NoCatalog);
+        if out.changed {
+            state.error = None;
+            // The marker is painted on the next frame.
+            edit.editor.set_markers(markers(&edit.editor.text()));
+            ui.ctx().request_repaint();
+        }
+        if beautify {
+            match JsonViewState::validate(&edit.editor.text()) {
+                Ok(doc) => {
+                    edit.editor.replace_all(&doc.to_relaxed_json_pretty());
+                    edit.editor.set_markers(Vec::new());
+                    edit.editor.request_focus();
+                    state.error = None;
+                }
+                Err(e) => state.error = Some(e.to_string()),
+            }
+        }
         if cancel {
             state.cancel();
         } else if save {
@@ -211,7 +258,29 @@ pub fn json_view(
         }
         return action;
     }
+    ui.add_space(Spacing::XS);
     ui.horizontal(|ui| {
+        ui.add_space(Spacing::M);
+        for (enabled, icon, label, to) in [
+            (
+                index > 0,
+                icons::CARET_LEFT,
+                "Previous document",
+                index.saturating_sub(1),
+            ),
+            (
+                index + 1 < count,
+                icons::CARET_RIGHT,
+                "Next document",
+                index + 1,
+            ),
+        ] {
+            let step = ui.add_enabled_ui(enabled, |ui| icons::icon_button(ui, icon, None, label));
+            if step.inner.clicked() {
+                action = Some(DocAction::Select(to));
+            }
+        }
+        ui.label(format!("Document {} of {count}", index + 1));
         if editable && ui.button("Edit document").clicked() {
             state.begin_edit(index, doc);
         }
@@ -222,7 +291,10 @@ pub fn json_view(
     if let Some((i, reason)) = &state.refused
         && *i == index
     {
-        ui.colored_label(p.warning, reason);
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(Spacing::M);
+            ui.colored_label(p.warning, reason);
+        });
     }
     // The text is rebuilt only when another document is shown.
     let stale = !matches!(&state.shown, Some((i, d, _)) if *i == index && d == doc);
@@ -234,7 +306,9 @@ pub fn json_view(
             .id_salt("json_view")
             .auto_shrink(false)
             .show(ui, |ui| {
-                ui.add(egui::Label::new(RichText::new(text).monospace()).selectable(true));
+                egui::Frame::NONE.inner_margin(Spacing::M).show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new(text).monospace()).selectable(true));
+                });
             });
     }
     action
@@ -243,6 +317,15 @@ pub fn json_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_error_is_underlined_where_it_is() {
+        assert!(markers("").is_empty());
+        assert!(markers("{\"a\": 1}").is_empty());
+        let marked = markers("{\"à\": }");
+        assert_eq!(marked.len(), 1);
+        assert_eq!(marked[0].at, 6, "in characters, not bytes");
+    }
 
     #[test]
     fn errors_name_the_line() {

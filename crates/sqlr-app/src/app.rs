@@ -1028,8 +1028,12 @@ impl SqlrApp {
         let action = status_bar(ui, &mut self.status_bar, &view);
         match action {
             Some(StatusAction::SetPageSize(n)) => {
+                let engine = self.engine.clone();
                 if let Some(tab) = self.active_tab() {
                     tab.page_size = n;
+                    if let Some(doc) = tab.doc.as_deref_mut() {
+                        doc.set_page_size(&engine, n);
+                    }
                 }
                 if let Some(q) = result {
                     self.engine.set_page_size(q, n);

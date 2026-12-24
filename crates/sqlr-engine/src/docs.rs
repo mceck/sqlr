@@ -58,6 +58,10 @@ pub struct DocResult {
     /// The stream ended before it was exhausted (a later statement on the session took
     /// over, or the connection went away).
     pub cut_short: bool,
+    /// The statement never ran: an earlier one of its script failed.
+    pub skipped: bool,
+    /// What a write did ("3 inserted"); `None` for a statement that read.
+    pub written: Option<String>,
 }
 
 impl DocResult {
@@ -74,6 +78,8 @@ impl DocResult {
             page_size: page_size.max(1),
             elapsed: Duration::ZERO,
             cut_short: false,
+            skipped: false,
+            written: None,
         }
     }
 
@@ -232,6 +238,25 @@ fn written_doc(
     DocValue::Document(fields)
 }
 
+/// A write's counts in words, without the ones that are zero.
+fn written_text(matched: u64, modified: u64, inserted: u64, deleted: u64) -> String {
+    let parts: Vec<String> = [
+        (matched, "matched"),
+        (modified, "modified"),
+        (inserted, "inserted"),
+        (deleted, "deleted"),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, what)| format!("{n} {what}"))
+    .collect();
+    if parts.is_empty() {
+        "nothing changed".into()
+    } else {
+        parts.join(" · ")
+    }
+}
+
 impl Engine {
     /// Runs one document statement (Mongo shell subset, Elasticsearch console request) on the
     /// session `key`, on `database` when given, and fetches its first `page` documents. The
@@ -241,6 +266,19 @@ impl Engine {
     /// so a script's statements each keep their first page.
     pub fn run_doc(
         &self,
+        key: &SessionKey,
+        database: Option<&str>,
+        text: String,
+        page: usize,
+    ) -> QueryId {
+        self.run_doc_after(None, key, database, text, page)
+    }
+
+    /// Like [`Engine::run_doc`], for a script that stops at its first failure: the statement
+    /// does not run (`skipped`) when `after`, the one before it, failed or was cancelled.
+    pub fn run_doc_after(
+        &self,
+        after: Option<QueryId>,
         key: &SessionKey,
         database: Option<&str>,
         text: String,
@@ -279,8 +317,8 @@ impl Engine {
                     key.clone(),
                     io,
                     ticket,
-                    database.map(str::to_string),
-                    text,
+                    after,
+                    (database.map(str::to_string), text),
                 );
                 shared.send(Command::document(q, key.conn.clone(), task));
             }
@@ -311,12 +349,17 @@ impl Engine {
         let Some(result) = self.doc_result(q) else {
             return;
         };
-        {
+        let elapsed = {
             let mut r = result.write();
             if r.status != (QueryStatus::Ready { more: true }) {
                 return;
             }
             r.status = QueryStatus::Running;
+            r.elapsed
+        };
+        // The time goes on from where it was: documents waiting to be read took none.
+        if let Some(entry) = self.shared.docs.entries.lock().get_mut(&q) {
+            entry.started = Instant::now().checked_sub(elapsed).unwrap_or(entry.started);
         }
         let task = self.shared.clone().fetch_docs(q, all);
         self.shared.send(Command::document(
@@ -395,7 +438,7 @@ impl Engine {
     }
 
     /// The collection (or index) an explorer node of a document connection stands for, and
-    /// the statement that opens its documents `page` at a time.
+    /// the statement that opens its first `page` documents (0: all of them).
     pub fn open_doc_target(
         &self,
         conn: &str,
@@ -596,8 +639,8 @@ impl Shared {
         key: SessionKey,
         io: Arc<SessionIo>,
         ticket: u64,
-        database: Option<String>,
-        text: String,
+        after: Option<QueryId>,
+        (database, text): (Option<String>, String),
     ) {
         io.connect_finished().await;
         let turn = io.wait_turn(ticket).await;
@@ -623,6 +666,19 @@ impl Shared {
             return;
         };
         if let Some(PageEnd::Stopped) = self.doc_stop(q) {
+            self.settle_docs(q, QueryStatus::Cancelled, Vec::new());
+            return;
+        }
+        let stopped = after
+            .and_then(|before| self.doc_entry(before))
+            .is_some_and(|(before, _)| {
+                matches!(
+                    before.read().status,
+                    QueryStatus::Failed(_) | QueryStatus::Cancelled
+                )
+            });
+        if stopped {
+            result.write().skipped = true;
             self.settle_docs(q, QueryStatus::Cancelled, Vec::new());
             return;
         }
@@ -689,8 +745,7 @@ impl Shared {
                 let page = result.read().page_size;
                 self.adopt_rows(q, &key, &io, text.clone(), page, stream, &mut slot)
                     .await;
-                let note = RunMessage::new(MessageLevel::Info, "The result is a table");
-                self.settle_docs(q, QueryStatus::Ready { more: false }, vec![note]);
+                self.settle_docs(q, QueryStatus::Ready { more: false }, Vec::new());
             }
             Ok(DocExecution::Written {
                 matched,
@@ -699,17 +754,15 @@ impl Shared {
                 deleted,
                 ids,
             }) => {
-                let summary = format!(
-                    "{matched} matched · {modified} modified · {inserted} inserted · {deleted} deleted"
-                );
+                let summary = written_text(matched, modified, inserted, deleted);
                 let doc = written_doc(matched, modified, inserted, deleted, ids);
                 {
                     let mut r = result.write();
                     r.chunks.push(DocChunk::from_docs(&[doc]));
                     r.read_only = Some("A write's counts are not documents".into());
+                    r.written = Some(summary);
                 }
-                let note = RunMessage::new(MessageLevel::Info, summary);
-                self.settle_docs(q, QueryStatus::Ready { more: false }, vec![note]);
+                self.settle_docs(q, QueryStatus::Ready { more: false }, Vec::new());
             }
             Ok(DocExecution::Value(v)) => {
                 let doc = match v {
@@ -912,10 +965,12 @@ impl Shared {
             r.elapsed = started.elapsed();
             match first {
                 Some((conn, at)) => {
-                    let outcome = outcome_message(&r);
-                    r.messages.push(outcome);
+                    // A tabular result is told and recorded by its rows result.
+                    if !r.tabular {
+                        let outcome = outcome_message(&r);
+                        r.messages.push(outcome);
+                    }
                     r.messages.extend(notes);
-                    // A tabular result is recorded by its rows result.
                     (!r.tabular).then(|| history_of(conn, at, &r)).flatten()
                 }
                 None => {
@@ -1147,8 +1202,16 @@ fn outcome_message(r: &DocResult) -> RunMessage {
         QueryStatus::Failed(e) => {
             RunMessage::new(MessageLevel::Error, format!("{line} · {}", e.message))
         }
+        QueryStatus::Cancelled if r.skipped => RunMessage::new(
+            MessageLevel::Warning,
+            format!("{line} · not run: an earlier statement failed"),
+        ),
         QueryStatus::Cancelled => {
             RunMessage::new(MessageLevel::Warning, format!("{line} · cancelled"))
+        }
+        _ if r.written.is_some() => {
+            let what = r.written.as_deref().unwrap_or_default();
+            RunMessage::new(MessageLevel::Info, format!("{line} · {what} · {ms} ms"))
         }
         status => {
             let more = if *status == (QueryStatus::Ready { more: true }) {

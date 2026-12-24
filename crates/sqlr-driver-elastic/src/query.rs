@@ -242,7 +242,8 @@ impl DocStream for PitSearch {
             let want = if self.skip > 0 {
                 self.skip.min(1000) as usize
             } else {
-                (max.max(1) as u64).min(remaining) as usize
+                // One request reads at most the window; the caller asks again for the rest.
+                (max.max(1) as u64).min(remaining).min(MAX_RESULT_WINDOW) as usize
             };
             let mut body = self.body.clone();
             body.insert("size".into(), json!(want));

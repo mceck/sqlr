@@ -1,14 +1,14 @@
 //! Index administration of document databases from the explorer: "New ▸ Index" on a
 //! MongoDB collection (keys and directions, unique, TTL, partial filter) or on
 //! Elasticsearch's Indices folder (an index with settings and mappings JSON), and "Drop…"
-//! on a MongoDB index or an Elasticsearch index. The statements are the connection's own
+//! on a MongoDB index or collection, or an Elasticsearch index. The statements are the connection's own
 //! (`createIndex`, `PUT /index`, …), run as jobs; creating follows the profile's
 //! confirmation, dropping always asks.
 
 use egui::{ComboBox, TextEdit, WidgetInfo, WidgetType};
 use sqlr_core::{
     DocTarget, IndexDirection, MongoIndexSpec, Node, NodeKind, NodePath, ObjectKind, QueryLanguage,
-    es_create_index, es_drop_index, mongo_create_index, mongo_drop_index,
+    es_create_index, es_drop_index, mongo_create_index, mongo_drop_collection, mongo_drop_index,
 };
 use sqlr_engine::{Engine, JobId, JobOutcome};
 use sqlr_ui::NodeMenu;
@@ -38,13 +38,15 @@ fn menu_for(language: QueryLanguage, node: &Node, read_only: bool) -> NodeMenu {
     }
     let segs = node.path.segments();
     let (new, drop) = match language {
-        QueryLanguage::MongoShell => (
+        QueryLanguage::MongoShell => {
             // Collections only: not views, not system collections.
-            node.kind == NodeKind::Table
+            let collection = node.kind == NodeKind::Table
                 && segs.len() == 3
-                && segs.get(1).map(String::as_str) == Some("collections"),
-            node.kind == NodeKind::Index,
-        ),
+                && segs.get(1).map(String::as_str) == Some("collections");
+            // Every collection keeps the index of its `_id`.
+            let index = node.kind == NodeKind::Index && node.name != "_id_";
+            (collection, collection || index)
+        }
         QueryLanguage::EsConsole => (
             node.kind == NodeKind::Folder && segs == ["indices"],
             node.kind == NodeKind::Table && segs.first().map(String::as_str) == Some("indices"),
@@ -83,24 +85,47 @@ struct CreateDialog {
     form: Form,
     refresh: NodePath,
     error: Option<String>,
+    /// The first field takes the keyboard when the dialog opens.
+    focus: bool,
 }
 
 struct DropDialog {
-    title: String,
+    /// "Drop index", "Drop collection", …
+    title: &'static str,
+    question: String,
     command: DocCommand,
+}
+
+/// A statement running: the explorer path to read again once it worked.
+struct AdminJob {
+    id: JobId,
+    conn: String,
+    refresh: NodePath,
+    creates: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct IndexAdmin {
     create: Option<CreateDialog>,
+    /// The form of the index being created: it comes back with the error if that fails.
+    submitted: Option<CreateDialog>,
     drop: Option<DropDialog>,
-    /// Running statements: job, connection, explorer path to reload, what it does.
-    jobs: Vec<(JobId, String, NodePath, String)>,
+    jobs: Vec<AdminJob>,
 }
 
-fn labeled_field(ui: &mut egui::Ui, text: &mut String, label: &str, width: f32) {
-    let response = ui.add(TextEdit::singleline(text).desired_width(width));
+fn labeled_field(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    label: &str,
+    hint: &str,
+    width: f32,
+) -> egui::Response {
+    let edit = TextEdit::singleline(text)
+        .hint_text(hint)
+        .desired_width(width);
+    let response = ui.add(edit);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, label));
+    response
 }
 
 fn json_field(ui: &mut egui::Ui, text: &mut String, label: &str) {
@@ -145,6 +170,7 @@ impl CreateDialog {
 
     /// Draws the form; `Some(true)` on "Create", `Some(false)` on "Cancel".
     fn ui(&mut self, ui: &mut egui::Ui) {
+        let focus = std::mem::take(&mut self.focus);
         match &mut self.form {
             Form::Mongo {
                 keys,
@@ -163,7 +189,11 @@ impl CreateDialog {
                 let mut remove = None;
                 for (i, (field, direction)) in keys.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
-                        labeled_field(ui, field, &format!("Key {}", i + 1), 200.0);
+                        let label = format!("Key {}", i + 1);
+                        let input = labeled_field(ui, field, &label, "field or a.b", 200.0);
+                        if i == 0 && focus {
+                            input.request_focus();
+                        }
                         ComboBox::from_id_salt(("index_dir", i))
                             .selected_text(direction.label())
                             .show_ui(ui, |ui| {
@@ -179,13 +209,13 @@ impl CreateDialog {
                 if let Some(i) = remove {
                     keys.remove(i);
                 }
-                if ui.button("Add key").clicked() {
+                if ui.button("Add field").clicked() {
                     keys.push((String::new(), IndexDirection::Asc));
                 }
                 ui.add_space(Spacing::S);
                 ui.horizontal(|ui| {
                     ui.label("Name");
-                    labeled_field(ui, name, "Index name", 200.0);
+                    labeled_field(ui, name, "Index name", "named after its fields", 200.0);
                 });
                 ui.checkbox(unique, "Unique");
                 let mut expires = ttl.is_some();
@@ -208,7 +238,10 @@ impl CreateDialog {
             } => {
                 ui.horizontal(|ui| {
                     ui.label("Name");
-                    labeled_field(ui, name, "Index name", 240.0);
+                    let input = labeled_field(ui, name, "Index name", "", 240.0);
+                    if focus {
+                        input.request_focus();
+                    }
                 });
                 json_field(ui, settings, "Settings (JSON; optional)");
                 json_field(ui, mappings, "Mappings (JSON; optional)");
@@ -249,6 +282,7 @@ impl SqlrApp {
             form,
             refresh: node.path.clone(),
             error: None,
+            focus: true,
         });
     }
 
@@ -258,19 +292,34 @@ impl SqlrApp {
         let refresh = node.path.segments()[..node.path.segments().len().saturating_sub(1)]
             .iter()
             .fold(parent, |p, s| p.child(s));
-        let (title, database, text) = match self.engine.doc_language(conn) {
+        let (title, question, database, text) = match self.engine.doc_language(conn) {
             Some(QueryLanguage::MongoShell) => {
                 let Some((target, _)) = self.engine.open_doc_target(conn, &node.path, 0) else {
                     return;
                 };
-                (
-                    format!("Drop index {} of {}?", node.name, target.collection),
-                    target.database.clone(),
-                    mongo_drop_index(&target, &node.name),
-                )
+                let database = target.database.clone();
+                if node.kind == NodeKind::Index {
+                    (
+                        "Drop index",
+                        format!("Drop index {} of {}?", node.name, target.collection),
+                        database,
+                        mongo_drop_index(&target, &node.name),
+                    )
+                } else {
+                    (
+                        "Drop collection",
+                        format!(
+                            "Drop collection {} and all its documents?",
+                            target.collection
+                        ),
+                        database,
+                        mongo_drop_collection(&target),
+                    )
+                }
             }
             Some(QueryLanguage::EsConsole) => match es_drop_index(&node.name) {
                 Ok(text) => (
+                    "Delete index",
                     format!("Delete index {} and all its documents?", node.name),
                     None,
                     text,
@@ -284,6 +333,7 @@ impl SqlrApp {
         };
         self.index_admin.drop = Some(DropDialog {
             title,
+            question,
             command: DocCommand::DropIndex {
                 conn: conn.to_string(),
                 database,
@@ -293,38 +343,60 @@ impl SqlrApp {
         });
     }
 
-    pub(crate) fn track_admin_job(&mut self, job: JobId, conn: String, refresh: NodePath) {
-        self.index_admin
-            .jobs
-            .push((job, conn, refresh, "Index change".into()));
+    pub(crate) fn track_admin_job(
+        &mut self,
+        id: JobId,
+        conn: String,
+        refresh: NodePath,
+        creates: bool,
+    ) {
+        self.index_admin.jobs.push(AdminJob {
+            id,
+            conn,
+            refresh,
+            creates,
+        });
     }
 
     /// The index dialogs, and the statements they started.
     pub(crate) fn index_admin_ui(&mut self, ctx: &egui::Context) {
         let mut finished = Vec::new();
         let engine = &self.engine;
-        self.index_admin.jobs.retain(|(id, conn, path, what)| {
-            match engine.job(*id).and_then(|j| j.outcome) {
-                Some(outcome) => {
-                    finished.push((*id, conn.clone(), path.clone(), what.clone(), outcome));
-                    false
+        let jobs = std::mem::take(&mut self.index_admin.jobs);
+        for job in jobs {
+            if let Some(j) = engine.job(job.id) {
+                match j.outcome {
+                    Some(outcome) => finished.push((job, outcome)),
+                    None => self.index_admin.jobs.push(job),
                 }
-                None => engine.job(*id).is_some(),
             }
-        });
-        for (id, conn, path, what, outcome) in finished {
-            self.engine.forget_job(id);
-            let (kind, text) = match outcome {
+        }
+        for (job, outcome) in finished {
+            self.engine.forget_job(job.id);
+            let submitted = self
+                .index_admin
+                .submitted
+                .take_if(|_| job.creates && self.index_admin.create.is_none());
+            match outcome {
                 JobOutcome::Done => {
-                    self.engine.refresh(&conn, path);
-                    (ToastKind::Success, format!("{what}: done"))
+                    self.engine.refresh(&job.conn, job.refresh);
+                    let text = if job.creates {
+                        "Index created"
+                    } else {
+                        "Dropped"
+                    };
+                    self.notify_as(ToastKind::Success, text.to_string());
                 }
-                JobOutcome::Failed(e) => {
-                    (ToastKind::Error, format!("{what} failed: {}", e.message))
-                }
-                _ => (ToastKind::Info, format!("{what}: cancelled")),
-            };
-            self.notify_as(kind, text);
+                JobOutcome::Failed(e) => match submitted {
+                    // The form comes back with everything typed in it.
+                    Some(mut dialog) => {
+                        dialog.error = Some(e.message);
+                        self.index_admin.create = Some(dialog);
+                    }
+                    None => self.notify_as(ToastKind::Error, format!("Failed: {}", e.message)),
+                },
+                _ => self.notify_as(ToastKind::Info, "Cancelled".to_string()),
+            }
         }
         if let Some(dialog) = &mut self.index_admin.create {
             let title = match &dialog.form {
@@ -332,7 +404,12 @@ impl SqlrApp {
                 Form::Es { .. } => "New index".to_string(),
             };
             let response = theme::Dialog::new("create_index", theme::icons::KEY, &title)
-                .subtitle("Choose the indexed fields and review optional index settings")
+                .subtitle(match &dialog.form {
+                    Form::Mongo { .. } => {
+                        "Choose the indexed fields and review optional index settings"
+                    }
+                    Form::Es { .. } => "Name the index; its settings and mappings are optional",
+                })
                 .width(580.0)
                 .show(ctx, |d| {
                     d.body(|ui| dialog.ui(ui));
@@ -360,7 +437,8 @@ impl SqlrApp {
                             text,
                             refresh: dialog.refresh.clone(),
                         };
-                        self.index_admin.create = None;
+                        dialog.error = None;
+                        self.index_admin.submitted = self.index_admin.create.take();
                         self.run_doc_command(0, command);
                     }
                 },
@@ -371,14 +449,14 @@ impl SqlrApp {
             let spec = crate::confirm::ConfirmSpec::new(
                 egui::Id::new("drop_index"),
                 theme::icons::DROP,
-                "Drop index",
+                dialog.title,
                 "Drop",
             );
             let answer = crate::confirm::confirm_modal(
                 ctx,
                 spec,
                 |ui| {
-                    ui.label(&dialog.title);
+                    ui.label(&dialog.question);
                 },
                 |_| {},
             );
@@ -422,6 +500,9 @@ mod tests {
             "system collections are not administered"
         );
         assert!(mongo(&["app", "collections", "users", "email_1"], NodeKind::Index).drop);
+        assert!(!mongo(&["app", "collections", "users", "_id_"], NodeKind::Index).drop);
+        assert!(mongo(&["app", "collections", "users"], NodeKind::Table).drop);
+        assert!(!mongo(&["app", "system", "system.views"], NodeKind::Table).drop);
         let es = |segs: &[&str], kind| menu_for(QueryLanguage::EsConsole, &node(segs, kind), false);
         assert_eq!(es(&["indices"], NodeKind::Folder).new, [ObjectKind::Index]);
         assert!(es(&["indices", "logs"], NodeKind::Table).drop);

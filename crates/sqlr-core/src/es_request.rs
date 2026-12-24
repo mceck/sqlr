@@ -391,20 +391,20 @@ fn classify(req: &EsRequest) -> crate::StatementClass {
         .copied();
     match (method, api) {
         ("DELETE", None) if index_part && segs.len() == 1 => {
-            Destructive(format!("DELETE drops the index {}", segs[0]))
+            Destructive(format!("delete the index {}", segs[0]))
         }
         ("PUT", None) if index_part && segs.len() == 1 => Ddl,
         (_, None) => Other,
         (_, Some(a)) if WRITE_APIS.contains(&a) => Write,
         (_, Some("_delete_by_query")) => {
             if matches_all(body) {
-                Destructive("_delete_by_query without a query deletes every document".into())
+                Destructive("delete every document the request matches".into())
             } else {
                 Write
             }
         }
         ("DELETE", Some("_data_stream")) => Destructive(format!(
-            "DELETE drops the data stream {}",
+            "delete the data stream {}",
             segs.last().copied().unwrap_or_default()
         )),
         (_, Some(a)) if READ_APIS.contains(&a) => Read,

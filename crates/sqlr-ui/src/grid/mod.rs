@@ -103,6 +103,10 @@ pub struct GridState {
     /// The rows come from no query the grid can re-run (documents, a file, a sample): no
     /// WHERE field or "Filter by this value", and a header click sorts the loaded rows.
     pub fixed_rows: bool,
+    /// The rows are documents, edited whole in another view (`Some(true)`) or read-only
+    /// (`Some(false)`): a cell opened reports [`GridAction::EditCell`], and the menu offers
+    /// what documents take.
+    pub documents: Option<bool>,
     /// Pending edits; `Some` when the result can be edited.
     pub edits: Option<EditBuffer>,
     /// Rows inside the viewport during the last frame (without overscan).
@@ -709,6 +713,10 @@ impl GridState {
     fn delete_selected(&mut self) {
         let selected = self.selected_rows();
         if selected.is_empty() {
+            return;
+        }
+        if self.documents == Some(true) {
+            self.actions.push(GridAction::DeleteRows(selected));
             return;
         }
         let Some(edits) = &mut self.edits else {
@@ -1559,6 +1567,12 @@ fn open_editor_with(
     let Some(row) = state.source(view_row) else {
         return;
     };
+    if state.documents.is_some() {
+        if typed.is_none() {
+            state.actions.push(GridAction::EditCell { row, col });
+        }
+        return;
+    }
     let Some(edits) = &state.edits else {
         return;
     };
@@ -2061,6 +2075,16 @@ fn context_menu(ui: &mut egui::Ui, state: &GridState, allow_copy_all: bool) -> O
         if menu_item(ui, changed, icons::ROLLBACK, &format!("Revert row{plural}")) {
             choice = Some(MenuChoice::Revert);
         }
+    } else if state.documents == Some(true) {
+        ui.separator();
+        if menu_item(ui, true, icons::EDIT, "Edit document") {
+            choice = Some(MenuChoice::Edit);
+        }
+        if menu_item(ui, true, icons::DUPLICATE, "Duplicate document") {
+            choice = Some(MenuChoice::Duplicate);
+        }
+    } else if state.documents.is_some() {
+        theme::hint(ui, "Read-only documents");
     } else {
         theme::hint(ui, "Read-only result — open a table to edit");
     }
@@ -2071,11 +2095,15 @@ fn context_menu(ui: &mut egui::Ui, state: &GridState, allow_copy_all: bool) -> O
     if !state.fixed_rows && menu_item(ui, true, icons::FILTER, "Filter by this value") {
         choice = Some(MenuChoice::FilterByValue);
     }
-    if editable {
+    if editable || state.documents == Some(true) {
         ui.separator();
-        let delete_rows = MenuItem::new(&format!("Delete row{plural}"))
+        let label = match state.documents {
+            Some(_) => format!("Delete document{plural}…"),
+            None => format!("Delete row{plural}"),
+        };
+        let delete_rows = MenuItem::new(&label)
             .icon(icons::DELETE)
-            .enabled(editable && !rows.is_empty())
+            .enabled(!rows.is_empty())
             .shortcut(crate::keymap::ui_keymap(ui.ctx()).label(ActionId::DeleteRows))
             .danger()
             .ui(ui);
@@ -2162,6 +2190,9 @@ fn apply_menu(ui: &egui::Ui, state: &mut GridState, input: &GridInput<'_>, choic
         }
         MenuChoice::SetNull => state.set_selected_null(rows),
         MenuChoice::RevertCells => state.revert_selected_cells(),
+        MenuChoice::Duplicate if state.documents.is_some() => {
+            state.actions.push(GridAction::DuplicateRow(row));
+        }
         MenuChoice::Duplicate => state.duplicate_selected(rows),
         MenuChoice::Delete => state.delete_selected(),
         MenuChoice::Revert => {

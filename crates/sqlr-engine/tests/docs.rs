@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sqlr_core::{
-    ConnectionConfig, ConnectionProfile, DocTarget, DocValue, ErrorKind, Secrets, new_object_id,
+    ConnectionConfig, ConnectionProfile, DocTarget, DocValue, DriverError, ErrorKind, Secrets,
+    new_object_id,
 };
 use sqlr_engine::{
     DocResult, DriverRegistry, Engine, JobId, JobOutcome, QueryId, QueryStatus, SessionKey,
@@ -118,6 +119,35 @@ fn doc_results_page_fetch_more_and_fetch_all() {
     assert_eq!(settled(&engine, q), QueryStatus::Ready { more: false });
     engine.close_docs(q);
     assert!(engine.doc_result(q).is_none());
+}
+
+#[test]
+fn a_script_stops_at_its_first_failure() {
+    let (engine, driver) = fake_engine(
+        FakeDocScript {
+            run_error: Some(DriverError::new(ErrorKind::Other, "boom")),
+            ..Default::default()
+        },
+        dev(),
+    );
+    let first = engine.run_doc(&meta(), None, "db.users.find({})".into(), 10);
+    let second = engine.run_doc_after(
+        Some(first),
+        &meta(),
+        None,
+        "db.users.deleteMany({})".into(),
+        10,
+    );
+    let third = engine.run_doc_after(Some(second), &meta(), None, "db.users.find()".into(), 10);
+    assert!(matches!(settled(&engine, first), QueryStatus::Failed(_)));
+    for q in [second, third] {
+        assert_eq!(settled(&engine, q), QueryStatus::Cancelled);
+        let r = engine.doc_result(q).unwrap();
+        let r = r.read();
+        assert!(r.skipped);
+        assert!(r.messages[0].text.contains("an earlier statement failed"));
+    }
+    assert_eq!(driver.runs().len(), 1, "the others never ran");
 }
 
 #[test]
@@ -406,7 +436,7 @@ fn index_admin_runs_the_statement_as_a_job() {
     );
     assert_eq!(
         engine.doc_classify("d", "db.users.drop()"),
-        sqlr_core::StatementClass::Destructive("drop() drops the collection users".into())
+        sqlr_core::StatementClass::Destructive("drop the collection users".into())
     );
 }
 

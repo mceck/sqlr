@@ -3,7 +3,9 @@
 //! compact JSON). Later pages append rows under the same columns; the rows are built once
 //! per page, not per frame.
 
-use sqlr_core::{DocChunk, DocValue, RowBuffer, doc_column_metas, doc_columns, doc_rows_chunk};
+use sqlr_core::{
+    DocChunk, DocValue, RowBuffer, doc_columns, doc_rows_chunk, typed_doc_column_metas,
+};
 
 use super::{GridAction, GridInput, GridState, data_grid};
 use crate::doc_tree::DocAction;
@@ -55,7 +57,7 @@ impl DocTableState {
                 .flat_map(DocChunk::docs)
                 .take(first_page.max(1))
                 .collect();
-            let metas = doc_column_metas(&doc_columns(&first));
+            let metas = typed_doc_column_metas(&doc_columns(&first), &first);
             self.rows = RowBuffer::new(metas);
             self.chunks_seen = 0;
             self.truncated = false;
@@ -83,13 +85,15 @@ impl DocTableState {
 }
 
 /// Draws `chunks` as a table. A row selected reports its document; reaching the end with
-/// `more` asks for the next page; a cell opened (double-click, Enter) edits its document.
+/// `more` asks for the next page; a cell opened (double-click, Enter) edits its document,
+/// and with `editable` the menu offers to edit, duplicate and delete documents.
 pub fn doc_table(
     ui: &mut egui::Ui,
     state: &mut DocTableState,
     chunks: &[DocChunk],
     first_page: usize,
     more: bool,
+    editable: bool,
 ) -> Option<DocAction> {
     state.rows(chunks, first_page);
     if state.truncated {
@@ -100,6 +104,7 @@ pub fn doc_table(
         ));
     }
     state.grid.fixed_rows = true;
+    state.grid.documents = Some(editable);
     let output = data_grid(
         ui,
         &mut state.grid,
@@ -113,11 +118,12 @@ pub fn doc_table(
     let mut action = None;
     for a in state.grid.take_actions() {
         match a {
-            GridAction::EditCell { row, .. } | GridAction::OpenValue { row, .. }
-                if row < state.rows.row_count() =>
-            {
+            GridAction::EditCell { row, .. } if row < state.rows.row_count() => {
                 action = Some(DocAction::Edit(row));
             }
+            GridAction::DuplicateRow(row) => action = Some(DocAction::Duplicate(row)),
+            GridAction::DeleteRows(rows) => action = Some(DocAction::Delete(rows)),
+            GridAction::OpenValue { .. } => action = Some(DocAction::ShowValue),
             GridAction::Copy(_) => action = Some(DocAction::CopyTooLarge),
             _ => {}
         }

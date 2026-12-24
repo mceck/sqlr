@@ -45,6 +45,12 @@ fn doc_table_union_of_keys() {
         ["_id", "name", "address", "email"],
         "first-seen order"
     );
+    let types: Vec<&str> = rows
+        .columns()
+        .iter()
+        .map(|c| c.type_name.as_str())
+        .collect();
+    assert_eq!(types, ["int", "string", "object", "string"]);
     assert_eq!(rows.row_count(), 2);
     assert_eq!(
         rows.cell(0, 2),
@@ -72,7 +78,7 @@ fn doc_table_union_of_keys() {
         .with_size(vec2(800.0, 400.0))
         .build_ui_state(
             |ui, app: &mut App| {
-                if let Some(a) = doc_table(ui, &mut app.state, &app.chunks, 500, false) {
+                if let Some(a) = doc_table(ui, &mut app.state, &app.chunks, 500, false, true) {
                     app.actions.push(a);
                 }
             },
@@ -96,7 +102,7 @@ fn the_document_table_offers_only_what_it_can_do() {
         .build_ui_state(
             |ui, state: &mut DocTableState| {
                 // More pages are available: a server sort would have no query to run.
-                doc_table(ui, state, &sample(), 500, true);
+                doc_table(ui, state, &sample(), 500, true, false);
             },
             DocTableState::default(),
         );
@@ -113,6 +119,47 @@ fn the_document_table_offers_only_what_it_can_do() {
     h.run_steps(3);
     h.get_by_label("Copy");
     assert!(h.query_by_label("Filter by this value").is_none());
+}
+
+#[test]
+fn the_document_table_edits_and_deletes_whole_documents() {
+    struct App {
+        state: DocTableState,
+        actions: Vec<DocAction>,
+    }
+    let mut h = Harness::builder()
+        .with_size(vec2(800.0, 400.0))
+        .build_ui_state(
+            |ui, app: &mut App| {
+                if let Some(a) = doc_table(ui, &mut app.state, &sample(), 500, false, true) {
+                    app.actions.push(a);
+                }
+            },
+            App {
+                state: DocTableState::default(),
+                actions: Vec::new(),
+            },
+        );
+    h.run_steps(2);
+    let menu = |h: &mut Harness<'static, App>, item: &str| {
+        h.get_by_label("ann").click_secondary();
+        h.run_steps(3);
+        h.get_by_label(item).click();
+        h.run_steps(3);
+    };
+    h.get_by_label("ann").click_secondary();
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("Read-only").is_none());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    menu(&mut h, "Edit document");
+    assert!(h.state().actions.contains(&DocAction::Edit(0)));
+    menu(&mut h, "Duplicate document");
+    assert!(h.state().actions.contains(&DocAction::Duplicate(0)));
+    menu(&mut h, "Delete document…");
+    assert!(h.state().actions.contains(&DocAction::Delete(vec![0])));
+    menu(&mut h, "Open in value panel");
+    assert!(h.state().actions.contains(&DocAction::ShowValue));
 }
 
 struct Tree {
@@ -183,7 +230,7 @@ fn json_harness(doc: DocValue) -> Harness<'static, Json> {
         .build_ui_state(
             |ui, app: &mut Json| {
                 theme::apply(ui.ctx(), &Palette::dark(), 13.0);
-                if let Some(a) = json_view(ui, &mut app.state, 0, &app.doc, true) {
+                if let Some(a) = json_view(ui, &mut app.state, (0, 2), &app.doc, true) {
                     app.actions.push(a);
                 }
             },
@@ -241,6 +288,30 @@ fn json_view_validates_before_save() {
     h.state_mut().state.cancel();
     h.run_steps(1);
     assert!(!h.state().state.editing());
+}
+
+#[test]
+fn a_document_is_beautified_as_one_edit() {
+    let mut h = json_harness(doc(vec![("_id", DocValue::Int32(1))]));
+    h.get_by_label("Edit document").click();
+    h.run_steps(2);
+    h.state_mut()
+        .state
+        .set_edit_text("{_id: ObjectId(\"070707070707070707070707\"), n: [1,2]}");
+    h.run_steps(1);
+    h.get_by_label("Beautify").click();
+    h.run_steps(2);
+    assert_eq!(
+        h.state().state.edit_text().unwrap(),
+        "{\n  \"_id\": {\"$oid\": \"070707070707070707070707\"},\n  \"n\": [\n    1,\n    2\n  ]\n}"
+    );
+    // Text that is not a document stays, with the reason.
+    h.state_mut().state.set_edit_text("{a: }");
+    h.run_steps(1);
+    h.get_by_label("Beautify").click();
+    h.run_steps(2);
+    assert_eq!(h.state().state.edit_text().unwrap(), "{a: }");
+    assert!(h.state().state.error().unwrap().contains("line 1"));
 }
 
 #[test]

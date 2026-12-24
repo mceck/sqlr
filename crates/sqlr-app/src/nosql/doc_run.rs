@@ -5,6 +5,7 @@
 use sqlr_core::{Family, Node, StatementClass};
 use sqlr_engine::SessionKey;
 
+use super::doc_tab::DocWork;
 use super::{DocCommand, DocTab, doc_editor};
 use crate::app::SqlrApp;
 use crate::app::tab_mut;
@@ -46,8 +47,8 @@ impl SqlrApp {
 
     /// "Open data" on a collection, view or index: its documents, a page at a time.
     pub(crate) fn open_doc_node(&mut self, conn: &str, node: &Node) {
-        let page = self.settings.page_size;
-        let Some((target, text)) = self.engine.open_doc_target(conn, &node.path, page) else {
+        // No limit in the text: the result reads a page at a time, and goes on to the end.
+        let Some((target, text)) = self.engine.open_doc_target(conn, &node.path, 0) else {
             self.notify(format!("Cannot open the documents of {}", node.name));
             return;
         };
@@ -83,13 +84,16 @@ impl SqlrApp {
         } else {
             tab.editor.run_target().into_iter().collect()
         };
-        let statements: Vec<String> = targets
+        let (origins, statements): (Vec<usize>, Vec<String>) = targets
             .into_iter()
-            .map(|t| t.sql.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
+            .map(|t| (t.origin, t.sql.trim().to_string()))
+            .filter(|(_, s)| !s.is_empty())
+            .unzip();
         if statements.is_empty() {
             return;
+        }
+        if let Some(d) = tab.doc.as_deref_mut() {
+            d.origins = origins;
         }
         self.run_doc_command(key, DocCommand::Run { conn, statements });
     }
@@ -181,18 +185,31 @@ impl SqlrApp {
                     ),
                 );
                 let session = self.engine.session(&conn, Some(tab));
+                let stop = self
+                    .setting_for("general.stop_script_on_error", Some(&conn))
+                    .as_bool();
                 let engine = &self.engine;
                 let Some(t) = tab_mut(&mut self.dock, tab) else {
                     return;
                 };
                 let database = t.database.clone();
+                t.editor.set_markers(Vec::new());
                 let Some(d) = t.doc.as_deref_mut() else {
                     return;
                 };
-                let results = statements
-                    .iter()
-                    .map(|s| engine.run_doc(&session, database.as_deref(), s.clone(), d.page_size))
-                    .collect();
+                let mut results: Vec<sqlr_engine::QueryId> = Vec::with_capacity(statements.len());
+                for (i, s) in statements.iter().enumerate() {
+                    // Read again, a result comes back with the documents it had.
+                    let page = if rerun { d.loaded(engine, i) } else { 0 };
+                    let after = results.last().copied().filter(|_| stop);
+                    results.push(engine.run_doc_after(
+                        after,
+                        &session,
+                        database.as_deref(),
+                        s.clone(),
+                        page.max(d.page_size),
+                    ));
+                }
                 d.set_run(engine, statements, results, rerun);
             }
             DocCommand::Save {
@@ -202,8 +219,8 @@ impl SqlrApp {
                 doc,
             } => {
                 let what = match &id {
-                    Some(_) => "Save",
-                    None => "Insert",
+                    Some(_) => DocWork::Save,
+                    None => DocWork::Insert,
                 };
                 let session = self.engine.session(&conn, Some(tab));
                 let job = self.engine.save_doc(&session, target, id, doc);
@@ -213,37 +230,42 @@ impl SqlrApp {
                 let session = self.engine.session(&conn, Some(tab));
                 for (target, ids) in groups {
                     let job = self.engine.delete_docs(&session, target, ids);
-                    self.track_doc_job(tab, job, "Delete");
+                    self.track_doc_job(tab, job, DocWork::Delete);
                 }
             }
-            DocCommand::CreateIndex {
-                conn,
-                database,
-                text,
-                refresh,
-            }
-            | DocCommand::DropIndex {
-                conn,
-                database,
-                text,
-                refresh,
-            } => {
+            DocCommand::CreateIndex { .. } | DocCommand::DropIndex { .. } => {
+                let creates = matches!(command, DocCommand::CreateIndex { .. });
+                let (DocCommand::CreateIndex {
+                    conn,
+                    database,
+                    text,
+                    refresh,
+                }
+                | DocCommand::DropIndex {
+                    conn,
+                    database,
+                    text,
+                    refresh,
+                }) = command
+                else {
+                    unreachable!()
+                };
                 let job = self
                     .engine
                     .doc_admin(&SessionKey::meta(&conn), database, text);
-                self.track_admin_job(job, conn, refresh);
+                self.track_admin_job(job, conn, refresh, creates);
             }
         }
     }
 
     /// Adds `job` to the tab's pending action (a save or a delete): the result is read
     /// again once all the action's jobs worked.
-    fn track_doc_job(&mut self, tab: u64, job: sqlr_engine::JobId, what: &str) {
+    fn track_doc_job(&mut self, tab: u64, job: sqlr_engine::JobId, what: DocWork) {
         if let Some(d) = tab_mut(&mut self.dock, tab).and_then(|t| t.doc.as_deref_mut()) {
             let (action, result) = d.pending_action.unwrap_or((0, None));
             d.jobs.push(super::doc_tab::DocJob {
                 id: job,
-                what: what.to_string(),
+                what,
                 action,
                 result,
             });
