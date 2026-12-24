@@ -314,6 +314,49 @@ fn the_forms_show_only_what_the_database_has() {
     h.get_by_label("orders_trigger1 (BEFORE UPDATE)");
 }
 
+#[test]
+fn a_partition_is_attached_from_the_schema_it_is_in() {
+    let mut parent = orders(&["id", "day"]);
+    parent
+        .options
+        .push(("partition_by".into(), "LIST (day)".into()));
+    parent.partitions.push(sqlr_core::PartitionDef {
+        table: t("customers"),
+        bound: "FOR VALUES IN (1)".into(),
+    });
+    let mut h = harness(parent, editing(true));
+    h.state_mut().tables.push((
+        TableRef {
+            schema: Some("old".into()),
+            ..t("orders")
+        },
+        Vec::new(),
+    ));
+    h.get_by_label("Partitions").click();
+    h.run_steps(2);
+    h.get_by_value("Choose a table…").click();
+    h.run_steps(4);
+    // Not the table itself, nor what is a partition of it already.
+    let button = |name| By::new().role(Role::Button).label(name);
+    assert!(h.query(button("orders")).is_none());
+    assert!(h.query(button("customers")).is_none());
+    h.get(button("old.orders")).click();
+    h.run_steps(4);
+    h.get(By::new().role(Role::TextInput).label("Partition bound"))
+        .click();
+    h.run_steps(2);
+    h.event(Event::Text("FOR VALUES IN (2)".into()));
+    h.run_steps(2);
+    h.get_by_label("Attach").click();
+    h.run_steps(2);
+    let changes = h.state_mut().state.changes().to_vec();
+    assert!(
+        matches!(&changes[..], [SchemaChange::AttachPartition { partition, .. }]
+            if partition.table.schema.as_deref() == Some("old")),
+        "{changes:?}"
+    );
+}
+
 /// What the server would refuse is said before Apply.
 #[test]
 fn properties_offer_the_options_the_driver_declares() {

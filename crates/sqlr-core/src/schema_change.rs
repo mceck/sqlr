@@ -124,6 +124,12 @@ pub enum SchemaChange {
         /// Also empty the tables that reference it.
         cascade: bool,
     },
+    /// Runs the query of a materialized view again and replaces its rows (`REFRESH
+    /// MATERIALIZED VIEW`), where the dialect has them.
+    RefreshView {
+        /// The materialized view.
+        view: TableRef,
+    },
 }
 
 /// Columns of `before` and `after` paired up: by name, then an unmatched column of `after`

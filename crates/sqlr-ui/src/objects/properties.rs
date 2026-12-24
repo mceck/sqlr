@@ -198,6 +198,12 @@ pub(super) fn partitions_tab(
     if let Some(key) = t.option("partition_by") {
         caption(ui, &format!("Partitioned by {key}"));
     }
+    // A partition can be in another schema: its name alone would mean another table.
+    let own = t.table.schema.clone();
+    let label = |table: &TableRef| match &table.schema {
+        Some(schema) if table.schema != own => format!("{schema}.{}", table.name),
+        _ => table.name.clone(),
+    };
     ui.add_space(Spacing::S);
     let mut detach = None;
     egui::Grid::new("object_partitions")
@@ -206,7 +212,7 @@ pub(super) fn partitions_tab(
         .spacing([Spacing::L, Spacing::S])
         .show(ui, |ui| {
             for (i, p) in t.partitions.iter().enumerate() {
-                ui.label(&p.table.name);
+                ui.label(label(&p.table));
                 ui.label(egui::RichText::new(&p.bound).font(theme::monospace(ui.ctx())));
                 if ui.small_button("Detach").clicked() {
                     detach = Some(i);
@@ -220,16 +226,15 @@ pub(super) fn partitions_tab(
     ui.add_space(Spacing::M);
     caption(ui, "Attach an existing table");
     ui.horizontal(|ui| {
-        // A partition is made of the same schema's table.
-        let names = || -> Vec<String> {
+        let same = |a: &TableRef, b: &TableRef| a.schema == b.schema && a.name == b.name;
+        let offered = || {
             ctx.tables
                 .iter()
                 .map(|(table, _)| table)
-                .filter(|x| x.name != t.table.name && x.schema == t.table.schema)
-                .filter(|x| !t.partitions.iter().any(|p| p.table.name == x.name))
-                .map(|x| x.name.clone())
-                .collect()
+                .filter(|x| !same(x, &t.table))
+                .filter(|x| !t.partitions.iter().any(|p| same(x, &p.table)))
         };
+        let names = || offered().map(label).collect::<Vec<String>>();
         let text = PickerText {
             shown: match attach.0.as_str() {
                 "" => "Choose a table…",
@@ -240,28 +245,38 @@ pub(super) fn partitions_tab(
             } else {
                 "No other table in this schema"
             },
-            ..Default::default()
+            groups: "Other schemas",
         };
-        if let (_, Some(Picked::Name(i))) = name_picker(ui, "attach_table", text, 200.0, names, &[])
-        {
-            attach.0 = names().swap_remove(i);
+        match name_picker(ui, "attach_table", text, 200.0, names, ctx.other_schemas).1 {
+            Some(Picked::Name(i)) => attach.0 = names().swap_remove(i),
+            Some(Picked::Group(i)) => {
+                *ctx.wanted_schema.borrow_mut() = Some(ctx.other_schemas[i].name.clone());
+            }
+            None => {}
         }
-        crate::text_menu::text_edit(
+        // Room for a range of dates, which is the usual bound.
+        let bound = crate::text_menu::text_edit(
             ui,
             TextEdit::singleline(&mut attach.1)
-                .desired_width(280.0)
+                .desired_width(420.0)
                 .font(theme::monospace(ui.ctx()))
                 .hint_text(bound_hint(t.option("partition_by"))),
         );
-        let ready = !attach.0.is_empty() && !attach.1.trim().is_empty();
-        if ui.add_enabled(ready, egui::Button::new("Attach")).clicked() {
+        crate::key_browser::name_edit(&bound, "Partition bound");
+        let chosen = offered().find(|table| label(table) == attach.0).cloned();
+        let ready = chosen.is_some() && !attach.1.trim().is_empty();
+        let button = ui
+            .add_enabled(ready, egui::Button::new("Attach"))
+            .on_disabled_hover_text("Choose a table and write its bound");
+        if let (true, Some(table)) = (button.clicked(), chosen) {
             t.partitions.push(PartitionDef {
                 table: TableRef {
-                    name: std::mem::take(&mut attach.0),
-                    ..t.table.clone()
+                    database: t.table.database.clone(),
+                    ..table
                 },
                 bound: std::mem::take(&mut attach.1).trim().to_string(),
             });
+            attach.0.clear();
         }
     });
     ctx.tables

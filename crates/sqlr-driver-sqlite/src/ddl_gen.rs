@@ -390,6 +390,9 @@ impl SqliteDialect {
             SchemaChange::AttachPartition { .. } | SchemaChange::DetachPartition { .. } => {
                 return Err(unsupported("SQLite has no partitions"));
             }
+            SchemaChange::RefreshView { .. } => {
+                return Err(unsupported("SQLite has no materialized views"));
+            }
             // SQLite has no TRUNCATE (nor CASCADE): its truncate optimization deletes.
             SchemaChange::Truncate { table, .. } => {
                 vec![format!("DELETE FROM {}", self.name_of(table))]

@@ -74,6 +74,8 @@ pub struct NodeMenu {
     pub drop: bool,
     pub rename: bool,
     pub truncate: bool,
+    /// "Refresh materialized view": runs its query again ("Refresh" only reloads the node).
+    pub refresh_view: bool,
     /// "Generate SQL ▸" templates; with `Create`, also "Copy DDL".
     pub generate: Vec<SqlTemplate>,
 }
@@ -517,6 +519,10 @@ pub enum TreeAction {
         to: String,
     },
     Truncate {
+        conn: String,
+        node: Node,
+    },
+    RefreshView {
         conn: String,
         node: Node,
     },
@@ -2478,6 +2484,7 @@ fn object_menu(
         && menu.generate.is_empty()
         && !menu.rename
         && !menu.truncate
+        && !menu.refresh_view
         && !menu.drop
     {
         return;
@@ -2546,6 +2553,18 @@ fn object_menu(
         state.selected_folder = None;
         state.renaming = Some((c.clone(), n.path.clone(), n.name.clone()));
         ui.close();
+    }
+    if menu.refresh_view
+        && icons::menu_item(ui, icons::REFRESH, "Refresh materialized view").clicked()
+    {
+        action(
+            TreeAction::RefreshView {
+                conn: c.clone(),
+                node: n.clone(),
+            },
+            actions,
+            ui,
+        );
     }
     if menu.truncate || menu.drop {
         menu::separator(ui);

@@ -95,7 +95,7 @@ Details per Driver are in [Drivers](drivers.md).
 - **Refresh** and **Copy name** (the bare name) on every Node.
 - **New ▸**: the kinds the Driver creates under this Node, on a writable explorer session: under a schema, tables, views, materialized views, sequences, functions and procedures; under a database, schemas; under a table, indexes and triggers; under a folder, the kind it holds (`tables` → table, `functions` → function and procedure, `indexes` → index, …).
 - **Generate SQL ▸** and **Copy DDL** (below).
-- **Rename** (F2, inline on the row) when the Driver renames that kind; **Truncate…** on tables; **Drop…** when the Driver drops that kind. These need a writable explorer session.
+- **Rename** (F2, inline on the row) when the Driver renames that kind; **Truncate…** on tables; **Refresh materialized view**, which runs its query again (**Refresh** only reads the Node again), and is reported as "Refreshed <name>"; **Drop…** when the Driver drops that kind. These need a writable explorer session.
 
 Document Connections offer index administration in the same place: **New ▸ Index** on a MongoDB collection (keys and directions, unique, TTL, partial filter) or on Elasticsearch's `Indices` folder (an index with settings and mappings JSON), and **Drop…** on a MongoDB index or an Elasticsearch index. They run the Connection's own commands (`createIndex`, `PUT /<index>`, …) as Jobs; creating follows the Connection profile's confirmation and dropping always asks. A read-only explorer session offers none of them.
 
@@ -305,7 +305,7 @@ flowchart LR
 - **Stored catalog rows**: (Connection, schema list, saved at) and (Connection, schema, catalog, saved at).
 - **Object reference**: kind, database, schema, name, parent, signature.
 - **Object definition**: database, schema, table (columns, constraints: primary key, unique, check, foreign key, raw; indexes, triggers, comment, options, partitions, dependents), view, sequence, routine, trigger, index, role.
-- **Schema change**: create, drop (with cascade), rename, add/drop/alter column, add/drop constraint, add/drop index, set comment, replace view, replace routine, set options, attach/detach partition, truncate (with cascade).
+- **Schema change**: create, drop (with cascade), rename, add/drop/alter column, add/drop constraint, add/drop index, set comment, replace view, replace routine, set options, attach/detach partition, truncate (with cascade), refresh a materialized view.
 - **DDL report**: per statement its outcome (applied, rolled back, failed, skipped), whether a transaction was rolled back, whether the apply was transactional, failed transaction commands.
 - **Role**: name, host, attributes, member of, new password (never loaded), remove password. **Grant**: grantee, object, privilege, grantable. **Server session**: id, user, database, client, state, wait, query, started, query started, own. **Lock**: session, blocked by, mode, object, granted. **Server property**: name, value, unit, category, description, source. **Table statistics**: table, row estimate, total, table and index bytes, extras.
 

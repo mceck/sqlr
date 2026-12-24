@@ -31,8 +31,8 @@ use create::CreateDialog;
 pub(crate) enum AfterApply {
     /// The object tab with this key follows it.
     Tab(u64),
-    /// A rename in the explorer: open tabs and the selection follow it.
-    Renamed(Box<Renamed>),
+    /// An action of the explorer's menu.
+    Explorer(Box<Changed>),
     /// A database drop retains its target so a failure can show its server sessions.
     DropDatabase { database: String, what: String },
     /// The users and roles tab with this key follows it.
@@ -41,7 +41,15 @@ pub(crate) enum AfterApply {
     Grants(u64),
 }
 
-/// An object renamed in the explorer.
+/// An object changed from the explorer's menu.
+#[derive(Clone, Debug)]
+pub(crate) struct Changed {
+    /// What is said once it succeeded.
+    done: String,
+    /// Open tabs and the selection follow a rename.
+    renamed: Option<Renamed>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Renamed {
     conn: String,
@@ -64,7 +72,7 @@ enum ExplorerJob {
     },
     /// The drop or truncate that was confirmed: a failure asks again.
     Destroyed(Box<DestructiveDialog>),
-    Renamed(Box<Renamed>),
+    Changed(Box<Changed>),
     DropDatabase(DatabaseDrop),
 }
 
@@ -280,6 +288,7 @@ impl SqlrApp {
             TreeAction::NewObject { conn, node, kind } => self.new_object(&conn, node, kind),
             TreeAction::DropObject { conn, node } => self.drop_object(&conn, &node),
             TreeAction::Truncate { conn, node } => self.truncate(&conn, &node),
+            TreeAction::RefreshView { conn, node } => self.refresh_view(&conn, &node),
             TreeAction::RenameObject { conn, node, to } => self.rename_object(&conn, &node, &to),
             TreeAction::GenerateSql {
                 conn,
@@ -525,16 +534,46 @@ impl SqlrApp {
             object: object.clone(),
             to: to.to_string(),
         };
+        let changed = Changed {
+            done: format!("Renamed {} to {to}", node.name),
+            renamed: Some(Renamed {
+                conn: conn.to_string(),
+                object: object.clone(),
+                node: node.clone(),
+                to: to.to_string(),
+            }),
+        };
+        self.change_object(conn, node, &object, change, changed);
+    }
+
+    /// Runs the query of the materialized view `node` again.
+    fn refresh_view(&mut self, conn: &str, node: &Node) {
+        let Some(object) = self.node_object(conn, node) else {
+            return;
+        };
+        let change = SchemaChange::RefreshView {
+            view: object.table_ref(),
+        };
+        let changed = Changed {
+            done: format!("Refreshed {}", node.name),
+            renamed: None,
+        };
+        self.change_object(conn, node, &object, change, changed);
+    }
+
+    /// Applies `change` to the object of `node` as an explorer action.
+    fn change_object(
+        &mut self,
+        conn: &str,
+        node: &Node,
+        object: &ObjectRef,
+        change: SchemaChange,
+        changed: Changed,
+    ) {
         match self.engine.preview_ddl(conn, &[change]) {
             Ok(statements) => {
-                let options = self.explorer_options(conn, &object, node);
-                let renamed = Renamed {
-                    conn: conn.to_string(),
-                    object,
-                    node: node.clone(),
-                    to: to.to_string(),
-                };
-                let then = AfterApply::Renamed(Box::new(renamed));
+                let options = self.explorer_options(conn, object, node);
+                let then = AfterApply::Explorer(Box::new(changed));
                 self.request_ddl(conn, statements, options, then);
             }
             Err(e) => self.notify(e.message),
@@ -606,11 +645,11 @@ impl SqlrApp {
                     tab.start_apply(engine, statements, options);
                 }
             }
-            AfterApply::Renamed(renamed) => {
+            AfterApply::Explorer(changed) => {
                 let id = self
                     .engine
                     .apply_ddl(&SessionKey::meta(conn), statements, options);
-                self.objects.jobs.push((id, ExplorerJob::Renamed(renamed)));
+                self.objects.jobs.push((id, ExplorerJob::Changed(changed)));
             }
             AfterApply::DropDatabase { database, what } => {
                 let request = DatabaseDrop {
@@ -1069,12 +1108,12 @@ impl SqlrApp {
                 (Some(JobOutcome::Failed(e)), ExplorerJob::Destroyed(dialog)) => {
                     self.ask_again(dialog, e.message);
                 }
-                (Some(JobOutcome::DdlApplied(report)), ExplorerJob::Renamed(renamed)) => {
+                (Some(JobOutcome::DdlApplied(report)), ExplorerJob::Changed(changed)) => {
                     if report.ok() {
-                        let Renamed { node, to, .. } = &*renamed;
-                        let done = format!("Renamed {} to {to}", node.name);
-                        self.notify_as(ToastKind::Success, done);
-                        self.object_renamed(&renamed);
+                        self.notify_as(ToastKind::Success, changed.done);
+                        if let Some(renamed) = &changed.renamed {
+                            self.object_renamed(renamed);
+                        }
                     } else {
                         self.notify(report.summary());
                     }

@@ -690,6 +690,12 @@ impl PgDialect {
                 self.qualified(table),
                 if *cascade { " CASCADE" } else { "" }
             )],
+            SchemaChange::RefreshView { view } => {
+                vec![format!(
+                    "REFRESH MATERIALIZED VIEW {}",
+                    self.qualified(view)
+                )]
+            }
         })
     }
 }
@@ -907,6 +913,15 @@ mod tests {
                 "COMMENT ON TRIGGER \"trg\" ON \"s\".\"tab\" IS NULL",
                 "DROP INDEX \"s\".\"i\"",
             ]
+        );
+    }
+
+    #[test]
+    fn a_materialized_view_is_refreshed() {
+        let refresh = SchemaChange::RefreshView { view: t("a\"b") };
+        assert_eq!(
+            PgDialect.ddl(&[refresh]).unwrap(),
+            ["REFRESH MATERIALIZED VIEW \"s\".\"a\"\"b\""]
         );
     }
 

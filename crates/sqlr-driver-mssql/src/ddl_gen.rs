@@ -418,6 +418,9 @@ impl MsDialect {
             SchemaChange::AttachPartition { .. } | SchemaChange::DetachPartition { .. } => {
                 return Err(unsupported("SQL Server partitions are not supported"));
             }
+            SchemaChange::RefreshView { .. } => {
+                return Err(unsupported("SQL Server has no materialized views"));
+            }
             SchemaChange::Truncate { table, .. } => {
                 vec![format!("TRUNCATE TABLE {}", self.qualified(table))]
             }

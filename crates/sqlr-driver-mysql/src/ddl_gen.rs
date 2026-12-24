@@ -650,6 +650,9 @@ impl MyDialect {
             SchemaChange::AttachPartition { .. } | SchemaChange::DetachPartition { .. } => {
                 return Err(unsupported("MySQL partitions are not supported"));
             }
+            SchemaChange::RefreshView { .. } => {
+                return Err(unsupported("MySQL has no materialized views"));
+            }
             // MySQL has no TRUNCATE … CASCADE.
             SchemaChange::Truncate { table, .. } => {
                 vec![format!("TRUNCATE TABLE {}", self.qualified(table))]

@@ -141,7 +141,12 @@ impl SchemaSource for StubSource {
                 drop: true,
                 rename: true,
                 truncate: true,
+                refresh_view: false,
                 generate: vec![SqlTemplate::Select, SqlTemplate::Create],
+            },
+            NodeKind::MaterializedView if self.objects => NodeMenu {
+                refresh_view: true,
+                ..Default::default()
             },
             NodeKind::Schema if self.objects => NodeMenu {
                 new: vec![ObjectKind::Table, ObjectKind::View],
@@ -1102,12 +1107,17 @@ fn object_menu_entries_follow_the_source() {
         "no object entries by default"
     );
 
-    let mut h = harness(with_objects());
+    let mut source = with_objects();
+    let public = NodePath::root().child("public");
+    let totals = node(&public, "totals", NodeKind::MaterializedView, false);
+    source.prod_public.push(totals);
+    let mut h = harness(source);
     open_prod(&mut h);
     menu(&mut h, "orders", None, "Drop…");
     menu(&mut h, "orders", Some("Generate SQL"), "SELECT");
     menu(&mut h, "orders", None, "Open editor");
     menu(&mut h, "public", Some("New"), "View");
+    menu(&mut h, "totals", None, "Refresh materialized view");
     let actions = &h.state().actions;
     assert!(matches!(&actions[0], TreeAction::DropObject { node, .. } if node.name == "orders"));
     assert!(matches!(
@@ -1122,6 +1132,7 @@ fn object_menu_entries_follow_the_source() {
         &actions[3],
         TreeAction::NewObject { node: Some(n), kind: ObjectKind::View, .. } if n.name == "public"
     ));
+    assert!(matches!(&actions[4], TreeAction::RefreshView { node, .. } if node.name == "totals"));
 }
 
 #[test]

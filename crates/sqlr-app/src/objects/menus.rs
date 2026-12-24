@@ -87,6 +87,9 @@ pub(crate) fn node_menu(
         drop: writable && editing.drop.contains(&kind),
         rename: writable && editing.rename.contains(&kind),
         truncate: writable && kind == ObjectKind::Table,
+        refresh_view: writable
+            && kind == ObjectKind::MaterializedView
+            && editing.create.contains(&kind),
         generate,
     }
 }

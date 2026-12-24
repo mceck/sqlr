@@ -456,6 +456,7 @@ fn statement(change: &SchemaChange) -> String {
             "ALTER TABLE {} ATTACH PARTITION {}",
             table.name, partition.table.name
         ),
+        SchemaChange::RefreshView { view } => format!("REFRESH MATERIALIZED VIEW {}", view.name),
         SchemaChange::Truncate { table, cascade } => format!(
             "TRUNCATE TABLE {}{}",
             table.name,

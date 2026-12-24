@@ -381,6 +381,9 @@ impl OracleDialect {
             SchemaChange::AttachPartition { .. } | SchemaChange::DetachPartition { .. } => {
                 return Err(unsupported("Oracle partitions are not supported"));
             }
+            SchemaChange::RefreshView { .. } => {
+                return Err(unsupported("Oracle materialized views are not supported"));
+            }
             SchemaChange::Truncate { table, cascade } => vec![format!(
                 "TRUNCATE TABLE {}{}",
                 self.qualified(table),
