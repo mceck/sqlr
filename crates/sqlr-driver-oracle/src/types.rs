@@ -1,24 +1,30 @@
 //! Oracle values: decoded rows to sqlr cells, and bound parameters the other way.
 
+use oracle_rs::types::{OracleVector, VectorData};
 use oracle_rs::{ColumnInfo, LobValue, OracleType, Value as OracleValue};
 use sqlr_core::{ColumnKind, ColumnMeta, DisplayHint, Value};
 
 /// The column an Oracle result describes.
 pub(crate) fn column_meta(column: &ColumnInfo) -> ColumnMeta {
+    // NCHAR, NVARCHAR2 and NCLOB: text in the national character set.
+    let national = if column.csfrm == 2 { "N" } else { "" };
     let (type_name, kind, hint) = match column.oracle_type {
         OracleType::Varchar => (
-            format!("VARCHAR2({})", column.data_size),
+            format!("{national}VARCHAR2({})", column.data_size),
             ColumnKind::Text,
             DisplayHint::Plain,
         ),
         OracleType::Char => (
-            format!("CHAR({})", column.data_size),
+            format!("{national}CHAR({})", column.data_size),
             ColumnKind::Text,
             DisplayHint::Plain,
         ),
-        OracleType::Long | OracleType::Clob => {
-            ("CLOB".to_string(), ColumnKind::Text, DisplayHint::Plain)
-        }
+        OracleType::Long => ("LONG".to_string(), ColumnKind::Text, DisplayHint::Plain),
+        OracleType::Clob => (
+            format!("{national}CLOB"),
+            ColumnKind::Text,
+            DisplayHint::Plain,
+        ),
         OracleType::Number => (
             number_type(column.precision, column.scale),
             ColumnKind::Mixed,
@@ -29,31 +35,29 @@ pub(crate) fn column_meta(column: &ColumnInfo) -> ColumnMeta {
             ColumnKind::Int,
             DisplayHint::Number,
         ),
-        // oracle-rs hands these over as lossily decoded text, so a cell is a float only
-        // when that text parses; the column must accept the text otherwise.
         OracleType::BinaryFloat => (
             "BINARY_FLOAT".to_string(),
-            ColumnKind::Mixed,
+            ColumnKind::Float,
             DisplayHint::Number,
         ),
         OracleType::BinaryDouble => (
             "BINARY_DOUBLE".to_string(),
-            ColumnKind::Mixed,
+            ColumnKind::Float,
             DisplayHint::Number,
         ),
         OracleType::Date => ("DATE".to_string(), ColumnKind::Text, DisplayHint::Temporal),
         OracleType::Timestamp => (
-            "TIMESTAMP".to_string(),
+            timestamp_type(column.scale, ""),
             ColumnKind::Text,
             DisplayHint::Temporal,
         ),
         OracleType::TimestampTz => (
-            "TIMESTAMP WITH TIME ZONE".to_string(),
+            timestamp_type(column.scale, " WITH TIME ZONE"),
             ColumnKind::Text,
             DisplayHint::Temporal,
         ),
         OracleType::TimestampLtz => (
-            "TIMESTAMP WITH LOCAL TIME ZONE".to_string(),
+            timestamp_type(column.scale, " WITH LOCAL TIME ZONE"),
             ColumnKind::Text,
             DisplayHint::Temporal,
         ),
@@ -62,9 +66,13 @@ pub(crate) fn column_meta(column: &ColumnInfo) -> ColumnMeta {
             ColumnKind::Bytes,
             DisplayHint::Binary,
         ),
-        OracleType::LongRaw | OracleType::Blob | OracleType::Bfile => {
-            ("BLOB".to_string(), ColumnKind::Bytes, DisplayHint::Binary)
-        }
+        OracleType::LongRaw => (
+            "LONG RAW".to_string(),
+            ColumnKind::Bytes,
+            DisplayHint::Binary,
+        ),
+        OracleType::Blob => ("BLOB".to_string(), ColumnKind::Bytes, DisplayHint::Binary),
+        OracleType::Bfile => ("BFILE".to_string(), ColumnKind::Bytes, DisplayHint::Binary),
         OracleType::Boolean => ("BOOLEAN".to_string(), ColumnKind::Bool, DisplayHint::Plain),
         OracleType::Json => ("JSON".to_string(), ColumnKind::Text, DisplayHint::Json),
         OracleType::Rowid => ("ROWID".to_string(), ColumnKind::Text, DisplayHint::Plain),
@@ -91,7 +99,22 @@ pub(crate) fn column_meta(column: &ColumnInfo) -> ColumnMeta {
     ColumnMeta::new(column.name.clone(), type_name, kind, hint)
 }
 
+/// `TIMESTAMP` has six fractional digits unless it says otherwise.
+fn timestamp_type(digits: i16, zone: &str) -> String {
+    match digits {
+        0..=5 | 7..=9 => format!("TIMESTAMP({digits}){zone}"),
+        _ => format!("TIMESTAMP{zone}"),
+    }
+}
+
 fn number_type(precision: i16, scale: i16) -> String {
+    // A scale of -127 (129 as a byte) marks a binary precision: `FLOAT` is `FLOAT(126)`.
+    if precision > 0 && matches!(scale, -127 | 129) {
+        return match precision {
+            126 => "FLOAT".to_string(),
+            bits => format!("FLOAT({bits})"),
+        };
+    }
     if precision > 0 {
         if scale == 0 {
             format!("NUMBER({precision})")
@@ -140,6 +163,9 @@ pub(crate) fn decode(value: &OracleValue, ty: OracleType) -> Value {
                 "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:06}",
                 v.year, v.month, v.day, v.hour, v.minute, v.second, v.microsecond
             );
+            if v.nanosecond > 0 {
+                text.push_str(&format!("{:03}", v.nanosecond));
+            }
             // `has_timezone` is false for a UTC offset (`+00:00`): a TIMESTAMP WITH TIME
             // ZONE column keeps its zone in the text even when the offset is zero.
             if v.has_timezone() || ty == OracleType::TimestampTz {
@@ -172,9 +198,29 @@ pub(crate) fn decode(value: &OracleValue, ty: OracleType) -> Value {
         (OracleValue::Lob(v), _) => Value::Text(lob_text(v)),
         (OracleValue::Cursor(_), _) => Value::Text("[cursor]".to_string()),
         (OracleValue::Collection(_), _) => Value::Text("[collection]".to_string()),
-        (OracleValue::Vector(_), _) => Value::Text("[vector]".to_string()),
+        (OracleValue::Vector(v), _) => Value::Text(vector_text(v)),
         (OracleValue::Integer(v), _) => Value::Int(*v),
         (OracleValue::Float(v), _) => Value::Float(*v),
+    }
+}
+
+/// A vector the way Oracle writes a dense one: `[1.5,2]`.
+fn vector_text(vector: &OracleVector) -> String {
+    let join = |values: Vec<String>| format!("[{}]", values.join(","));
+    match vector {
+        OracleVector::Dense(VectorData::Float32(v)) => {
+            join(v.iter().map(ToString::to_string).collect())
+        }
+        OracleVector::Dense(VectorData::Float64(v)) => {
+            join(v.iter().map(ToString::to_string).collect())
+        }
+        OracleVector::Dense(VectorData::Int8(v)) => {
+            join(v.iter().map(ToString::to_string).collect())
+        }
+        OracleVector::Dense(VectorData::Binary(v)) => {
+            join(v.iter().map(ToString::to_string).collect())
+        }
+        OracleVector::Sparse(_) => "[sparse vector]".to_string(),
     }
 }
 
@@ -208,6 +254,8 @@ mod tests {
         assert_eq!(number_type(0, 0), "NUMBER");
         assert_eq!(number_type(10, 0), "NUMBER(10)");
         assert_eq!(number_type(10, 2), "NUMBER(10,2)");
+        assert_eq!(number_type(126, 129), "FLOAT");
+        assert_eq!(number_type(24, -127), "FLOAT(24)");
     }
 
     #[test]
@@ -240,28 +288,28 @@ mod tests {
         let expect = [
             (OracleType::Varchar, "VARCHAR2(30)", ColumnKind::Text),
             (OracleType::Char, "CHAR(30)", ColumnKind::Text),
-            (OracleType::Long, "CLOB", ColumnKind::Text),
+            (OracleType::Long, "LONG", ColumnKind::Text),
             (OracleType::Clob, "CLOB", ColumnKind::Text),
             (OracleType::Number, "NUMBER(12,3)", ColumnKind::Mixed),
             (OracleType::BinaryInteger, "BINARY_INTEGER", ColumnKind::Int),
-            (OracleType::BinaryFloat, "BINARY_FLOAT", ColumnKind::Mixed),
-            (OracleType::BinaryDouble, "BINARY_DOUBLE", ColumnKind::Mixed),
+            (OracleType::BinaryFloat, "BINARY_FLOAT", ColumnKind::Float),
+            (OracleType::BinaryDouble, "BINARY_DOUBLE", ColumnKind::Float),
             (OracleType::Date, "DATE", ColumnKind::Text),
-            (OracleType::Timestamp, "TIMESTAMP", ColumnKind::Text),
+            (OracleType::Timestamp, "TIMESTAMP(3)", ColumnKind::Text),
             (
                 OracleType::TimestampTz,
-                "TIMESTAMP WITH TIME ZONE",
+                "TIMESTAMP(3) WITH TIME ZONE",
                 ColumnKind::Text,
             ),
             (
                 OracleType::TimestampLtz,
-                "TIMESTAMP WITH LOCAL TIME ZONE",
+                "TIMESTAMP(3) WITH LOCAL TIME ZONE",
                 ColumnKind::Text,
             ),
             (OracleType::Raw, "RAW(30)", ColumnKind::Bytes),
-            (OracleType::LongRaw, "BLOB", ColumnKind::Bytes),
+            (OracleType::LongRaw, "LONG RAW", ColumnKind::Bytes),
             (OracleType::Blob, "BLOB", ColumnKind::Bytes),
-            (OracleType::Bfile, "BLOB", ColumnKind::Bytes),
+            (OracleType::Bfile, "BFILE", ColumnKind::Bytes),
             (OracleType::Boolean, "BOOLEAN", ColumnKind::Bool),
             (OracleType::Json, "JSON", ColumnKind::Text),
             (OracleType::Rowid, "ROWID", ColumnKind::Text),

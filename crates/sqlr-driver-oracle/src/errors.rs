@@ -38,7 +38,29 @@ pub(crate) fn map_error(error: Error) -> DriverError {
         },
         _ => ErrorKind::Other,
     };
-    DriverError::new(kind, error.to_string())
+    let (Error::OracleError { message, .. } | Error::ServerError { message, .. }) = &error else {
+        return DriverError::new(kind, error.to_string());
+    };
+    if !message.starts_with("ORA-") {
+        return DriverError::new(kind, error.to_string());
+    }
+    // Lines such as "ORA-03301: (ORA-00001 details) row with column values (…) already
+    // exists" quote the data.
+    let (detail, message): (Vec<&str>, Vec<&str>) = message
+        .lines()
+        .partition(|line| line.contains(" details) "));
+    let error = DriverError::new(kind, message.join("\n").trim());
+    if detail.is_empty() {
+        return error;
+    }
+    let detail: Vec<&str> = detail
+        .iter()
+        .map(|line| {
+            line.split_once(" details) ")
+                .map_or(*line, |(_, text)| text)
+        })
+        .collect();
+    error.with_detail(detail.join("\n"))
 }
 
 /// Why a connection could not be opened. The library drops the listener's and the login's

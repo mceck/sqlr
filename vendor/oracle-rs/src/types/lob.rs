@@ -86,7 +86,7 @@ pub struct LobLocator {
     /// Oracle type (CLOB, BLOB, BFILE)
     pub(crate) oracle_type: OracleType,
     /// Character set form (for CLOB/NCLOB distinction)
-    pub(crate) _csfrm: u8,
+    pub(crate) csfrm: u8,
 }
 
 impl LobLocator {
@@ -103,7 +103,7 @@ impl LobLocator {
             size,
             chunk_size,
             oracle_type,
-            _csfrm: csfrm,
+            csfrm,
         }
     }
 
@@ -144,6 +144,11 @@ impl LobLocator {
         } else {
             false
         }
+    }
+
+    /// The character set form: 2 for national text (NCLOB)
+    pub fn csfrm(&self) -> u8 {
+        self.csfrm
     }
 
     /// Check if the LOB uses a variable-length character set (like UTF-16)

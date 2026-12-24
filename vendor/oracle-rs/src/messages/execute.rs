@@ -694,7 +694,7 @@ impl<'a> ExecuteMessage<'a> {
                 let size = std::cmp::max(max_size, 1);
                 (OracleType::Raw, size, 0, 0)
             }
-            Value::Boolean(_) => (OracleType::Boolean, 1, 0, 0),
+            Value::Boolean(_) => (OracleType::Boolean, 4, 0, 0),
             Value::Number(_) => (OracleType::Number, 22, 0, 0),
             Value::Timestamp(_) => (OracleType::Timestamp, 13, 0, 0),
             Value::Date(_) => (OracleType::Date, 7, 0, 0),
@@ -786,10 +786,12 @@ impl<'a> ExecuteMessage<'a> {
                 }
             }
             Value::Boolean(b) => {
-                // Oracle Boolean encoding: escape char + value
-                // false = 0x02 0x00, true = 0x02 0x01, null = 0xC0 0x01
-                buf.write_u8(0x02)?; // Length = 2 bytes
-                buf.write_u8(if *b { 0x01 } else { 0x00 })?;
+                // true is the two bytes 01 01, false the one byte 00
+                if *b {
+                    buf.write_bytes(&[2, 1, 1])?;
+                } else {
+                    buf.write_bytes(&[1, 0])?;
+                }
             }
             Value::Timestamp(ts) => {
                 // Write as Oracle timestamp

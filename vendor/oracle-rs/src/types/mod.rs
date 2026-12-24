@@ -15,13 +15,13 @@ mod pickle;
 
 pub use number::{decode_oracle_number, encode_oracle_number, OracleNumber};
 pub use date::{
-    decode_oracle_date, decode_oracle_timestamp, encode_oracle_date, encode_oracle_timestamp,
+    decode_interval_ds, decode_interval_ym, decode_oracle_date, decode_oracle_timestamp, encode_oracle_date, encode_oracle_timestamp,
     OracleDate, OracleTimestamp,
 };
 pub use binary::{
     decode_binary_double, decode_binary_float, encode_binary_double, encode_binary_float,
 };
-pub use rowid::{decode_rowid, parse_rowid_string, RowId, MAX_ROWID_LENGTH};
+pub use rowid::{decode_rowid, encode_logical_rowid, parse_rowid_string, RowId, MAX_ROWID_LENGTH};
 pub use lob::{LobData, LobLocator, LobValue};
 pub use oson::{OsonDecoder, OsonEncoder};
 pub use vector::{

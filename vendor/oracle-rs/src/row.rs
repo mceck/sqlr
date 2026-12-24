@@ -843,6 +843,8 @@ mod tests {
             vector_dimensions: None,
             vector_format: None,
             element_type: None,
+            always_null: false,
+            described: false,
         }
     }
 

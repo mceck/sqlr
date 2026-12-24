@@ -93,6 +93,8 @@ pub struct OracleTimestamp {
     pub second: u8,
     /// Fractional seconds in microseconds (0-999999)
     pub microsecond: u32,
+    /// Nanoseconds past the microsecond (0-999), for TIMESTAMP(7) and more
+    pub nanosecond: u16,
     /// Timezone hour offset (-12 to +14)
     pub tz_hour_offset: i8,
     /// Timezone minute offset (-59 to +59)
@@ -118,6 +120,7 @@ impl OracleTimestamp {
             minute,
             second,
             microsecond,
+            nanosecond: 0,
             tz_hour_offset: 0,
             tz_minute_offset: 0,
         }
@@ -143,6 +146,7 @@ impl OracleTimestamp {
             minute,
             second,
             microsecond,
+            nanosecond: 0,
             tz_hour_offset,
             tz_minute_offset,
         }
@@ -251,9 +255,8 @@ pub fn decode_oracle_timestamp(data: &[u8]) -> Result<OracleTimestamp> {
     let date = decode_oracle_date(data)?;
 
     // Fractional seconds (bytes 7-10)
-    let fsecond = if data.len() >= 11 {
-        let nanos = u32::from_be_bytes([data[7], data[8], data[9], data[10]]);
-        nanos / 1000 // Convert nanoseconds to microseconds
+    let nanos = if data.len() >= 11 {
+        u32::from_be_bytes([data[7], data[8], data[9], data[10]])
     } else {
         0
     };
@@ -261,17 +264,21 @@ pub fn decode_oracle_timestamp(data: &[u8]) -> Result<OracleTimestamp> {
     // Timezone (bytes 11-12)
     let (tz_hour, tz_minute) = if data.len() >= 13 && data[11] != 0 && data[12] != 0 {
         if data[11] & HAS_REGION_ID != 0 {
-            return Err(Error::DataConversionError(
-                "Named timezone regions are not supported".to_string(),
-            ));
+            // A named region, sent by a number of the server's own table: the time stays in
+            // UTC, which is the right instant.
+            (0, 0)
+        } else {
+            (
+                (data[11] as i8) - TZ_HOUR_OFFSET,
+                (data[12] as i8) - TZ_MINUTE_OFFSET,
+            )
         }
-        (
-            (data[11] as i8) - TZ_HOUR_OFFSET,
-            (data[12] as i8) - TZ_MINUTE_OFFSET,
-        )
     } else {
         (0, 0)
     };
+
+    // The server sends the time in UTC, and the offset to show it at.
+    let date = add_minutes(date, i32::from(tz_hour) * 60 + i32::from(tz_minute));
 
     Ok(OracleTimestamp {
         year: date.year,
@@ -280,10 +287,93 @@ pub fn decode_oracle_timestamp(data: &[u8]) -> Result<OracleTimestamp> {
         hour: date.hour,
         minute: date.minute,
         second: date.second,
-        microsecond: fsecond,
+        microsecond: nanos / 1000,
+        nanosecond: (nanos % 1000) as u16,
         tz_hour_offset: tz_hour,
         tz_minute_offset: tz_minute,
     })
+}
+
+/// The date some minutes (less than a day) later or earlier.
+fn add_minutes(mut date: OracleDate, minutes: i32) -> OracleDate {
+    if minutes == 0 {
+        return date;
+    }
+    let days_in = |year: i32, month: u8| match month {
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    let total = i32::from(date.hour) * 60 + i32::from(date.minute) + minutes;
+    let time = total.rem_euclid(24 * 60);
+    date.hour = (time / 60) as u8;
+    date.minute = (time % 60) as u8;
+    match total.div_euclid(24 * 60) {
+        1 if date.day >= days_in(date.year, date.month) => {
+            date.day = 1;
+            date.month += 1;
+            if date.month > 12 {
+                date.month = 1;
+                date.year += 1;
+            }
+        }
+        1 => date.day += 1,
+        -1 if date.day == 1 => {
+            date.month -= 1;
+            if date.month == 0 {
+                date.month = 12;
+                date.year -= 1;
+            }
+            date.day = days_in(date.year, date.month);
+        }
+        -1 => date.day -= 1,
+        _ => {}
+    }
+    date
+}
+
+/// Decode an INTERVAL YEAR TO MONTH (5 bytes) to the text Oracle writes: `+03-04`
+pub fn decode_interval_ym(data: &[u8]) -> Result<String> {
+    let &[a, b, c, d, months] = data else {
+        return Err(Error::DataConversionError(format!(
+            "Oracle INTERVAL YEAR TO MONTH requires 5 bytes, got {}",
+            data.len()
+        )));
+    };
+    let years = i64::from(u32::from_be_bytes([a, b, c, d])) - 0x8000_0000;
+    let months = i64::from(months) - 60;
+    let sign = if years < 0 || months < 0 { '-' } else { '+' };
+    Ok(format!("{sign}{:02}-{:02}", years.abs(), months.abs()))
+}
+
+/// Decode an INTERVAL DAY TO SECOND (11 bytes) to the text Oracle writes:
+/// `+05 06:07:08.900000`
+pub fn decode_interval_ds(data: &[u8]) -> Result<String> {
+    let &[a, b, c, d, hours, minutes, seconds, e, f, g, h] = data else {
+        return Err(Error::DataConversionError(format!(
+            "Oracle INTERVAL DAY TO SECOND requires 11 bytes, got {}",
+            data.len()
+        )));
+    };
+    let days = i64::from(u32::from_be_bytes([a, b, c, d])) - 0x8000_0000;
+    let [hours, minutes, seconds] = [hours, minutes, seconds].map(|v| i64::from(v) - 60);
+    let nanos = i64::from(u32::from_be_bytes([e, f, g, h])) - 0x8000_0000;
+    let negative = [days, hours, minutes, seconds, nanos].iter().any(|v| *v < 0);
+    let sign = if negative { '-' } else { '+' };
+    let nanos = nanos.abs();
+    let fraction = if nanos % 1000 == 0 {
+        format!("{:06}", nanos / 1000)
+    } else {
+        format!("{nanos:09}")
+    };
+    Ok(format!(
+        "{sign}{:02} {:02}:{:02}:{:02}.{fraction}",
+        days.abs(),
+        hours.abs(),
+        minutes.abs(),
+        seconds.abs()
+    ))
 }
 
 /// Encode an Oracle DATE to wire format (7 bytes)
@@ -397,6 +487,29 @@ mod tests {
         assert_eq!(ts.tz_hour_offset, 5);
         assert_eq!(ts.tz_minute_offset, 30);
         assert!(ts.has_timezone());
+        // The bytes are UTC: 14:30 is 20:00 at +05:30
+        assert_eq!((ts.day, ts.hour, ts.minute), (15, 20, 0));
+    }
+
+    #[test]
+    fn minutes_cross_days_months_and_years() {
+        let at = |y, m, d, h, min, plus| {
+            let d = add_minutes(OracleDate::new(y, m, d, h, min, 0), plus);
+            (d.year, d.month, d.day, d.hour, d.minute)
+        };
+        assert_eq!(at(2026, 12, 31, 23, 30, 60), (2027, 1, 1, 0, 30));
+        assert_eq!(at(2027, 1, 1, 0, 30, -60), (2026, 12, 31, 23, 30));
+        assert_eq!(at(2024, 3, 1, 0, 0, -1), (2024, 2, 29, 23, 59));
+        assert_eq!(at(2023, 2, 28, 23, 59, 1), (2023, 3, 1, 0, 0));
+    }
+
+    #[test]
+    fn intervals_read_as_oracle_writes_them() {
+        let ym = [0x7f, 0xff, 0xff, 0xfd, 56];
+        assert_eq!(decode_interval_ym(&ym).unwrap(), "-03-04");
+        let ds = [0x80, 0, 0, 5, 66, 67, 68, 0xb5, 0xa4, 0xe9, 0];
+        assert_eq!(decode_interval_ds(&ds).unwrap(), "+05 06:07:08.900000");
+        assert!(decode_interval_ds(&ds[..4]).is_err());
     }
 
     #[test]

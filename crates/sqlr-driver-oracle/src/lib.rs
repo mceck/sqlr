@@ -12,6 +12,7 @@ mod errors;
 mod execute;
 mod introspect;
 mod manifest;
+mod program;
 mod syntax;
 mod types;
 

@@ -88,6 +88,20 @@ impl std::fmt::Display for RowId {
     }
 }
 
+/// Encode the ROWID of an index-organized table the way Oracle writes it: `*` and base64
+pub fn encode_logical_rowid(data: &[u8]) -> String {
+    let mut text = String::from("*");
+    for group in data.chunks(3) {
+        let mut bits = [0u8; 3];
+        bits[..group.len()].copy_from_slice(group);
+        let value = u32::from_be_bytes([0, bits[0], bits[1], bits[2]]);
+        for i in 0..=group.len() {
+            text.push(BASE64_ALPHABET[(value >> (18 - 6 * i)) as usize & 0x3f] as char);
+        }
+    }
+    text
+}
+
 /// Convert a value to base64 encoding
 fn convert_base64(buf: &mut [u8], value: u64, num_chars: usize, mut offset: usize) -> usize {
     let mut val = value;

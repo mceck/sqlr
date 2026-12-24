@@ -9,6 +9,7 @@ use sqlr_core::{
 };
 
 use crate::map_error;
+use crate::program;
 use crate::syntax::oracle_syntax;
 use crate::types;
 
@@ -62,12 +63,18 @@ pub(crate) async fn execute(
     sql: &str,
     params: &[Value],
 ) -> Result<Execution, DriverError> {
-    let sql = statement_text(sql);
+    let text = statement_text(sql);
     let binds: Vec<OracleValue> = params.iter().map(types::encode).collect();
-    let result = conn
-        .execute(sql.as_ref(), &binds)
-        .await
-        .map_err(map_error)?;
+    let result = match conn.execute(text.as_ref(), &binds).await {
+        Ok(result) => result,
+        Err(error) => {
+            let at = conn.take_error_position();
+            return Err(locate(map_error(error), at, sql, text.as_ref()));
+        }
+    };
+    if conn.take_compile_warning() {
+        return Err(program::compile_error(&conn, sql).await);
+    }
     if result.columns.is_empty() {
         return Ok(Execution::Affected(result.rows_affected));
     }
@@ -87,6 +94,16 @@ pub(crate) async fn execute(
         cursor_id: result.cursor_id,
         done: false,
     })))
+}
+
+/// Adds the place of an error to it: `at` counts the bytes of `sent`, the part of `sql`
+/// the server got. An error without a place in the text comes with zero.
+fn locate(error: DriverError, at: Option<usize>, sql: &str, sent: &str) -> DriverError {
+    let before = sql.len() - sql.trim_start().len();
+    match at.filter(|at| *at > 0).and_then(|at| sent.get(..at)) {
+        Some(text) => error.with_position(sql[..before].chars().count() + text.chars().count()),
+        None => error,
+    }
 }
 
 struct OracleRows {
@@ -116,7 +133,7 @@ impl RowStream for OracleRows {
             let fetch = u32::try_from(max_rows).unwrap_or(u32::MAX);
             let result = self
                 .conn
-                .fetch_more(self.cursor_id, &self.columns, fetch)
+                .fetch_more_after(self.cursor_id, &self.columns, fetch, self.rows.last())
                 .await
                 .map_err(map_error)?;
             self.rows = result.rows;
@@ -165,6 +182,9 @@ impl RowStream for OracleRows {
     }
 
     async fn close(&mut self) -> Result<(), DriverError> {
+        if self.has_more && !self.done {
+            self.conn.close_cursor_id(self.cursor_id).await;
+        }
         self.rows.clear();
         self.at = 0;
         self.has_more = false;

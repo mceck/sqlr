@@ -1,5 +1,4 @@
-//! On Oracle Free a failed statement makes the server close the connection (oracle-rs reads
-//! it as a closed connection). The driver reopens it, so the session carries on.
+//! The session carries on after a failed statement, and after a call that was given up.
 
 mod support;
 
@@ -31,8 +30,8 @@ async fn the_session_survives_a_failed_statement() {
         .await
         .err()
         .expect("the statement fails");
-    assert_eq!(err.kind, ErrorKind::Connection, "{err:?}");
-    assert!(err.message.contains("reopened"), "{err:?}");
+    assert_eq!(err.kind, ErrorKind::Syntax, "{err:?}");
+    assert!(err.message.starts_with("ORA-00942"), "{err:?}");
     // The next statements run, repeatedly.
     assert_eq!(one(&conn).await, "1");
     assert!(
@@ -44,4 +43,17 @@ async fn the_session_survives_a_failed_statement() {
     );
     assert_eq!(one(&conn).await, "1");
     assert!(conn.ping().await.is_ok());
+}
+
+#[tokio::test]
+async fn a_call_given_up_halfway_does_not_answer_the_next_one() {
+    sqlr_testkit::skip_container_tests!();
+    let conn = support::connect().await;
+    let sleep = conn
+        .relational()
+        .unwrap()
+        .execute("BEGIN DBMS_SESSION.SLEEP(1); END;");
+    let given_up = tokio::time::timeout(std::time::Duration::from_millis(200), sleep).await;
+    assert!(given_up.is_err());
+    assert_eq!(one(&conn).await, "1");
 }

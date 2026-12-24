@@ -346,6 +346,10 @@ pub struct ColumnInfo {
     pub vector_format: Option<u8>,
     /// Element type for collections (VARRAY, Nested Table)
     pub element_type: Option<OracleType>,
+    /// The expression is always NULL, and its values are not sent
+    pub always_null: bool,
+    /// The server described the column in a query (an OUT bind is described by the client)
+    pub described: bool,
 }
 
 impl ColumnInfo {
@@ -369,6 +373,8 @@ impl ColumnInfo {
             vector_dimensions: None,
             vector_format: None,
             element_type: None,
+            always_null: false,
+            described: false,
         }
     }
 

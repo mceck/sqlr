@@ -3,5 +3,16 @@
 This is oracle-rs 0.1.7 (<https://github.com/stiang/oracle-rs>, MIT or Apache-2.0) as
 published on crates.io, without its tests. sqlr uses it through `[patch.crates-io]`.
 
-The commits after the one that added this folder are the changes. Go back to the published
-crate when a release has them.
+What is different:
+
+- The packet that resets the connection after an error has the length servers with large
+  packets expect. They closed the connection, and the error was lost with it.
+- An answer is read to its end. What was left of one larger than a packet was taken as the
+  answer to the next statement.
+- Rows after the first 100 can be fetched. Cursors that are done are closed.
+- Requests larger than a packet are split.
+- A connection whose last answer was not read (the call was given up) is closed.
+- The place of an error, and the warning of a program that does not compile, can be read.
+- All types are decoded: see `parse_column_value`.
+
+Go back to the published crate when a release has the same.

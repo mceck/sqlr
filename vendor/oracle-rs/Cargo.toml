@@ -71,4 +71,3 @@ indexmap = "2"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
-tokio-test = "0.4"

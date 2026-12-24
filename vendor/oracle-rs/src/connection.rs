@@ -26,7 +26,7 @@
 //! }
 //! ```
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU16, AtomicU32, AtomicU8, Ordering};
 use std::sync::Arc;
 use bytes::Bytes;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -282,6 +282,11 @@ struct ConnectionInner {
     sequence_number: u8,
     /// Statement cache for prepared statement reuse
     statement_cache: Option<StatementCache>,
+    /// Cursors the client is done with: the next request closes them on the server.
+    cursors_to_close: Vec<u16>,
+    /// A request was sent and its response is not read yet. A caller that gives up in
+    /// between leaves it on the way, and the connection cannot be used again.
+    awaiting: bool,
 }
 
 impl ConnectionInner {
@@ -299,6 +304,8 @@ impl ConnectionInner {
             } else {
                 None
             },
+            cursors_to_close: Vec::new(),
+            awaiting: false,
         }
     }
 
@@ -318,6 +325,88 @@ impl ConnectionInner {
             Ok(())
         } else {
             Err(Error::ConnectionClosed)
+        }
+    }
+
+    /// Send a request built as one packet: with the cursors to close before it, and split
+    /// when it is larger than the negotiated packet size.
+    async fn send_request(&mut self, request: &[u8]) -> Result<()> {
+        const PREFIX: usize = PACKET_HEADER_SIZE + 2; // the header and the data flags
+        self.awaiting = true;
+        if self.cursors_to_close.is_empty() && request.len() <= self.sdu_size as usize {
+            return self.send(request).await;
+        }
+        let mut message = Vec::with_capacity(request.len() + 64);
+        if !self.cursors_to_close.is_empty() {
+            let cursors = std::mem::take(&mut self.cursors_to_close);
+            let mut buf = WriteBuffer::new();
+            buf.write_u8(MessageType::Piggyback as u8)?;
+            buf.write_u8(FunctionCode::CloseCursors as u8)?;
+            buf.write_u8(self.next_sequence_number())?;
+            if self.capabilities.ttc_field_version >= 18 {
+                buf.write_ub8(0)?; // token number
+            }
+            buf.write_u8(1)?; // pointer
+            buf.write_ub4(cursors.len() as u32)?;
+            for cursor in cursors {
+                buf.write_ub4(u32::from(cursor))?;
+            }
+            message.extend_from_slice(buf.as_slice());
+        }
+        message.extend_from_slice(&request[PREFIX..]);
+        self.send_multi_packet(&message, 0).await
+    }
+
+    /// Receive the whole response to a request, which can span packets.
+    ///
+    /// Servers that do not flag the end of a response leave it to the parser: `parse` fails
+    /// with a buffer underflow until everything is there. Reading less would take what is
+    /// left as the answer to the next request.
+    ///
+    /// A packet that is not DATA (a MARKER: the statement failed) is returned as it is.
+    async fn receive_parsed<T>(
+        &mut self,
+        parse: impl Fn(&[u8], &Capabilities) -> Result<T>,
+    ) -> Result<std::result::Result<T, bytes::Bytes>> {
+        let received = self.receive_until_parsed(parse).await;
+        // After a marker the error is still to come: see `handle_marker_reset`.
+        self.awaiting = matches!(received, Ok(Err(_)));
+        received
+    }
+
+    async fn receive_until_parsed<T>(
+        &mut self,
+        parse: impl Fn(&[u8], &Capabilities) -> Result<T>,
+    ) -> Result<std::result::Result<T, bytes::Bytes>> {
+        if self.capabilities.supports_end_of_response {
+            let response = self.receive_response().await?;
+            if response[4] != PacketType::Data as u8 {
+                return Ok(Err(response));
+            }
+            return parse(&response[PACKET_HEADER_SIZE..], &self.capabilities).map(Ok);
+        }
+        let mut payload: Vec<u8> = Vec::new();
+        loop {
+            let packet = self.receive().await?;
+            if packet.len() < PACKET_HEADER_SIZE + 2 {
+                return Err(Error::Protocol("Packet too small".to_string()));
+            }
+            if packet[4] != PacketType::Data as u8 {
+                return Ok(Err(packet));
+            }
+            let from = if payload.is_empty() { 0 } else { 2 }; // data flags, only once
+            payload.extend_from_slice(&packet[PACKET_HEADER_SIZE + from..]);
+            match parse(&payload, &self.capabilities) {
+                Err(Error::BufferUnderflow { .. }) => {}
+                Err(e @ Error::OracleError { .. }) => return Err(e),
+                Err(e) => {
+                    // Where this response ends is unknown: nothing after it can be trusted.
+                    self.state = ConnectionState::Closed;
+                    self.stream = None;
+                    return Err(e);
+                }
+                Ok(parsed) => return Ok(Ok(parsed)),
+            }
         }
     }
 
@@ -603,11 +692,16 @@ impl ConnectionInner {
         // Marker packet structure: [length][0x00][0x00][0x00][0x0c][flags][0x00][0x00] + payload
         // Payload: [0x01][0x00][marker_type]
         let payload_len = 3; // 0x01, 0x00, marker_type
-        let total_len = (PACKET_HEADER_SIZE + payload_len) as u16;
+        let total_len = PACKET_HEADER_SIZE + payload_len;
 
-        // Header
-        buf.write_u16_be(total_len)?;
-        buf.write_u16_be(0)?; // zeros in large_sdu position
+        // Header: with large SDUs the length takes the place of the checksum too. A server
+        // that reads a wrong length closes the connection, and the error it had is lost.
+        if self.large_sdu {
+            buf.write_u32_be(total_len as u32)?;
+        } else {
+            buf.write_u16_be(total_len as u16)?;
+            buf.write_u16_be(0)?;
+        }
         buf.write_u8(PacketType::Marker as u8)?;
         buf.write_u8(0)?; // flags
         buf.write_u16_be(0)?; // reserved
@@ -624,6 +718,12 @@ impl ConnectionInner {
     /// This sends a reset marker, waits for the reset response, then returns the error packet
     /// Returns Err if the connection is closed after reset (some Oracle versions do this)
     async fn handle_marker_reset(&mut self) -> Result<bytes::Bytes> {
+        let error = self.reset_after_marker().await;
+        self.awaiting = false;
+        error
+    }
+
+    async fn reset_after_marker(&mut self) -> Result<bytes::Bytes> {
         const MARKER_TYPE_RESET: u8 = 2;
 
         // Send reset marker
@@ -667,6 +767,7 @@ impl ConnectionInner {
                     // Skip additional marker packets
                 }
                 Err(_) => {
+                    self.state = ConnectionState::Closed;
                     // Connection closed after reset - Oracle Free and some versions
                     // close the connection instead of sending the error details.
                     // This typically happens when:
@@ -680,6 +781,170 @@ impl ConnectionInner {
                 }
             }
         }
+    }
+}
+
+/// Skip a key and a value (each a UB2 length, then the bytes if any) and a UB2 after them.
+fn skip_pair(buf: &mut ReadBuffer) -> Result<()> {
+    for _ in 0..2 {
+        if buf.read_ub2()? > 0 {
+            buf.skip_raw_bytes_chunked()?;
+        }
+    }
+    buf.skip_ub2()
+}
+
+/// Skip what a server can add to any response: a warning, a token, or news about the
+/// session after an `ALTER SESSION`. False when `msg_type` is none of them.
+///
+/// Per Python's _process_warning_info and _process_server_side_piggyback.
+fn skip_side_message(buf: &mut ReadBuffer, msg_type: u8) -> Result<bool> {
+    match msg_type {
+        // Warning
+        15 => {
+            let code = buf.read_ub2()?;
+            let length = buf.read_ub2()?;
+            buf.skip_ub2()?; // flags
+            if code != 0 && length > 0 {
+                buf.skip_raw_bytes_chunked()?;
+            }
+        }
+        // Token
+        33 => {
+            buf.read_ub8()?;
+        }
+        // Server-side piggyback
+        23 => match buf.read_u8()? {
+            // Query cache invalidation, trace event
+            1 | 3 => {}
+            // OS process
+            2 => {
+                buf.skip_ub2()?;
+                buf.skip_raw_bytes_chunked()?;
+            }
+            // Session return
+            4 => {
+                buf.skip_ub2()?;
+                buf.skip_ub1()?;
+                let pairs = buf.read_ub2()?;
+                if pairs > 0 {
+                    buf.skip_ub1()?;
+                }
+                for _ in 0..pairs {
+                    skip_pair(buf)?;
+                }
+                buf.skip_ub4()?; // session flags
+                buf.skip_ub4()?; // session id
+                buf.skip_ub2()?; // serial number
+            }
+            // Session settings
+            5 => {
+                buf.skip_ub2()?;
+                buf.skip_ub1()?;
+                let pairs = buf.read_ub2()?;
+                buf.skip_ub1()?;
+                for _ in 0..pairs {
+                    skip_pair(buf)?;
+                }
+                buf.skip_ub4()?; // flags
+            }
+            // Logical transaction id
+            7 => {
+                if buf.read_ub4()? > 0 {
+                    buf.skip_raw_bytes_chunked()?;
+                }
+            }
+            // Application continuity
+            8 => {
+                buf.skip_ub2()?;
+                buf.skip_ub1()?;
+                buf.skip_ub4()?;
+                buf.skip_ub4()?;
+                buf.skip_ub1()?;
+                if buf.read_ub4()? > 0 {
+                    buf.skip_raw_bytes_chunked()?;
+                }
+            }
+            // Extended settings
+            9 => {
+                buf.skip_ub2()?;
+                buf.skip_ub1()?;
+            }
+            // Session signature
+            10 => {
+                buf.skip_ub2()?;
+                buf.skip_ub1()?;
+                for _ in 0..3 {
+                    buf.read_ub8()?;
+                }
+            }
+            other => {
+                return Err(Error::Protocol(format!(
+                    "Unexpected server-side piggyback {other}"
+                )));
+            }
+        },
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// The character set form of national text (NCHAR, NVARCHAR2, NCLOB).
+const CSFRM_NCHAR: u8 = 2;
+
+fn decode_utf16_be(data: &[u8]) -> String {
+    let units: Vec<u16> = data
+        .chunks_exact(2)
+        .map(|c| u16::from_be_bytes([c[0], c[1]]))
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// Decode an XMLTYPE image: the text itself, or the locator of a CLOB with it.
+///
+/// Per Python's read_xmltype and DbObjectPickleBuffer.read_header.
+fn decode_xml(data: &[u8]) -> Result<Value> {
+    const NO_PREFIX_SEGMENT: u8 = 0x04;
+    const XML_LOB: u32 = 0x0001;
+    const XML_STRING: u32 = 0x0004;
+    const XML_SKIP_NEXT_4: u32 = 0x10_0000;
+
+    fn read_length(buf: &mut ReadBuffer) -> Result<usize> {
+        match buf.read_u8()? {
+            254 => Ok(buf.read_u32_be()? as usize),
+            short => Ok(short as usize),
+        }
+    }
+
+    let mut buf = ReadBuffer::from_slice(data);
+    let flags = buf.read_u8()?;
+    buf.skip(1)?; // image version
+    read_length(&mut buf)?; // image length
+    if flags & NO_PREFIX_SEGMENT == 0 {
+        let prefix = read_length(&mut buf)?;
+        buf.skip(prefix)?;
+    }
+    buf.skip(1)?; // XML version
+    let xml_flags = buf.read_u32_be()?;
+    if xml_flags & XML_SKIP_NEXT_4 != 0 {
+        buf.skip(4)?;
+    }
+    let rest = buf.read_bytes_vec(buf.remaining())?;
+    if xml_flags & XML_STRING != 0 {
+        Ok(Value::String(String::from_utf8_lossy(&rest).into_owned()))
+    } else if xml_flags & XML_LOB != 0 {
+        let locator = LobLocator::new(
+            bytes::Bytes::from(rest),
+            0,
+            0,
+            crate::constants::OracleType::Clob,
+            1,
+        );
+        Ok(Value::Lob(LobValue::locator(locator)))
+    } else {
+        Err(Error::DataConversionError(format!(
+            "XMLTYPE image with unknown flags {xml_flags:#x}"
+        )))
     }
 }
 
@@ -730,6 +995,14 @@ pub struct Connection {
     config: Config,
     closed: AtomicBool,
     id: u32,
+    /// The server's TTC field version: what an error message carries depends on it.
+    ttc_field_version: AtomicU8,
+    /// Where in the statement the last server error is (bytes from its start), or -1.
+    error_position: AtomicI32,
+    /// The cursor of the last statement that failed, still open on the server, or 0.
+    failed_cursor: AtomicU16,
+    /// The last statement created a program that does not compile.
+    compile_warning: AtomicBool,
 }
 
 // Connection ID counter
@@ -805,10 +1078,16 @@ impl Connection {
             config,
             closed: AtomicBool::new(false),
             id,
+            ttc_field_version: AtomicU8::new(0),
+            error_position: AtomicI32::new(-1),
+            failed_cursor: AtomicU16::new(0),
+            compile_warning: AtomicBool::new(false),
         };
 
         // Perform connection handshake
         conn.perform_handshake().await?;
+        let version = conn.inner.lock().await.capabilities.ttc_field_version;
+        conn.ttc_field_version.store(version, Ordering::Relaxed);
 
         Ok(conn)
     }
@@ -816,6 +1095,17 @@ impl Connection {
     /// Get the connection ID
     pub fn id(&self) -> u32 {
         self.id
+    }
+
+    /// Takes the place of the last server error in its statement, in bytes from the start.
+    pub fn take_error_position(&self) -> Option<usize> {
+        usize::try_from(self.error_position.swap(-1, Ordering::Relaxed)).ok()
+    }
+
+    /// Whether a statement since the last call created a program with compilation errors:
+    /// the server creates it and reports success.
+    pub fn take_compile_warning(&self) -> bool {
+        self.compile_warning.swap(false, Ordering::Relaxed)
     }
 
     /// Check if the connection is closed
@@ -849,7 +1139,11 @@ impl Connection {
 
     /// Get the current connection state
     pub async fn state(&self) -> ConnectionState {
-        let inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().await;
+        if inner.awaiting {
+            inner.state = ConnectionState::Closed;
+            inner.stream = None;
+        }
         inner.state
     }
 
@@ -1496,31 +1790,21 @@ impl Connection {
         let seq_num = inner.next_sequence_number();
         execute_msg.set_sequence_number(seq_num);
         let request = execute_msg.build_request_with_sdu(&inner.capabilities, large_sdu)?;
-        inner.send(&request).await?;
+        self.close_failed_cursor(&mut inner);
+        inner.send_request(&request).await?;
 
-        // Receive response
-        let response = inner.receive().await?;
-        if response.len() <= PACKET_HEADER_SIZE {
-            return Err(Error::Protocol("Empty PL/SQL response".to_string()));
+        let received = inner
+            .receive_parsed(|payload, caps| self.parse_plsql_response(payload, caps, params))
+            .await?;
+        match received {
+            Ok(result) => Ok(result),
+            Err(_marker) => {
+                let error_response = inner.handle_marker_reset().await?;
+                let _: QueryResult =
+                    self.parse_error_response(&error_response[PACKET_HEADER_SIZE..])?;
+                Err(Error::Protocol("PL/SQL execution failed".to_string()))
+            }
         }
-
-        // Check for MARKER packet (indicates error - requires reset protocol)
-        let packet_type = response[4];
-        if packet_type == PacketType::Marker as u8 {
-            // Handle marker reset protocol and get the error packet
-            let error_response = inner.handle_marker_reset().await?;
-            let payload = &error_response[PACKET_HEADER_SIZE..];
-            // Parse error response to extract the actual Oracle error
-            let _: QueryResult = self.parse_error_response(payload)?;
-            return Err(Error::Protocol("PL/SQL execution failed".to_string()));
-        }
-
-        // Parse the PL/SQL response
-        let payload = &response[PACKET_HEADER_SIZE..];
-        let caps = inner.capabilities.clone();
-        drop(inner); // Release lock before parsing
-
-        self.parse_plsql_response(payload, &caps, params)
     }
 
     /// Execute a batch of DML statements with multiple rows of bind values
@@ -1774,24 +2058,67 @@ impl Connection {
     ) -> Result<QueryResult> {
         self.ensure_ready().await?;
 
-        // Build fetch message
-        let fetch_msg = FetchMessage::new(cursor_id, fetch_size);
+        self.fetch_more_after(cursor_id, columns, fetch_size, None).await
+    }
+
+    /// [`Self::fetch_more`], with the last row read so far: the server leaves out the values
+    /// that are the same as in the row before, also between two fetches.
+    pub async fn fetch_more_after(
+        &self,
+        cursor_id: u16,
+        columns: &[ColumnInfo],
+        fetch_size: u32,
+        last_row: Option<&Row>,
+    ) -> Result<QueryResult> {
+        self.ensure_ready().await?;
 
         let mut inner = self.inner.lock().await;
-        let request = fetch_msg.build_request(&inner.capabilities)?;
-        inner.send(&request).await?;
+        let mut fetch_msg = FetchMessage::new(cursor_id, fetch_size);
+        fetch_msg.set_sequence_number(inner.next_sequence_number());
+        let request = fetch_msg.build_request(&inner.capabilities, inner.large_sdu)?;
+        inner.send_request(&request).await?;
 
-        // Receive and parse response
-        let response = inner.receive().await?;
-        if response.len() <= PACKET_HEADER_SIZE {
-            return Err(Error::Protocol("Empty fetch response".to_string()));
+        let mut result = self
+            .receive_rows(&mut inner, columns, last_row.map(Row::values))
+            .await?;
+        if result.cursor_id == 0 {
+            result.cursor_id = cursor_id;
         }
+        Ok(result)
+    }
 
-        // Parse row data from response
-        let payload = &response[PACKET_HEADER_SIZE..];
-        let caps = inner.capabilities.clone();
-        drop(inner); // Release lock before parsing
-        self.parse_fetch_response(payload, columns, &caps)
+    /// Close a cursor that still has rows, with the next request.
+    pub async fn close_cursor_id(&self, cursor_id: u16) {
+        self.inner.lock().await.cursors_to_close.push(cursor_id);
+    }
+
+    fn close_failed_cursor(&self, inner: &mut ConnectionInner) {
+        let cursor = self.failed_cursor.swap(0, Ordering::Relaxed);
+        if cursor != 0 {
+            inner.cursors_to_close.push(cursor);
+        }
+    }
+
+    /// Receive the rows a query or a fetch answers with. A cursor with no rows left is
+    /// closed with the next request.
+    async fn receive_rows(
+        &self,
+        inner: &mut ConnectionInner,
+        columns: &[ColumnInfo],
+        last_row: Option<&[Value]>,
+    ) -> Result<QueryResult> {
+        let received = inner
+            .receive_parsed(|payload, caps| {
+                self.parse_query_response_with_columns(payload, caps, columns, last_row)
+            })
+            .await?;
+        match received {
+            Ok(result) => Ok(result),
+            Err(_marker) => {
+                let error_response = inner.handle_marker_reset().await?;
+                self.parse_error_response(&error_response[PACKET_HEADER_SIZE..])
+            }
+        }
     }
 
     /// Fetch rows from a REF CURSOR
@@ -1872,27 +2199,9 @@ impl Connection {
         execute_msg.set_sequence_number(seq_num);
 
         let request = execute_msg.build_request_with_sdu(&inner.capabilities, large_sdu)?;
-        inner.send(&request).await?;
+        inner.send_request(&request).await?;
 
-        // Receive and parse response
-        let response = inner.receive().await?;
-        if response.len() <= PACKET_HEADER_SIZE {
-            return Err(Error::Protocol("Empty cursor response".to_string()));
-        }
-
-        // Check for MARKER packet (indicates error)
-        let packet_type = response[4];
-        if packet_type == PacketType::Marker as u8 {
-            let error_response = inner.handle_marker_reset().await?;
-            let payload = &error_response[PACKET_HEADER_SIZE..];
-            return self.parse_error_response(payload);
-        }
-
-        // Parse query response - use cursor's columns since they're already defined
-        let payload = &response[PACKET_HEADER_SIZE..];
-        let caps = inner.capabilities.clone();
-        drop(inner); // Release lock before parsing
-        self.parse_fetch_response(payload, cursor.columns(), &caps)
+        self.receive_rows(&mut inner, cursor.columns(), None).await
     }
 
     /// Fetch rows from an implicit result set
@@ -1934,171 +2243,6 @@ impl Connection {
         // Convert implicit result to RefCursor and use fetch_cursor mechanism
         let cursor = crate::types::RefCursor::new(result.cursor_id, result.columns.clone());
         self.fetch_cursor_with_size(&cursor, fetch_size).await
-    }
-
-    /// Parse fetch response to extract additional rows
-    ///
-    /// REF CURSOR fetch responses contain a series of messages:
-    /// - RowHeader (6): Contains metadata about the following row data
-    /// - RowData (7): Contains the actual row values
-    /// - Error (4): Contains error info with cursor_id and row counts
-    fn parse_fetch_response(&self, payload: &[u8], columns: &[ColumnInfo], caps: &Capabilities) -> Result<QueryResult> {
-        if payload.len() < 3 {
-            return Err(Error::Protocol("Fetch response too short".to_string()));
-        }
-
-        let mut buf = ReadBuffer::from_slice(payload);
-        let mut rows = Vec::new();
-        let mut has_more_rows = false;
-
-        // Bit vector for duplicate column optimization
-        let mut bit_vector: Option<Vec<u8>> = None;
-        let mut previous_row_values: Option<Vec<Value>> = None;
-
-        // Skip data flags
-        buf.skip(2)?;
-
-        // Process multiple messages in the response
-        while buf.remaining() >= 1 {
-            let msg_type = buf.read_u8()?;
-
-            match msg_type {
-                x if x == MessageType::RowHeader as u8 => {
-                    // Skip row header metadata (per Python's _process_row_header)
-                    buf.skip(1)?; // flags
-                    buf.skip_ub2()?; // num requests
-                    buf.skip_ub4()?; // iteration number
-                    buf.skip_ub4()?; // num iters
-                    buf.skip_ub2()?; // buffer length
-                    let num_bytes = buf.read_ub4()?;
-                    if num_bytes > 0 {
-                        buf.skip(1)?; // skip repeated length
-                        // This bit vector in row header is for the following row data
-                        let bv = buf.read_bytes_vec(num_bytes as usize)?;
-                        bit_vector = Some(bv);
-                    }
-                    let rxhrid_bytes = buf.read_ub4()?;
-                    if rxhrid_bytes > 0 {
-                        buf.skip_raw_bytes_chunked()?;
-                    }
-                }
-                x if x == MessageType::RowData as u8 => {
-                    // Parse actual row data with bit vector support
-                    let row = self.parse_row_data_with_bitvector(
-                        &mut buf,
-                        columns,
-                        caps,
-                        bit_vector.as_deref(),
-                        previous_row_values.as_ref(),
-                    )?;
-                    previous_row_values = Some(row.values().to_vec());
-                    bit_vector = None;
-                    rows.push(row);
-                }
-                x if x == MessageType::BitVector as u8 => {
-                    // BitVector indicates which columns have actual data vs duplicates
-                    let _num_columns_sent = buf.read_ub2()?;
-                    let num_bytes = (columns.len() + 7) / 8; // Round up
-                    if num_bytes > 0 {
-                        let bv = buf.read_bytes_vec(num_bytes)?;
-                        bit_vector = Some(bv);
-                    }
-                    // Continue processing - RowData follows
-                }
-                x if x == MessageType::Error as u8 => {
-                    // Error message contains row count and cursor info
-                    let (error_code, error_msg, more_rows) = self.parse_error_message_info(&mut buf)?;
-                    has_more_rows = more_rows;
-                    if error_code != 0 && error_code != 1403 { // 1403 = no data found
-                        return Err(Error::OracleError {
-                            code: error_code,
-                            message: error_msg,
-                        });
-                    }
-                    break; // Error message marks end of response
-                }
-                x if x == MessageType::Status as u8 => {
-                    // Status message - usually marks end
-                    break;
-                }
-                x if x == MessageType::EndOfResponse as u8 => {
-                    break;
-                }
-                _ => {
-                    // Unknown message type - stop processing
-                    break;
-                }
-            }
-        }
-
-        Ok(QueryResult {
-            columns: columns.to_vec(),
-            rows,
-            rows_affected: 0,
-            has_more_rows,
-            cursor_id: 0,
-        })
-    }
-
-    /// Parse error message info including cursor_id and row counts
-    fn parse_error_message_info(&self, buf: &mut ReadBuffer) -> Result<(u32, String, bool)> {
-        let _call_status = buf.read_ub4()?; // end of call status
-        buf.skip_ub2()?; // end to end seq#
-        buf.skip_ub4()?; // current row number
-        buf.skip_ub2()?; // error number
-        buf.skip_ub2()?; // array elem error
-        buf.skip_ub2()?; // array elem error
-        let _cursor_id = buf.read_ub2()?; // cursor id
-        let _error_pos = buf.read_sb2()?; // error position
-        buf.skip(1)?; // sql type
-        buf.skip(1)?; // fatal?
-        buf.skip(1)?; // flags
-        buf.skip(1)?; // user cursor options
-        buf.skip(1)?; // UPI parameter
-        let flags = buf.read_u8()?; // flags
-        // Skip rowid - fixed 10 bytes in Oracle format
-        buf.skip(10)?; // rowid is 10 bytes
-        buf.skip_ub4()?; // OS error
-        buf.skip(1)?; // statement number
-        buf.skip(1)?; // call number
-        buf.skip_ub2()?; // padding
-        buf.skip_ub4()?; // success iters
-        let num_bytes = buf.read_ub4()?; // oerrdd
-        if num_bytes > 0 {
-            buf.skip_raw_bytes_chunked()?;
-        }
-
-        // Skip batch error codes
-        let num_errors = buf.read_ub2()?;
-        if num_errors > 0 {
-            buf.skip_raw_bytes_chunked()?;
-        }
-
-        // Skip batch error offsets
-        let num_offsets = buf.read_ub4()?;
-        if num_offsets > 0 {
-            buf.skip_raw_bytes_chunked()?;
-        }
-
-        // Skip batch error messages
-        let temp16 = buf.read_ub2()?;
-        if temp16 > 0 {
-            buf.skip_raw_bytes_chunked()?;
-        }
-
-        // Read extended error info
-        let error_num = buf.read_ub4()?;
-        let row_count = buf.read_ub8()?;
-        let more_rows = row_count > 0 || (flags & 0x20) != 0;
-
-        // Read error message if present
-        let error_msg = if error_num != 0 {
-            buf.read_string_with_length()?.unwrap_or_default()
-        } else {
-            String::new()
-        };
-
-        Ok((error_num, error_msg, more_rows))
     }
 
     /// Open a scrollable cursor for bidirectional navigation
@@ -2253,7 +2397,7 @@ impl Connection {
 
         let payload = &response[PACKET_HEADER_SIZE..];
         // Use cursor's columns since Oracle doesn't re-send column metadata for scroll operations
-        let query_result = self.parse_query_response_with_columns(payload, &inner.capabilities, &cursor.columns)?;
+        let query_result = self.parse_query_response_with_columns(payload, &inner.capabilities, &cursor.columns, None)?;
 
         // Use position from Oracle's response (rows_affected contains the row position)
         // For scrollable cursors, Oracle returns the row number in error_info.rowcount
@@ -2407,26 +2551,10 @@ impl Connection {
         let seq_num = inner.next_sequence_number();
         execute_msg.set_sequence_number(seq_num);
         let request = execute_msg.build_request_with_sdu(&inner.capabilities, large_sdu)?;
-        inner.send(&request).await?;
+        self.close_failed_cursor(&mut inner);
+        inner.send_request(&request).await?;
 
-        // Receive and parse response
-        let response = inner.receive().await?;
-        if response.len() <= PACKET_HEADER_SIZE {
-            return Err(Error::Protocol("Empty query response".to_string()));
-        }
-
-        // Check for MARKER packet (indicates error - requires reset protocol)
-        let packet_type = response[4];
-        if packet_type == PacketType::Marker as u8 {
-            // Handle marker reset protocol and get the error packet
-            let error_response = inner.handle_marker_reset().await?;
-            let payload = &error_response[PACKET_HEADER_SIZE..];
-            return self.parse_error_response(payload);
-        }
-
-        // Parse the response to extract columns and rows
-        let payload = &response[PACKET_HEADER_SIZE..];
-        let mut result = self.parse_query_response(payload, &inner.capabilities)?;
+        let mut result = self.receive_rows(&mut inner, &[], None).await?;
 
         // Check if any columns are LOB types that require defines
         let has_lob_columns = result.columns.iter().any(|col| col.is_lob());
@@ -2448,29 +2576,19 @@ impl Connection {
             define_msg.set_sequence_number(seq_num);
 
             let define_request = define_msg.build_request_with_sdu(&inner.capabilities, large_sdu)?;
-            inner.send(&define_request).await?;
+            inner.send_request(&define_request).await?;
 
-            // Receive the re-execute response
-            let define_response = inner.receive().await?;
-            if define_response.len() <= PACKET_HEADER_SIZE {
-                return Err(Error::Protocol("Empty define response".to_string()));
+            // The response with LOB data, using the columns we already know
+            let cursor_id = result.cursor_id;
+            result = self
+                .receive_rows(&mut inner, stmt_with_define.columns(), None)
+                .await?;
+            if result.cursor_id == 0 {
+                result.cursor_id = cursor_id;
             }
-
-            // Check for MARKER packet
-            let packet_type = define_response[4];
-            if packet_type == PacketType::Marker as u8 {
-                let error_response = inner.handle_marker_reset().await?;
-                let payload = &error_response[PACKET_HEADER_SIZE..];
-                return self.parse_error_response(payload);
-            }
-
-            // Parse the response with LOB data, using the columns we already know
-            let payload = &define_response[PACKET_HEADER_SIZE..];
-            result = self.parse_query_response_with_columns(
-                payload,
-                &inner.capabilities,
-                &stmt_with_define.columns(),
-            )?;
+        }
+        if !result.has_more_rows && result.cursor_id != 0 {
+            inner.cursors_to_close.push(result.cursor_id);
         }
 
         Ok(result)
@@ -2492,126 +2610,25 @@ impl Connection {
         execute_msg.set_sequence_number(seq_num);
         let request = execute_msg.build_request_with_sdu(&inner.capabilities, large_sdu)?;
 
-        inner.send(&request).await?;
+        self.close_failed_cursor(&mut inner);
+        inner.send_request(&request).await?;
 
-        // Receive response
-        let mut response = inner.receive().await?;
-        if response.len() <= PACKET_HEADER_SIZE {
-            return Err(Error::Protocol("Empty DML response".to_string()));
-        }
-
-        // Check packet type - handle MARKER packets
-        let packet_type = response[4];
-        if packet_type == PacketType::Marker as u8 {
-            // Need to do reset protocol and then get the actual response
-            // Extract marker type from packet: after header (8 bytes) + data flags (2 bytes) + marker type (1 byte)
-            let marker_type = if response.len() >= PACKET_HEADER_SIZE + 3 {
-                response[PACKET_HEADER_SIZE + 2]
-            } else {
-                1 // Assume BREAK
-            };
-
-            if marker_type == 1 {
-                // BREAK marker - send RESET and wait for response
-                self.send_marker(&mut inner, 2).await?;
-
-                // Wait for RESET marker back or DATA packet with error
-                // The server may send: RESET marker, or BREAK marker followed by DATA, or just close
-                let mut got_reset = false;
-                let mut max_attempts = 5;
-                loop {
-                    match inner.receive().await {
-                        Ok(pkt) => {
-                            if pkt.len() < PACKET_HEADER_SIZE + 1 {
-                                break;
-                            }
-                            let pkt_type = pkt[4];
-                            if pkt_type == PacketType::Marker as u8 {
-                                if pkt.len() >= PACKET_HEADER_SIZE + 3 {
-                                    let mk_type = pkt[PACKET_HEADER_SIZE + 2];
-                                    if mk_type == 2 {
-                                        // Got RESET marker, break out
-                                        got_reset = true;
-                                        break;
-                                    }
-                                    // Got another BREAK marker - server may be acknowledging
-                                    // Keep trying a few times
-                                    max_attempts -= 1;
-                                    if max_attempts == 0 {
-                                        // Give up and return a generic error
-                                        return Err(Error::Protocol(
-                                            "Server rejected operation (multiple BREAK markers)".to_string()
-                                        ));
-                                    }
-                                    continue;
-                                }
-                            } else if pkt_type == PacketType::Data as u8 {
-                                // Got DATA packet - use this as the response (may contain error)
-                                let payload = &pkt[PACKET_HEADER_SIZE..];
-                                return self.parse_dml_response(payload);
-                            } else {
-                                break;
-                            }
-                        }
-                        Err(e) => {
-                            // If we get EOF, the server may have closed the connection
-                            // This can happen with temp LOB binding issues
-                            inner.state = ConnectionState::Closed;
-                            return Err(Error::Protocol(format!(
-                                "Server closed connection during error handling: {}",
-                                e
-                            )));
-                        }
-                    }
-                }
-
-                // After RESET, try to receive DATA packet with error response
-                // Note: Some Oracle servers "quit immediately" after reset without sending
-                // an error packet. In that case, we'll get EOF which is handled below.
-                if got_reset {
-                    loop {
-                        match inner.receive().await {
-                            Ok(pkt) => {
-                                if pkt.len() < PACKET_HEADER_SIZE + 1 {
-                                    // Too short, connection may be closing
-                                    break;
-                                }
-                                let pkt_type = pkt[4];
-                                if pkt_type == PacketType::Marker as u8 {
-                                    // More markers, keep reading
-                                    continue;
-                                } else if pkt_type == PacketType::Data as u8 {
-                                    // Got DATA packet, use this as the response
-                                    response = pkt;
-                                    break;
-                                } else {
-                                    // Unknown packet type, return error
-                                    return Err(Error::Protocol(format!(
-                                        "Unexpected packet type {} after reset",
-                                        pkt_type
-                                    )));
-                                }
-                            }
-                            Err(_e) => {
-                                // EOF after reset is normal - server may close connection
-                                // without sending error details. Return a descriptive error.
-                                inner.state = ConnectionState::Closed;
-                                return Err(Error::OracleError {
-                                    code: 0,
-                                    message: "Server rejected the operation and closed the connection. \
-                                              This may happen when binding a temporary LOB to an INSERT statement. \
-                                              Try using a different approach (e.g., DBMS_LOB procedures).".to_string(),
-                                });
-                            }
-                        }
-                    }
-                }
+        let received = inner
+            .receive_parsed(|payload, caps| {
+                self.parse_dml_response(payload, caps.supports_end_of_response)
+            })
+            .await?;
+        let result = match received {
+            Ok(result) => result,
+            Err(_marker) => {
+                let error_response = inner.handle_marker_reset().await?;
+                self.parse_error_response(&error_response[PACKET_HEADER_SIZE..])?
             }
+        };
+        if result.cursor_id != 0 {
+            inner.cursors_to_close.push(result.cursor_id);
         }
-
-        // Parse the response to extract rows affected (or error)
-        let payload = &response[PACKET_HEADER_SIZE..];
-        self.parse_dml_response(payload)
+        Ok(result)
     }
 
     /// Parse query response to extract columns and rows
@@ -2622,7 +2639,7 @@ impl Connection {
     /// - RowData (7): actual column values
     /// - Error (4): completion status (may contain error or success)
     fn parse_query_response(&self, payload: &[u8], caps: &Capabilities) -> Result<QueryResult> {
-        self.parse_query_response_with_columns(payload, caps, &[])
+        self.parse_query_response_with_columns(payload, caps, &[], None)
     }
 
     /// Parse query response with pre-known columns (for re-execute after define)
@@ -2631,6 +2648,7 @@ impl Connection {
         payload: &[u8],
         caps: &Capabilities,
         known_columns: &[ColumnInfo],
+        last_row: Option<&[Value]>,
     ) -> Result<QueryResult> {
         if payload.len() < 3 {
             return Err(Error::Protocol("Query response too short".to_string()));
@@ -2652,7 +2670,8 @@ impl Connection {
         // When Some, indicates which columns have actual data (bit=1) vs duplicates (bit=0)
         let mut bit_vector: Option<Vec<u8>> = None;
         // Previous row values for copying duplicates
-        let mut previous_row_values: Option<Vec<Value>> = None;
+        let mut previous_row_values: Option<Vec<Value>> = last_row.map(<[Value]>::to_vec);
+        let mut has_more_rows = false;
 
         // Process messages until we hit end of response or run out of data
         while !end_of_response && buf.remaining() > 0 {
@@ -2668,7 +2687,7 @@ impl Connection {
 
                 // RowHeader (6) - header info for rows
                 x if x == MessageType::RowHeader as u8 => {
-                    self.parse_row_header(&mut buf)?;
+                    bit_vector = self.parse_row_header(&mut buf)?;
                 }
 
                 // RowData (7) - actual row values
@@ -2699,6 +2718,8 @@ impl Connection {
                             message: error_msg.unwrap_or_default(),
                         });
                     }
+                    // Error 1403 (no data found) says that the last row has been sent.
+                    has_more_rows = error_code == 0 && cursor_id != 0;
                     end_of_response = true;
                 }
 
@@ -2712,8 +2733,7 @@ impl Connection {
                     // Read call status and end-to-end seq number
                     let _call_status = buf.read_ub4()?;
                     let _end_to_end_seq = buf.read_ub2()?;
-                    // Note: end_of_response only if supports_end_of_response is false
-                    // For now, we assume it's not the end
+                    end_of_response = !caps.supports_end_of_response;
                 }
 
                 // BitVector (21) - column presence bitmap for sparse results
@@ -2729,18 +2749,28 @@ impl Connection {
                     }
                 }
 
+                // End of Response (29)
+                29 => end_of_response = true,
+
+                _ if skip_side_message(&mut buf, msg_type)? => {}
+
                 _ => {
-                    // Unknown message type - break to avoid parsing errors
-                    break;
+                    return Err(Error::Protocol(format!(
+                        "Unexpected message type {msg_type} in a query response"
+                    )));
                 }
             }
+        }
+
+        if !end_of_response {
+            return Err(Error::BufferUnderflow { needed: 1, available: 0 });
         }
 
         Ok(QueryResult {
             columns,
             rows,
             rows_affected: row_count,
-            has_more_rows: false,
+            has_more_rows,
             cursor_id,
         })
     }
@@ -2855,6 +2885,7 @@ impl Connection {
                 x if x == MessageType::Status as u8 => {
                     let _call_status = buf.read_ub4()?;
                     let _end_to_end_seq = buf.read_ub2()?;
+                    end_of_response = !caps.supports_end_of_response;
                 }
 
                 // ImplicitResultset (27) - result sets from DBMS_SQL.RETURN_RESULT
@@ -2863,11 +2894,21 @@ impl Connection {
                     implicit_results = parsed_results;
                 }
 
+                // End of Response (29)
+                29 => end_of_response = true,
+
+                _ if skip_side_message(&mut buf, msg_type)? => {}
+
                 _ => {
-                    // Unknown message type - break to avoid parsing errors
-                    break;
+                    return Err(Error::Protocol(format!(
+                        "Unexpected message type {msg_type} in a PL/SQL response"
+                    )));
                 }
             }
+        }
+
+        if !end_of_response {
+            return Err(Error::BufferUnderflow { needed: 1, available: 0 });
         }
 
         // If no IoVector was received, all params might be IN-only
@@ -2988,22 +3029,24 @@ impl Connection {
     }
 
     /// Parse row header (TNS_MSG_TYPE_ROW_HEADER = 6)
-    fn parse_row_header(&self, buf: &mut ReadBuffer) -> Result<()> {
+    fn parse_row_header(&self, buf: &mut ReadBuffer) -> Result<Option<Vec<u8>>> {
         buf.skip_ub1()?;  // flags
         buf.skip_ub2()?;  // num requests
         buf.skip_ub4()?;  // iteration number
         buf.skip_ub4()?;  // num iters
         buf.skip_ub2()?;  // buffer length
         let num_bytes = buf.read_ub4()? as usize;
-        if num_bytes > 0 {
+        let bit_vector = if num_bytes > 0 {
             buf.skip_ub1()?;  // skip repeated length
-            buf.skip(num_bytes)?;  // bit vector
-        }
+            Some(buf.read_bytes_vec(num_bytes)?)
+        } else {
+            None
+        };
         let num_bytes = buf.read_ub4()? as usize;
         if num_bytes > 0 {
             buf.skip_raw_bytes_chunked()?;  // rxhrid
         }
-        Ok(())
+        Ok(bit_vector)
     }
 
     /// Parse return parameters (TNS_MSG_TYPE_PARAMETER = 8)
@@ -3032,9 +3075,7 @@ impl Connection {
         // num key/value pairs - skip for now
         let num_pairs = buf.read_ub2()?;
         for _ in 0..num_pairs {
-            buf.read_bytes_with_length()?;  // text value
-            buf.read_bytes_with_length()?;  // binary value
-            buf.skip_ub2()?;  // keyword num
+            skip_pair(buf)?;
         }
 
         // registration
@@ -3068,6 +3109,7 @@ impl Connection {
 
         for col in columns {
             let value = self.parse_column_value(buf, col, caps)?;
+            buf.skip_ub4()?; // the length of the value before it was cut, if it was
             values.push(value);
         }
 
@@ -3131,6 +3173,10 @@ impl Connection {
     fn parse_column_value(&self, buf: &mut ReadBuffer, col: &ColumnInfo, caps: &Capabilities) -> Result<Value> {
         use crate::constants::OracleType;
 
+        if col.always_null {
+            return Ok(Value::Null);
+        }
+
         // Handle LOB columns specially - they have a different format
         if col.is_lob() {
             return self.parse_lob_value(buf, col);
@@ -3146,9 +3192,44 @@ impl Connection {
             return self.parse_object_value(buf, col);
         }
 
+        // A physical ROWID comes in its parts, a universal one as bytes
+        if col.oracle_type == OracleType::Rowid && col.described {
+            return match buf.read_u8()? {
+                0 | crate::constants::length::NULL_INDICATOR => Ok(Value::Null),
+                _ => {
+                    let rba = buf.read_ub4()?;
+                    let partition_id = buf.read_ub2()?;
+                    buf.skip_ub1()?;
+                    let block_num = buf.read_ub4()?;
+                    let slot_num = buf.read_ub2()?;
+                    Ok(Value::RowId(crate::types::RowId::new(
+                        rba,
+                        partition_id,
+                        block_num,
+                        slot_num,
+                    )))
+                }
+            };
+        }
+        if col.oracle_type == OracleType::Urowid && col.described {
+            if buf.read_ub4()? == 0 {
+                return Ok(Value::Null);
+            }
+            let bytes = buf.read_bytes_with_length()?.unwrap_or_default();
+            return Ok(match bytes.first() {
+                None => Value::Null,
+                Some(1) => Value::RowId(crate::types::decode_rowid(&bytes)?),
+                Some(_) => Value::String(crate::types::encode_logical_rowid(&bytes[1..])),
+            });
+        }
+
         // Read the value based on the column type
         // First, check if it's NULL
         let data = buf.read_bytes_with_length()?;
+        if matches!(col.oracle_type, OracleType::Long | OracleType::LongRaw) {
+            buf.skip_ub4()?; // null indicator
+            buf.skip_ub4()?; // return code
+        }
 
         match data {
             None => Ok(Value::Null),
@@ -3160,6 +3241,29 @@ impl Connection {
                         // Oracle NUMBER format - decode to string
                         let num = crate::types::decode_oracle_number(&bytes)?;
                         Ok(Value::String(num.value))
+                    }
+                    // National text (NCHAR, NVARCHAR2) comes in the national character set.
+                    OracleType::Varchar | OracleType::Char if col.csfrm == CSFRM_NCHAR => {
+                        Ok(Value::String(decode_utf16_be(&bytes)))
+                    }
+                    OracleType::BinaryFloat => {
+                        // Through its shortest text: 1.1 stays 1.1 as an f64.
+                        let v = crate::types::decode_binary_float(&bytes).to_string();
+                        Ok(Value::Float(v.parse().unwrap_or(f64::NAN)))
+                    }
+                    OracleType::BinaryDouble => {
+                        Ok(Value::Float(crate::types::decode_binary_double(&bytes)))
+                    }
+                    OracleType::BinaryInteger => {
+                        let num = crate::types::decode_oracle_number(&bytes)?;
+                        Ok(Value::String(num.value))
+                    }
+                    OracleType::Boolean => Ok(Value::Boolean(bytes.last() == Some(&1))),
+                    OracleType::IntervalYm => {
+                        Ok(Value::String(crate::types::decode_interval_ym(&bytes)?))
+                    }
+                    OracleType::IntervalDs => {
+                        Ok(Value::String(crate::types::decode_interval_ds(&bytes)?))
                     }
                     OracleType::Varchar | OracleType::Char | OracleType::Long => {
                         let s = String::from_utf8_lossy(&bytes).to_string();
@@ -3232,21 +3336,15 @@ impl Connection {
         use crate::dbobject::{CollectionType, DbObject, DbObjectType};
         use crate::types::decode_collection;
 
-        // Read type OID
-        let toid_len = buf.read_ub4()?;
-        let _toid = if toid_len > 0 {
-            Some(buf.read_bytes_vec(toid_len as usize)?)
-        } else {
-            None
-        };
+        // Read type OID: like the other byte strings, its own length follows the indicator
+        if buf.read_ub4()? > 0 {
+            buf.skip_raw_bytes_chunked()?;
+        }
 
         // Read OID
-        let oid_len = buf.read_ub4()?;
-        let _oid = if oid_len > 0 {
-            Some(buf.read_bytes_vec(oid_len as usize)?)
-        } else {
-            None
-        };
+        if buf.read_ub4()? > 0 {
+            buf.skip_raw_bytes_chunked()?;
+        }
 
         // Read and discard snapshot
         let snapshot_len = buf.read_ub4()?;
@@ -3277,6 +3375,10 @@ impl Connection {
                 // Create a placeholder type based on column info
                 let type_name = col.type_name.clone().unwrap_or_else(|| "UNKNOWN".to_string());
 
+                if type_name == "XMLTYPE" {
+                    return decode_xml(&data);
+                }
+
                 // Try to determine if this is a collection based on the pickle data
                 // The first byte contains flags - check for IS_COLLECTION (0x08)
                 let is_collection = !data.is_empty() && (data[0] & 0x08) != 0;
@@ -3299,9 +3401,8 @@ impl Connection {
                     match decode_collection(&obj_type, &data) {
                         Ok(collection) => Ok(Value::Collection(collection)),
                         Err(e) => {
-                            tracing::warn!("Failed to decode collection: {}, data: {:02x?}", e, &data[..std::cmp::min(20, data.len())]);
-                            // Return raw bytes as fallback
-                            Ok(Value::Bytes(data))
+                            tracing::warn!("Failed to decode collection: {}", e);
+                            Ok(Value::Collection(DbObject::collection(type_name)))
                         }
                     }
                 } else {
@@ -3334,12 +3435,8 @@ impl Connection {
         let num_bytes = buf.read_ub4()?;
 
         if num_bytes == 0 {
-            // For JSON, null is Value::Json(serde_json::Value::Null)
-            if col.oracle_type == OracleType::Json || col.is_json {
-                return Ok(Value::Json(serde_json::Value::Null));
-            }
-            // For VECTOR, null is Value::Null
-            if col.oracle_type == OracleType::Vector {
+            // A NULL is not the JSON value `null`
+            if matches!(col.oracle_type, OracleType::Json | OracleType::Vector) || col.is_json {
                 return Ok(Value::Null);
             }
             return Ok(Value::Lob(LobValue::Null));
@@ -3424,98 +3521,8 @@ impl Connection {
     /// Parse error info message and extract cursor_id
     /// Format per Python's _process_error_info in base.pyx
     fn parse_error_info(&self, buf: &mut ReadBuffer) -> Result<(u32, Option<String>, u16)> {
-        // End of call status
-        let _call_status = buf.read_ub4()?;
-        // End to end seq#
-        buf.skip_ub2()?;
-        // Current row number
-        buf.skip_ub4()?;
-        // Error number (short form)
-        buf.skip_ub2()?;
-        // Array elem error
-        buf.skip_ub2()?;
-        // Array elem error
-        buf.skip_ub2()?;
-        // Cursor ID
-        let cursor_id = buf.read_ub2()?;
-        // Error position
-        let _error_pos = buf.read_sb2()?;
-        // SQL type (19c and earlier)
-        buf.skip_ub1()?;
-        // Fatal?
-        buf.skip_ub1()?;
-        // Flags
-        buf.skip_ub1()?;
-        // User cursor options
-        buf.skip_ub1()?;
-        // UPI parameter
-        buf.skip_ub1()?;
-        // Flags (second)
-        buf.skip_ub1()?;
-        // Rowid (rba, partition_id, skip 1, block_num, slot_num)
-        buf.skip_ub4()?; // rba
-        buf.skip_ub2()?; // partition_id
-        buf.skip_ub1()?; // skip
-        buf.skip_ub4()?; // block_num
-        buf.skip_ub2()?; // slot_num
-        // OS error
-        buf.skip_ub4()?;
-        // Statement number
-        buf.skip_ub1()?;
-        // Call number
-        buf.skip_ub1()?;
-        // Padding
-        buf.skip_ub2()?;
-        // Success iters
-        buf.skip_ub4()?;
-        // oerrdd (logical rowid)
-        let oerrdd_len = buf.read_ub4()?;
-        if oerrdd_len > 0 {
-            buf.skip_raw_bytes_chunked()?;
-        }
-
-        // Batch error codes array
-        let num_batch_errors = buf.read_ub2()?;
-        if num_batch_errors > 0 {
-            buf.skip_ub1()?;  // first byte
-            for _ in 0..num_batch_errors {
-                buf.skip_ub2()?;  // error code
-            }
-        }
-
-        // Batch error row offset array
-        let num_offsets = buf.read_ub4()?;
-        if num_offsets > 0 {
-            buf.skip_ub1()?;  // first byte
-            for _ in 0..num_offsets {
-                buf.skip_ub4()?;  // offset
-            }
-        }
-
-        // Batch error messages array
-        let num_batch_msgs = buf.read_ub2()?;
-        if num_batch_msgs > 0 {
-            buf.skip_ub1()?;  // packed size
-            for _ in 0..num_batch_msgs {
-                buf.skip_ub2()?;  // chunk length
-                buf.read_string_with_length()?;  // message
-                buf.skip(2)?;  // end marker
-            }
-        }
-
-        // Extended error number (UB4)
-        let error_code = buf.read_ub4()?;
-        // Row count (UB8)
-        let _row_count = buf.read_ub8()?;
-
-        // Error message
-        let error_msg = if error_code != 0 {
-            buf.read_string_with_length()?.map(|s| s.trim().to_string())
-        } else {
-            None
-        };
-
-        Ok((error_code, error_msg, cursor_id))
+        let (code, message, cursor_id, _) = self.parse_error_info_with_rowcount(buf)?;
+        Ok((code, message, cursor_id))
     }
 
     /// Parse error response packet (received after marker reset)
@@ -3534,82 +3541,7 @@ impl Connection {
 
         // Check for error message type (4)
         if msg_type == MessageType::Error as u8 {
-            // Parse error info per Python's _process_error_info
-            let _call_status = buf.read_ub4()?;  // end of call status
-            buf.skip_ub2()?;  // end to end seq#
-            buf.skip_ub4()?;  // current row number
-            buf.skip_ub2()?;  // error number (short form)
-            buf.skip_ub2()?;  // array elem error
-            buf.skip_ub2()?;  // array elem error
-            let _cursor_id = buf.read_ub2()?;  // cursor id
-            let _error_pos = buf.read_sb2()?;  // error position
-            buf.skip_ub1()?;  // sql type (19c and earlier)
-            buf.skip_ub1()?;  // fatal?
-            buf.skip_ub1()?;  // flags
-            buf.skip_ub1()?;  // user cursor options
-            buf.skip_ub1()?;  // UPI parameter
-            buf.skip_ub1()?;  // flags
-
-            // Rowid (rba, partition_id, skip 1, block_num, slot_num)
-            buf.skip_ub4()?; // rba
-            buf.skip_ub2()?; // partition_id
-            buf.skip_ub1()?; // skip
-            buf.skip_ub4()?; // block_num
-            buf.skip_ub2()?; // slot_num
-
-            buf.skip_ub4()?;  // OS error
-            buf.skip_ub1()?;  // statement number
-            buf.skip_ub1()?;  // call number
-            buf.skip_ub2()?;  // padding
-            buf.skip_ub4()?;  // success iters
-
-            // oerrdd (logical rowid)
-            let oerrdd_len = buf.read_ub4()?;
-            if oerrdd_len > 0 {
-                buf.skip_raw_bytes_chunked()?;
-            }
-
-            // batch error codes array
-            let num_batch_errors = buf.read_ub2()?;
-            if num_batch_errors > 0 {
-                // Skip batch error data - we don't process it for now
-                buf.skip_ub1()?;  // first byte
-                for _ in 0..num_batch_errors {
-                    buf.skip_ub2()?;  // error code
-                }
-            }
-
-            // batch error row offset array
-            let num_offsets = buf.read_ub4()?;
-            if num_offsets > 0 {
-                buf.skip_ub1()?;  // first byte
-                for _ in 0..num_offsets {
-                    buf.skip_ub4()?;  // offset
-                }
-            }
-
-            // batch error messages array
-            let num_batch_msgs = buf.read_ub2()?;
-            if num_batch_msgs > 0 {
-                // Skip batch error messages
-                buf.skip_ub1()?;  // packed size
-                for _ in 0..num_batch_msgs {
-                    buf.skip_ub2()?;  // chunk length
-                    buf.read_string_with_length()?;  // message
-                    buf.skip(2)?;  // end marker
-                }
-            }
-
-            // Extended error number (UB4)
-            let error_num = buf.read_ub4()?;
-            let _row_count = buf.read_ub8()?;  // row number (extended)
-
-            // Read error message
-            let error_msg = if error_num != 0 {
-                buf.read_string_with_length()?.map(|s| s.trim().to_string())
-            } else {
-                None
-            };
+            let (error_num, error_msg, _, _) = self.parse_error_info_with_rowcount(&mut buf)?;
 
             return Err(Error::OracleError {
                 code: error_num,
@@ -3625,7 +3557,7 @@ impl Connection {
     }
 
     /// Parse DML response to extract rows affected
-    fn parse_dml_response(&self, payload: &[u8]) -> Result<QueryResult> {
+    fn parse_dml_response(&self, payload: &[u8], flagged_end: bool) -> Result<QueryResult> {
         if payload.len() < 3 {
             return Err(Error::Protocol("DML response too short".to_string()));
         }
@@ -3656,8 +3588,8 @@ impl Connection {
                             message: error_msg.unwrap_or_default(),
                         });
                     }
-                    // Only end if server doesn't support end_of_response
                     // Otherwise, continue until we get msg type 29
+                    end_of_response = !flagged_end;
                 }
 
                 // Parameter (8) - return parameters
@@ -3669,6 +3601,7 @@ impl Connection {
                 x if x == MessageType::Status as u8 => {
                     let _call_status = buf.read_ub4()?;
                     let _end_to_end_seq = buf.read_ub2()?;
+                    end_of_response = !flagged_end;
                 }
 
                 // BitVector (21)
@@ -3685,10 +3618,18 @@ impl Connection {
                     end_of_response = true;
                 }
 
+                _ if skip_side_message(&mut buf, msg_type)? => {}
+
                 _ => {
-                    // Unknown message type - continue processing
+                    return Err(Error::Protocol(format!(
+                        "Unexpected message type {msg_type} in a statement response"
+                    )));
                 }
             }
+        }
+
+        if !end_of_response && !flagged_end {
+            return Err(Error::BufferUnderflow { needed: 1, available: 0 });
         }
 
         Ok(QueryResult {
@@ -3717,7 +3658,7 @@ impl Connection {
         // Cursor ID
         let cursor_id = buf.read_ub2()?;
         // Error position
-        let _error_pos = buf.read_sb2()?;
+        let error_pos = buf.read_sb2()?;
         // SQL type (19c and earlier)
         buf.skip_ub1()?;
         // Fatal?
@@ -3729,7 +3670,9 @@ impl Connection {
         // UPI parameter
         buf.skip_ub1()?;
         // Flags (second)
-        buf.skip_ub1()?;
+        if buf.read_u8()? & 0x20 != 0 {
+            self.compile_warning.store(true, Ordering::Relaxed);
+        }
         // Rowid (rba, partition_id, skip 1, block_num, slot_num)
         buf.skip_ub4()?; // rba
         buf.skip_ub2()?; // partition_id
@@ -3786,10 +3729,11 @@ impl Connection {
         // Row count (UB8) - this is the rows affected!
         let row_count = buf.read_ub8()?;
 
-        // Fields added in Oracle Database 20c (TTC field version >= 16)
-        // We always skip these since we support Oracle 20c+
-        buf.skip_ub4()?; // sql_type
-        buf.skip_ub4()?; // server_checksum
+        // Fields added in Oracle Database 20c
+        if self.ttc_field_version.load(Ordering::Relaxed) >= crate::constants::ccap_value::FIELD_VERSION_21_1 {
+            buf.skip_ub4()?; // sql_type
+            buf.skip_ub4()?; // server_checksum
+        }
 
         // Error message
         let error_msg = if error_code != 0 {
@@ -3797,6 +3741,13 @@ impl Connection {
         } else {
             None
         };
+
+        if error_code != 0 {
+            self.error_position.store(i32::from(error_pos), Ordering::Relaxed);
+        }
+        if error_code != 0 && error_code != 1403 {
+            self.failed_cursor.store(cursor_id, Ordering::Relaxed);
+        }
 
         Ok((error_code, error_msg, cursor_id, row_count))
     }
@@ -3837,10 +3788,12 @@ impl Connection {
 
             buf.skip_ub4()?; // max_num_array_elements
             buf.skip_ub8()?; // cont_flags
-            let _oid = buf.read_bytes_with_length()?; // OID
+            if buf.read_ub4()? > 0 {
+                buf.skip_raw_bytes_chunked()?; // OID
+            }
             buf.skip_ub2()?; // version
             buf.skip_ub2()?; // charset_id
-            let _csfrm = buf.read_u8()?; // charset form
+            let csfrm = buf.read_u8()?; // charset form
             let max_size = buf.read_ub4()?;
 
             // For TTC field version >= 12.2 (8), skip oaccolid
@@ -3851,8 +3804,8 @@ impl Connection {
             let _nulls_allowed = buf.read_u8()?;
             buf.skip_ub1()?; // v7 length of name
             let name = buf.read_string_with_ub4_length()?.unwrap_or_default();
-            let _schema = buf.read_string_with_ub4_length()?; // schema
-            let _type_name = buf.read_string_with_ub4_length()?; // type_name
+            let schema = buf.read_string_with_ub4_length()?; // schema
+            let type_name = buf.read_string_with_ub4_length()?; // type_name
             buf.skip_ub2()?; // column position
             buf.skip_ub4()?; // uds_flags
 
@@ -3893,8 +3846,20 @@ impl Connection {
 
             let mut col = ColumnInfo::new(&name, oracle_type);
             col.data_size = if max_size > 0 { max_size } else { buffer_size };
+            col.described = true;
+            // No room for a value (`SELECT NULL`): the server sends none
+            col.always_null = buffer_size == 0
+                && !matches!(
+                    oracle_type,
+                    crate::constants::OracleType::Long
+                        | crate::constants::OracleType::LongRaw
+                        | crate::constants::OracleType::Urowid
+                );
             col.precision = precision as i16;
             col.scale = scale as i16;
+            col.csfrm = csfrm;
+            col.type_schema = schema.filter(|s| !s.is_empty());
+            col.type_name = type_name.filter(|s| !s.is_empty());
             columns.push(col);
         }
 
@@ -4246,32 +4211,33 @@ impl Connection {
 
         // Build and send the request
         let request = lob_msg.build_request(&inner.capabilities, large_sdu)?;
-        inner.send(&request).await?;
+        inner.send_request(&request).await?;
 
-        // Receive and parse response (may span multiple packets for large LOBs)
-        let response = inner.receive_response().await?;
-        if response.len() <= PACKET_HEADER_SIZE {
-            return Err(Error::Protocol("Empty LOB read response".to_string()));
+        // The response may span multiple packets for large LOBs
+        let received = inner
+            .receive_parsed(|payload, caps| {
+                self.parse_lob_read_response(payload, locator, caps.supports_end_of_response)
+            })
+            .await?;
+        match received {
+            Ok(data) => Ok(data),
+            Err(_marker) => {
+                let error_response = inner.handle_marker_reset().await?;
+                let mut buf = ReadBuffer::from_slice(&error_response[PACKET_HEADER_SIZE..]);
+                // Skip data flags
+                buf.skip(2)?;
+                self.parse_lob_error(&mut buf)
+            }
         }
-
-        // Check for MARKER packet (indicates error)
-        let packet_type = response[4];
-        if packet_type == PacketType::Marker as u8 {
-            let error_response = inner.handle_marker_reset().await?;
-            let payload = &error_response[PACKET_HEADER_SIZE..];
-            let mut buf = crate::buffer::ReadBuffer::from_slice(payload);
-            // Skip data flags
-            buf.skip(2)?;
-            return self.parse_lob_error(&mut buf);
-        }
-
-        // Parse LOB data response
-        let payload = &response[PACKET_HEADER_SIZE..];
-        self.parse_lob_read_response(payload, locator)
     }
 
     /// Parse LOB read response
-    fn parse_lob_read_response(&self, payload: &[u8], locator: &LobLocator) -> Result<LobData> {
+    fn parse_lob_read_response(
+        &self,
+        payload: &[u8],
+        locator: &LobLocator,
+        flagged_end: bool,
+    ) -> Result<LobData> {
         use crate::buffer::ReadBuffer;
 
         let mut buf = ReadBuffer::from_slice(payload);
@@ -4282,7 +4248,8 @@ impl Connection {
         let mut lob_data: Option<Vec<u8>> = None;
 
         // Process messages until end of response
-        while buf.remaining() > 0 {
+        let mut end_of_response = false;
+        while !end_of_response && buf.remaining() > 0 {
             let msg_type = buf.read_u8()?;
 
             match msg_type {
@@ -4306,13 +4273,19 @@ impl Connection {
                 // Error/Status message (4) - code 0 means success
                 x if x == MessageType::Error as u8 => {
                     // Parse error info - code 0 means success
-                    if let Ok((code, msg, _)) = self.parse_error_info(&mut buf) {
-                        if code != 0 {
-                            let message = msg.unwrap_or_else(|| "LOB error".to_string());
-                            return Err(Error::OracleError { code, message });
-                        }
-                        // code 0 = success, continue processing
+                    let (code, msg, _) = self.parse_error_info(&mut buf)?;
+                    if code != 0 {
+                        let message = msg.unwrap_or_else(|| "LOB error".to_string());
+                        return Err(Error::OracleError { code, message });
                     }
+                    end_of_response = !flagged_end;
+                }
+
+                // Status (9)
+                x if x == MessageType::Status as u8 => {
+                    buf.skip_ub4()?;
+                    buf.skip_ub2()?;
+                    end_of_response = !flagged_end;
                 }
 
                 // End of response (29)
@@ -4320,12 +4293,17 @@ impl Connection {
                     break;
                 }
 
-                // Skip other message types
+                _ if skip_side_message(&mut buf, msg_type)? => {}
+
                 _ => {
-                    // Try to skip unknown messages
-                    continue;
+                    return Err(Error::Protocol(format!(
+                        "Unexpected message type {msg_type} in a LOB response"
+                    )));
                 }
             }
+        }
+        if !end_of_response && !flagged_end {
+            return Err(Error::BufferUnderflow { needed: 1, available: 0 });
         }
 
         // Convert to appropriate type based on LOB type
@@ -4335,13 +4313,8 @@ impl Connection {
                     Ok(LobData::Bytes(bytes::Bytes::from(data)))
                 } else {
                     // CLOB - decode based on encoding
-                    let text = if locator.uses_var_length_charset() {
-                        // UTF-16 BE encoding
-                        let chars: Vec<u16> = data
-                            .chunks_exact(2)
-                            .map(|c| u16::from_be_bytes([c[0], c[1]]))
-                            .collect();
-                        String::from_utf16_lossy(&chars)
+                    let text = if locator.uses_var_length_charset() || locator.csfrm() == CSFRM_NCHAR {
+                        decode_utf16_be(&data)
                     } else {
                         // UTF-8 encoding
                         String::from_utf8_lossy(&data).to_string()
@@ -5019,22 +4992,7 @@ impl Connection {
     /// Send a marker packet to the server
     /// marker_type: 1=BREAK, 2=RESET, 3=INTERRUPT
     async fn send_marker(&self, inner: &mut ConnectionInner, marker_type: u8) -> Result<()> {
-        let mut packet_buf = WriteBuffer::new();
-
-        // Build MARKER packet header
-        let packet_len = PACKET_HEADER_SIZE + 3; // Header + 3 bytes payload
-        packet_buf.write_u16_be(packet_len as u16)?;
-        packet_buf.write_u16_be(0)?; // Checksum
-        packet_buf.write_u8(PacketType::Marker as u8)?;
-        packet_buf.write_u8(0)?; // Flags
-        packet_buf.write_u16_be(0)?; // Header checksum
-
-        // Marker payload: [1, 0, marker_type] per Python's _send_marker
-        packet_buf.write_u8(1)?;
-        packet_buf.write_u8(0)?;
-        packet_buf.write_u8(marker_type)?;
-
-        inner.send(&packet_buf.freeze()).await
+        inner.send_marker(marker_type).await
     }
 
     async fn send_simple_function_inner(
@@ -5246,8 +5204,7 @@ impl Connection {
             return Err(Error::ConnectionClosed);
         }
 
-        let inner = self.inner.lock().await;
-        if inner.state != ConnectionState::Ready {
+        if self.state().await != ConnectionState::Ready {
             return Err(Error::ConnectionNotReady);
         }
 

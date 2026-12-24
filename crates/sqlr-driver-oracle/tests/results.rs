@@ -1,0 +1,316 @@
+//! What a statement answers: every type, large results, errors with their reason and
+//! place, compile errors and `DBMS_OUTPUT`.
+
+mod support;
+
+use std::sync::Arc;
+
+use sqlr_core::{ColumnKind, Connection, DriverError, ErrorKind, Execution, Value};
+use sqlr_testkit::unique_name;
+
+async fn run(conn: &Arc<dyn Connection>, sql: &str) {
+    conn.relational()
+        .unwrap()
+        .execute(sql)
+        .await
+        .unwrap_or_else(|e| panic!("{sql}: {e:?}"));
+}
+
+async fn failure(conn: &Arc<dyn Connection>, sql: &str) -> DriverError {
+    conn.relational()
+        .unwrap()
+        .execute(sql)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("{sql} must fail"))
+}
+
+/// The columns (name and type) and the rows of a query, read in pages of `page` rows.
+async fn read(
+    conn: &Arc<dyn Connection>,
+    sql: &str,
+    page: usize,
+) -> (Vec<(String, String, ColumnKind)>, Vec<Vec<Value>>) {
+    let Execution::Rows(mut stream) = conn
+        .relational()
+        .unwrap()
+        .execute(sql)
+        .await
+        .unwrap_or_else(|e| panic!("{sql}: {e:?}"))
+    else {
+        panic!("{sql}: no rows");
+    };
+    let columns = stream
+        .columns()
+        .iter()
+        .map(|c| (c.name.clone(), c.type_name.clone(), c.kind))
+        .collect();
+    let mut rows = Vec::new();
+    while let Some(chunk) = stream.next_chunk(page).await.unwrap() {
+        for row in 0..chunk.len() {
+            rows.push(
+                (0..chunk.columns().len())
+                    .map(|col| Value::from_cell(chunk.cell(row, col)))
+                    .collect(),
+            );
+        }
+    }
+    stream.close().await.unwrap();
+    (columns, rows)
+}
+
+fn text(value: &str) -> Value {
+    Value::Text(value.into())
+}
+
+/// Column, declared type, literal, the value read, the type name shown.
+fn samples() -> Vec<(&'static str, &'static str, Value, &'static str)> {
+    let long = "TIMESTAMP '2026-12-24 10:11:12.123456789'";
+    vec![
+        ("NUMBER", "-0.000001", text("-0.000001"), "NUMBER"),
+        ("NUMBER(10,2)", "99.5", text("99.5"), "NUMBER(10,2)"),
+        ("FLOAT", "3.25", text("3.25"), "FLOAT"),
+        ("BINARY_FLOAT", "1.1f", Value::Float(1.1), "BINARY_FLOAT"),
+        (
+            "BINARY_DOUBLE",
+            "-2.5d",
+            Value::Float(-2.5),
+            "BINARY_DOUBLE",
+        ),
+        ("NCHAR(2)", "N'日本'", text("日本"), "NCHAR(2)"),
+        ("NVARCHAR2(20)", "N'Zoë'", text("Zoë"), "NVARCHAR2(20)"),
+        ("CLOB", "'a clob'", text("a clob"), "CLOB"),
+        ("NCLOB", "N'日本'", text("日本"), "NCLOB"),
+        (
+            "RAW(4)",
+            "HEXTORAW('DEAD')",
+            Value::Bytes(vec![0xde, 0xad]),
+            "RAW(4)",
+        ),
+        (
+            "DATE",
+            "DATE '2026-12-24'",
+            text("2026-12-24 00:00:00"),
+            "DATE",
+        ),
+        (
+            "TIMESTAMP(9)",
+            long,
+            text("2026-12-24 10:11:12.123456789"),
+            "TIMESTAMP(9)",
+        ),
+        (
+            "TIMESTAMP WITH TIME ZONE",
+            "TIMESTAMP '2026-01-01 00:30:00 +05:30'",
+            text("2026-01-01 00:30:00.000000 +05:30"),
+            "TIMESTAMP WITH TIME ZONE",
+        ),
+        (
+            "INTERVAL YEAR TO MONTH",
+            "INTERVAL '-3-4' YEAR TO MONTH",
+            text("-03-04"),
+            "INTERVAL YEAR TO MONTH",
+        ),
+        (
+            "INTERVAL DAY TO SECOND",
+            "INTERVAL '5 06:07:08.9' DAY TO SECOND",
+            text("+05 06:07:08.900000"),
+            "INTERVAL DAY TO SECOND",
+        ),
+        ("BOOLEAN", "TRUE", Value::Bool(true), "BOOLEAN"),
+        (
+            "JSON",
+            "JSON('{\"k\":[1,2]}')",
+            text("{\"k\":[1,2]}"),
+            "JSON",
+        ),
+        (
+            "XMLTYPE",
+            "XMLTYPE('<a>t</a>')",
+            text("<a>t</a>\n"),
+            "XMLTYPE",
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn every_type_is_read_and_its_text_can_be_written_back() {
+    sqlr_testkit::skip_container_tests!();
+    let conn = support::connect().await;
+    let name = unique_name("SQLR_TYPES").to_uppercase();
+    let samples = samples();
+    let columns: Vec<String> = samples
+        .iter()
+        .enumerate()
+        .map(|(i, (ty, ..))| format!("c{i} {ty}"))
+        .collect();
+    run(
+        &conn,
+        &format!(
+            "CREATE TABLE {name} (id NUMBER PRIMARY KEY, {})",
+            columns.join(", ")
+        ),
+    )
+    .await;
+    let literals: Vec<&str> = samples.iter().map(|(_, literal, ..)| *literal).collect();
+    run(
+        &conn,
+        &format!("INSERT INTO {name} VALUES (1, {})", literals.join(", ")),
+    )
+    .await;
+    run(&conn, &format!("INSERT INTO {name} (id) VALUES (2)")).await;
+
+    let (columns, rows) = read(&conn, &format!("SELECT * FROM {name} ORDER BY id"), 100).await;
+    for (i, (ty, _, value, shown)) in samples.iter().enumerate() {
+        assert_eq!(&rows[0][i + 1], value, "{ty}");
+        assert_eq!(rows[1][i + 1], Value::Null, "a NULL {ty}");
+        assert_eq!(&columns[i + 1].1, shown);
+    }
+
+    // An edit binds the text a cell shows, whatever the session's date formats are.
+    for (i, (ty, _, value, _)) in samples.iter().enumerate() {
+        if *ty == "XMLTYPE" {
+            continue; // a bind cannot become an XMLTYPE without its constructor
+        }
+        conn.relational()
+            .unwrap()
+            .execute_with(
+                &format!("UPDATE {name} SET c{i} = :1 WHERE id = 2"),
+                std::slice::from_ref(value),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{ty}: {e:?}"));
+    }
+    let (_, rows) = read(&conn, &format!("SELECT * FROM {name} ORDER BY id"), 100).await;
+    for (i, (ty, ..)) in samples.iter().enumerate() {
+        if *ty != "XMLTYPE" {
+            assert_eq!(rows[0][i + 1], rows[1][i + 1], "{ty}");
+        }
+    }
+    run(&conn, &format!("DROP TABLE {name} PURGE")).await;
+}
+
+#[tokio::test]
+async fn a_result_is_read_to_its_end_and_leaves_nothing_behind() {
+    sqlr_testkit::skip_container_tests!();
+    let conn = support::connect().await;
+    let (_, rows) = read(
+        &conn,
+        "SELECT LEVEL n, 'same' s FROM dual CONNECT BY LEVEL <= 1050",
+        200,
+    )
+    .await;
+    assert_eq!(rows.len(), 1050);
+    assert_eq!(rows[1049], [Value::Int(1050), text("same")]);
+
+    // Rows that take many network packets, then another statement.
+    let wide = "SELECT RPAD('x', 4000, 'x') w, LEVEL n FROM dual CONNECT BY LEVEL <= 150";
+    let (_, rows) = read(&conn, wide, 40).await;
+    assert_eq!(rows.len(), 150);
+    assert!(rows.iter().all(|r| r[0] == text(&"x".repeat(4000))));
+    assert_eq!(
+        read(&conn, "SELECT 7 n FROM dual", 10).await.1,
+        [[Value::Int(7)]]
+    );
+}
+
+#[tokio::test]
+async fn statements_do_not_use_up_the_cursors_of_the_session() {
+    sqlr_testkit::skip_container_tests!();
+    let conn = support::connect().await;
+    // The server allows 300 open cursors.
+    for i in 0..350 {
+        // A result left after its first page, and a statement that fails.
+        let sql = format!("SELECT LEVEL + {i} FROM dual CONNECT BY LEVEL <= 500");
+        let Execution::Rows(mut rows) = conn.relational().unwrap().execute(&sql).await.unwrap()
+        else {
+            panic!("no rows");
+        };
+        rows.next_chunk(10).await.unwrap();
+        rows.close().await.unwrap();
+        let e = failure(&conn, &format!("SELECT {i} FROM sqlr_nope")).await;
+        assert!(e.message.starts_with("ORA-00942"), "{i}: {e:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_error_has_its_reason_and_place_and_the_transaction_goes_on() {
+    sqlr_testkit::skip_container_tests!();
+    let conn = support::connect().await;
+    let name = unique_name("SQLR_ERR").to_uppercase();
+    run(
+        &conn,
+        &format!("CREATE TABLE {name} (id NUMBER PRIMARY KEY)"),
+    )
+    .await;
+    run(&conn, conn.relational().unwrap().dialect().begin_sql()).await;
+    run(&conn, &format!("INSERT INTO {name} VALUES (1)")).await;
+
+    let sql = format!("\n  SELECT 'città', nope FROM {name}");
+    let e = failure(&conn, &sql).await;
+    assert_eq!(e.message, "ORA-00904: \"NOPE\": invalid identifier");
+    assert_eq!(e.kind, ErrorKind::Syntax);
+    assert_eq!(e.position, sql.chars().position(|c| c == 'n'));
+
+    // The place of a constraint is not in the text, and its values are a detail.
+    let e = failure(&conn, &format!("INSERT INTO {name} VALUES (1)")).await;
+    assert!(e.message.starts_with("ORA-00001"), "{e:?}");
+    assert!(!e.message.contains("ORA-03301"), "{e:?}");
+    assert!(e.detail.unwrap().contains("already exists"));
+    assert_eq!(e.position, None);
+
+    let (_, rows) = read(&conn, &format!("SELECT COUNT(*) FROM {name}"), 10).await;
+    assert_eq!(rows, [[Value::Int(1)]], "the transaction is still open");
+    run(&conn, "ROLLBACK").await;
+    let (_, rows) = read(&conn, &format!("SELECT COUNT(*) FROM {name}"), 10).await;
+    assert_eq!(rows, [[Value::Int(0)]]);
+    run(&conn, &format!("DROP TABLE {name} PURGE")).await;
+}
+
+#[tokio::test]
+async fn a_program_that_does_not_compile_is_an_error() {
+    sqlr_testkit::skip_container_tests!();
+    let conn = support::connect().await;
+    let name = unique_name("SQLR_BAD").to_uppercase();
+    for sql in [
+        format!("CREATE OR REPLACE PROCEDURE {name} IS BEGIN sqlr_nope; END;"),
+        format!("CREATE OR REPLACE\nPROCEDURE {name} IS\nBEGIN\n  sqlr_nope;\nEND;"),
+        format!("CREATE OR REPLACE PROCEDURE \"SQLR_TEST\".\"{name}\" IS\nBEGIN sqlr_nope; END;"),
+    ] {
+        let e = failure(&conn, &sql).await;
+        assert!(
+            e.message.contains("does not compile")
+                && e.message.contains("'SQLR_NOPE' must be declared"),
+            "{e:?}"
+        );
+        let at = sql.find("sqlr_nope").unwrap();
+        assert_eq!(e.position, Some(at), "{sql}");
+    }
+    run(
+        &conn,
+        &format!("CREATE OR REPLACE PROCEDURE {name} IS BEGIN NULL; END;"),
+    )
+    .await;
+    run(&conn, &format!("DROP PROCEDURE {name}")).await;
+}
+
+#[tokio::test]
+async fn dbms_output_is_a_notice() {
+    sqlr_testkit::skip_container_tests!();
+    let conn = support::connect().await;
+    let db = conn.relational().unwrap();
+    run(
+        &conn,
+        "BEGIN DBMS_OUTPUT.PUT_LINE('città'); DBMS_OUTPUT.PUT_LINE('two'); END;",
+    )
+    .await;
+    assert_eq!(db.take_notices().await, ["città", "two"]);
+    assert!(db.take_notices().await.is_empty());
+    run(
+        &conn,
+        "BEGIN FOR i IN 1..2000 LOOP DBMS_OUTPUT.PUT_LINE('line ' || i); END LOOP; END;",
+    )
+    .await;
+    let lines = db.take_notices().await;
+    assert_eq!((lines.len(), lines[1999].as_str()), (2000, "line 2000"));
+}

@@ -14,7 +14,7 @@ use sqlr_core::{
 use crate::dialect::OracleDialect;
 use crate::errors::connect_error;
 use crate::syntax::oracle_syntax;
-use crate::{browse, catalog, describe, execute, introspect, manifest, map_error};
+use crate::{browse, catalog, describe, execute, introspect, manifest, map_error, program};
 
 pub struct OracleDriver {
     manifest: DriverManifest,
@@ -36,6 +36,8 @@ pub struct OracleConnection {
     version: String,
     service: String,
     dialect: OracleDialect,
+    /// `DBMS_OUTPUT` lines of the last statements, not taken yet.
+    notices: parking_lot::Mutex<Vec<String>>,
     /// The session runs an explicit transaction: the engine opened it with `SET
     /// TRANSACTION` (Manual and Smart modes, applies, imports). Its statements must not
     /// commit on their own.
@@ -89,6 +91,8 @@ fn tx_effect(sql: &str) -> TxEffect {
             }
         }
         [first, second, ..] if first == "SET" && second == "TRANSACTION" => TxEffect::Opens,
+        // What a block or a procedure does is not in the text.
+        [first, ..] if matches!(first.as_str(), "BEGIN" | "DECLARE" | "CALL") => TxEffect::Writes,
         _ if oracle_syntax().classify_script(sql).modifies() => TxEffect::Writes,
         _ => TxEffect::Reads,
     }
@@ -138,7 +142,9 @@ impl Driver for OracleDriver {
         if cfg.value(m, "tls").is_some_and(|v| v == "true") {
             config = config.with_tls().map_err(map_error)?;
         }
-        let conn = OraConnection::connect_with_config(config.clone())
+        // A cached statement would share its cursor with a result that is still open.
+        config.stmtcachesize = 0;
+        let conn = open(&config)
             .await
             .map_err(|e| connect_error(e, &service, by_sid))?;
         let version = server_version(&conn).await;
@@ -148,9 +154,26 @@ impl Driver for OracleDriver {
             version,
             service,
             dialect: OracleDialect,
+            notices: parking_lot::Mutex::default(),
             explicit_transaction: AtomicBool::new(false),
         }))
     }
+}
+
+/// Logs in and prepares the session: `DBMS_OUTPUT` is kept, and dates, times and numbers
+/// are written the way cells show them, so that an edited cell is understood.
+async fn open(config: &Config) -> Result<OraConnection, oracle_rs::Error> {
+    let conn = OraConnection::connect_with_config(config.clone()).await?;
+    for sql in [
+        "ALTER SESSION SET NLS_DATE_FORMAT = 'YYYY-MM-DD HH24:MI:SS' \
+         NLS_TIMESTAMP_FORMAT = 'YYYY-MM-DD HH24:MI:SS.FF' \
+         NLS_TIMESTAMP_TZ_FORMAT = 'YYYY-MM-DD HH24:MI:SS.FF TZH:TZM' \
+         NLS_NUMERIC_CHARACTERS = '.,'",
+        program::ENABLE_OUTPUT,
+    ] {
+        conn.execute(sql, &[]).await?;
+    }
+    Ok(conn)
 }
 
 /// The release (`23.26.0.0.0`): what the login itself reports is the platform. Servers
@@ -172,9 +195,9 @@ impl OracleConnection {
         self.conn.lock().clone()
     }
 
-    /// The connection to use: the current one, or a fresh one when Oracle has closed it (a
-    /// failed statement can leave it unusable without saying so). Losing an explicit
-    /// transaction is reported before the caller can run work in the replacement session.
+    /// The connection to use: the current one, or a fresh one when it was closed or a call
+    /// was given up halfway. Losing an explicit transaction is reported before the caller
+    /// can run work in the replacement session.
     async fn live(&self) -> Result<Arc<OraConnection>, DriverError> {
         let current = self.conn();
         let usable =
@@ -182,7 +205,7 @@ impl OracleConnection {
         if usable {
             return Ok(current);
         }
-        match OraConnection::connect_with_config(self.config.clone()).await {
+        match open(&self.config).await {
             Ok(fresh) => {
                 let fresh = Arc::new(fresh);
                 *self.conn.lock() = fresh.clone();
@@ -202,43 +225,39 @@ impl OracleConnection {
     /// Runs `sql` with the session's autocommit rules. oracle-rs never commits by itself
     /// and the engine sends no COMMIT in Auto mode, so a statement outside an explicit
     /// transaction must commit its own work (spec §7.9: "every statement commits on its
-    /// own"). Successful DDL commits on the server. A failing DDL can commit before its
-    /// execution and close the session, which also ends the explicit transaction.
+    /// own"). DDL ends an explicit transaction, whatever becomes of it: Oracle commits before
+    /// it, but not when it cannot parse the DDL, so the commit is sent on its own.
     async fn run_statement(&self, sql: &str, params: &[Value]) -> Result<Execution, DriverError> {
         let effect = tx_effect(sql);
         let conn = self.live().await?;
+        let committing_ddl = oracle_syntax().is_schema_change(sql);
+        if committing_ddl && self.explicit_transaction.swap(false, Ordering::SeqCst) {
+            conn.commit().await.map_err(map_error)?;
+        }
         let explicit = self.explicit_transaction.load(Ordering::SeqCst);
         let result = self
             .healed(execute::execute(conn.clone(), sql, params).await)
             .await;
-        let committing_ddl = oracle_syntax().is_schema_change(sql);
-        let failed_ddl = result.is_err() && committing_ddl;
-        let failed_ddl_closed_session = failed_ddl
-            && (conn.is_closed() || conn.state().await != oracle_rs::ConnectionState::Ready);
+        // A block, a call or a trigger can write lines, also before it fails.
+        if effect == TxEffect::Writes
+            && !matches!(&result, Err(e) if e.kind == ErrorKind::Connection)
+        {
+            let lines = program::output_lines(&conn).await;
+            self.notices.lock().extend(lines);
+        }
         match &result {
-            Ok(_) => {
-                if committing_ddl {
-                    // Oracle commits before and after DDL whatever the session was doing.
-                    self.explicit_transaction.store(false, Ordering::SeqCst);
-                } else {
-                    match effect {
-                        TxEffect::Opens => self.explicit_transaction.store(true, Ordering::SeqCst),
-                        TxEffect::Ends => self.explicit_transaction.store(false, Ordering::SeqCst),
-                        TxEffect::Reads => {}
-                        TxEffect::Writes if !explicit => {
-                            conn.commit().await.map_err(map_error)?;
-                        }
-                        TxEffect::Writes => {}
-                    }
+            Ok(_) if !committing_ddl => match effect {
+                TxEffect::Opens => self.explicit_transaction.store(true, Ordering::SeqCst),
+                TxEffect::Ends => self.explicit_transaction.store(false, Ordering::SeqCst),
+                TxEffect::Reads => {}
+                TxEffect::Writes if !explicit => {
+                    conn.commit().await.map_err(map_error)?;
                 }
-            }
+                TxEffect::Writes => {}
+            },
+            Ok(_) => {}
             Err(e) if e.kind == ErrorKind::Connection => {
                 self.explicit_transaction.store(false, Ordering::SeqCst)
-            }
-            Err(_) if failed_ddl_closed_session => {
-                // oracle-rs can report failed DDL as a non-connection error even when
-                // the session is closed. The prior transaction cannot continue there.
-                self.explicit_transaction.store(false, Ordering::SeqCst);
             }
             // A failed statement outside an explicit transaction must not leave its
             // transaction (and locks) open, or the next `SET TRANSACTION` is refused.
@@ -250,16 +269,15 @@ impl OracleConnection {
         result
     }
 
-    /// Oracle Free closes the connection on a failed statement, and the library reports that
-    /// as a closed connection: the error's cause is lost and every later call fails. On such
-    /// an error the connection is opened again, so the session carries on; session state (an
-    /// open transaction, `ALTER SESSION` settings) does not survive, and the message says so.
+    /// When the connection is gone it is opened again, so the session carries on; session
+    /// state (an open transaction, `ALTER SESSION` settings) does not survive, and the
+    /// message says so.
     async fn healed<T>(&self, result: Result<T, DriverError>) -> Result<T, DriverError> {
         let mut error = match result {
             Err(e) if e.kind == ErrorKind::Connection => e,
             other => return other,
         };
-        if let Ok(fresh) = OraConnection::connect_with_config(self.config.clone()).await {
+        if let Ok(fresh) = open(&self.config).await {
             *self.conn.lock() = Arc::new(fresh);
             self.explicit_transaction.store(false, Ordering::SeqCst);
             error.message = format!(
@@ -373,6 +391,10 @@ impl RelationalConn for OracleConnection {
     fn introspect(&self) -> Option<&dyn Introspect> {
         Some(self)
     }
+
+    async fn take_notices(&self) -> Vec<String> {
+        std::mem::take(&mut *self.notices.lock())
+    }
 }
 
 #[async_trait::async_trait]
@@ -434,6 +456,7 @@ mod tests {
             config,
             service: "FREEPDB1".into(),
             dialect: OracleDialect,
+            notices: parking_lot::Mutex::default(),
             explicit_transaction: AtomicBool::new(false),
         }
     }
@@ -508,8 +531,10 @@ mod tests {
         assert_eq!(tx_effect("SELECT 1 FROM dual"), TxEffect::Reads);
         assert_eq!(tx_effect("INSERT INTO t VALUES (1)"), TxEffect::Writes);
         assert_eq!(tx_effect("UPDATE t SET a = 1"), TxEffect::Writes);
-        // A PL/SQL block is not a transaction begin, and its DML must be committed.
-        assert_eq!(tx_effect("BEGIN NULL; END;"), TxEffect::Reads);
+        // A PL/SQL block is not a transaction begin, and what it does must be committed,
+        // also when only the procedure it calls writes.
+        assert_eq!(tx_effect("BEGIN add_order; END;"), TxEffect::Writes);
+        assert_eq!(tx_effect("CALL add_order()"), TxEffect::Writes);
         assert_eq!(
             tx_effect("BEGIN INSERT INTO t VALUES (1); END;"),
             TxEffect::Writes

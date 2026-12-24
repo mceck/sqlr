@@ -494,3 +494,23 @@ async fn an_identity_only_insert_template_uses_identity_defaults() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0][0].display().as_ref(), "1");
 }
+
+#[tokio::test]
+async fn a_procedure_that_writes_is_committed_like_a_statement() {
+    sqlr_testkit::skip_container_tests!();
+    let conn = support::connect().await;
+    let other = support::connect().await;
+    let name = unique_name("SQLR_CALL").to_uppercase();
+    run(&conn, &format!("CREATE TABLE {name} (id NUMBER)")).await;
+    run(
+        &conn,
+        &format!("CREATE PROCEDURE {name}_P IS BEGIN INSERT INTO {name} VALUES (1); END;"),
+    )
+    .await;
+    run(&conn, &format!("BEGIN {name}_P; END;")).await;
+    run(&conn, &format!("CALL {name}_P()")).await;
+    let rows = query(&other, &format!("SELECT COUNT(*) FROM {name}")).await;
+    run(&conn, &format!("DROP PROCEDURE {name}_P")).await;
+    drop_table(&conn, &name).await;
+    assert_eq!(rows[0][0].display().as_ref(), "2");
+}

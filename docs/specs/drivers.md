@@ -239,14 +239,19 @@ Every Bundled driver is registered at startup. Installed Sidecar drivers are reg
 
 #### Oracle
 
-- Pure-Rust driver, no Instant Client. Connection form: host (`localhost`), port (1521), service name or SID (`FREEPDB1`), connect by (`service` or `sid`), user (`system`), password; TLS (off). URL scheme `oracle`.
+- Pure-Rust driver (`oracle-rs`), no Instant Client. The copy in `vendor/oracle-rs` has fixes that no release has: large results and requests, fetches after the first 100 rows, cursors that are closed, the reason and place of an error, and the types below. Connection form: host (`localhost`), port (1521), service name or SID (`FREEPDB1`), connect by (`service` or `sid`), user (`system`), password; TLS (off). URL scheme `oracle`.
 - The client library drops the reason of a refused connection or login. The message names what to check: the service or SID, or the user and password.
 - The driver declares no `server_cancel`: Oracle cannot cancel a running statement without closing the connection, and a cancel answers `Unsupported`.
 - Autocommit: outside an explicit transaction (opened by the engine with `SET TRANSACTION READ WRITE` in Manual and Smart modes, applies and imports) each writing statement commits its own work. DDL commits on the server, so a list of DDL statements is not atomic.
 - ORA-00028 (session killed), ORA-01012 (not logged on), ORA-01034, ORA-01089 and ORA-01092 (instance unavailable or shutting down), ORA-02396 (idle time exceeded), ORA-03113, ORA-03114 and ORA-03135 (the channel to the server is gone), ORA-12537 and ORA-12547 are `Connection` errors, so the session is replaced instead of failing every statement.
-- A failed statement can make Oracle close the session without saying so. The driver then opens a fresh connection and carries on; session state (an open transaction, `ALTER SESSION` settings) is lost and the error says so, reported before any work runs in the new session.
-- Rows are prefetched and paged with `OFFSET … FETCH NEXT`.
-- Tree from the `ALL_*` dictionary views: schema → `tables`, `views`, `sequences`, `functions`, `procedures`, `triggers`; tables have `columns`, `indexes`, `triggers`. Only the connection's own pluggable database is browsed.
+- A block and a `CALL` count as writes: only the procedure they run knows what it changes. An explicit transaction is committed before DDL also when Oracle cannot parse it, so that DDL ends it whatever its outcome.
+- When the session is gone, or a call was given up before its answer, the driver opens a fresh connection and carries on; session state (an open transaction, `ALTER SESSION` settings) is lost and the error says so, reported before any work runs in the new session.
+- An error has its `ORA-` text and its place in the statement. Lines that quote the data (ORA-03301, ORA-03302) are its detail. A program that Oracle creates and cannot compile is an error with the first reason of `ALL_ERRORS`.
+- `DBMS_OUTPUT` is on: the lines a statement writes are its notices.
+- The session writes dates, times and numbers the way cells show them (`NLS_DATE_FORMAT` and the like), so the text of a cell can be written back.
+- National text (`NCHAR`, `NVARCHAR2`, `NCLOB`), intervals, `XMLTYPE`, `JSON`, `VECTOR` and ROWIDs are shown as text, `BINARY_FLOAT` and `BINARY_DOUBLE` as numbers. `TIMESTAMP WITH TIME ZONE` keeps its offset; a named region is shown in UTC. Objects and collections are shown as `[collection]`.
+- Rows are read 100 at a time first, then a page at a time from the open cursor.
+- Tree from the `ALL_*` dictionary views: schema → `tables`, `views`, `sequences`, `functions`, `procedures`, `triggers`; tables have `columns`, `indexes`, `triggers`. A materialized view is among the tables and says so; the sequence of an identity column is not listed. Only the connection's own pluggable database is browsed.
 - A whole schema is read for Schema compare in five queries.
 - A routine that does not compile is listed with its status (`INVALID`).
 - Object editing: create, drop and rename tables, views and indexes; alter tables and views; drop functions, procedures, triggers and sequences, which are read as DDL and have no form; DDL is not transactional; no comments; no column reordering.

@@ -139,15 +139,18 @@ async fn tables(
 ) -> Result<Vec<Node>, DriverError> {
     let result = query(
         conn,
-        "SELECT table_name FROM all_tables WHERE owner = :1 ORDER BY table_name",
+        "SELECT t.table_name, NVL2(m.mview_name, 'materialized view', NULL) \
+         FROM all_tables t \
+         LEFT JOIN all_mviews m ON m.owner = t.owner AND m.mview_name = t.table_name \
+         WHERE t.owner = :1 ORDER BY t.table_name",
         &[schema],
     )
     .await?;
     Ok(result
         .rows
         .iter()
-        .filter_map(|r| text(r, 0))
-        .map(|name| node(path, name, NodeKind::Table, true, None))
+        .filter_map(|r| Some((text(r, 0)?, text(r, 1))))
+        .map(|(name, detail)| node(path, name, NodeKind::Table, true, detail))
         .collect())
 }
 
@@ -171,9 +174,11 @@ async fn sequences(
     path: &NodePath,
     schema: &str,
 ) -> Result<Vec<Node>, DriverError> {
+    // Oracle keeps a sequence of its own for each identity column.
     let result = query(
         conn,
-        "SELECT sequence_name FROM all_sequences WHERE sequence_owner = :1 ORDER BY sequence_name",
+        "SELECT sequence_name FROM all_sequences WHERE sequence_owner = :1 \
+         AND sequence_name NOT LIKE 'ISEQ$$\\_%' ESCAPE '\\' ORDER BY sequence_name",
         &[schema],
     )
     .await?;

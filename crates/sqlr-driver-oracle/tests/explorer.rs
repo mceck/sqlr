@@ -586,3 +586,27 @@ async fn routines_triggers_and_sequences_have_their_ddl() {
     let bad = procedures.iter().find(|n| n.name == named("BAD")).unwrap();
     assert_eq!(bad.detail.as_deref(), Some("INVALID"));
 }
+
+#[tokio::test]
+async fn the_sequence_of_an_identity_column_is_not_listed() {
+    sqlr_testkit::skip_container_tests!();
+    let conn = support::connect().await;
+    let name = unique_name("SQLR_ID").to_uppercase();
+    run(
+        &conn,
+        &format!("CREATE TABLE {name} (id NUMBER GENERATED ALWAYS AS IDENTITY)"),
+    )
+    .await;
+    run(&conn, &format!("CREATE SEQUENCE {name}_S")).await;
+    let nodes = conn
+        .browse(&path(&["SQLR_TEST", "sequences"]))
+        .await
+        .unwrap();
+    run(&conn, &format!("DROP TABLE {name} PURGE")).await;
+    run(&conn, &format!("DROP SEQUENCE {name}_S")).await;
+    assert!(nodes.iter().any(|n| n.name == format!("{name}_S")));
+    assert!(
+        !nodes.iter().any(|n| n.name.starts_with("ISEQ$$")),
+        "{nodes:?}"
+    );
+}
