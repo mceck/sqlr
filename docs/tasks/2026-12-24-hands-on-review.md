@@ -74,12 +74,12 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [ ] E5 Context menu of every kind of node, connected and not, read-only
 - [ ] E6 Show empty folders; refresh of each level; refresh after DDL
 - [ ] E7 Table editor, Columns: add, change, rename, delete, reorder, undo, unknown type
-- [ ] E8 Table editor: Indexes, Constraints, Foreign keys, Triggers, Partitions
-- [ ] E9 Table editor: Data, Properties, Permissions, DDL
-- [ ] E10 Preview DDL, Apply, failing Apply, Revert, Refresh with pending edits, open transaction, read-only
-- [ ] E11 View, materialized view, function, procedure, sequence, index, trigger, schema and database editors
-- [ ] E12 New ▸ every kind: valid, invalid, name already taken
-- [ ] E13 Rename, truncate, drop: confirmed, cancelled, failing because of dependents
+- [x] E8 Table editor: Indexes, Constraints, Foreign keys, Triggers, Partitions
+- [x] E9 Table editor: Data, Properties, Permissions, DDL
+- [x] E10 Preview DDL, Apply, failing Apply, Revert, Refresh with pending edits, open transaction, read-only
+- [x] E11 View, materialized view, function, procedure, sequence, index, trigger, schema and database editors
+- [x] E12 New ▸ every kind: valid, invalid, name already taken
+- [x] E13 Rename, truncate, drop: confirmed, cancelled, failing because of dependents
 - [ ] E14 Drop of a database in use: Terminate session, Retry drop
 - [ ] E15 DDL viewer: open, copy, reload, dropped object
 - [ ] E16 Generate SQL: every template on every kind; it runs as written
@@ -160,30 +160,30 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 
 ### Every driver
 
-The same tour on each server. A cell is `✓` when tried and right, `–` when the driver does not have the feature (and the app does not offer it).
+The same tour on each server. A cell is `✓` when tried and right, `✓*` when seen right on an earlier build of this review and not looked at again since, `–` when the driver does not have the feature (and the app does not offer it), `open` when a defect or a state is left (see Findings).
 
 | | SQLite | PostgreSQL | MySQL | MariaDB | SQL Server | Oracle | ClickHouse | DuckDB | MongoDB | Redis | Elastic |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| Form, URL, test, connect | | | | | | | | | | | |
-| Wrong password, server gone, retry | | | | | | | | | | | |
-| Tree: every folder and node | | | | | | | | | | | |
-| Menus of every node | | | | | | | | | | | |
-| Open data, paging, sort, filter | | | | | | | | | | | |
-| Every data type shown | | | | | | | | | | | |
-| Edit, add, delete, apply | | | | | | | | | | | |
-| Error message and position | | | | | | | | | | | |
-| Script, notices, rows affected | | | | | | | | | | | |
-| Stop a running statement | | | | | | | | | | | |
-| Transactions, savepoints | | | | | | | | | | | |
-| Read-only | | | | | | | | | | | |
-| Completion and highlighting | | | | | | | | | | | |
-| Explain, Explain Analyze | | | | | | | | | | | |
-| Object editors, create, drop | | | | | | | | | | | |
-| DDL viewer, Generate SQL | | | | | | | | | | | |
-| Import, export, transfer | | | | | | | | | | | |
-| Dump, restore | | | | | | | | | | | |
-| Compare, ER diagram | | | | | | | | | | | |
-| Administration panels | | | | | | | | | | | |
+| Form, URL, test, connect | ✓ | | | | | | | | ✓ | ✓ | ✓* |
+| Wrong password, server gone, retry | ✓ | | | | | | | | ✓* | ✓* | ✓* |
+| Tree: every folder and node | ✓ | | | | | | | | ✓ | ✓ | ✓ |
+| Menus of every node | ✓ | | | | | | | | ✓ | ✓ | ✓ |
+| Open data, paging, sort, filter | ✓* | | | | | | | | ✓* | ✓ | ✓* |
+| Every data type shown | ✓ | | | | | | | | open | ✓* | open |
+| Edit, add, delete, apply | ✓ | | | | | | | | ✓ | ✓ | ✓* |
+| Error message and position | ✓ | | | | | | | | ✓ | ✓* | ✓ |
+| Script, notices, rows affected | ✓ | | | | | | | | ✓ | – | ✓* |
+| Stop a running statement | ✓ | | | | | | | | ✓ | ✓* | ✓* |
+| Transactions, savepoints | ✓ | | | | | | | | – | – | – |
+| Read-only | ✓ | | | | | | | | ✓ | ✓ | ✓* |
+| Completion and highlighting | ✓ | | | | | | | | ✓ | ✓* | ✓ |
+| Explain, Explain Analyze | ✓ | | | | | | | | – | – | – |
+| Object editors, create, drop | open | | | | | | | | ✓ | ✓* | ✓* |
+| DDL viewer, Generate SQL | ✓ | | | | | | | | – | – | – |
+| Import, export, transfer | ✓ | | | | | | | | ✓* | ✓ | ✓* |
+| Dump, restore | ✓* | | | | | | | | ✓* | – | – |
+| Compare, ER diagram | ✓ | | | | | | | | – | – | – |
+| Administration panels | ✓ | | | | | | | | – | – | – |
 
 #### Only in one driver
 
@@ -196,7 +196,7 @@ The same tour on each server. A cell is `✓` when tried and right, `–` when t
 - [ ] ClickHouse: no transactions, read-only grid and its reason, arrays, tuples, maps, `Nullable`, `LowCardinality`, wide integers, engines, `SETTINGS`, written rows
 - [ ] DuckDB: driver not installed, install, in-memory, file, read-only file, nested types, reading a CSV and a Parquet file, transactions
 - [ ] MongoDB: install, `find`, chains, `aggregate`, counts, writes, `runCommand`, unsupported syntax and its position, table, tree and JSON views, edit, insert and delete a document, wrong JSON, indexes, views, system collections, dump and restore, server with login
-- [ ] Redis: databases, prefixes, each value type, edit, add and remove elements, TTL, rename, new key, delete several, more than 10,000 keys, console, read-only, server with login
+- [x] Redis: databases, prefixes, each value type, edit, add and remove elements, TTL, rename, new key, delete several, more than 10,000 keys, console, read-only, server with login
 - [ ] Elasticsearch: indices, aliases, data streams, search with paging, aggregations, bulk, ES|QL and SQL, versions 7 and 8, login, three views, edit and delete, wrong request and its error
 - [ ] Snowflake, SAP HANA, Db2, H2 and generic JDBC: form, required fields, URL and the failure of a connection; there is no server to test against
 
@@ -314,3 +314,19 @@ Ticked when fixed.
 - [x] A refused Drop said "other objects depend on it" without naming them, closed the question and left the user to start again to choose Cascade. Failed single statements said "Statement 1 of 1 failed".
 - [x] An editor left open on an object renamed or dropped in the explorer kept the old name and then showed a bare "not found" stuck to the window's edge; the renamed row lost its selection.
 - [x] A new index or trigger opened with a red error, showed its name twice and had its Table field out of line with the others.
+- [x] MariaDB: an edit of a result over a derived table was prepared for the table named like its alias.
+- [x] Elasticsearch: saving a document found by a partial search dropped its other fields.
+- [x] An empty password could not replace a refused saved one.
+- [x] PostgreSQL before 18: a generated column made in the form was written as virtual and refused.
+- [x] A run on a server that went away said that the connection is up.
+- [x] Documents stopped at the first page, could not be edited from the table, and stayed editable in a read-only session.
+- [x] Oracle: results were cut, some types missing, Stop did not reach the server; SQL Server ids and lengths were lost in a load; ClickHouse offered an import that cannot run.
+- [x] A comparison reported constraint names that the server had made up.
+- [ ] SQLite: renaming a column, changing its type and adding a column in one Apply fails on a table with a partial index, view or trigger that names the column (rolled back; the rename alone works).
+- [ ] SQLite: a rebuild that also deletes a column does not name it in the question.
+- [ ] MongoDB: collections cannot be created or renamed from the menus; UUIDs show as base64; the Tree view has no keyboard; a failed Fetch more replaces the documents already loaded; after the driver process dies each tab fails once.
+- [ ] Elasticsearch: saving does not check whether the document changed meanwhile; numbers above signed 64 bits show as text; the tree does not refresh after a script creates an index.
+- [ ] MongoDB, Redis: "Connected" while the server is gone, until something is run.
+- [ ] Redis: a New key draft is lost when the name is taken; Escape drops the focus of the console.
+- [ ] The Delete key does nothing on selected rows; on a document tab Explain, Format SQL, Commit and Rollback look enabled; a restored active tab is not scrolled into view.
+- [ ] No New sequence on MariaDB, no folder for MySQL events, no functions in completion; a dump replaces a file without asking.
