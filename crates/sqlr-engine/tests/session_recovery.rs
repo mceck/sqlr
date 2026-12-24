@@ -239,7 +239,11 @@ fn a_write_after_an_open_result_whose_connection_died_runs_on_a_new_one() {
     let key = engine.session("c", Some(1));
     let open = engine.execute_in(&key, None, "select big".into(), 100);
     assert_eq!(settled(&engine, open), QueryStatus::Ready { more: true });
-    assert_eq!(fake.connects().len(), 2, "explorer and tab");
+    // The explorer connects by itself, and may be the slower of the two.
+    assert!(
+        wait_until(TIMEOUT, || fake.connects().len() == 2),
+        "explorer and tab"
+    );
 
     // Closing the open result finds the connection gone before the write reaches it.
     let write = engine.execute_in(&key, None, "insert into t values (1)".into(), 100);

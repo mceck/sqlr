@@ -44,7 +44,7 @@ pub use kv::{ConsoleSnapshot, KvKeys, KvValue};
 pub use library::{HistoryChannel, HistoryView};
 pub use objects::{ApplyOptions, DdlReport, DdlStepOutcome, Masking};
 pub use registry::DriverRegistry;
-pub use result::{QueryId, QueryResult, QueryStatus};
+pub use result::{QueryId, QueryResult, QueryStatus, outcome_text};
 pub use script::{OutputLine, ScriptId, ScriptOnError, ScriptState};
 pub use session::{LoadState, SessionKey, SessionStatus, Slot};
 pub use sqlr_registry::{InstalledDriver, ManualInspection, ReleaseSource};

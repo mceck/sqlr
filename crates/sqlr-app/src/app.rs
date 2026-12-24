@@ -197,6 +197,8 @@ pub struct SqlrApp {
     pub(crate) next_tab: u64,
     /// Closed tabs Reopen closed tab opens again, most recent last (this session only).
     pub(crate) closed_tabs: Vec<crate::closed_tabs::ClosedTab>,
+    /// The active tab of each group whose title was brought into sight.
+    revealed_tabs: std::collections::HashSet<u64>,
     /// Keeps the open tabs on disk for the next start.
     pub(crate) open_tabs: crate::open_tabs::OpenTabs,
     pub(crate) show_value_panel: bool,
@@ -396,6 +398,7 @@ impl SqlrApp {
             dock: DockState::new(Vec::new()).with_translations(dock_texts()),
             next_tab: 0,
             closed_tabs: Vec::new(),
+            revealed_tabs: Default::default(),
             open_tabs,
             show_value_panel: false,
             choose_connection: false,
@@ -1091,6 +1094,43 @@ impl SqlrApp {
         self.value_ui(ui);
     }
 
+    /// Scrolls the strip of each group whose active tab changed until its title is in
+    /// sight: with more tabs than fit, a new one opens beyond the edge.
+    fn reveal_active_tabs(
+        &mut self,
+        ctx: &egui::Context,
+        active: std::collections::HashSet<u64>,
+        titles: &HashMap<u64, egui::Rect>,
+    ) {
+        /// The room of the "+" button, at the right end of the strip.
+        const ADD_BUTTON: f32 = 24.0;
+        let known = std::mem::replace(&mut self.revealed_tabs, active);
+        for (_, leaf) in self.dock.iter_leaves_mut() {
+            let Some(key) = leaf.tabs.get(leaf.active.0).map(|t| t.key) else {
+                continue;
+            };
+            if known.contains(&key) {
+                continue;
+            }
+            let Some(title) = titles.get(&key) else {
+                // Not drawn yet: next frame.
+                self.revealed_tabs.remove(&key);
+                continue;
+            };
+            let (left, right) = (leaf.rect.left(), leaf.rect.right() - ADD_BUTTON);
+            let shift = if title.left() < left {
+                left - title.left()
+            } else if title.right() > right {
+                // A title wider than the strip shows its start.
+                (right - title.right()).max(left - title.left())
+            } else {
+                continue;
+            };
+            leaf.scroll += shift;
+            ctx.request_repaint();
+        }
+    }
+
     fn tabs(&mut self, ui: &mut egui::Ui) {
         if self.dock.iter_all_tabs().next().is_none() {
             self.welcome_ui(ui);
@@ -1143,6 +1183,7 @@ impl SqlrApp {
             palette: theme::palette(ui.ctx()),
             icon_font: theme::fonts::icons(ui.ctx(), icons::SIZE),
             commands: Vec::new(),
+            title_rects: HashMap::new(),
         };
         DockArea::new(&mut self.dock)
             .style(theme::dock_style(ui.ctx()))
@@ -1151,10 +1192,14 @@ impl SqlrApp {
             // It sits beside "+" and closes every tab; the tab menu has it by name.
             .show_leaf_close_all_buttons(false)
             .show_inside(ui, &mut viewer);
+        let active = std::mem::take(&mut viewer.active);
+        let titles = std::mem::take(&mut viewer.title_rects);
+        let commands = std::mem::take(&mut viewer.commands);
+        self.reveal_active_tabs(ui.ctx(), active, &titles);
         // Grids outside the tabs (previews, dialogs) use the global formats.
         sqlr_ui::set_data_formats(ui.ctx(), self.formats.global().clone());
         // Applied with no result guard held: some of these lock the result.
-        for command in std::mem::take(&mut viewer.commands) {
+        for command in commands {
             match command {
                 TabCommand::FetchMore(q) => self.engine.fetch_more(q),
                 TabCommand::OpenResultTable { tab, q } => self.open_result_table(tab, q),

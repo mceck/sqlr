@@ -24,6 +24,7 @@ use sqlr_ui::theme::{self, Spacing};
 use sqlr_ui::{AdminPanel, SessionsAction, sql_view};
 
 use crate::app::{SqlrApp, tab_mut};
+use crate::closed_tabs::ClosedTab;
 use crate::objects::AfterApply;
 
 /// An administration tab's content. It always lives boxed in its dock tab, so the
@@ -183,6 +184,11 @@ pub(crate) struct AdminUi {
 impl SqlrApp {
     /// Opens (or focuses) an administration panel of `conn`, connected or connecting.
     pub(crate) fn open_admin(&mut self, conn: &str, panel: AdminPanel) {
+        if self.wake_restored(
+            |t| matches!(t, ClosedTab::Admin { conn: c, panel: p } if c == conn && *p == panel),
+        ) {
+            return;
+        }
         if let Some(path) = self.dock.find_tab_from(|t| {
             t.admin
                 .as_ref()

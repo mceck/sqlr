@@ -113,7 +113,8 @@ impl Scripts {
 struct Settled {
     status: QueryStatus,
     rows: usize,
-    affected: Option<u64>,
+    /// What it did, when it returned no rows.
+    outcome: Option<String>,
     ms: u128,
     messages: Vec<RunMessage>,
 }
@@ -272,8 +273,8 @@ impl Shared {
                 }
                 QueryStatus::Cancelled => was_cancelled = true,
                 _ => {
-                    let what = match end.affected {
-                        Some(n) => format!("{} affected", sqlr_core::counted(n, "row")),
+                    let what = match end.outcome {
+                        Some(outcome) => outcome,
                         None => {
                             s.results.push((i, q));
                             sqlr_core::counted(end.rows, "row")
@@ -332,7 +333,7 @@ impl Shared {
         Some(Settled {
             status: r.status.clone(),
             rows: r.rows.row_count(),
-            affected: r.affected,
+            outcome: r.affected.map(|n| crate::result::outcome_text(&r.sql, n)),
             ms: r.elapsed.as_millis(),
             messages: r.messages.clone(),
         })

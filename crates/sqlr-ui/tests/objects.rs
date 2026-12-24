@@ -211,6 +211,66 @@ fn the_forms_show_only_what_the_database_has() {
 
 /// What the server would refuse is said before Apply.
 #[test]
+fn properties_offer_the_options_the_driver_declares() {
+    use sqlr_core::ObjectOption;
+    let mut editing = editing(true);
+    editing.comments = false;
+    editing.forms.options = Some(vec![
+        ObjectOption::new(&[ObjectKind::Table], "engine", "Engine", "InnoDB", &[]),
+        ObjectOption::new(&[ObjectKind::Table], "strict", "Strict", "", &["true"]),
+        ObjectOption::new(&[ObjectKind::Table], "parts", "Partition by", "", &[]).create_only(),
+        ObjectOption::new(&[ObjectKind::View], "check", "Check option", "", &["LOCAL"]),
+    ]);
+    let mut def = orders(&["id"]);
+    def.options = vec![("odd".into(), "kept".into())];
+    let mut h = harness(def, editing);
+    h.get_by_label("Properties").click();
+    h.run_steps(2);
+    assert!(h.query_by_label("Add option").is_none());
+    assert!(
+        h.query_by_label("Check option").is_none(),
+        "a view's option"
+    );
+    // One the driver does not declare stays, and shows.
+    h.get_by_label("odd");
+    h.get_by_label("kept");
+    let parts = h.get(By::new().role(Role::TextInput).label("Partition by"));
+    assert!(parts.accesskit_node().is_disabled());
+
+    h.get(By::new().role(Role::CheckBox).label("Strict"))
+        .click();
+    h.run_steps(2);
+    h.get(By::new().role(Role::TextInput).label("Engine"))
+        .click();
+    h.run_steps(2);
+    h.event(Event::Text("MyISAM".into()));
+    h.run_steps(2);
+    let changes = h.state_mut().state.changes().to_vec();
+    let [SchemaChange::SetOptions { options, .. }] = &changes[..] else {
+        panic!("{changes:?}");
+    };
+    let mut options = options.clone();
+    options.sort();
+    assert_eq!(
+        options,
+        [
+            ("engine".to_string(), Some("MyISAM".to_string())),
+            ("strict".to_string(), Some("true".to_string())),
+        ]
+    );
+}
+
+#[test]
+fn an_object_that_cannot_change_says_what_to_do() {
+    let mut fixed = editing(true);
+    fixed.alter.clear();
+    let h = harness(orders(&["id"]), fixed);
+    h.get_by_label(
+        "You can rename or drop it here. To change this table, run your own statement in an editor tab.",
+    );
+}
+
+#[test]
 fn an_empty_check_or_trigger_cannot_be_applied() {
     let mut own = editing(true);
     own.create.push(ObjectKind::Trigger);

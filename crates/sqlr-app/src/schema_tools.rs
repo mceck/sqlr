@@ -11,6 +11,7 @@ use sqlr_ui::theme::Spacing;
 use sqlr_ui::{ErAction, ErView, er_canvas, er_measure};
 
 use crate::app::{SqlrApp, tab_mut};
+use crate::closed_tabs::ClosedTab;
 use crate::transfer_dialogs::FileAsk;
 
 impl SqlrApp {
@@ -378,6 +379,12 @@ impl SqlrApp {
     ) {
         if !self.is_live(conn) {
             self.connect(conn);
+        }
+        if self.wake_restored(|t| {
+            matches!(t, ClosedTab::Er { conn: c, database: d, schema: s, tables: of }
+                if c == conn && *d == database && *s == schema && *of == tables)
+        }) {
+            return;
         }
         if let Some(path) =
             self.er_diagram_tab(conn, database.as_deref(), &schema, tables.as_deref())

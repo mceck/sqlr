@@ -60,6 +60,18 @@ fn harness(rows: usize, more: bool) -> Harness<'static, App> {
     h
 }
 
+#[test]
+fn an_empty_result_says_so() {
+    harness(0, false).get_by_label("No rows");
+    // Rows may still come.
+    assert!(harness(0, true).query_by_label("No rows").is_none());
+
+    let mut h = harness(0, false);
+    h.state_mut().state.where_filter = "id > 10".into();
+    h.run_steps(2);
+    h.get_by_label("No rows match the filter");
+}
+
 fn click(h: &mut Harness<'static, App>, pos: Pos2) {
     for pressed in [true, false] {
         h.event(Event::PointerButton {
@@ -307,7 +319,7 @@ fn copy_event_copies_selected_cell_text() {
 
 #[test]
 fn grid_renders_bytes_and_null_italic() {
-    assert_eq!(cell_display(Cell::Bytes(&[1, 2])), "0x0102… (2 bytes)");
+    assert_eq!(cell_display(Cell::Bytes(&[1, 2])), "0x0102 (2 bytes)");
     let long: Vec<u8> = (0..40).collect();
     let shown = cell_display(Cell::Bytes(&long));
     assert_eq!(
@@ -350,7 +362,7 @@ fn grid_renders_bytes_and_null_italic() {
             },
         );
     h.run_steps(2);
-    h.get_by_label("0x0102… (2 bytes)");
+    h.get_by_label("0x0102 (2 bytes)");
     h.get_by_label("NULL");
     // JSON is compacted to one line.
     h.get_by_label("{\"a\":1}");

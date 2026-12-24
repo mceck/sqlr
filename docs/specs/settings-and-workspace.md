@@ -281,7 +281,7 @@ Results, pending edits and transactions belong to the closed tab and end with it
 
 **Open tabs across restarts.** The open tabs come back when sqlr starts again, in their order and with the same tab active. What is kept is the recipe Reopen closed tab uses, so an Editor or document tab gets its title, Connection, database and text back, and Results, pending edits and secrets are never written. Blank text tabs, an object still being created and the arrangement in split groups are not kept.
 
-- Nothing runs and nothing connects at startup. Text tabs are ready at once and connect on their first run. Any other tab says it is from the last session and offers **Connect and open**; it also opens by itself when it is shown while its Connection is live. A failed connection shows its message there with **Try again**.
+- Nothing runs and nothing connects at startup. Text tabs are ready at once and connect on their first run. Any other tab says it is from the last session and offers **Connect and open**; it also opens by itself when it is shown while its Connection is live, and when the user opens the same object, DDL, diagram or panel, so it never opens twice. A failed connection shows its message there with **Try again**.
 - A text tab whose Connection was deleted keeps its text without a Connection. Other tabs of a deleted Connection are dropped.
 - The tabs are written two seconds after a change and once more when sqlr closes, so a crash loses at most the last seconds of typing. A write that fails is told once.
 - The first window owns the file. A second window opened meanwhile neither restores tabs nor saves its own.

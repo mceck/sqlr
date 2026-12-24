@@ -11,16 +11,16 @@ use sqlr_core::{
 
 use crate::theme::{self, Spacing};
 
-const COLOR_PRESETS: [[u8; 3]; 6] = [
-    [0xd9, 0x4f, 0x4f],
-    [0xe0, 0x93, 0x3a],
-    [0xd8, 0xc2, 0x4a],
-    [0x5a, 0xb0, 0x5a],
-    [0x4a, 0x8f, 0xd8],
-    [0x9a, 0x6a, 0xd8],
+const COLOR_PRESETS: [(&str, [u8; 3]); 6] = [
+    ("Red", [0xd9, 0x4f, 0x4f]),
+    ("Orange", [0xe0, 0x93, 0x3a]),
+    ("Yellow", [0xd8, 0xc2, 0x4a]),
+    ("Green", [0x5a, 0xb0, 0x5a]),
+    ("Blue", [0x4a, 0x8f, 0xd8]),
+    ("Purple", [0x9a, 0x6a, 0xd8]),
 ];
 /// The label column of the form, so every field starts at the same x.
-const LABEL_WIDTH: f32 = 96.0;
+pub const FORM_LABEL_WIDTH: f32 = 132.0;
 
 /// The width a full-width field takes in its row: everything left after the label column.
 fn field_width(ui: &egui::Ui) -> f32 {
@@ -239,7 +239,10 @@ impl FormState {
         for field in &manifest.fields {
             let value = self.field_value(field).trim();
             if value.is_empty() {
-                if field.required {
+                // The engine opens no tunnel without them.
+                let ssh =
+                    matches!(field.key.as_str(), "ssh_host" | "ssh_user") && is_shown(self, field);
+                if field.required || ssh {
                     errors.push(format!("{} is required", field.label));
                 }
             } else {
@@ -479,20 +482,46 @@ impl FormState {
 }
 
 /// A row of the form: a fixed-width caption on the left, the field on the right, as in the
-/// Connection dialog.
-fn labeled(ui: &mut egui::Ui, caption: &str, add: impl FnOnce(&mut egui::Ui)) {
+/// Connection dialog. The caption names the control `add` returns, and is returned.
+pub fn form_row(
+    ui: &mut egui::Ui,
+    caption: &str,
+    add: impl FnOnce(&mut egui::Ui) -> Option<egui::Response>,
+) -> egui::Response {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = Spacing::M;
-        ui.allocate_ui_with_layout(
-            vec2(LABEL_WIDTH, ui.spacing().interact_size.y),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.set_min_width(LABEL_WIDTH);
-                ui.label(caption);
-            },
-        );
-        add(ui);
-    });
+        let label = ui
+            .allocate_ui_with_layout(
+                vec2(FORM_LABEL_WIDTH, ui.spacing().interact_size.y),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_width(FORM_LABEL_WIDTH);
+                    ui.add(egui::Label::new(caption).truncate())
+                },
+            )
+            .inner;
+        if let Some(control) = add(ui)
+            && !caption.is_empty()
+        {
+            control.labelled_by(label.id);
+        }
+        label
+    })
+    .inner
+}
+
+/// Whether `field` has a say with what the form holds now: the SSH fields follow the
+/// tunnel's switch and its authentication.
+fn is_shown(state: &FormState, field: &FieldSpec) -> bool {
+    let value = |key: &str| state.values.get(key).map_or("", |v| v.trim());
+    match field.key.as_str() {
+        "ssh_enabled" => true,
+        key if key.starts_with("ssh_") && value("ssh_enabled") != "true" => false,
+        "ssh_password" => !matches!(value("ssh_auth"), "key" | "agent"),
+        "ssh_key_path" | "ssh_key_passphrase" => value("ssh_auth") == "key",
+        "ssh_jump_port" | "ssh_jump_user" => !value("ssh_jump_host").is_empty(),
+        _ => true,
+    }
 }
 
 /// A field with its caption on the left; a checkbox keeps the caption in the label column so
@@ -503,7 +532,7 @@ fn field_edit(
     field: &FieldSpec,
     focus: bool,
 ) -> FormAction {
-    let caption = if field.required {
+    let caption = if field.required || matches!(field.key.as_str(), "ssh_host" | "ssh_user") {
         format!("{} *", field.label)
     } else {
         field.label.clone()
@@ -524,86 +553,96 @@ fn field_edit(
     };
     match &field.ty {
         FieldType::Bool => {
-            labeled(ui, &caption, |ui| {
-                let mut checked = value == "true";
-                if ui.checkbox(&mut checked, "").changed() {
-                    *value = checked.to_string();
+            let mut checked = value == "true";
+            let before = checked;
+            let label = form_row(ui, &caption, |ui| {
+                let check = ui.add(egui::Checkbox::without_text(&mut checked));
+                let on = checked;
+                check.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, &caption)
+                });
+                Some(check)
+            });
+            // The caption is far from the box: a click on it counts too.
+            if label.interact(Sense::click()).clicked() {
+                checked = !checked;
+            }
+            if checked != before {
+                *value = checked.to_string();
+            }
+        }
+        FieldType::Port | FieldType::Number => {
+            form_row(ui, &caption, |ui| {
+                let response = focused(crate::text_menu::text_edit(
+                    ui,
+                    TextEdit::singleline(value).desired_width(96.0),
+                ));
+                if response.changed() {
+                    value.retain(|c| c.is_ascii_digit());
+                    if field.ty == FieldType::Port {
+                        value.truncate(5);
+                    }
                 }
+                Some(response)
             });
         }
-        FieldType::Port | FieldType::Number => labeled(ui, &caption, |ui| {
-            let response = focused(crate::text_menu::text_edit(
-                ui,
-                TextEdit::singleline(value).desired_width(96.0),
-            ));
-            if response.changed() {
-                value.retain(|c| c.is_ascii_digit());
-                if field.ty == FieldType::Port {
-                    value.truncate(5);
-                }
-            }
-        }),
-        FieldType::Password => labeled(ui, &caption, |ui| {
-            let width = field_width(ui);
-            focused(crate::text_menu::text_edit_secret(
-                ui,
-                TextEdit::singleline(value)
-                    .password(!show_secrets)
-                    .desired_width(width),
-            ));
-        }),
-        FieldType::File { .. } => labeled(ui, &caption, |ui| {
-            ui.horizontal(|ui| {
+        FieldType::Password => {
+            form_row(ui, &caption, |ui| {
                 let width = field_width(ui);
-                focused(crate::text_menu::text_edit(
+                Some(focused(crate::text_menu::text_edit_secret(
                     ui,
-                    TextEdit::singleline(value).desired_width(width - 88.0),
-                ));
-                if ui.button("Browse…").clicked() {
-                    action = FormAction::PickFile {
-                        key: field.key.clone(),
-                    };
-                }
+                    TextEdit::singleline(value)
+                        .password(!show_secrets)
+                        .desired_width(width),
+                )))
             });
-        }),
+        }
+        FieldType::File { .. } => {
+            form_row(ui, &caption, |ui| {
+                ui.horizontal(|ui| {
+                    let width = field_width(ui);
+                    let path = focused(crate::text_menu::text_edit(
+                        ui,
+                        TextEdit::singleline(value).desired_width(width - 88.0),
+                    ));
+                    if ui.button("Browse…").clicked() {
+                        action = FormAction::PickFile {
+                            key: field.key.clone(),
+                        };
+                    }
+                    Some(path)
+                })
+                .inner
+            });
+        }
         FieldType::Choice(options) => {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = Spacing::M;
-                let label = ui
-                    .allocate_ui_with_layout(
-                        vec2(LABEL_WIDTH, ui.spacing().interact_size.y),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.set_min_width(LABEL_WIDTH);
-                            ui.label(&caption)
-                        },
-                    )
-                    .inner;
+            form_row(ui, &caption, |ui| {
                 let selected = options
                     .iter()
                     .find(|(v, _)| v == value)
                     .map_or(value.as_str(), |(_, l)| l.as_str())
                     .to_string();
-                egui::ComboBox::from_id_salt(("connection_form_choice", &field.key))
+                let combo = egui::ComboBox::from_id_salt(("connection_form_choice", &field.key))
                     .selected_text(selected)
                     .width(field_width(ui) - 8.0)
                     .show_ui(ui, |ui| {
                         for (v, l) in options {
                             ui.selectable_value(value, v.clone(), l);
                         }
-                    })
-                    .response
-                    .labelled_by(label.id);
+                    });
+                Some(combo.response)
             });
         }
-        FieldType::Text => labeled(ui, &caption, |ui| {
-            let edit = TextEdit::singleline(value).desired_width(field_width(ui));
-            if field.secret && !show_secrets {
-                focused(crate::text_menu::text_edit_secret(ui, edit.password(true)));
-            } else {
-                focused(crate::text_menu::text_edit(ui, edit));
-            }
-        }),
+        FieldType::Text => {
+            form_row(ui, &caption, |ui| {
+                let edit = TextEdit::singleline(value).desired_width(field_width(ui));
+                Some(if field.secret && !show_secrets {
+                    focused(crate::text_menu::text_edit_secret(ui, edit.password(true)))
+                } else {
+                    focused(crate::text_menu::text_edit(ui, edit))
+                })
+            });
+        }
     }
     action
 }
@@ -615,10 +654,10 @@ fn url_box(ui: &mut egui::Ui, state: &mut FormState, manifest: &DriverManifest) 
         ui.spacing_mut().item_spacing.x = Spacing::M;
         let label = ui
             .allocate_ui_with_layout(
-                vec2(LABEL_WIDTH, ui.spacing().interact_size.y),
+                vec2(FORM_LABEL_WIDTH, ui.spacing().interact_size.y),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    ui.set_min_width(LABEL_WIDTH);
+                    ui.set_min_width(FORM_LABEL_WIDTH);
                     ui.label("URL")
                 },
             )
@@ -652,7 +691,7 @@ fn url_box(ui: &mut egui::Ui, state: &mut FormState, manifest: &DriverManifest) 
     });
     let note = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
         ui.horizontal(|ui| {
-            ui.add_space(LABEL_WIDTH + Spacing::M);
+            ui.add_space(FORM_LABEL_WIDTH + Spacing::M);
             add(ui);
         });
     };
@@ -677,7 +716,7 @@ fn color_picker(ui: &mut egui::Ui, color: &mut Option<[u8; 3]>) {
         {
             *color = None;
         }
-        for preset in COLOR_PRESETS {
+        for (name, preset) in COLOR_PRESETS {
             let (rect, response) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
             let fill = Color32::from_rgb(preset[0], preset[1], preset[2]);
             ui.painter().circle_filled(rect.center(), 7.0, fill);
@@ -688,7 +727,11 @@ fn color_picker(ui: &mut egui::Ui, color: &mut Option<[u8; 3]>) {
                     egui::Stroke::new(1.5, ui.visuals().strong_text_color()),
                 );
             }
-            if response.clicked() {
+            let selected = *color == Some(preset);
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, name)
+            });
+            if response.on_hover_text(name).clicked() {
                 *color = Some(preset);
             }
         }
@@ -702,23 +745,26 @@ pub fn connection_identity(ui: &mut egui::Ui, state: &mut FormState, manifest: &
         .unwrap_or_else(|| "e.g. Development database".to_string());
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = Spacing::M;
-        labeled(ui, "Name", |ui| {
-            crate::text_menu::text_edit(
+        form_row(ui, "Name", |ui| {
+            Some(crate::text_menu::text_edit(
                 ui,
                 TextEdit::singleline(&mut state.name)
                     .hint_text(hint)
                     .desired_width(field_width(ui)),
-            );
+            ))
         });
-        labeled(ui, "Folder", |ui| {
-            crate::text_menu::text_edit(
+        form_row(ui, "Folder", |ui| {
+            Some(crate::text_menu::text_edit(
                 ui,
                 TextEdit::singleline(&mut state.group)
                     .hint_text("Optional")
                     .desired_width(field_width(ui)),
-            );
+            ))
         });
-        labeled(ui, "Color", |ui| color_picker(ui, &mut state.color));
+        form_row(ui, "Color", |ui| {
+            color_picker(ui, &mut state.color);
+            None
+        });
     });
 }
 
@@ -766,6 +812,9 @@ pub fn connection_form_body(
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = Spacing::M;
         for field in manifest.fields.iter().filter(|f| f.group == tab) {
+            if !is_shown(state, field) {
+                continue;
+            }
             let a = field_edit(ui, state, field, focus.is_some_and(|f| f.key == field.key));
             if a != FormAction::None {
                 action = a;
@@ -821,10 +870,12 @@ pub fn connection_form_body(
         });
     }
 
-    if manifest.fields.iter().any(|f| f.secret) {
+    let secret = |f: &FieldSpec| f.secret && f.group == tab && is_shown(state, f);
+    if manifest.fields.iter().any(secret) {
         ui.add_space(Spacing::S);
-        labeled(ui, "", |ui| {
+        form_row(ui, "", |ui| {
             ui.checkbox(&mut state.show_secrets, "Show secrets");
+            None
         });
     }
 
@@ -840,7 +891,7 @@ pub fn connection_form_body(
         let error = theme::palette(ui.ctx()).error;
         for message in &errors {
             ui.horizontal(|ui| {
-                ui.add_space(LABEL_WIDTH + Spacing::M);
+                ui.add_space(FORM_LABEL_WIDTH + Spacing::M);
                 ui.colored_label(error, message);
             });
         }

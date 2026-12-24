@@ -20,6 +20,7 @@ use sqlr_ui::theme::{self, Spacing};
 use sqlr_ui::{ObjectEditorAction, TreeAction, kind_label, sql_view, template_label};
 
 use crate::app::{SqlrApp, tab_mut};
+use crate::closed_tabs::ClosedTab;
 use crate::confirm::{ConfirmSpec, confirm_modal, confirmation, prompt_lines};
 use blocked_database::{DatabaseDrop, DatabaseDropDialog};
 use create::CreateDialog;
@@ -302,6 +303,11 @@ impl SqlrApp {
         let Some(editing) = self.editing_for(conn) else {
             return;
         };
+        if self.wake_restored(|t| {
+            matches!(t, ClosedTab::Object { conn: c, object: o, .. } if c == conn && *o == object)
+        }) {
+            return;
+        }
         if let Some(path) = self.dock.find_tab_from(|t| {
             t.object
                 .as_ref()
@@ -328,6 +334,11 @@ impl SqlrApp {
         refresh: Vec<NodePath>,
         page: Option<sqlr_ui::ObjectSubTab>,
     ) {
+        if self.wake_restored(|t| {
+            matches!(t, ClosedTab::Object { conn: c, object: o, .. } if c == conn && *o == object)
+        }) {
+            return;
+        }
         if let Some(path) = self.dock.find_tab_from(|t| {
             t.object
                 .as_ref()

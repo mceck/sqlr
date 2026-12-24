@@ -112,6 +112,8 @@ fn settings_lists_connections_grouped_by_folder_and_changes_their_access() {
         });
         harness.run_steps(2);
     }
+    // The page glides to a stop: a click while it moves lands beside the button.
+    harness.run_steps(60);
     harness.get_by_label("work-db: Write").click();
     harness.run_steps(3);
     assert_eq!(
@@ -136,11 +138,15 @@ fn settings_lists_connections_grouped_by_folder_and_changes_their_access() {
     }
 
     harness.get_by_label("work-db: None").click();
+    // The listing that confirms the first change may still be on its way: it shows Write
+    // until the one of this change follows.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     harness.run_steps(3);
-    assert_eq!(
-        harness.state().agent_access_for_tests("c2"),
-        AgentAccess::None
-    );
+    while harness.state().agent_access_for_tests("c2") != AgentAccess::None {
+        assert!(std::time::Instant::now() < deadline, "access was not reset");
+        harness.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 #[test]

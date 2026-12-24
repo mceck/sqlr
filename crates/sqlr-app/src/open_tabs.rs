@@ -54,6 +54,8 @@ pub(crate) struct RestoredTab {
     pub tab: ClosedTab,
     /// Opening it did not work: the user has to ask again.
     failed: bool,
+    /// It is being opened: [`SqlrApp::wake_restored`] leaves it alone.
+    opening: bool,
 }
 
 /// The thread that writes the file. It ends when `jobs` is dropped, and `errors` closes
@@ -242,7 +244,11 @@ impl SqlrApp {
             tab => {
                 let conn = tab.conn().map(str::to_string);
                 let key = self.new_tab(Some(saved.title), conn, "");
-                self.tab(key)?.restored = Some(Box::new(RestoredTab { tab, failed: false }));
+                self.tab(key)?.restored = Some(Box::new(RestoredTab {
+                    tab,
+                    failed: false,
+                    opening: false,
+                }));
                 Some(key)
             }
         }
@@ -350,6 +356,34 @@ impl SqlrApp {
         self.open_tabs = OpenTabs::new(&self.data_dir);
     }
 
+    fn set_opening(&mut self, key: u64, opening: bool) {
+        if let Some(restored) = self.tab(key).and_then(|t| t.restored.as_deref_mut()) {
+            restored.opening = opening;
+        }
+    }
+
+    /// Opens the restored tab that stands for what the user is opening, if there is one, so
+    /// it does not open twice. True when that tab has to wait for its connection: it is in
+    /// front, and the caller has nothing left to do.
+    pub(crate) fn wake_restored(&mut self, same: impl Fn(&ClosedTab) -> bool) -> bool {
+        let key = self
+            .dock
+            .iter_all_tabs()
+            .map(|(_, t)| t)
+            .find(|t| {
+                t.restored
+                    .as_ref()
+                    .is_some_and(|r| !r.opening && same(&r.tab))
+            })
+            .map(|t| t.key);
+        let Some(key) = key else {
+            return false;
+        };
+        self.focus_tab(key);
+        self.open_restored(key, true);
+        self.tab(key).is_some_and(|t| t.restored.is_some())
+    }
+
     /// Opens what the restored tab `key` stands for, connecting first. `asked` is a click;
     /// otherwise the tab opens because its connection is live.
     pub(crate) fn open_restored(&mut self, key: u64, asked: bool) {
@@ -380,7 +414,9 @@ impl SqlrApp {
             return;
         }
         let before = self.next_tab;
+        self.set_opening(key, true);
         self.open_closed(tab);
+        self.set_opening(key, false);
         let opened = self.next_tab;
         if opened == before {
             if self.active_key() == Some(key) {

@@ -229,7 +229,35 @@ fn rich_manifest() -> DriverManifest {
                 Some("disable"),
                 "TLS",
             ),
+            rich_field(
+                "ssh_enabled",
+                "Use SSH tunnel",
+                FieldType::Bool,
+                Some("false"),
+                "SSH",
+            ),
             rich_field("ssh_host", "SSH host", FieldType::Text, None, "SSH"),
+            rich_field(
+                "ssh_auth",
+                "Authentication",
+                FieldType::Choice(vec![
+                    ("password".into(), "Password".into()),
+                    ("key".into(), "Key file".into()),
+                ]),
+                Some("password"),
+                "SSH",
+            ),
+            FieldSpec {
+                secret: true,
+                ..rich_field(
+                    "ssh_password",
+                    "SSH password",
+                    FieldType::Password,
+                    None,
+                    "SSH",
+                )
+            },
+            rich_field("ssh_key_path", "Private key", FieldType::Text, None, "SSH"),
             rich_field(
                 "timeout",
                 "Timeout",
@@ -279,11 +307,49 @@ fn form_groups_as_tabs() {
     assert!(h.query_by_label("SSH host").is_none());
     h.get_by_label("SSH").click();
     h.run_steps(2);
-    h.get_by_label("SSH host");
+    h.get_by_label("Use SSH tunnel");
     assert!(h.query_by_label("Host").is_none());
     // A single group shows no tabs.
     let h = harness("db");
     assert!(h.query_by_label("Main").is_none());
+}
+
+/// The tunnel's fields come with its switch, and only the ones its authentication uses.
+#[test]
+fn ssh_fields_follow_the_switch_and_the_authentication() {
+    let mut h = rich_harness();
+    h.get_by_label("SSH").click();
+    h.run_steps(2);
+    for hidden in [
+        "SSH host *",
+        "Authentication",
+        "SSH password",
+        "Show secrets",
+    ] {
+        assert!(h.query_by_label(hidden).is_none(), "{hidden}");
+    }
+    h.get_by_label("Use SSH tunnel").click();
+    h.run_steps(2);
+    // The caption names the field.
+    let host = h.get_by_label("SSH host *");
+    assert_eq!(
+        host.accesskit_node().role(),
+        egui::accesskit::Role::TextInput
+    );
+    h.get_by_label("SSH password");
+    h.get_by_label("Show secrets");
+    assert!(h.query_by_label("Private key").is_none());
+    // The engine opens no tunnel without a host.
+    let app = h.state();
+    let errors = app.state.validate(&app.manifest);
+    assert!(errors.contains(&"SSH host is required".to_string()));
+    h.state_mut()
+        .state
+        .values
+        .insert("ssh_auth".into(), "key".into());
+    h.run_steps(2);
+    h.get_by_label("Private key");
+    assert!(h.query_by_label("SSH password").is_none());
 }
 
 #[test]

@@ -895,6 +895,10 @@ fn object_editor_body(
             // A fixed id: with an automatic one the fields would become other fields, and the
             // one being typed in would lose the focus, when a line above comes or goes.
             let page = egui::UiBuilder::new().id(ui.id().with(("object_page", tab)));
+            if !state.is_new() && !editing.alter.contains(&kind) {
+                caption(ui, &fixed_note(kind, editing));
+                ui.add_space(Spacing::S);
+            }
             let response = ui.scope_builder(page, |ui| {
                 ui.add_enabled_ui(editable, |ui| content(ui, state, tab, editing, ctx))
                     .inner
@@ -920,6 +924,23 @@ fn object_editor_body(
     action
 }
 
+/// Why the fields of an existing object of `kind` are off, and what to do instead.
+fn fixed_note(kind: ObjectKind, editing: &ObjectEditing) -> String {
+    let word = kind.keyword().to_lowercase();
+    let mut can = Vec::new();
+    if editing.rename.contains(&kind) {
+        can.push("rename");
+    }
+    if editing.drop.contains(&kind) {
+        can.push("drop");
+    }
+    let can = match can.as_slice() {
+        [] => String::new(),
+        verbs => format!("You can {} it here. ", verbs.join(" or ")),
+    };
+    format!("{can}To change this {word}, run your own statement in an editor tab.")
+}
+
 /// The form of an editable sub-tab.
 fn content(
     ui: &mut egui::Ui,
@@ -928,7 +949,8 @@ fn content(
     editing: &ObjectEditing,
     ctx: &ObjectEditorContext,
 ) -> Option<ObjectEditorAction> {
-    let column_order = state.is_new() || editing.column_order;
+    let is_new = state.is_new();
+    let column_order = is_new || editing.column_order;
     let ObjectEditorState {
         after,
         column,
@@ -981,7 +1003,7 @@ fn content(
         (ObjectSubTab::Partitions, ObjectDef::Table(t)) => {
             properties::partitions_tab(ui, t, attach, ctx)
         }
-        (ObjectSubTab::Properties, def) => properties::properties_tab(ui, def, editing),
+        (ObjectSubTab::Properties, def) => properties::properties_tab(ui, def, editing, is_new),
         (ObjectSubTab::Definition, ObjectDef::View(v)) => view::view_tab(ui, v, editing, ctx),
         (ObjectSubTab::Definition, ObjectDef::Routine(r)) => routine::routine_tab(ui, r, ctx),
         (ObjectSubTab::Definition, ObjectDef::Sequence(s)) => {

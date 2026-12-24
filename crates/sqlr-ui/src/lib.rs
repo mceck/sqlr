@@ -66,8 +66,8 @@ pub use editor::{
 };
 pub use er_canvas::{ColumnsShown, ErAction, ErView, er_canvas, er_measure};
 pub use form::{
-    FormAction, FormState, TestStatus, connection_form, connection_form_body,
-    connection_form_status, connection_identity,
+    FORM_LABEL_WIDTH, FormAction, FormState, TestStatus, connection_form, connection_form_body,
+    connection_form_status, connection_identity, form_row,
 };
 pub use grid::{
     CellEditError, CopyFormat, DocTableState, EditBuffer, EditError, GridAction, GridInput,

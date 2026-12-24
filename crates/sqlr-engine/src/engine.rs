@@ -4278,8 +4278,8 @@ fn outcome_message(r: &QueryResult) -> RunMessage {
         (_, Some(n)) => RunMessage::new(
             MessageLevel::Info,
             format!(
-                "{line} · {} affected · {ms} ms",
-                sqlr_core::counted(n, "row")
+                "{line} · {} · {ms} ms",
+                crate::result::outcome_text(&r.sql, n)
             ),
         ),
         (status, None) => {

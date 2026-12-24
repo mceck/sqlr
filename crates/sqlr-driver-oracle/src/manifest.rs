@@ -69,6 +69,7 @@ fn forms() -> sqlr_core::EditingForms {
         deferrable: false,
         on_update: Vec::new(),
         on_delete: list(&["NO ACTION", "CASCADE", "SET NULL"]),
+        options: Some(Vec::new()),
         ..Default::default()
     }
 }

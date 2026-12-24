@@ -101,6 +101,22 @@ fn forms() -> sqlr_core::EditingForms {
         trigger_single_event: true,
         trigger_per_statement: false,
         trigger_action: "UPDATE orders SET total = 0 WHERE id = NEW.id;".into(),
+        options: Some(vec![
+            sqlr_core::ObjectOption::new(
+                &[ObjectKind::Table],
+                "strict",
+                "Strict",
+                "Refuses a value of another type than its column's",
+                &["true"],
+            ),
+            sqlr_core::ObjectOption::new(
+                &[ObjectKind::Table],
+                "without_rowid",
+                "Without rowid",
+                "Stores the rows in the primary key; the table needs one",
+                &["true"],
+            ),
+        ]),
         ..Default::default()
     }
 }

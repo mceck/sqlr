@@ -23,90 +23,182 @@ The tests drive the app's loop but nobody had gone through every feature in the 
 
 ## Checklist
 
-Each line is ticked after the feature was used in the running app, not after reading its code.
+A line is ticked only after the feature was used in the running app and **every state it names** was seen to be right, not after reading its code or its tests. An earlier version of this list had one line per area and ticked it after the normal case, mostly on SQLite; those ticks were withdrawn, and each line below is tried on the current code.
+
+Every surface is also looked at for: empty, loading, error, disabled (with its reason), read-only, cancelled, disconnected, very long names and texts, many rows, a narrow window, the light theme, and the keyboard alone.
 
 ### Workspace
 
-- [ ] Welcome screen, empty and with recent connections
-- [ ] Toolbar, breadcrumb, status bar, toasts
-- [x] Tabs: open, close, reorder, split, reopen, close all
-- [x] Session restore after quitting
-- [ ] Command palette and Go to a table
-- [ ] Native menu bar
-- [ ] Narrow window and UI scale
-- [ ] Light theme
+- [ ] W1 Welcome: first start, with recent connections (one, many, a long name), without sidecar drivers, narrow
+- [ ] W2 Toolbar: connection chip (none, selected, connecting, connected, failed), buttons enabled and disabled with their tooltips, narrow window
+- [ ] W3 Breadcrumb: connection, database, schema, object; copying; a tab without a connection
+- [ ] W4 Status bar: each connection state, rows and time, selection of one and many cells, sum, stopped early, transaction, running export with Cancel
+- [ ] W5 Toasts: success, error, long text, several at once, an action in them, closing
+- [ ] W6 Tabs: open, close, reorder, split, close others, reopen, more tabs than fit, rename, dirty marks
+- [ ] W7 Closing with pending work: edits, open transaction, running query, running job, several at once
+- [ ] W8 Session restore: every kind of tab, split layout, a tab whose connection was deleted
+- [ ] W9 Command palette: search, no match, disabled commands, shortcuts shown, connections
+- [ ] W10 Go to a table: recent objects, closed connection, loading, no match, long names, views
+- [ ] W11 Native menu bar: every entry, enabled state, agreement with the in-window menus
+- [ ] W12 Side panels: explorer, value, history hidden and shown, resized, remembered
+- [ ] W13 UI scale 0.75, 1.5 and 2; smallest window
+- [ ] W14 Light theme and System theme on every main surface; accent color
+- [ ] W15 Command line: open a file, a URL, a wrong argument
 
 ### Connections
 
-- [ ] New connection: form, URL, test, save, save and connect
-- [ ] Edit, duplicate, delete, copy URL
-- [ ] Folders, order, drag
-- [ ] Failed connection and wrong password
-- [ ] Demo database
-- [ ] Import and export of connections
-- [ ] Profiles
+- [ ] C1 New connection by form, for every driver: defaults, required fields, port out of range, alignment, order of Tab
+- [ ] C2 Connection URL: every scheme, password moved to its field, unknown parameter, wrong scheme, malformed
+- [ ] C3 Test connection: running, success with version, failure, cancelled, required fields empty
+- [ ] C4 Save; Save and connect; Save password off
+- [ ] C5 Changing driver in the form keeps what is common; drafts of several connections; Discard changes
+- [ ] C6 Edit a connected connection; rename; color; profile; agent access
+- [ ] C7 Duplicate, delete (with tabs open), copy URL
+- [ ] C8 Folders: create, nest, rename, delete with content, drag connection and folder, move from the menu
+- [ ] C9 Failed connection: refused port, unknown host, wrong database, wrong password then the right one, timeout, cancelled; Retry, Edit, Details, Copy error
+- [ ] C10 Lost connection while idle, while running and with an open transaction; the server comes back
+- [ ] C11 SSH: password, key, agent, jump host, unknown and changed host key, wrong login
+- [ ] C12 TLS: each mode, missing file, untrusted certificate
+- [ ] C13 Demo database: first time, again, reset
+- [ ] C14 Import from every client, with a wrong file, with nothing to import, with duplicates
+- [ ] C15 Export in every format, with and without credentials
+- [ ] C16 Profiles: edit, reset, add, delete one in use
+- [ ] C17 Vault: password asked, saved once it works, vault that cannot be read
 
 ### Explorer and objects
 
-- [x] Tree, filter, refresh, keyboard
-- [x] Context menus of connection, schema, folder, table, view, index
-- [x] Table editor: columns, keys, indexes, preview, apply
-- [x] Create, rename, truncate, drop
-- [x] DDL viewer and Generate SQL
+- [ ] E1 Tree: expand, collapse, loading, empty, failed and Retry, long names, counts, thousands of tables
+- [ ] E2 Keyboard: arrows, Home, End, Enter, F2, and who has the keys after a click elsewhere
+- [ ] E3 Filter: match, no match, clear, objects not loaded yet
+- [ ] E4 Double-click on every kind of node
+- [ ] E5 Context menu of every kind of node, connected and not, read-only
+- [ ] E6 Show empty folders; refresh of each level; refresh after DDL
+- [ ] E7 Table editor, Columns: add, change, rename, delete, reorder, undo, unknown type
+- [ ] E8 Table editor: Indexes, Constraints, Foreign keys, Triggers, Partitions
+- [ ] E9 Table editor: Data, Properties, Permissions, DDL
+- [ ] E10 Preview DDL, Apply, failing Apply, Revert, Refresh with pending edits, open transaction, read-only
+- [ ] E11 View, materialized view, function, procedure, sequence, index, trigger, schema and database editors
+- [ ] E12 New ▸ every kind: valid, invalid, name already taken
+- [ ] E13 Rename, truncate, drop: confirmed, cancelled, failing because of dependents
+- [ ] E14 Drop of a database in use: Terminate session, Retry drop
+- [ ] E15 DDL viewer: open, copy, reload, dropped object
+- [ ] E16 Generate SQL: every template on every kind; it runs as written
 
-### Query
+### Query editor
 
-- [ ] Typing, completion, format, comment, find and replace, multiple cursors
-- [x] Run statement, selection, script; stop
-- [x] Errors and their position
-- [ ] Commit modes, transaction, savepoints
-- [ ] Confirmations and read-only
-- [x] History and snippets
-- [x] Explain and Explain Analyze
+- [ ] Q1 Typing, selection, word moves, long lines, large file, paste of a large text
+- [ ] Q2 Undo and redo by groups; undo of cursors
+- [ ] Q3 Pairs, auto-indent, indent and outdent, line commands, comment
+- [ ] Q4 Format: statement, script, selection, invalid SQL, each formatting setting
+- [ ] Q5 Find and replace: case, whole word, no match, replace one and all, wrap
+- [ ] Q6 Multiple cursors: click, above and below, line ends, next and all occurrences
+- [ ] Q7 Completion: keyword, table, alias member, schema, quoted names, loading, no connection, Tab, Enter, Esc
+- [ ] Q8 Run target and statement tint: caret, selection, blank line, comment, `;` in a string, function body
+- [ ] Q9 Parameters (`:name`): asked, remembered, cancelled, NULL, in a script
+- [ ] Q10 Error underline: position, long statement, gone after an edit
+- [ ] Q11 Soft wrap, line numbers, font size
+- [ ] Q12 History: search, filter, reopen, insert, copy, save as snippet, clear, empty; statements with secrets left out
+- [ ] Q13 Snippets: new, edit, delete, folder, scope, search, insert, open in new tab, empty
+
+### Execution
+
+- [ ] X1 Run statement, selection, script; no connection; connection still connecting
+- [ ] X2 Stop: before the first row, while fetching, a script; a server that does not answer
+- [ ] X3 Script: stops at an error, goes on, output, several results, many results
+- [ ] X4 Messages and notices; rows affected; warnings
+- [ ] X5 Commit modes Auto, Manual, Smart: switch, switch with an open transaction
+- [ ] X6 Commit, Rollback, Savepoint, Rollback to; a failed transaction
+- [ ] X7 Read-only: switch, refused write, results not editable
+- [ ] X8 Confirm writes and destructive statements: confirmed, cancelled; Production profile
+- [ ] X9 Idle transaction timeout and its warning
+- [ ] X10 Per-tab session and shared session; database of the tab
+- [ ] X11 Explain and Explain Analyze: plan, warnings, hot path, raw text, error, a statement that cannot be explained
 
 ### Results
 
-- [x] Paging, fetch all, sort, filter
-- [x] Selection, copy, copy as, paste
-- [x] Inline edit, add, delete, undo, apply, conflict
-- [x] Value panel
-- [x] Export
+- [ ] R1 Grid: no rows, one row, many columns, very long and multi-line values, NULL, empty text
+- [ ] R2 Paging, Load all rows, row limit, memory limit, custom fetch size
+- [ ] R3 Sort: local and on the server, by keyboard; no order
+- [ ] R4 Filter: valid, invalid, no match, completion, clear, with a sort, from a cell
+- [ ] R5 Selection: cell, range, row, column, several areas, all, by keyboard
+- [ ] R6 Copy, and Copy as every format; large copy; cancelled
+- [ ] R7 Column resize, fit, order kept after a new run
+- [ ] R8 Inline edit of every type; NULL, default, invalid value, multi-line, long text
+- [ ] R9 Add, duplicate and delete rows; paste cells; paste as new rows
+- [ ] R10 Undo, redo, revert cells, discard; preview; apply; failing apply; row changed elsewhere
+- [ ] R11 Read-only results and the reason given in each case
+- [ ] R12 Value panel: text, JSON, XML, binary, image, array, geometry; edit; wrap; large value
+- [ ] R13 Export: each format and option, file exists, all rows, cancelled, folder not writable
 
 ### Tools
 
-- [x] Import a file
-- [x] Transfer
-- [x] Generate data
-- [x] Compare schemas
-- [x] ER diagram
-- [x] Dump and restore
-- [x] Operations panel
-- [ ] Administration: sessions, users, server properties
+- [ ] T1 Import: CSV, TSV, JSON, JSON Lines, XLSX, Parquet; wrong file, empty file, mapping, new table, upsert, rejected rows
+- [ ] T2 Transfer: between every pair of families once; same connection; query source; new table; presets
+- [ ] T3 Transfer and import: progress, cancel, run in background, failure in the middle
+- [ ] T4 Generate data: each generator, foreign keys, unique columns, preview
+- [ ] T5 Compare schemas: equal, different, filters, migration script, different drivers refused
+- [ ] T6 ER diagram: none, one, many tables, drag, relayout, export, refresh, failure
+- [ ] T7 Dump: each format, options, tool missing, wrong executable, cancelled, file exists
+- [ ] T8 Restore: each format, objects that exist, hints and retries, cancelled
+- [ ] T9 Operations: running, finished, failed, cancel, details, empty
+- [ ] T10 Users and roles: list, new, edit, privileges, drop, no rights
+- [ ] T11 Sessions and locks: refresh, pause, filter, cancel query, terminate, a blocking tree
+- [ ] T12 Server properties: search, edit, database sizes, table statistics
 
-### Settings and help
+### Settings, help, agents
 
-- [ ] Every Settings section, search, levels
-- [ ] Keymap
-- [ ] Shortcuts window, About, updates
-- [ ] Driver Manager
-- [ ] Diagnostics and report
-- [ ] Terminal
-- [ ] Agents (MCP)
+- [ ] S1 Each section: every control, its description, limits, wrong value, reset
+- [ ] S2 Search; levels (global, profile, connection) and where a value comes from
+- [ ] S3 Data formats: presets, custom, wrong pattern, example
+- [ ] S4 Keymap: search, record, conflict, reset; Shortcuts window
+- [ ] S5 About, updates (none, failure without network)
+- [ ] S6 Driver Manager: installed, available, install, update, remove, failure, archive from disk with review
+- [ ] S7 Diagnostics: list, empty, details, review, copy, save, delete; Report a Problem
+- [ ] S8 Terminal: open, several tabs, colors, copy and paste, resize, exit, wrong shell
+- [ ] S9 Agents: enable, port in use, copy endpoint, rotate token, install and remove for an agent
+- [ ] S10 Agent requests: approve, refuse, expire, window in the background, several waiting
 
-### Other databases (Docker services)
+### Every driver
 
-Each one with the features only that driver has.
+The same tour on each server. A cell is `✓` when tried and right, `–` when the driver does not have the feature (and the app does not offer it).
 
-- [ ] PostgreSQL
-- [ ] MySQL and MariaDB
-- [ ] SQL Server
-- [ ] Oracle
-- [ ] ClickHouse
-- [ ] MongoDB (sidecar)
-- [ ] Redis
-- [ ] Elasticsearch
-- [ ] DuckDB (sidecar)
-- [ ] Snowflake and SAP HANA: the forms only, there is no server to test against
+| | SQLite | PostgreSQL | MySQL | MariaDB | SQL Server | Oracle | ClickHouse | DuckDB | MongoDB | Redis | Elastic |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Form, URL, test, connect | | | | | | | | | | | |
+| Wrong password, server gone, retry | | | | | | | | | | | |
+| Tree: every folder and node | | | | | | | | | | | |
+| Menus of every node | | | | | | | | | | | |
+| Open data, paging, sort, filter | | | | | | | | | | | |
+| Every data type shown | | | | | | | | | | | |
+| Edit, add, delete, apply | | | | | | | | | | | |
+| Error message and position | | | | | | | | | | | |
+| Script, notices, rows affected | | | | | | | | | | | |
+| Stop a running statement | | | | | | | | | | | |
+| Transactions, savepoints | | | | | | | | | | | |
+| Read-only | | | | | | | | | | | |
+| Completion and highlighting | | | | | | | | | | | |
+| Explain, Explain Analyze | | | | | | | | | | | |
+| Object editors, create, drop | | | | | | | | | | | |
+| DDL viewer, Generate SQL | | | | | | | | | | | |
+| Import, export, transfer | | | | | | | | | | | |
+| Dump, restore | | | | | | | | | | | |
+| Compare, ER diagram | | | | | | | | | | | |
+| Administration panels | | | | | | | | | | | |
+
+#### Only in one driver
+
+- [ ] SQLite: attached databases, table rebuild, file missing or locked or not a database, create if missing, integrity check, properties
+- [ ] PostgreSQL: Show all databases; partitions; materialized view and its refresh; enum, domain, array, jsonb, range, uuid, bytea, interval, geometry; identity and generated columns; partial and expression index; functions, procedures with notices, triggers; `COPY`; roles, grants on each kind; `LISTEN`; extension objects; custom, directory and tar dumps
+- [ ] MySQL: Show all databases and System folder; `AFTER` column order; engine and collation; unsigned, enum, set, bit, year, zero dates, json; functions, procedures, triggers, `DELIMITER`; users `user@host`; tree plan; definers
+- [ ] MariaDB: roles without a host, sequences, its JSON, its plan
+- [ ] SQL Server: `GO` batches, `PRINT` messages, `IDENTITY`, schemas, `money`, `datetimeoffset`, `uniqueidentifier`, `xml`, stop that ends the session, showplan, several results of one statement
+- [ ] Oracle: `/` and PL/SQL blocks, `DBMS_OUTPUT`, no server cancel, upper-case names, `NUMBER`, `CLOB`, `TIMESTAMP WITH TIME ZONE`, empty string as NULL, service and SID, text plan
+- [ ] ClickHouse: no transactions, read-only grid and its reason, arrays, tuples, maps, `Nullable`, `LowCardinality`, wide integers, engines, `SETTINGS`, written rows
+- [ ] DuckDB: driver not installed, install, in-memory, file, read-only file, nested types, reading a CSV and a Parquet file, transactions
+- [ ] MongoDB: install, `find`, chains, `aggregate`, counts, writes, `runCommand`, unsupported syntax and its position, table, tree and JSON views, edit, insert and delete a document, wrong JSON, indexes, views, system collections, dump and restore, server with login
+- [ ] Redis: databases, prefixes, each value type, edit, add and remove elements, TTL, rename, new key, delete several, more than 10,000 keys, console, read-only, server with login
+- [ ] Elasticsearch: indices, aliases, data streams, search with paging, aggregations, bulk, ES|QL and SQL, versions 7 and 8, login, three views, edit and delete, wrong request and its error
+- [ ] Snowflake, SAP HANA, Db2, H2 and generic JDBC: form, required fields, URL and the failure of a connection; there is no server to test against
 
 ## Findings
 
@@ -121,10 +213,10 @@ Ticked when fixed.
 - [x] Settings: the unit after the "No limit" checkbox, a truncated label, "0 means no cap" next to a checkbox.
 - [x] Driver settings show literal backticks; SQLite speaks of a "server default".
 - [x] The toolbar cuts the connection name with free space next to it.
-- [ ] Welcome: "More databases…" is cut at 1280 px.
+- [x] Welcome: "More databases…" is cut at 1280 px.
 - [x] The toolbar says "No connection" while one is selected in the explorer.
 - [ ] The only schema of a new connection stays collapsed.
-- [ ] Accessibility: unnamed form fields, checkboxes and colour dots; dock tabs missing from the tree.
+- [x] Accessibility: unnamed form fields, checkboxes and colour dots; dock tabs missing from the tree.
 - [x] Transfer says "Reading the source preview…" while it shows "Load preview".
 - [x] Operations entries do not say what the operation was, or show the connection's internal id.
 - [x] "Go to a table" and completion show fewer rows than they found; completion is too wide.
@@ -174,3 +266,20 @@ Ticked when fixed.
 - [x] A snippet with no SQL could be saved; using it did nothing.
 - [x] Cmd+T opened a tab with no connection where "+" takes the one in front.
 - [x] The Operations count included the reads the app does by itself.
+- [x] Connection form: fields out of line, "Show secrets" on tabs without secrets, SSH fields shown with the tunnel off.
+- [x] PostgreSQL arrays are called `_text` instead of `text[]`.
+- [x] A double-click on a function, a procedure or a sequence did nothing.
+- [x] "Add a key…" is offered on a view and a materialized view.
+- [x] An empty read-only result showed a blank grid.
+- [x] A long name in the explorer went past the panel and hid the count.
+- [x] The explorer could not be walked with the arrow keys.
+- [x] With more tabs than fit, a new tab opened out of sight, and the active tab's mark was drawn over the "+".
+- [x] A restored tab not yet looked at did not count as open: the same object opened a second time.
+- [x] Object options asked for a key and a value nobody can guess ("Add option").
+- [x] An object that cannot be changed showed its fields off without a reason.
+- [x] Permissions of an object: no margin, and the roles listed under "Object".
+- [x] A context menu could start with a line.
+- [x] "Open table to edit" on a result whose table has no key opened the same read-only rows.
+- [x] `CALL` and `CREATE` said "0 rows affected"; a server's notice went unnoticed behind the Messages pane.
+- [x] A short binary value ended with "…" as if it were cut.
+- [x] Dock tabs had no accessible name.

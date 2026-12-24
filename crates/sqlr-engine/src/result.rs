@@ -43,3 +43,56 @@ pub struct QueryResult {
     pub(crate) memory: crate::result_memory::Reservation,
     pub(crate) spill: std::sync::Arc<crate::result_spill::SpillStore>,
 }
+
+/// What a statement that returned no rows did: "3 rows affected", or "Done" for one that
+/// has no rows to count (a `CREATE`, a `CALL`), whose drivers still report a zero.
+pub fn outcome_text(sql: &str, affected: u64) -> String {
+    const WRITES: [&str; 8] = [
+        "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "COPY", "LOAD", "WITH",
+    ];
+    let word: String = skip_comments(sql)
+        .chars()
+        .take_while(char::is_ascii_alphabetic)
+        .collect();
+    if affected == 0 && !WRITES.iter().any(|w| word.eq_ignore_ascii_case(w)) {
+        "Done".into()
+    } else {
+        format!("{} affected", sqlr_core::counted(affected, "row"))
+    }
+}
+
+/// `sql` from its first character that is no space and no comment.
+fn skip_comments(sql: &str) -> &str {
+    let mut rest = sql.trim_start();
+    loop {
+        rest = if rest.starts_with("--") {
+            rest.split_once('\n').map_or("", |(_, after)| after)
+        } else if rest.starts_with("/*") {
+            rest.split_once("*/").map_or("", |(_, after)| after)
+        } else {
+            return rest;
+        }
+        .trim_start();
+    }
+}
+
+#[cfg(test)]
+mod outcome_tests {
+    use super::outcome_text;
+
+    #[test]
+    fn only_a_write_counts_its_rows() {
+        assert_eq!(outcome_text("update t set a = 1", 0), "0 rows affected");
+        assert_eq!(
+            outcome_text("-- why\n/* x */ Delete from t", 1),
+            "1 row affected"
+        );
+        assert_eq!(outcome_text("call p()", 0), "Done");
+        assert_eq!(outcome_text("-- only this", 0), "Done");
+        // A server that counts them is believed.
+        assert_eq!(
+            outcome_text("create table t as select 1", 3),
+            "3 rows affected"
+        );
+    }
+}

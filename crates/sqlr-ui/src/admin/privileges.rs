@@ -74,6 +74,8 @@ pub struct PrivilegeGridState {
     pub scroll_to: Option<usize>,
     /// The caller shows the pending count itself.
     pub hide_pending: bool,
+    /// The rows are the roles of one object, not the objects of one role.
+    pub by_role: bool,
 }
 
 fn key(grantee: &str, object: &ObjectRef, privilege: &str) -> Key {
@@ -252,12 +254,12 @@ pub fn privilege_grid(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = Spacing::M;
         let count = if shown.len() == rows.len() {
-            sqlr_core::counted(rows.len(), "row")
+            sqlr_core::counted(rows.len(), if state.by_role { "role" } else { "row" })
         } else {
             format!(
                 "{} of {}",
                 shown.len(),
-                sqlr_core::counted(rows.len(), "row")
+                sqlr_core::counted(rows.len(), if state.by_role { "role" } else { "row" })
             )
         };
         caption(ui, &count);
@@ -283,7 +285,7 @@ pub fn privilege_grid(
     // Header.
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = Spacing::S;
-        heading(ui, W_LABEL, "Object");
+        heading(ui, W_LABEL, if state.by_role { "Role" } else { "Object" });
         for p in &columns {
             heading(ui, W_CELL, p);
         }

@@ -81,6 +81,7 @@ The dialogs that work on Connections (Schema compare, the transfer wizard, the E
 
 With "Use SSH tunnel" on, the engine opens a tunnel and the Driver connects to `127.0.0.1` on the tunnel's local port; the TLS server name stays the host the user named, so certificate checks still verify the real server.
 
+- The form shows the fields below once "Use SSH tunnel" is on, and of the secrets and key only what the chosen authentication uses.
 - Fields: SSH host (required), SSH port (22), SSH user (required), Authentication (Password, Key file or SSH agent), SSH password, Private key (a file), Key passphrase, Trust new host keys (off), Jump host, Jump port (22) and Jump user (defaults to the SSH user).
 - One jump host is supported: sqlr connects and authenticates to it, opens a channel to the SSH host and runs the second SSH session through it. Both hops use the same authentication method and secret.
 - Host keys are checked against `known_hosts` in the data directory. A known key passes; a changed key is refused with the fingerprint the server answered with, the full path of the file to correct and the warning that another machine may be answering; an unknown key is refused with its SHA-256 fingerprint and that path unless the Connection enables "Trust new host keys", in which case it is recorded and the test reports it as new. Host certificates are refused.
@@ -114,7 +115,7 @@ Only what works is listed as working.
 With no tab open, the editor area shows the welcome screen:
 
 - **Driver cards** for PostgreSQL, MySQL, SQLite, MongoDB, Redis, SQL Server, Oracle and ClickHouse, each with a detail ("Native · SQL", "Local file", "Documents", "Key-value store", "Install driver" or "Installed driver"). A card opens the new-connection dialog on that Known database; a card whose Driver is not installed offers to install it. Cards whose Driver is neither installed nor installable are hidden.
-- **New connection**, **More databases…**, **Import connections…** and **Open demo database**.
+- **New connection**, **More…** (the catalog), **Import connections…** and **Open demo database**.
 - **Recent**: up to 8 saved Connections by last successful connect, each with its Driver and host or file name, its color and a relative time ("just now", "5 min ago", "3 h ago", "yesterday", "4 days ago", then the date). Clicking one connects it in a new Editor tab (its Key browser for a key-value store). Deleted Connections leave the list.
 
 **Open demo database** prepares `demo.sqlite` in the data directory in the background, then opens it as the saved Connection "Demo" with a tab running `SELECT * FROM order_summary LIMIT 100;`. The file is generated deterministically from a fixed seed, so every machine gets the same data: departments, 40 employees, 200 customers, 60 products, 2,000 orders with 1 to 5 items each, indexes and the `order_summary` view, written by one transactional apply that leaves no History entries. A marker table records that sqlr wrote the file. A file that is ours and complete is reused; ours but incomplete, or empty, is regenerated; any other `demo.sqlite` is left untouched and the demo goes to `demo-sqlr.sqlite` instead.

@@ -21,6 +21,8 @@ const INDENT: f32 = Spacing::XL;
 const ARROW_WIDTH: f32 = 16.0;
 /// Room for a live connection's Reconnect and Disconnect buttons.
 const ROW_BUTTONS_WIDTH: f32 = 52.0;
+/// Room a folder row keeps for the number of its children.
+const COUNT_WIDTH: f32 = 36.0;
 /// The widest a connection row's detail (driver or file name) gets.
 const DETAIL_MAX: f32 = 90.0;
 
@@ -170,6 +172,8 @@ pub struct TreeState {
     expanded: HashMap<String, HashSet<NodePath>>,
     /// The node to scroll to once its row is there.
     reveal: Option<(String, NodePath)>,
+    /// The last click was on a row, so the arrow keys walk the tree.
+    keyboard: bool,
 }
 
 impl TreeState {
@@ -1011,6 +1015,7 @@ pub fn schema_tree(
     if reveal.is_some() {
         state.reveal = None;
     }
+    let reveal = walk_with_keys(ui, &rows, state, source, &mut actions).or(reveal);
 
     // Rows are separated by a micro gap so adjacent connections and nodes stay distinct.
     ui.spacing_mut().item_spacing.y = Spacing::XS;
@@ -1344,6 +1349,7 @@ fn folder_row(
     if !renaming {
         response.dnd_set_drag_payload(TreeDrag::Folder(path.to_string()));
         if response.clicked() {
+            state.keyboard = true;
             state.selected_folder = Some(path.to_string());
             state.selected = None;
         }
@@ -1746,8 +1752,9 @@ fn conn_row(
     );
     let response = row.response;
     response.dnd_set_drag_payload(TreeDrag::Connection(conn.id.to_string()));
+    state.keyboard |= response.clicked();
     if response.clicked() || response.secondary_clicked() {
-        state.selected = Some((conn.id.to_string(), root.clone()));
+        state.selected = Some((conn.id.to_string(), root));
         state.selected_folder = None;
     }
     toggle |= response.double_clicked();
@@ -1755,9 +1762,20 @@ fn conn_row(
         connection_menu(ui, conn, source, actions);
     });
     drop_on_connection(ui, &response, conn, state, palette, actions);
-    if !toggle {
-        return;
+    if toggle {
+        toggle_connection(conn, open, state, source, actions);
     }
+}
+
+/// Opens a closed connection, connecting it and loading its root when needed, or closes it.
+fn toggle_connection(
+    conn: &TreeConn<'_>,
+    open: bool,
+    state: &mut TreeState,
+    source: &dyn SchemaSource,
+    actions: &mut Vec<TreeAction>,
+) {
+    let root = NodePath::root();
     state.set_expanded(conn.id, &root, !open);
     if open {
         return;
@@ -1991,14 +2009,22 @@ fn node_row(
                 rename_field(ui, conn, node, state, actions);
                 return;
             }
+            let count = (node.kind == NodeKind::Folder)
+                .then(|| source.child_count(conn, &node.path))
+                .flatten();
+            let trailing = if count.is_some() { COUNT_WIDTH } else { 0.0 };
+            let budget = (ui.available_width() - trailing).max(60.0);
             ui.horizontal(|ui| {
+                ui.set_max_width(budget);
                 // Match the connection rows: the icon sits right next to its name.
                 ui.spacing_mut().item_spacing.x = Spacing::XS;
                 icons::paint(ui, icon, color(palette));
                 ui.add_space(Spacing::XS);
-                ui.add(egui::Label::new(&node.name).selectable(false));
+                ui.add(egui::Label::new(&node.name).selectable(false).truncate());
             });
-            if let Some(detail) = &node.detail {
+            if let Some(detail) = &node.detail
+                && ui.available_width() >= 28.0
+            {
                 ui.add(
                     egui::Label::new(RichText::new(detail).small().color(palette.text_muted))
                         .selectable(false)
@@ -2007,9 +2033,7 @@ fn node_row(
                 .on_hover_text(detail);
             }
             // A folder shows how many children it holds once they are loaded.
-            if node.kind == NodeKind::Folder
-                && let Some(count) = source.child_count(conn, &node.path)
-            {
+            if let Some(count) = count {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(Spacing::S);
                     ui.add(
@@ -2026,18 +2050,15 @@ fn node_row(
     );
     let response = row.response;
     if !renaming {
+        state.keyboard |= response.clicked();
         if response.clicked() || response.secondary_clicked() {
             state.selected = Some((conn.to_string(), node.path.clone()));
             state.selected_folder = None;
         }
         if response.double_clicked() {
-            if node.kind.opens_data() {
-                actions.push(TreeAction::OpenData {
-                    conn: conn.to_string(),
-                    node: node.clone(),
-                });
-            } else {
-                toggle |= node.has_children;
+            match open_action(conn, node, source) {
+                Some(action) => actions.push(action),
+                None => toggle |= node.has_children,
             }
         }
         theme::row_context_menu(&response, |ui| {
@@ -2183,9 +2204,133 @@ fn node_row(
             object_menu(ui, conn, node, state, &menu, actions);
         });
     }
-    if !toggle {
-        return;
+    if toggle {
+        toggle_node(conn, node, open, state, source, actions);
     }
+}
+
+/// What a double-click or Enter opens: a relation's data, or the editor of an object that
+/// has nothing under it (a function, a sequence). `None` for a node that expands instead.
+fn open_action(conn: &str, node: &Node, source: &dyn SchemaSource) -> Option<TreeAction> {
+    let conn_id = || conn.to_string();
+    if node.kind.opens_data() {
+        Some(TreeAction::OpenData {
+            conn: conn_id(),
+            node: node.clone(),
+        })
+    } else if !node.has_children && source.node_menu(conn, node).open {
+        Some(TreeAction::OpenObject {
+            conn: conn_id(),
+            node: node.clone(),
+        })
+    } else {
+        None
+    }
+}
+
+/// The arrow keys, Home, End and Enter, after a click on a row: they move the selection, open
+/// and close rows, and open what is selected. Returns the row to scroll to.
+fn walk_with_keys(
+    ui: &mut egui::Ui,
+    rows: &[Row<'_>],
+    state: &mut TreeState,
+    source: &dyn SchemaSource,
+    actions: &mut Vec<TreeAction>,
+) -> Option<usize> {
+    // A press anywhere takes the keys away; the click on a row gives them back.
+    if ui.input(|i| i.pointer.any_pressed()) {
+        state.keyboard = false;
+    }
+    let idle = ui.is_enabled()
+        && state.renaming.is_none()
+        && state.renaming_folder.is_none()
+        && state.new_folder.is_none()
+        && !egui::Popup::is_any_open(ui.ctx())
+        && ui.memory(|m| m.focused().is_none() && m.top_modal_layer().is_none());
+    if !state.keyboard || !idle {
+        return None;
+    }
+    let current = rows.iter().position(|row| match row {
+        Row::Folder { path, .. } => state.selected_folder.as_deref() == Some(path),
+        Row::Conn { conn, .. } => state.is_selected(conn.id, &ROOT),
+        Row::Node { conn, node, .. } => state.is_selected(conn, &node.path),
+        _ => false,
+    })?;
+    let key = ui.input_mut(|i| {
+        [
+            Key::ArrowDown,
+            Key::ArrowUp,
+            Key::ArrowLeft,
+            Key::ArrowRight,
+            Key::Home,
+            Key::End,
+            Key::Enter,
+        ]
+        .into_iter()
+        .find(|key| i.consume_key(egui::Modifiers::NONE, *key))
+    })?;
+    // The depth and the open state of the rows that can be selected.
+    let stop = |i: usize| match &rows[i] {
+        Row::Folder { depth, open, .. }
+        | Row::Conn { depth, open, .. }
+        | Row::Node { depth, open, .. } => Some((*depth, *open)),
+        _ => None,
+    };
+    let (depth, open) = stop(current)?;
+    let below = (current + 1..rows.len()).find(|i| stop(*i).is_some());
+    let target = match key {
+        Key::ArrowDown => below,
+        Key::ArrowUp => (0..current).rev().find(|i| stop(*i).is_some()),
+        Key::Home => (0..rows.len()).find(|i| stop(*i).is_some()),
+        Key::End => (0..rows.len()).rev().find(|i| stop(*i).is_some()),
+        Key::ArrowLeft if !open => (0..current)
+            .rev()
+            .find(|i| stop(*i).is_some_and(|(d, _)| d < depth)),
+        Key::ArrowRight if open => below.filter(|i| stop(*i).is_some_and(|(d, _)| d > depth)),
+        // Left on an open row, right on a closed one, or Enter.
+        _ => {
+            match &rows[current] {
+                Row::Folder { path, .. } => state.set_folder_expanded(path, !open),
+                Row::Conn { conn, .. } => toggle_connection(conn, open, state, source, actions),
+                Row::Node { conn, node, .. } => {
+                    let action = (key == Key::Enter)
+                        .then(|| open_action(conn, node, source))
+                        .flatten();
+                    match action {
+                        Some(action) => actions.push(action),
+                        None if node.has_children => {
+                            toggle_node(conn, node, open, state, source, actions);
+                        }
+                        None => {}
+                    }
+                }
+                _ => {}
+            }
+            None
+        }
+    }?;
+    state.selected = None;
+    state.selected_folder = None;
+    match &rows[target] {
+        Row::Folder { path, .. } => state.selected_folder = Some(path.clone()),
+        Row::Conn { conn, .. } => state.selected = Some((conn.id.to_string(), ROOT.clone())),
+        Row::Node { conn, node, .. } => {
+            state.selected = Some((conn.to_string(), node.path.clone()));
+        }
+        _ => {}
+    }
+    Some(target)
+}
+
+/// Opens a closed node, loading its children when needed, or closes it.
+fn toggle_node(
+    conn: &str,
+    node: &Node,
+    open: bool,
+    state: &mut TreeState,
+    source: &dyn SchemaSource,
+    actions: &mut Vec<TreeAction>,
+) {
     state.set_expanded(conn, &node.path, !open);
     if !open && matches!(source.children(conn, &node.path), Children::NotLoaded) {
         actions.push(TreeAction::Expand {

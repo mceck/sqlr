@@ -24,8 +24,8 @@ use sqlr_ui::ToastKind;
 use sqlr_ui::text_edit_secret;
 use sqlr_ui::theme::{self, Spacing, icons};
 use sqlr_ui::{
-    FormAction, FormState, TestStatus, connection_form_body, connection_form_status,
-    connection_identity,
+    FORM_LABEL_WIDTH, FormAction, FormState, TestStatus, connection_form_body,
+    connection_form_status, connection_identity, form_row,
 };
 
 use crate::app::SqlrApp;
@@ -597,10 +597,6 @@ impl ConnDialog {
             .id_salt("conn_dialog_sources")
             .auto_shrink(false)
             .show(ui, |ui| {
-                if connections.is_empty() {
-                    ui.add_space(Spacing::S);
-                    theme::hint(ui, "No saved connections yet.");
-                }
                 if source_row(
                     ui,
                     "New connection",
@@ -708,8 +704,12 @@ impl ConnDialog {
                                     ui.add_space(Spacing::S);
                                     connection_identity(ui, &mut self.form, manifest);
                                     if manifest.fields.iter().any(|f| f.secret && (f.group != "SSH" || self.form.values.get("ssh_enabled").is_some_and(|v| v == "true"))) {
-                                        ui.checkbox(&mut self.form.save_secrets, "Save password securely on this device")
-                                            .on_hover_text("Otherwise sqlr asks for the password when it connects");
+                                        ui.add_space(Spacing::S);
+                                        form_row(ui, "", |ui| {
+                                            ui.checkbox(&mut self.form.save_secrets, "Save password securely on this device")
+                                                .on_hover_text("Otherwise sqlr asks for the password when it connects");
+                                            None
+                                        });
                                     }
                                     let production = self.form.name.to_lowercase().contains("prod")
                                         || self.form.values.get("host").is_some_and(|h| h.to_lowercase().contains("prod"));
@@ -871,10 +871,10 @@ impl ConnDialog {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = Spacing::M;
             ui.allocate_ui_with_layout(
-                vec2(96.0, ui.spacing().interact_size.y),
+                vec2(FORM_LABEL_WIDTH, ui.spacing().interact_size.y),
                 Layout::left_to_right(Align::Center),
                 |ui| {
-                    ui.set_min_width(96.0);
+                    ui.set_min_width(FORM_LABEL_WIDTH);
                     ui.label("Driver");
                 },
             );
@@ -922,10 +922,10 @@ impl ConnDialog {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = Spacing::M;
             ui.allocate_ui_with_layout(
-                vec2(96.0, ui.spacing().interact_size.y),
+                vec2(FORM_LABEL_WIDTH, ui.spacing().interact_size.y),
                 Layout::left_to_right(Align::Center),
                 |ui| {
-                    ui.set_min_width(96.0);
+                    ui.set_min_width(FORM_LABEL_WIDTH);
                     ui.label("Profile");
                 },
             );
@@ -961,10 +961,10 @@ impl ConnDialog {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = Spacing::M;
             ui.allocate_ui_with_layout(
-                vec2(96.0, ui.spacing().interact_size.y),
+                vec2(FORM_LABEL_WIDTH, ui.spacing().interact_size.y),
                 Layout::left_to_right(Align::Center),
                 |ui| {
-                    ui.set_min_width(96.0);
+                    ui.set_min_width(FORM_LABEL_WIDTH);
                     ui.label("Agent access");
                 },
             );
@@ -995,11 +995,13 @@ impl ConnDialog {
             }
         });
         ui.horizontal(|ui| {
-            ui.add_space(96.0 + ui.spacing().item_spacing.x);
-            theme::hint(
-                ui,
-                "Agents act with your rights. None is the default; Write still follows the profile's read-only and confirmation rules.",
-            );
+            ui.add_space(FORM_LABEL_WIDTH + ui.spacing().item_spacing.x);
+            ui.vertical(|ui| {
+                theme::hint(
+                    ui,
+                    "Agents act with your rights. None is the default; Write still follows the profile's read-only and confirmation rules.",
+                );
+            });
         });
     }
 

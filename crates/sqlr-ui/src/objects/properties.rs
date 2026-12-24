@@ -2,12 +2,29 @@
 //! (PostgreSQL: attach and detach existing tables) and the sequence form.
 
 use egui::TextEdit;
-use sqlr_core::{ObjectDef, ObjectEditing, PartitionDef, SequenceDef, TableDef, TableRef};
+use sqlr_core::{
+    ObjectDef, ObjectEditing, ObjectOption, PartitionDef, SequenceDef, TableDef, TableRef,
+};
 
 use super::{ObjectEditorContext, caption, form_grid, optional_text};
 use crate::theme::{self, Spacing, icons};
 
-pub(super) fn properties_tab(ui: &mut egui::Ui, def: &mut ObjectDef, editing: &ObjectEditing) {
+pub(super) fn properties_tab(
+    ui: &mut egui::Ui,
+    def: &mut ObjectDef,
+    editing: &ObjectEditing,
+    is_new: bool,
+) {
+    let kind = def.object_ref().kind;
+    let options =
+        |ui: &mut egui::Ui, values: &mut Vec<(String, String)>| match &editing.forms.options {
+            Some(known) => {
+                let known: Vec<&ObjectOption> =
+                    known.iter().filter(|o| o.kinds.contains(&kind)).collect();
+                known_options(ui, &known, values, is_new);
+            }
+            None => free_options(ui, values),
+        };
     match def {
         ObjectDef::Table(t) => {
             comment_row(ui, &mut t.comment, editing);
@@ -45,8 +62,91 @@ fn comment_row(ui: &mut egui::Ui, comment: &mut Option<String>, editing: &Object
     });
 }
 
-/// Driver options as key/value rows (engine, charset, tablespace, `STRICT`…).
-fn options(ui: &mut egui::Ui, options: &mut Vec<(String, String)>) {
+/// The options the driver declares for this kind, each with a control for its values. One
+/// the definition has and the driver does not declare is shown as it is.
+fn known_options(
+    ui: &mut egui::Ui,
+    known: &[&ObjectOption],
+    values: &mut Vec<(String, String)>,
+    is_new: bool,
+) {
+    let others: Vec<(String, String)> = values
+        .iter()
+        .filter(|(key, _)| !known.iter().any(|o| o.key == *key))
+        .cloned()
+        .collect();
+    if known.is_empty() && others.is_empty() {
+        return;
+    }
+    form_grid(ui, "options", |ui| {
+        for option in known {
+            let label = caption(ui, &option.label);
+            let mut value = values
+                .iter()
+                .find(|(key, _)| *key == option.key)
+                .map(|(_, value)| value.clone());
+            let before = value.clone();
+            let enabled = is_new || !option.create_only;
+            let row = ui.add_enabled_ui(enabled, |ui| option_field(ui, option, &mut value));
+            row.inner.labelled_by(label.id);
+            row.response
+                .on_disabled_hover_text("Set only when the object is created");
+            if value != before {
+                match (values.iter().position(|(key, _)| *key == option.key), value) {
+                    (Some(i), Some(value)) => values[i].1 = value,
+                    (Some(i), None) => {
+                        values.remove(i);
+                    }
+                    (None, Some(value)) => values.push((option.key.clone(), value)),
+                    (None, None) => {}
+                }
+            }
+            ui.end_row();
+        }
+        for (key, value) in &others {
+            caption(ui, key);
+            ui.label(value);
+            ui.end_row();
+        }
+    });
+}
+
+/// The control of one option: a switch, a choice or a text.
+fn option_field(
+    ui: &mut egui::Ui,
+    option: &ObjectOption,
+    value: &mut Option<String>,
+) -> egui::Response {
+    match option.values.as_slice() {
+        [] => optional_text(ui, value, 260.0, &option.hint),
+        [only] if only == "true" => {
+            let mut on = value.as_deref() == Some("true");
+            let response = ui.checkbox(&mut on, "").on_hover_text(&option.hint);
+            if response.changed() {
+                *value = on.then(|| "true".to_string());
+            }
+            let enabled = ui.is_enabled();
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, on, &option.label)
+            });
+            response
+        }
+        choices => egui::ComboBox::from_id_salt(("object_option", &option.key))
+            .selected_text(value.as_deref().unwrap_or("default"))
+            .width(180.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(value, None, "default");
+                for choice in choices {
+                    ui.selectable_value(value, Some(choice.clone()), choice);
+                }
+            })
+            .response
+            .on_hover_text(&option.hint),
+    }
+}
+
+/// Options as key/value rows, for a driver that does not declare its own.
+fn free_options(ui: &mut egui::Ui, options: &mut Vec<(String, String)>) {
     ui.add_space(Spacing::S);
     caption(ui, "Options");
     let mut remove = None;

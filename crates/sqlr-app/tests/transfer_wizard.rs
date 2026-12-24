@@ -235,7 +235,20 @@ fn a_transfer_on_one_connection_makes_a_copy() {
     wait_for_label(&mut h, "Expand src2");
     h.run_steps(5);
     h.get_by_label("View").click();
-    wait_for_label_containing(&mut h, "Operations");
+    for i in 0..60 {
+        h.step();
+        if h.query_all_by_label_contains("Operations").next().is_some() {
+            break;
+        }
+        if i == 59 {
+            let all: Vec<String> = h
+                .query_all(By::new())
+                .filter_map(|n| n.accesskit_node().label())
+                .collect();
+            panic!("the View menu does not offer Operations: {all:?}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
     h.get_by_label_contains("Operations").click();
     wait_for_label(&mut h, "Transfer src to src2");
     assert!(h.query_by_label("Read a preview").is_none());

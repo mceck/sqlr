@@ -173,9 +173,12 @@ pub fn submenu<R>(
     InnerResponse::new(inner.map(|i| i.inner), response)
 }
 
-/// A hairline between groups of entries.
+/// A hairline between groups of entries; nothing at the top of a menu, where a first group
+/// with no entries would leave a line above the others.
 pub fn separator(ui: &mut Ui) {
-    ui.separator();
+    if ui.min_rect().height() > 0.0 {
+        ui.separator();
+    }
 }
 
 /// A muted note under a menu's entries, aligned with their labels and wrapped to the menu's

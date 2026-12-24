@@ -718,14 +718,15 @@ impl GridState {
 
 /// First line only in spirit: newlines become "⏎", so a cell is always one line, cut at
 /// [`MAX_CELL_CHARS`] chars plus "…". Counts chars, never bytes. Bytes show as `0x` plus the
-/// hex of the first [`MAX_CELL_BYTES`], "…" and their count.
+/// hex of the first [`MAX_CELL_BYTES`], "…" when there are more, and their count.
 pub fn cell_display(cell: Cell<'_>) -> Cow<'_, str> {
     match cell {
         Cell::Text(s) => text_display(s),
         Cell::Bytes(b) => {
             let shown = sqlr_core::hex_bytes(&b[..b.len().min(MAX_CELL_BYTES)]);
             let unit = if b.len() == 1 { "byte" } else { "bytes" };
-            Cow::Owned(format!("{shown}… ({} {unit})", b.len()))
+            let more = if b.len() > MAX_CELL_BYTES { "…" } else { "" };
+            Cow::Owned(format!("{shown}{more} ({} {unit})", b.len()))
         }
         other => Cow::Owned(other.to_string()),
     }
@@ -938,10 +939,15 @@ pub fn data_grid(ui: &mut egui::Ui, state: &mut GridState, input: &GridInput<'_>
         }
         state.sync_selected();
     }
-    if view_len == 0 && state.edits.is_some() {
+    if view_len == 0 && !input.more_available {
         ui.horizontal(|ui| {
-            ui.label("No rows");
-            if ui.button("Paste as new rows…").clicked() {
+            ui.add_space(Spacing::M);
+            ui.label(if state.where_filter.trim().is_empty() {
+                "No rows"
+            } else {
+                "No rows match the filter"
+            });
+            if state.edits.is_some() && ui.button("Paste as new rows…").clicked() {
                 state.paste_new_rows = true;
                 state.refocus = true;
                 crate::keymap::request_paste(ui.ctx());

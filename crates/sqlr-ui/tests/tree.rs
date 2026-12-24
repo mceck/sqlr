@@ -147,6 +147,10 @@ impl SchemaSource for StubSource {
                 new: vec![ObjectKind::Table, ObjectKind::View],
                 ..Default::default()
             },
+            NodeKind::Function if self.objects => NodeMenu {
+                open: true,
+                ..Default::default()
+            },
             _ => NodeMenu::default(),
         }
     }
@@ -366,6 +370,111 @@ fn double_click_table_emits_open_data() {
         a,
         TreeAction::OpenData { conn, node } if conn == "prod" && node.name == "orders"
     )));
+}
+
+/// Double-clicks the row labelled `label`.
+fn double_click(h: &mut Harness<'static, App>, label: &str) {
+    let pos = h.get_by_label(label).rect().center();
+    h.event(egui::Event::PointerMoved(pos));
+    h.step();
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        h.step();
+    }
+}
+
+/// `StubSource::new` with a function and a very long one in "public", which open in an editor.
+fn with_functions() -> StubSource {
+    let mut source = StubSource::new();
+    source.objects = true;
+    let public = NodePath::root().child("public");
+    source
+        .prod_public
+        .push(node(&public, "add(a integer)", NodeKind::Function, false));
+    source.prod_public.push(node(
+        &public,
+        &format!("long({})", "a integer, ".repeat(20)),
+        NodeKind::Function,
+        false,
+    ));
+    source
+}
+
+#[test]
+fn double_click_opens_what_has_an_editor_but_no_data() {
+    let mut h = harness(with_functions());
+    open_prod(&mut h);
+    double_click(&mut h, "add(a integer)");
+    assert!(
+        h.state().actions.iter().any(|a| matches!(
+            a,
+            TreeAction::OpenObject { conn, node } if conn == "prod" && node.name == "add(a integer)"
+        )),
+        "{:?}",
+        h.state().actions
+    );
+}
+
+#[test]
+fn a_long_name_stays_inside_the_tree() {
+    let mut h = harness(with_functions());
+    open_prod(&mut h);
+    let row = h.get_by_label_contains("long(").rect();
+    assert!(row.right() <= 400.0, "{row:?}");
+}
+
+#[test]
+fn arrow_keys_walk_the_tree_after_a_click() {
+    let mut h = harness(with_objects());
+    open_prod(&mut h);
+    let selected = |h: &Harness<'static, App>| {
+        h.state()
+            .state
+            .selected
+            .as_ref()
+            .map(|(_, p)| p.segments().join("/"))
+    };
+    // Nothing was clicked: the keys are not the tree's.
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(2);
+    assert_eq!(selected(&h), None);
+
+    h.get_by_label("public").click();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(2);
+    assert_eq!(selected(&h).as_deref(), Some("public/orders"));
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert!(h.state().actions.iter().any(|a| matches!(
+        a,
+        TreeAction::OpenData { node, .. } if node.name == "orders"
+    )));
+    // Left goes to the parent, then closes it; right opens it again.
+    let public = NodePath::root().child("public");
+    h.key_press(egui::Key::ArrowLeft);
+    h.run_steps(2);
+    assert_eq!(selected(&h).as_deref(), Some("public"));
+    assert!(h.state().state.is_expanded("prod", &public));
+    h.key_press(egui::Key::ArrowLeft);
+    h.run_steps(2);
+    assert!(!h.state().state.is_expanded("prod", &public));
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(2);
+    assert!(h.state().state.is_expanded("prod", &public));
+    // Up reaches the connection and its folder.
+    for _ in 0..3 {
+        h.key_press(egui::Key::ArrowUp);
+        h.run_steps(2);
+    }
+    assert_eq!(h.state().state.selected_folder.as_deref(), Some("prod"));
 }
 
 #[test]

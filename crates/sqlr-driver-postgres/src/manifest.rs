@@ -158,8 +158,87 @@ fn editing() -> ObjectEditing {
         comments: true,
         column_order: false,
         // PostgreSQL has everything the forms offer.
-        forms: Default::default(),
+        forms: sqlr_core::EditingForms {
+            options: Some(options()),
+            ..Default::default()
+        },
     }
+}
+
+/// The options [`crate::ddl_gen`] writes.
+fn options() -> Vec<sqlr_core::ObjectOption> {
+    use ObjectKind::*;
+    use sqlr_core::ObjectOption as O;
+    let routine = [Function, Procedure];
+    vec![
+        O::new(
+            &[Table],
+            "unlogged",
+            "Unlogged",
+            "Faster writes, but the table is emptied after a crash",
+            &["true"],
+        ),
+        O::new(
+            &[Table],
+            "partition_by",
+            "Partition by",
+            "RANGE (created_at)",
+            &[],
+        )
+        .create_only(),
+        O::new(
+            &[Table, MaterializedView],
+            "with",
+            "Storage parameters",
+            "fillfactor = 70",
+            &[],
+        ),
+        O::new(
+            &[View],
+            "with",
+            "View options",
+            "security_barrier = true",
+            &[],
+        ),
+        O::new(
+            &[Table, MaterializedView],
+            "tablespace",
+            "Tablespace",
+            "pg_default",
+            &[],
+        ),
+        O::new(
+            &[Function],
+            "volatility",
+            "Volatility",
+            "What the planner may assume: IMMUTABLE and STABLE functions are called less often",
+            &["VOLATILE", "STABLE", "IMMUTABLE"],
+        ),
+        O::new(
+            &[Function],
+            "strict",
+            "Strict",
+            "Returns NULL without running when an argument is NULL",
+            &["true"],
+        ),
+        O::new(
+            &routine,
+            "security",
+            "Runs as",
+            "INVOKER: with the caller's rights. DEFINER: with its owner's",
+            &["INVOKER", "DEFINER"],
+        ),
+        O::new(
+            &[Function],
+            "parallel",
+            "Parallel",
+            "Whether it may run in parallel workers",
+            &["UNSAFE", "RESTRICTED", "SAFE"],
+        ),
+        O::new(&[Database], "owner", "Owner", "the current role", &[]),
+        O::new(&[Database], "encoding", "Encoding", "UTF8", &[]).create_only(),
+        O::new(&[Database], "comment", "Comment", "no comment", &[]).create_only(),
+    ]
 }
 
 pub(crate) fn manifest() -> DriverManifest {

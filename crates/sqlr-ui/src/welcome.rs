@@ -501,13 +501,7 @@ fn more_tile(ui: &mut egui::Ui, width: f32) -> bool {
             palette.text_muted
         },
     );
-    tile_text(
-        ui,
-        rect,
-        "More databases…",
-        "Browse every engine",
-        palette.text_muted,
-    );
+    tile_text(ui, rect, "More…", "Every database", palette.text_muted);
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()

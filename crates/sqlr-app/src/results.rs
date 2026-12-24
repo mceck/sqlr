@@ -143,6 +143,37 @@ pub(crate) fn refresh_editability(
     }
 }
 
+/// Whether `table` is a table, which can be given a key, and not a view. The catalog knows:
+/// this asks for it once and says no until it answers; when it cannot answer, the table's
+/// editor may still open, so it says yes.
+pub(crate) fn takes_a_key(engine: &Engine, conn: &str, table: &sqlr_core::TableRef) -> bool {
+    use sqlr_engine::LoadState;
+    // Where databases are the schema level, only the database is known.
+    let (database, schema) = match (&table.database, &table.schema) {
+        (database, Some(schema)) => (database.as_deref(), schema),
+        (Some(schema), None) => (None, schema),
+        (None, None) => return true,
+    };
+    let catalog = engine.catalog_in(conn, database);
+    match catalog.as_ref().and_then(|c| c.schema.get(schema)) {
+        Some(LoadState::Ready(c)) => c
+            .relations
+            .iter()
+            .find(|r| r.name == table.name)
+            .is_none_or(|r| r.kind == sqlr_core::RelationKind::Table),
+        Some(LoadState::Failed(_)) => true,
+        Some(LoadState::Loading) => false,
+        None => {
+            engine.load_catalog_in(
+                conn,
+                database,
+                sqlr_core::CatalogNeed::Schema(schema.clone()),
+            );
+            false
+        }
+    }
+}
+
 /// The Preview dialog: the changeset's statements in a read-only editor, and Apply.
 pub(crate) struct ChangesDialog {
     tab: u64,
@@ -800,5 +831,58 @@ mod changeset_error_tests {
             PendingEditsError::ResultClosed.to_string(),
             "The result is closed"
         );
+    }
+
+    #[test]
+    fn only_a_table_takes_a_key() {
+        use sqlr_core::{
+            CatalogRelation, ConnectionConfig, ConnectionProfile, RelationKind, SchemaCatalog,
+            Secrets, TableRef,
+        };
+        use sqlr_testkit::{FakeDriver, FakeScript};
+
+        let relation = |name: &str, kind| CatalogRelation {
+            name: name.into(),
+            kind,
+            columns: vec![],
+        };
+        let mut drivers = sqlr_engine::DriverRegistry::default();
+        drivers.register(FakeDriver::new(FakeScript {
+            catalog: vec![SchemaCatalog {
+                schema: "s".into(),
+                relations: vec![
+                    relation("t", RelationKind::Table),
+                    relation("v", RelationKind::View),
+                    relation("mv", RelationKind::MaterializedView),
+                ],
+            }],
+            default_schemas: vec!["s".into()],
+            ..Default::default()
+        }));
+        let engine = Engine::new(drivers, std::sync::Arc::new(|| {}));
+        let cfg = ConnectionConfig {
+            id: "c".into(),
+            name: "c".into(),
+            driver: "fake".into(),
+            group: None,
+            color: None,
+            values: Default::default(),
+            profile: None,
+            save_secrets: true,
+            agent_access: Default::default(),
+        };
+        engine.connect(cfg, Secrets::default(), ConnectionProfile::development());
+        let table = |name: &str| TableRef {
+            database: None,
+            schema: Some("s".into()),
+            name: name.into(),
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !takes_a_key(&engine, "c", &table("t")) {
+            assert!(std::time::Instant::now() < deadline, "the catalog");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!takes_a_key(&engine, "c", &table("v")));
+        assert!(!takes_a_key(&engine, "c", &table("mv")));
     }
 }

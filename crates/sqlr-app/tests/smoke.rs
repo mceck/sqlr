@@ -1800,6 +1800,55 @@ fn a_restored_object_tab_waits_for_a_click_to_connect() {
     assert_eq!(h.state().tab_titles(), ["DDL · orders", "after"]);
 }
 
+/// With more tabs than fit, the active one's title is scrolled into sight.
+#[test]
+fn the_active_tab_is_always_in_sight() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _) = harness_with_driver(&dir);
+    for _ in 0..20 {
+        press(&mut h, Modifiers::COMMAND, Key::T);
+        h.run_steps(2);
+    }
+    h.run_steps(3);
+    let right = h.ctx.content_rect().right();
+    let title = |h: &Harness<'static, SqlrApp>, at: usize| {
+        let name = format!("Tab: {}", h.state().tab_titles()[at]);
+        h.get_by_label(&name).rect()
+    };
+    let last = h.state().tab_titles().len() - 1;
+    assert!(title(&h, 0).left() < 0.0, "the first one is scrolled away");
+    assert!(title(&h, last).right() <= right, "{:?}", title(&h, last));
+    press(&mut h, Modifiers::COMMAND, Key::Num1);
+    h.run_steps(5);
+    let explorer = explorer_row(&h, "fake-conn").rect().right();
+    assert!(title(&h, 0).left() >= explorer, "{:?}", title(&h, 0));
+}
+
+/// The restored tab nobody looked at yet opens in its place, not a second one beside it.
+#[test]
+fn opening_what_a_restored_tab_waits_for_does_not_open_it_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("open-tabs.json"),
+        r#"{"active":1,"tabs":[
+            {"title":"DDL","tab":{"Ddl":{"conn":"c1","node":{"path":["s","tables","orders"],
+              "name":"orders","kind":"Table","has_children":true,"detail":null}}}},
+            {"title":"after","tab":{"Editor":{"title":"after","conn":"c1","database":null,"text":"select 1"}}}
+        ]}"#,
+    )
+    .unwrap();
+    let (mut h, _) = harness_with_script(&dir, ddl_script());
+    expand_to_orders(&mut h);
+    let before = h.state().tab_titles().len();
+    context_menu(&mut h, "orders", "Open DDL");
+    step_until(&mut h, "the DDL tab to open", |h| {
+        h.query_by_label("Reload DDL").is_some()
+    });
+    let titles = h.state().tab_titles();
+    assert_eq!(titles.len(), before, "{titles:?}");
+    assert_eq!(titles[0], "DDL · orders");
+}
+
 #[test]
 fn an_unreadable_tabs_file_is_kept_aside() {
     let dir = tempfile::tempdir().unwrap();

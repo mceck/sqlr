@@ -28,7 +28,12 @@ pub(crate) fn column_meta(ty: &Type, name: &str) -> ColumnMeta {
         }
         _ => (ColumnKind::Text, DisplayHint::Plain),
     };
-    ColumnMeta::new(name, ty.name(), kind, hint)
+    // An array as it is declared: `text[]`, not the catalog's `_text`.
+    let type_name = match ty.kind() {
+        Kind::Array(element) => format!("{}[]", element.name()),
+        _ => ty.name().to_string(),
+    };
+    ColumnMeta::new(name, type_name, kind, hint)
 }
 
 /// Decodes one value in PostgreSQL's text format. `bytea` goes through [`parse_bytea`].
@@ -204,6 +209,7 @@ mod tests {
 
     #[test]
     fn column_meta_maps_kinds_and_hints() {
+        assert_eq!(column_meta(&Type::TEXT_ARRAY, "t").type_name, "text[]");
         let m = column_meta(&Type::OID, "o");
         assert_eq!((m.kind, m.hint), (ColumnKind::Int, DisplayHint::Plain));
         assert_eq!((m.name.as_str(), m.type_name.as_str()), ("o", "oid"));

@@ -174,7 +174,66 @@ fn forms() -> sqlr_core::EditingForms {
         trigger_per_statement: false,
         trigger_when: false,
         trigger_action: "SET NEW.updated_at = NOW()".into(),
+        options: Some(options()),
     }
+}
+
+/// The options [`crate::ddl_gen`] writes.
+fn options() -> Vec<sqlr_core::ObjectOption> {
+    use ObjectKind::*;
+    use sqlr_core::ObjectOption as O;
+    let routine = [Function, Procedure];
+    vec![
+        O::new(&[Table], "engine", "Engine", "InnoDB", &[]),
+        O::new(
+            &[Table, Database],
+            "charset",
+            "Character set",
+            "utf8mb4",
+            &[],
+        ),
+        O::new(
+            &[Table, Database],
+            "collation",
+            "Collation",
+            "utf8mb4_unicode_ci",
+            &[],
+        ),
+        O::new(
+            &[View],
+            "check_option",
+            "Check option",
+            "Refuses a row written through the view that the view would not show",
+            &["CASCADED", "LOCAL"],
+        ),
+        O::new(
+            &routine,
+            "deterministic",
+            "Deterministic",
+            "The same arguments always give the same result",
+            &["true"],
+        ),
+        O::new(
+            &routine,
+            "data_access",
+            "Data access",
+            "What its body does with data",
+            &[
+                "CONTAINS SQL",
+                "NO SQL",
+                "READS SQL DATA",
+                "MODIFIES SQL DATA",
+            ],
+        ),
+        O::new(
+            &[View, Function, Procedure],
+            "security",
+            "Runs as",
+            "INVOKER: with the caller's rights. DEFINER: with those of who defined it",
+            &["DEFINER", "INVOKER"],
+        ),
+        O::new(&routine, "comment", "Comment", "no comment", &[]),
+    ]
 }
 
 pub(crate) fn manifest() -> DriverManifest {

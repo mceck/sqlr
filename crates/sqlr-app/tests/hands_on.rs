@@ -35,6 +35,7 @@ fn app(dir: &Path) -> SqlrApp {
     engine.configure_drivers(dir, 5);
     engine.set_known_hosts(dir.join("known_hosts"));
     let repo = ConnectionRepo::open(dir, Box::new(MemorySecretStore::default())).expect("repo");
+    engine.set_secret_store(repo.secret_store());
     let diagnostics = Arc::new(sqlr_app::diagnostics::Diagnostics::open(Some(dir)));
     SqlrApp::new(
         AppDeps {

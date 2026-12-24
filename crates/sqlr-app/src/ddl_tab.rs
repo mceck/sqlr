@@ -8,6 +8,7 @@ use sqlr_ui::theme::{self, Spacing, icons};
 use sqlr_ui::{ToastKind, sql_view};
 
 use crate::app::{SqlrApp, tab_mut};
+use crate::closed_tabs::ClosedTab;
 
 /// Where the tab's statement is.
 #[derive(Clone, Debug, PartialEq)]
@@ -207,6 +208,11 @@ impl SqlrApp {
 
     /// Opens (or focuses) the DDL tab of `node`.
     pub(crate) fn open_ddl(&mut self, conn: &str, node: &sqlr_core::Node) {
+        if self.wake_restored(|t| {
+            matches!(t, ClosedTab::Ddl { conn: c, node: n } if c == conn && n.path == node.path)
+        }) {
+            return;
+        }
         if let Some(path) = self.ddl_tab(conn, node) {
             self.focus_path(path);
             return;

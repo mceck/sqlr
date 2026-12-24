@@ -159,6 +159,49 @@ pub struct EditingForms {
     pub trigger_when: bool,
     /// An example of a trigger's action, shown in the empty field.
     pub trigger_action: String,
+    /// The options of tables, views, routines and databases. `None` when the driver does not
+    /// say which it has: the form then takes any name and value.
+    pub options: Option<Vec<ObjectOption>>,
+}
+
+/// An option of an object (a table's engine, a function's volatility) and how its form
+/// shows it.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ObjectOption {
+    /// The kinds that have it.
+    pub kinds: Vec<ObjectKind>,
+    /// Its key in the definition's options.
+    pub key: String,
+    /// The name shown for it.
+    pub label: String,
+    /// What it does, or an example of a value.
+    pub hint: String,
+    /// The values to choose from: `["true"]` is a switch, empty takes any text.
+    pub values: Vec<String>,
+    /// Set only while the object is created.
+    pub create_only: bool,
+}
+
+impl ObjectOption {
+    /// An option of `kinds` that can be changed at any time.
+    pub fn new(kinds: &[ObjectKind], key: &str, label: &str, hint: &str, values: &[&str]) -> Self {
+        Self {
+            kinds: kinds.to_vec(),
+            key: key.into(),
+            label: label.into(),
+            hint: hint.into(),
+            values: values.iter().map(|v| v.to_string()).collect(),
+            create_only: false,
+        }
+    }
+
+    /// The same option, set only while the object is created.
+    pub fn create_only(self) -> Self {
+        Self {
+            create_only: true,
+            ..self
+        }
+    }
 }
 
 impl Default for EditingForms {
@@ -184,6 +227,7 @@ impl Default for EditingForms {
             trigger_per_statement: true,
             trigger_when: true,
             trigger_action: "EXECUTE FUNCTION f()".into(),
+            options: None,
         }
     }
 }

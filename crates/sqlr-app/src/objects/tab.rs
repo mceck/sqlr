@@ -400,6 +400,7 @@ impl ObjectTab {
                 });
             }
         }
+        a.grid.by_role = true;
         ui.add_enabled_ui(!busy, |ui| {
             privilege_grid(ui, &mut a.grid, &rows, &support);
         });
@@ -704,7 +705,9 @@ impl ObjectTab {
         let action = object_editor(ui, state, &self.editing, &ctx);
         let permissions = state.permissions_shown();
         if permissions {
-            self.permissions_ui(ui);
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(theme::Spacing::XL as i8, 0))
+                .show(ui, |ui| self.permissions_ui(ui));
         }
         action
     }

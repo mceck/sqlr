@@ -826,6 +826,8 @@ pub struct Viewer<'a> {
     /// The icon font of tab titles.
     pub icon_font: FontId,
     pub commands: Vec<TabCommand>,
+    /// Where the title of each leaf's active tab was drawn, even when scrolled out of sight.
+    pub title_rects: HashMap<u64, egui::Rect>,
 }
 
 /// The database a tab's statements run on, when it is not the connection's own database
@@ -932,13 +934,29 @@ impl egui_dock::TabViewer for Viewer<'_> {
     }
 
     fn on_tab_button(&mut self, tab: &mut QueryTab, response: &egui::Response) {
-        if self.active.contains(&tab.key) {
+        let active = self.active.contains(&tab.key);
+        // The dock draws the title as text only: this names the tab for a screen reader.
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::SelectableLabel,
+                true,
+                active,
+                format!("Tab: {}", tab.title),
+            )
+        });
+        if active {
             let rect = response.rect;
-            response.ctx.layer_painter(response.layer_id).hline(
-                rect.x_range(),
-                rect.bottom() - 1.0,
-                Stroke::new(2.0, self.palette.accent),
-            );
+            self.title_rects.insert(tab.key, rect);
+            // Only over the part in sight: the strip scrolls.
+            response
+                .ctx
+                .layer_painter(response.layer_id)
+                .with_clip_rect(response.interact_rect)
+                .hline(
+                    rect.x_range(),
+                    rect.bottom() - 1.0,
+                    Stroke::new(2.0, self.palette.accent),
+                );
         }
     }
 
@@ -1367,6 +1385,20 @@ fn explain_controls(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>) 
     }
 }
 
+/// "Messages", with how many notices and warnings are in it, so they are not missed behind
+/// the pane in front.
+fn messages_label(messages: &[sqlr_engine::RunMessage]) -> String {
+    use sqlr_engine::MessageLevel::{Notice, Warning};
+    let told = messages
+        .iter()
+        .filter(|m| matches!(m.level, Notice | Warning))
+        .count();
+    match told {
+        0 => "Messages".into(),
+        n => format!("Messages ({n})"),
+    }
+}
+
 fn single_view(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>, q: Option<QueryId>) {
     let has_plan = tab.plan.has_content();
     let run = q.is_some();
@@ -1380,7 +1412,10 @@ fn single_view(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>, q: Op
             run,
         ),
         (
-            "Messages".to_string(),
+            q.and_then(|q| cx.engine.result(q)).map_or_else(
+                || messages_label(&[]),
+                |r| messages_label(&r.read().messages),
+            ),
             tab.pane == SinglePane::Messages && run,
             run,
         ),
@@ -1561,11 +1596,11 @@ fn script_view(
         return;
     };
     // Copied out so no script guard is held while a result is drawn (that calls the engine).
-    let (results, running, failures) = {
+    let (results, running, failures, messages) = {
         let s = script.read();
         let results: Vec<(usize, QueryId)> = s.results.clone();
         let failures = s.output.iter().filter(|l| l.error.is_some()).count();
-        (results, s.running, failures)
+        (results, s.running, failures, messages_label(&s.messages))
     };
     let muted = theme::palette(ui.ctx()).text_muted;
     let shown = match pane {
@@ -1599,7 +1634,7 @@ fn script_view(
                     format!("Output ({})", sqlr_core::counted(failures as u64, "error"))
                 }
                 ScriptPane::Output => "Output".to_string(),
-                ScriptPane::Messages => "Messages".to_string(),
+                ScriptPane::Messages => messages.clone(),
                 ScriptPane::Plan => "Plan".to_string(),
             };
             (label, *p == shown, true)
@@ -1747,8 +1782,8 @@ fn result_view(
                 hint(
                     ui,
                     &format!(
-                        "{} affected · {} ms",
-                        sqlr_core::counted(n, "row"),
+                        "{} · {} ms",
+                        sqlr_engine::outcome_text(&r.sql, n),
                         r.elapsed.as_millis()
                     ),
                 );
@@ -1814,9 +1849,15 @@ fn result_view(
                         .is_none()
                         .then_some(edit.read_only.as_deref())
                         .flatten(),
-                    can_open_table: edit.table.is_some(),
+                    // Without a key the table on its own is just as read-only.
+                    can_open_table: edit.table.is_some() && !edit.no_key,
                     can_add_key: edit.no_key
-                        && alters_tables(cx.engine, cx.connections, tab.conn.as_deref()),
+                        && alters_tables(cx.engine, cx.connections, tab.conn.as_deref())
+                        && tab.conn.as_deref().is_some_and(|conn| {
+                            edit.table
+                                .as_ref()
+                                .is_some_and(|t| crate::results::takes_a_key(cx.engine, conn, t))
+                        }),
                 };
                 let bar = egui::Panel::bottom(egui::Id::new(("result_bar", tab.key, q)))
                     .exact_size(Spacing::STATUS)
