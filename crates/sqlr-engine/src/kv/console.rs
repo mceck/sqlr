@@ -543,8 +543,9 @@ impl Shared {
             self.repaint();
             return None;
         }
-        if self.live_io(conn_id).is_none() {
-            let reply = RespValue::Error("ERR not connected".into());
+        if self.live_io_or_reopen(conn_id).is_none() {
+            let absence = self.absence(&SessionKey::meta(conn_id));
+            let reply = RespValue::Error(format!("ERR {}", absence.message));
             self.kv.with(conn_id, |c| {
                 console_of(c, tab).push(shown.clone(), Some(reply));
             });

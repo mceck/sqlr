@@ -93,7 +93,7 @@ impl Shared {
         sql: &str,
         analyze: bool,
     ) -> Result<sqlr_core::PlanTree, DriverError> {
-        self.connected(key, io).await.ok_or_else(not_connected)?;
+        self.connected(key, io).await?;
         let conn = self.session_connection(key, io, database).await?;
         let rel = conn.relational().ok_or_else(|| {
             DriverError::new(ErrorKind::Unsupported, "this connection has no query plans")

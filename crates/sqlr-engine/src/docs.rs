@@ -447,12 +447,8 @@ impl Engine {
         let job = shared.jobs.create(kind);
         let id = job.id;
         let io = {
-            let inner = shared.inner.lock();
-            inner
-                .sessions
-                .get(key)
-                .filter(|s| s.is_live())
-                .map(|s| s.io.clone())
+            let mut inner = shared.inner.lock();
+            shared.live_or_reopen(&mut inner, key)
         };
         match io {
             None => shared.jobs.finish(id, JobOutcome::Failed(not_connected())),

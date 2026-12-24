@@ -72,6 +72,8 @@ pub struct PrefsWindow {
     pub mcp: crate::agents::McpPrefs,
     pub copy_mcp_config: bool,
     pub rotate_token: bool,
+    /// "Retry" beside the error of a server that could not start.
+    pub retry_mcp: bool,
     /// Settings → Agents' agent list, set by the app before showing.
     pub agents: AgentsView,
     /// Agent list actions, carried out by the app after the frame.
@@ -131,6 +133,7 @@ impl PrefsWindow {
             mcp: Default::default(),
             copy_mcp_config: false,
             rotate_token: false,
+            retry_mcp: false,
             agents: AgentsView::default(),
             agent_requests: Vec::new(),
             agent_confirm: None,
@@ -533,7 +536,12 @@ impl PrefsWindow {
             );
             if let Some(error) = &self.mcp.error {
                 ui.add_space(Spacing::XS);
-                ui.colored_label(p.error, error);
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(p.error, error);
+                    if ui.button("Retry").clicked() {
+                        self.retry_mcp = true;
+                    }
+                });
             }
         }
         if self.section == "Terminal" {

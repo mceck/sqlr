@@ -192,7 +192,7 @@ A bundle too large for the URL always leaves the person with the copied text and
 
 ### Copy details
 
-A result's error panel offers **Copy details**. The text contains the error message, the hint, the Connection, the database, the source position as line and column when known, the statement subject to `diagnostics.include_sql` and truncated to 4 KiB, and the elapsed time. It writes no Incident and keeps the person in the result area.
+A result's error panel offers **Copy details**. The text contains the error message, the server's detail, the hint, the Connection, the database, the source position as line and column when known, the statement subject to `diagnostics.include_sql` and truncated to 4 KiB, and the elapsed time. It writes no Incident and keeps the person in the result area.
 
 ### Report a Problem
 

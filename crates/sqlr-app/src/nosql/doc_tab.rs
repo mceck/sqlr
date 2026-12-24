@@ -146,6 +146,16 @@ impl DocTab {
         }
     }
 
+    /// Whether the server refused the login every statement of the last run needed.
+    pub(crate) fn run_failed(&self, engine: &Engine) -> bool {
+        self.results.iter().all(|q| {
+            engine.doc_result(*q).is_none_or(|r| {
+                matches!(&r.read().status, QueryStatus::Failed(e)
+                    if e.kind == sqlr_core::ErrorKind::Auth)
+            })
+        })
+    }
+
     /// The statements to read the result again after an edit (the app runs them only when
     /// they all read).
     pub(crate) fn rerun(&self) -> Vec<String> {
@@ -440,6 +450,9 @@ fn result_ui(
         QueryStatus::Failed(e) => {
             ui.add_space(Spacing::M);
             ui.colored_label(p.error, &e.message);
+            if let Some(detail) = &e.detail {
+                ui.label(detail);
+            }
             if let Some(hint) = &e.hint {
                 ui.label(format!("Hint: {hint}"));
             }

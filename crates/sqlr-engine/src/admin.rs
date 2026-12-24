@@ -13,7 +13,7 @@ use sqlr_core::{
     ServerProperty, SessionInfo, TableStats,
 };
 
-use crate::engine::{Command, Engine, Shared, not_connected};
+use crate::engine::{Command, Engine, Shared};
 use crate::job::{JobControl, JobId, JobKind, JobOutcome};
 use crate::session::{SessionIo, SessionKey};
 use crate::tx::READ_ONLY;
@@ -110,8 +110,11 @@ impl Engine {
         let shared = &self.shared;
         let job = shared.jobs.create(JobKind::AdminSnapshot);
         let id = job.id;
-        match shared.live_io(conn) {
-            None => shared.jobs.finish(id, JobOutcome::Failed(not_connected())),
+        match shared.live_io_or_reopen(conn) {
+            None => {
+                let e = shared.absence(&SessionKey::meta(conn));
+                shared.jobs.finish(id, JobOutcome::Failed(e));
+            }
             Some(io) => {
                 let task = shared
                     .clone()
@@ -137,12 +140,15 @@ impl Engine {
                 .get(&SessionKey::meta(conn))
                 .is_some_and(|s| s.tx.read_only)
         };
-        match shared.live_io(conn) {
+        match shared.live_io_or_reopen(conn) {
             _ if read_only => {
                 let e = DriverError::new(ErrorKind::Permission, READ_ONLY);
                 shared.jobs.finish(id, JobOutcome::Failed(e));
             }
-            None => shared.jobs.finish(id, JobOutcome::Failed(not_connected())),
+            None => {
+                let e = shared.absence(&SessionKey::meta(conn));
+                shared.jobs.finish(id, JobOutcome::Failed(e));
+            }
             Some(io) => {
                 let task = shared.clone().run_action(job, conn.to_string(), io, action);
                 shared.send(Command::job(id, Some(conn.to_string()), task));
@@ -172,8 +178,8 @@ impl Shared {
     ) {
         let key = SessionKey::meta(&conn_id);
         let outcome = match self.connected(&key, &io).await {
-            None => Err(not_connected()),
-            Some(conn) => match conn.relational().and_then(|rel| rel.admin()) {
+            Err(e) => Err(e),
+            Ok(conn) => match conn.relational().and_then(|rel| rel.admin()) {
                 None => Err(unsupported()),
                 Some(admin) => {
                     // A cancel (the tab closed) stops a long read where the driver can.
@@ -212,8 +218,8 @@ impl Shared {
     ) {
         let key = SessionKey::meta(&conn_id);
         let outcome = match self.connected(&key, &io).await {
-            None => Err(not_connected()),
-            Some(conn) => match conn.relational().and_then(|rel| rel.admin()) {
+            Err(e) => Err(e),
+            Ok(conn) => match conn.relational().and_then(|rel| rel.admin()) {
                 None => Err(unsupported()),
                 Some(admin) => match &action {
                     AdminAction::CancelSession { id, started_ms } => {

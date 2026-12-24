@@ -725,6 +725,7 @@ impl Engine {
                 .get(&SessionKey::meta(conn_id))
                 .filter(|s| s.is_live())
                 .map(|s| s.io.clone());
+            let absence = inner.absence(&SessionKey::meta(conn_id));
             let cache = inner.explorer.entry(conn_id.to_string()).or_default();
             if matches!(
                 cache.get(&path),
@@ -734,7 +735,7 @@ impl Engine {
             }
             match io {
                 None => {
-                    cache.insert(path, LoadState::Failed(not_connected()));
+                    cache.insert(path, LoadState::Failed(absence));
                 }
                 Some(io) => {
                     cache.insert(path.clone(), LoadState::Loading);
@@ -1710,6 +1711,15 @@ pub(crate) struct Inner {
 }
 
 impl Inner {
+    /// Why the session `key` has no connection: the error its connect, or the connection it
+    /// lost, failed with, else that it is not connected.
+    pub(crate) fn absence(&self, key: &SessionKey) -> DriverError {
+        match self.sessions.get(key).map(|s| &s.status) {
+            Some(SessionStatus::Failed(e)) => e.clone(),
+            _ => not_connected(),
+        }
+    }
+
     pub(crate) fn supports_transactions(&self, conn: &str) -> bool {
         self.conns
             .get(conn)
@@ -2003,10 +2013,40 @@ impl Shared {
     }
 
     /// The I/O handle of the connection's explorer session, reopening it when it failed
-    /// (a lost connection the idle ping noticed reconnects on the next job).
+    /// (a lost connection the idle ping noticed reconnects on the next job). A refused
+    /// login is not tried again: these jobs also run on their own (an administration tab
+    /// refreshing itself), and a server locks an account that keeps failing.
     pub(crate) fn live_io_or_reopen(&self, conn_id: &str) -> Option<Arc<SessionIo>> {
         let mut inner = self.inner.lock();
-        self.live_or_reopen(&mut inner, &SessionKey::meta(conn_id))
+        let key = SessionKey::meta(conn_id);
+        let refused = inner.sessions.get(&key).is_some_and(|s| {
+            s.connect_failed
+                && matches!(&s.status, SessionStatus::Failed(e) if e.kind == ErrorKind::Auth)
+        });
+        if refused {
+            return None;
+        }
+        self.live_or_reopen(&mut inner, &key)
+    }
+
+    /// Whether the session `key` failed to connect, rather than losing a connection it had.
+    pub(crate) fn connect_failed(&self, key: &SessionKey) -> bool {
+        let inner = self.inner.lock();
+        inner.sessions.get(key).is_some_and(|s| s.connect_failed)
+    }
+
+    /// The name the user gave the connection, for messages; its id when it is not connected.
+    pub(crate) fn conn_name(&self, conn_id: &str) -> String {
+        let inner = self.inner.lock();
+        inner
+            .conns
+            .get(conn_id)
+            .map_or_else(|| conn_id.to_string(), |c| c.cfg.name.clone())
+    }
+
+    /// Why the session `key` has no connection (see [`Inner::absence`]).
+    pub(crate) fn absence(&self, key: &SessionKey) -> DriverError {
+        self.inner.lock().absence(key)
     }
 
     /// The session a result runs on.
@@ -2590,8 +2630,12 @@ impl Shared {
             let (cfg, tunnel) = self
                 .tunnel_for(&cfg, &secrets, driver.manifest(), &tunnel_slot)
                 .await?;
-            let conn = driver.connect(&cfg, &secrets).await?;
-            let info = conn.ping().await?;
+            let explain = |e| match &tunnel {
+                Some(tunnel) => tunnel.explain(e),
+                None => e,
+            };
+            let conn = driver.connect(&cfg, &secrets).await.map_err(explain)?;
+            let info = conn.ping().await.map_err(explain)?;
             if read_only {
                 apply_read_only(&conn, true).await?;
             }
@@ -2643,7 +2687,10 @@ impl Shared {
                         session.tunnel = tunnel;
                         connected = true;
                     }
-                    Err(e) => session.status = SessionStatus::Failed(e),
+                    Err(e) => {
+                        session.status = SessionStatus::Failed(e);
+                        session.connect_failed = true;
+                    }
                 }
             }
             if let Some(report) = report.filter(|_| key.slot == Slot::Meta) {
@@ -2695,15 +2742,27 @@ impl Shared {
         &self,
         key: &SessionKey,
         io: &Arc<SessionIo>,
-    ) -> Option<Arc<dyn Connection>> {
+    ) -> Result<Arc<dyn Connection>, DriverError> {
         io.connect_finished().await;
         let mut inner = self.inner.lock();
-        let session = inner.session(key, io)?;
-        if session.is_connected() {
-            session.conn.clone()
-        } else {
-            None
-        }
+        let conn = inner
+            .session(key, io)
+            .filter(|s| s.is_connected())
+            .and_then(|s| s.conn.clone());
+        conn.ok_or_else(|| inner.absence(key))
+    }
+
+    /// The connection of the connection's explorer session, which reconnects first when it
+    /// lost the one it had.
+    pub(crate) async fn meta_connected(
+        &self,
+        conn_id: &str,
+    ) -> Result<Arc<dyn Connection>, DriverError> {
+        let key = SessionKey::meta(conn_id);
+        let io = self
+            .live_io_or_reopen(conn_id)
+            .ok_or_else(|| self.absence(&key))?;
+        self.connected(&key, &io).await
     }
 
     async fn browse(
@@ -2723,8 +2782,8 @@ impl Shared {
         );
         let request = async {
             match self.connected(&key, &io).await {
-                None => LoadState::Failed(not_connected()),
-                Some(conn) => match conn.browse(&path).await {
+                Err(e) => LoadState::Failed(e),
+                Ok(conn) => match conn.browse(&path).await {
                     Ok(nodes) => LoadState::Ready(nodes),
                     Err(e) => {
                         self.on_error(&key, &io, &e);
@@ -2847,7 +2906,9 @@ impl Shared {
             let stale = match inner.sessions.get(&key) {
                 Some(s) if s.is_connected() && Arc::ptr_eq(&s.io, &io) => false,
                 Some(s) if s.is_live() => true,
-                Some(s) => matches!(s.status, SessionStatus::Failed(_)),
+                // A connect that failed is reported, not tried again: the server would only
+                // refuse the same login twice (and lock the account).
+                Some(s) => matches!(s.status, SessionStatus::Failed(_)) && !s.connect_failed,
                 None => false,
             };
             if !stale {
@@ -2910,7 +2971,7 @@ impl Shared {
                 session.active = Some(q);
                 Ok(())
             } else {
-                Err(QueryStatus::Failed(not_connected()))
+                Err(QueryStatus::Failed(inner.absence(&key)))
             }
         };
         if let Err(status) = active {
@@ -3465,10 +3526,10 @@ impl Shared {
                 .get(key)
                 .filter(|s| Arc::ptr_eq(&s.io, io) && s.is_connected())
             else {
-                return Err(not_connected());
+                return Err(inner.absence(key));
             };
             let Some(base) = session.conn.clone() else {
-                return Err(not_connected());
+                return Err(inner.absence(key));
             };
             let existing = database.and_then(|db| session.databases.get(db)).cloned();
             (base, existing, session.tx.read_only)

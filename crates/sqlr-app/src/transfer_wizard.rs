@@ -1630,14 +1630,10 @@ impl SqlrApp {
         let Some(wizard) = &mut self.transfer_wizard else {
             return;
         };
-        // A connection never connected in this run is connected for the wizard; a session
-        // that failed reconnects when the preview runs (its error shows beside the picker).
+        // A connection that is down is connected for the wizard; a session that failed
+        // reconnects when the preview runs (its error shows beside the picker).
         let needed = wizard.needed_connections();
-        for id in needed {
-            if self.engine.session_status(&id).is_none() {
-                self.connect(&id);
-            }
-        }
+        self.connect_for_dialog(needed);
         let Some(wizard) = &mut self.transfer_wizard else {
             return;
         };

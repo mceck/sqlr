@@ -112,7 +112,7 @@ impl Shared {
             // failed transaction could only end in.
             self.notice(format!(
                 "The failed transaction on {} was rolled back before applying",
-                key.conn
+                self.conn_name(&key.conn)
             ));
             TxPhase::Idle
         } else {
@@ -203,7 +203,7 @@ impl Shared {
                     ErrorKind::Other,
                     format!(
                         "{} was changed or deleted by someone else: the statement matched {n} \
-                         rows instead of 1. Nothing was applied; refresh the data and try again",
+                         rows instead of 1. Refresh the data and try again",
                         stmt.row_label
                     ),
                 )),
@@ -306,7 +306,8 @@ impl Shared {
             self.on_error(key, io, &e);
             self.notice(format!(
                 "Undoing the changes failed on {}: {}",
-                key.conn, e.message
+                self.conn_name(&key.conn),
+                e.message
             ));
         }
     }

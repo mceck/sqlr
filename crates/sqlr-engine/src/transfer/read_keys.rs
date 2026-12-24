@@ -17,7 +17,7 @@ use sqlr_core::{
 use tokio::sync::mpsc;
 
 use super::pipeline::Records;
-use crate::engine::{Shared, not_connected};
+use crate::engine::Shared;
 use crate::session::SessionKey;
 
 /// The largest value one row takes.
@@ -130,8 +130,10 @@ impl Shared {
         pattern: &[u8],
     ) -> Result<Records, DriverError> {
         let key = SessionKey::meta(conn);
-        let io = self.live_io(conn).ok_or_else(not_connected)?;
-        let connection = self.connected(&key, &io).await.ok_or_else(not_connected)?;
+        let io = self
+            .live_io_or_reopen(conn)
+            .ok_or_else(|| self.absence(&key))?;
+        let connection = self.connected(&key, &io).await?;
         if connection.key_value().is_none() {
             return Err(DriverError::new(
                 ErrorKind::Unsupported,

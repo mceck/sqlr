@@ -8,9 +8,12 @@ use std::time::Instant;
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontId, Id, RichText, Stroke, WidgetText};
-use sqlr_core::{ConnectionConfig, Dialect, DriverError, PlanTree, SqlSyntax, StatementClass};
+use sqlr_core::{
+    ConnectionConfig, Dialect, DriverError, ErrorKind, PlanTree, SqlSyntax, StatementClass,
+};
 use sqlr_engine::{
     Engine, JobId, JobOutcome, QueryId, QueryStatus, ScriptId, ScriptOnError, SessionKey,
+    SessionStatus,
 };
 use sqlr_ui::theme::{self, Palette, Spacing, icons};
 use sqlr_ui::{
@@ -163,6 +166,28 @@ pub struct ResultEdit {
     /// Why the rows cannot be edited; `None` while editable or still being worked out.
     pub read_only: Option<String>,
     pub applying: Option<sqlr_engine::JobId>,
+    /// Why the last Apply changed nothing, until the next one or until it is dismissed.
+    pub failed: Option<ApplyFailure>,
+}
+
+/// An Apply that was undone; its edits are still in the grid.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ApplyFailure {
+    pub message: String,
+    pub detail: Option<String>,
+    pub hint: Option<String>,
+}
+
+impl ApplyFailure {
+    /// The text **Copy** puts on the clipboard.
+    fn text(&self) -> String {
+        let mut out = self.message.clone();
+        for line in [&self.detail, &self.hint].into_iter().flatten() {
+            out.push('\n');
+            out.push_str(line);
+        }
+        out
+    }
 }
 
 /// A server-side sort or filter of the statement the tab ran (§7.5).
@@ -635,6 +660,14 @@ impl QueryTab {
 /// Work the dock area asks for; applied once the dock is drawn (and no result guard is held).
 pub enum TabCommand {
     FetchMore(QueryId),
+    /// Reads a result again, asking first when it holds edits.
+    Refresh {
+        tab: u64,
+        q: QueryId,
+    },
+    /// From the error of a run that reached no server.
+    Reconnect(String),
+    EditConnection(String),
     OpenResultTable {
         tab: u64,
         q: QueryId,
@@ -1546,7 +1579,31 @@ fn result_view(
                 sql: cx.include_sql.then_some(r.sql.as_str()),
                 elapsed_ms: r.elapsed.as_millis() as u64,
             };
-            if error_panel(ui, &details)
+            let unreachable = matches!(e.kind, ErrorKind::Connection | ErrorKind::Auth);
+            let link = match tab.conn.as_deref().filter(|_| unreachable) {
+                None => ErrorLink::None,
+                Some(id) => match engine.session_status(id) {
+                    Some(SessionStatus::Connected(_)) => ErrorLink::Up,
+                    Some(SessionStatus::Connecting) => ErrorLink::Connecting,
+                    _ => ErrorLink::Down,
+                },
+            };
+            let action = error_panel(ui, &details, link);
+            if let (Some(conn), Some(command)) = (
+                tab.conn.clone(),
+                match action {
+                    Some(ErrorAction::Reconnect) => {
+                        Some(TabCommand::Reconnect as fn(String) -> TabCommand)
+                    }
+                    Some(ErrorAction::EditConnection) => {
+                        Some(TabCommand::EditConnection as fn(String) -> TabCommand)
+                    }
+                    _ => None,
+                },
+            ) {
+                cx.commands.push(command(conn));
+            }
+            if action == Some(ErrorAction::Reveal)
                 && let Some((line, column)) = at
             {
                 let text = tab.editor.text();
@@ -1600,6 +1657,9 @@ fn result_view(
                             action: sqlr_ui::GridAction::FilterOnServer(String::new()),
                         });
                     }
+                }
+                if let Some(failure) = &edit.failed {
+                    apply_failure_strip(ui, tab, cx, q, failure);
                 }
                 let grid = tab.grids.entry(q).or_default();
                 let applying = edit.applying.is_some();
@@ -1683,6 +1743,42 @@ fn hint(ui: &mut egui::Ui, text: &str) {
     });
 }
 
+/// Above the grid: why Apply changed nothing. It stays until the next Apply, or until it is
+/// dismissed.
+fn apply_failure_strip(
+    ui: &mut egui::Ui,
+    tab: &mut QueryTab,
+    cx: &mut ViewCx<'_>,
+    q: QueryId,
+    failure: &ApplyFailure,
+) {
+    let p = theme::palette(ui.ctx());
+    let mut dismiss = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(Spacing::M);
+        icons::paint(ui, icons::FAILED, p.error);
+        ui.label(RichText::new("Nothing was applied").strong().color(p.error));
+        ui.label(&failure.message);
+        for line in [&failure.detail, &failure.hint].into_iter().flatten() {
+            ui.label(RichText::new(line).color(p.text_muted));
+        }
+        if ui
+            .button("Refresh")
+            .on_hover_text("Read the rows again; asks before dropping your edits")
+            .clicked()
+        {
+            cx.commands.push(TabCommand::Refresh { tab: tab.key, q });
+        }
+        if ui.button("Copy").clicked() {
+            ui.ctx().copy_text(failure.text());
+        }
+        dismiss = ui.button("Dismiss").clicked();
+    });
+    if dismiss && let Some(edit) = tab.edits.get_mut(&q) {
+        edit.failed = None;
+    }
+}
+
 /// The error with everything needed to copy a useful report.
 struct ErrorDetails<'a> {
     error: &'a DriverError,
@@ -1697,6 +1793,9 @@ impl ErrorDetails<'_> {
     /// The text **Copy details** puts on the clipboard.
     fn text(&self) -> String {
         let mut out = format!("Error: {}\n", self.error.message);
+        if let Some(detail) = &self.error.detail {
+            out.push_str(&format!("Detail: {detail}\n"));
+        }
         if let Some(hint) = &self.error.hint {
             out.push_str(&format!("Hint: {hint}\n"));
         }
@@ -1720,10 +1819,34 @@ impl ErrorDetails<'_> {
     }
 }
 
+/// How the connection of a failed run is doing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ErrorLink {
+    /// The error is not about the connection.
+    None,
+    Down,
+    Connecting,
+    /// It is up (again).
+    Up,
+}
+
+/// What the user asked for in an error panel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ErrorAction {
+    /// Show the error's position in the editor.
+    Reveal,
+    Reconnect,
+    EditConnection,
+}
+
 /// `details.at` is the 1-based line and column of the error position, in the editor's buffer.
-fn error_panel(ui: &mut egui::Ui, details: &ErrorDetails<'_>) -> bool {
+fn error_panel(
+    ui: &mut egui::Ui,
+    details: &ErrorDetails<'_>,
+    link: ErrorLink,
+) -> Option<ErrorAction> {
     let p = theme::palette(ui.ctx());
-    let mut reveal = false;
+    let mut action = None;
     egui::Frame::NONE.inner_margin(Spacing::L).show(ui, |ui| {
         egui::Frame::new()
             .fill(p.error.gamma_multiply(0.08))
@@ -1738,26 +1861,54 @@ fn error_panel(ui: &mut egui::Ui, details: &ErrorDetails<'_>) -> bool {
                 });
                 ui.add_space(Spacing::S);
                 ui.add(egui::Label::new(&details.error.message).wrap());
+                if let Some(detail) = &details.error.detail {
+                    ui.add(egui::Label::new(detail).wrap());
+                }
                 if let Some(hint) = &details.error.hint {
                     ui.label(format!("Hint: {hint}"));
                 }
                 if let Some((line, column)) = details.at {
-                    reveal = ui
+                    let link = ui
                         .link(format!("at line {line}, column {column}"))
-                        .on_hover_text("Go to the error in the SQL editor")
-                        .clicked();
+                        .on_hover_text("Go to the error in the SQL editor");
+                    if link.clicked() {
+                        action = Some(ErrorAction::Reveal);
+                    }
                 }
                 if let Some(sql) = details.sql {
                     ui.add_space(Spacing::S);
                     ui.add(egui::Label::new(RichText::new(sql).monospace()).wrap());
                 }
                 ui.add_space(Spacing::S);
-                if ui.button("Copy details").clicked() {
-                    ui.ctx().copy_text(details.text());
-                }
+                ui.horizontal_wrapped(|ui| {
+                    if link == ErrorLink::Down && ui.button("Reconnect").clicked() {
+                        action = Some(ErrorAction::Reconnect);
+                    }
+                    if matches!(link, ErrorLink::Down | ErrorLink::Connecting)
+                        && ui.button("Edit connection…").clicked()
+                    {
+                        action = Some(ErrorAction::EditConnection);
+                    }
+                    if ui.button("Copy details").clicked() {
+                        ui.ctx().copy_text(details.text());
+                    }
+                    match link {
+                        ErrorLink::Up => {
+                            ui.label(
+                                RichText::new("The connection is up: run the statement again")
+                                    .color(p.text_muted),
+                            );
+                        }
+                        ErrorLink::Connecting => {
+                            ui.spinner();
+                            ui.label(RichText::new("Connecting…").color(p.text_muted));
+                        }
+                        ErrorLink::None | ErrorLink::Down => {}
+                    }
+                });
             });
     });
-    reveal
+    action
 }
 
 impl SqlrApp {
@@ -1840,6 +1991,8 @@ impl SqlrApp {
             self.resume_after_secrets(key, conn, PendingKind::Script(targets));
             return;
         }
+        self.logins
+            .run_waits(conn, (key, PendingKind::Script(targets.clone())));
         let stop = self
             .setting_for("general.stop_script_on_error", Some(conn))
             .as_bool();
@@ -1860,6 +2013,8 @@ impl SqlrApp {
             self.resume_after_secrets(key, conn, PendingKind::Single(target));
             return;
         }
+        self.logins
+            .run_waits(conn, (key, PendingKind::Single(target.clone())));
         if let Some(tab) = tab_mut(&mut self.dock, key) {
             tab.server = None;
             tab.run_single(&self.engine, conn, target);
@@ -2114,6 +2269,7 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         let mut error = DriverError::new(sqlr_core::ErrorKind::Syntax, "syntax error");
         error.hint = Some("check FROM".into());
+        error.detail = Some("key (id)=(1)".into());
         let mut h = egui_kittest::Harness::builder().build_ui(move |ui| {
             error_panel(
                 ui,
@@ -2125,6 +2281,7 @@ mod tests {
                     sql: Some("select bad"),
                     elapsed_ms: 17,
                 },
+                ErrorLink::None,
             );
         });
         h.run_steps(2);
@@ -2142,6 +2299,7 @@ mod tests {
         for expected in [
             "syntax error",
             "check FROM",
+            "key (id)=(1)",
             "local",
             "app",
             "select bad",

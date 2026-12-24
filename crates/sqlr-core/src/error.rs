@@ -35,6 +35,10 @@ pub struct DriverError {
     pub position: Option<usize>,
     /// A suggestion to fix the failure, when the driver has one.
     pub hint: Option<String>,
+    /// What the server adds to the message, such as the key a constraint refused. It can
+    /// quote values of the data: it is shown, never logged or kept in the history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 impl DriverError {
@@ -45,6 +49,7 @@ impl DriverError {
             message: message.into(),
             position: None,
             hint: None,
+            detail: None,
         }
     }
 
@@ -57,6 +62,12 @@ impl DriverError {
     /// Sets the hint of the error.
     pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+
+    /// Sets the detail the server gave.
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
         self
     }
 }

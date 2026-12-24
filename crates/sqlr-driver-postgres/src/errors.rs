@@ -5,6 +5,9 @@ use std::error::Error as _;
 use sqlr_core::{DriverError, ErrorKind};
 use tokio_postgres::error::ErrorPosition;
 
+/// How `tokio_postgres` words a server that wants a password when none was given.
+const PASSWORD_MISSING: &str = "password missing";
+
 #[expect(
     clippy::needless_pass_by_value,
     reason = "used as a `map_err` function pointer, which receives the error by value"
@@ -21,6 +24,9 @@ pub(crate) fn map_error(e: tokio_postgres::Error) -> DriverError {
         if let Some(hint) = db.hint() {
             err = err.with_hint(hint);
         }
+        if let Some(detail) = db.detail() {
+            err = err.with_detail(detail);
+        }
         return err;
     }
 
@@ -32,6 +38,9 @@ pub(crate) fn map_error(e: tokio_postgres::Error) -> DriverError {
         message.push_str(&s.to_string());
         is_io |= s.is::<std::io::Error>();
         source = s.source();
+    }
+    if message.ends_with(PASSWORD_MISSING) {
+        return DriverError::new(ErrorKind::Auth, "the server asks for a password");
     }
     let kind = if e.is_closed() || is_io {
         ErrorKind::Connection

@@ -112,6 +112,8 @@ pub struct StatusView<'a> {
 pub struct McpView {
     pub enabled: bool,
     pub running: bool,
+    /// It is on but could not start; `detail` says why.
+    pub failed: bool,
     pub sessions: usize,
     pub detail: String,
 }
@@ -124,6 +126,8 @@ pub enum StatusAction {
     CancelJob,
     OpenAgents,
     ToggleMcp,
+    /// Start the MCP server that could not start again.
+    RetryMcp,
     /// Open the command palette.
     OpenCommands,
     ToggleTerminal,
@@ -296,14 +300,20 @@ pub fn status_bar(
             ui.separator();
         }
         if let Some(mcp) = view.mcp.as_ref().filter(|_| fits(ui, 90.0)) {
-            let color = if mcp.enabled && mcp.running {
+            let color = if mcp.enabled && mcp.failed {
+                palette.error
+            } else if mcp.enabled && mcp.running {
                 palette.success
             } else {
                 palette.text_disabled
             };
             let response = ui
                 .add(
-                    Button::new(RichText::new(format!("MCP {}", mcp.sessions)).small())
+                    Button::new(if mcp.enabled && mcp.failed {
+                        RichText::new("MCP off").small().color(palette.error)
+                    } else {
+                        RichText::new(format!("MCP {}", mcp.sessions)).small()
+                    })
                         .frame(false),
                 )
                 .on_hover_text(&mcp.detail);
@@ -315,16 +325,28 @@ pub fn status_bar(
             ui.painter().circle_filled(rect.center(), 3.0, color);
             toggle.widget_info(|| {
                 egui::WidgetInfo::labeled(
-                    egui::WidgetType::Button, true, "Toggle agent access (MCP)",
+                    egui::WidgetType::Button,
+                    true,
+                    if mcp.enabled && mcp.failed {
+                        "Retry agent access (MCP)"
+                    } else {
+                        "Toggle agent access (MCP)"
+                    },
                 )
             });
-            let detail = if mcp.enabled {
+            let detail = if mcp.enabled && mcp.failed {
+                "The server for AI assistants could not start. Click to try again; turn it off in Settings → Agents."
+            } else if mcp.enabled {
                 "AI assistants on this computer can query the connections you chose. Click to turn it off."
             } else {
                 "Let AI assistants on this computer query the connections you choose. Click to turn it on."
             };
             if toggle.on_hover_text(detail).clicked() {
-                action = Some(StatusAction::ToggleMcp);
+                action = Some(if mcp.enabled && mcp.failed {
+                    StatusAction::RetryMcp
+                } else {
+                    StatusAction::ToggleMcp
+                });
             }
             ui.separator();
         }

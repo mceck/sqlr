@@ -170,6 +170,16 @@ impl SqlrApp {
                     );
                     return;
                 }
+                self.logins.run_waits(
+                    &conn,
+                    (
+                        tab,
+                        PendingKind::Doc(DocCommand::Run {
+                            conn: conn.clone(),
+                            statements: statements.clone(),
+                        }),
+                    ),
+                );
                 let session = self.engine.session(&conn, Some(tab));
                 let engine = &self.engine;
                 let Some(t) = tab_mut(&mut self.dock, tab) else {

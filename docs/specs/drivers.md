@@ -455,7 +455,7 @@ The app sends `Hello { protocol, sqlr_version }`; the driver answers `Welcome { 
 
 Connection ids (`conn`) are chosen by the app. `Connected` answers after the driver pinged the new connection; `dialect` is present for relational drivers. `Disconnect` also aborts a `Connect` of the same id that is still pending. Stream registration and disconnect share one ownership decision: disconnect first removes the connection from the active set, then closes its streams. A statement finishing later closes its returned stream and answers `Cancelled`.
 
-Any request may be answered by `Error { kind, message, position, hint }`, which carries a driver error with the kinds listed above. A relational request sent to a driver without a relational interface, and a Document request sent to a driver without a document interface, are answered with `Unsupported`; a request naming an unknown connection or stream with `Protocol`.
+Any request may be answered by `Error { kind, message, position, hint, detail }`, which carries a driver error with the kinds listed above. A relational request sent to a driver without a relational interface, and a Document request sent to a driver without a document interface, are answered with `Unsupported`; a request naming an unknown connection or stream with `Protocol`.
 
 **Secrets cross the pipe only inside `Connect`.** The app's protocol log prints their keys, never their values, and the readable form of an `Execute` shows the SQL length and parameter count, never the SQL or the values, and the readable form of a `DocRun`, `DocReplace`, `DocInsert` or `DocDelete` shows the statement length or the target, never the text, ids or documents.
 

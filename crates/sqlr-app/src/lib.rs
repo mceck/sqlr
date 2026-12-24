@@ -33,6 +33,7 @@ mod job_failure;
 pub use icon::window_icon;
 mod library;
 mod logging;
+mod login;
 mod messages;
 #[cfg(target_os = "macos")]
 mod native_menu;

@@ -424,7 +424,9 @@ impl Shared {
                 continue;
             }
             let conn = target_conn.ok_or_else(not_connected)?;
-            let io = self.live_io_or_reopen(conn).ok_or_else(not_connected)?;
+            let io = self
+                .live_io_or_reopen(conn)
+                .ok_or_else(|| self.absence(&SessionKey::meta(conn)))?;
             io.connect_finished().await;
             // Introspection names a foreign key's target without its database: it lives in
             // the database of the table being filled, which need not be the connection's own.
@@ -514,7 +516,9 @@ impl Shared {
         table: &TableRef,
     ) -> Result<Records, DriverError> {
         let key = SessionKey::meta(conn);
-        let io = self.live_io_or_reopen(conn).ok_or_else(not_connected)?;
+        let io = self
+            .live_io_or_reopen(conn)
+            .ok_or_else(|| self.absence(&key))?;
         io.connect_finished().await;
         let connection = self
             .session_connection(&key, &io, table.database.as_deref())
@@ -544,7 +548,7 @@ impl Shared {
         let mut lost: Option<DriverError> = None;
         loop {
             let Some(io) = self.live_io_or_reopen(conn) else {
-                return Err(lost.unwrap_or_else(not_connected));
+                return Err(lost.unwrap_or_else(|| self.absence(&key)));
             };
             io.connect_finished().await;
             let connection = match self.session_connection(&key, &io, database).await {

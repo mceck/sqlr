@@ -332,7 +332,7 @@ impl SqlrApp {
         schema: String,
         tables: Option<Vec<String>>,
     ) {
-        if self.engine.session_status(conn).is_none() {
+        if !self.is_live(conn) {
             self.connect(conn);
         }
         if let Some(path) =

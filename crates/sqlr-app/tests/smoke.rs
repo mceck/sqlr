@@ -3111,7 +3111,10 @@ fn history_open_missing_connection() {
     h.run_steps(2);
     assert_eq!(h.state().tab_conns().last(), Some(&None), "opened unbound");
     assert!(
-        h.state().toast_texts().iter().any(|t| t.contains("gone")),
+        h.state()
+            .toast_texts()
+            .iter()
+            .any(|t| t.contains("no longer saved")),
         "{:?}",
         h.state().toast_texts()
     );
@@ -3754,4 +3757,162 @@ fn mongodb_driver_manager_manual_screenshot() {
                 .join("../../docs/manual/images/drivers/manager.png"),
         )
         .unwrap();
+}
+
+/// An app on a server that wants the password `hunter2`, with `saved` as the password the
+/// connection saved.
+fn harness_with_saved_password(
+    dir: &tempfile::TempDir,
+    saved: &str,
+) -> (
+    Harness<'static, SqlrApp>,
+    Arc<FakeDriver>,
+    Arc<MemorySecretStore>,
+) {
+    let script = FakeScript {
+        password: Some("hunter2".into()),
+        ..Default::default()
+    };
+    let (mut deps, driver) = deps_with(dir.path(), script);
+    let store = Arc::new(MemorySecretStore::default());
+    deps.engine.set_secret_store(store.clone());
+    deps.repo = ConnectionRepo::open(dir.path(), Box::new(store.clone())).unwrap();
+    let cfg = deps.repo.list().unwrap().remove(0);
+    let secrets = Secrets([("password".to_string(), saved.to_string())].into());
+    deps.repo.save(&cfg, &secrets).unwrap();
+    let app = SqlrApp::new(deps, &egui::Context::default());
+    let mut h = Harness::builder()
+        .with_size((1400.0, 900.0))
+        .with_step_dt(0.01)
+        .build_ui_state(|ui, app: &mut SqlrApp| app.ui(ui), app);
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::T);
+    h.run_steps(2);
+    (h, driver, store)
+}
+
+fn stored_password(store: &MemorySecretStore) -> Option<String> {
+    use sqlr_store::SecretStore;
+    store.get("c1", "password").unwrap()
+}
+
+#[test]
+fn a_refused_saved_password_is_asked_and_the_run_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver, store) = harness_with_saved_password(&dir, "old");
+    replace_text(&mut h, "select 1");
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    // The prompt says what the server answered and is ready to type into.
+    wait_for_label(&mut h, "Connect to fake-conn");
+    assert!(
+        h.query_all_by_label("password authentication failed")
+            .next()
+            .is_some()
+    );
+    h.run_steps(3);
+    type_text(&mut h, "hunter2");
+    h.get_by_label("Connect").click();
+    step_until(&mut h, "the run that was waiting", |_| {
+        driver.executed().iter().any(|s| s == "select 1")
+    });
+    // The password that worked replaced the saved one.
+    step_until(&mut h, "the saved password", |_| {
+        stored_password(&store).as_deref() == Some("hunter2")
+    });
+    assert_eq!(
+        driver
+            .executed()
+            .iter()
+            .filter(|s| *s == "select 1")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_mistyped_password_is_not_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _, store) = harness_with_saved_password(&dir, "old");
+    context_menu(&mut h, "fake-conn", "Connect");
+    wait_for_label(&mut h, "Connect to fake-conn");
+    h.run_steps(3);
+    type_text(&mut h, "typo");
+    h.get_by_label("Connect").click();
+    h.run_steps(5);
+    // Refused again: the prompt comes back, and the saved password is still the old one.
+    wait_for_label(&mut h, "Connect to fake-conn");
+    assert_eq!(stored_password(&store).as_deref(), Some("old"));
+    h.get_by_label("Cancel").click();
+    h.run_steps(20);
+    assert!(h.query_by_label("Connect to fake-conn").is_none());
+}
+
+#[test]
+fn a_run_on_an_unreachable_server_offers_the_way_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = harness_with_script(
+        &dir,
+        FakeScript {
+            connect_error: Some(DriverError::new(
+                ErrorKind::Connection,
+                "connection refused",
+            )),
+            ..Default::default()
+        },
+    );
+    replace_text(&mut h, "select 1");
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    wait_for_label(&mut h, "Reconnect");
+    assert!(h.query_all_by_label("connection refused").next().is_some());
+    assert!(h.query_by_label("not connected").is_none());
+    let before = driver.connects().len();
+    h.get_by_label("Reconnect").click();
+    step_until(&mut h, "another connect", |_| {
+        driver.connects().len() > before
+    });
+    h.get_by_label("Edit connection…").click();
+    wait_for_label(&mut h, "Edit connection");
+}
+
+#[test]
+fn a_failed_apply_stays_above_the_grid() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut script = orders_table_script();
+    script.fail_matching = Some("UPDATE".into());
+    let (mut h, _) = harness_with_script(&dir, script);
+    type_total(&mut h, true);
+    h.get_by_label("Apply").click();
+    wait_for_label(&mut h, "Nothing was applied");
+    // It is no toast: it stays, with the edits, until it is dismissed.
+    assert!(h.state().toast_texts().is_empty());
+    h.get_by_label("1 pending change");
+    h.get_by_label("Dismiss").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Nothing was applied").is_none());
+}
+
+#[test]
+fn a_cancelled_password_prompt_does_not_come_back_in_a_dialog() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = FakeScript {
+        password: Some("hunter2".into()),
+        ..Default::default()
+    };
+    let (deps, _) = deps_with(dir.path(), script);
+    let mut cfg = deps.repo.list().unwrap().remove(0);
+    cfg.save_secrets = false;
+    deps.repo.save(&cfg, &Secrets::default()).unwrap();
+    let app = SqlrApp::new(deps, &egui::Context::default());
+    let mut h = Harness::builder()
+        .with_size((1400.0, 900.0))
+        .with_step_dt(0.01)
+        .build_ui_state(|ui, app: &mut SqlrApp| app.ui(ui), app);
+    h.run_steps(2);
+    h.state_mut().open_compare_for_tests("c1");
+    // What is typed stays typed (the prompt is not made again at every frame).
+    enter_password(&mut h, "hunter2");
+    step_until(&mut h, "the connection", |h| {
+        h.query_all_by_label("connected").next().is_some()
+    });
+    assert!(h.query_by_label("Connect to fake-conn").is_none());
 }

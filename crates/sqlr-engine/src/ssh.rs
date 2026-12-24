@@ -41,6 +41,14 @@ pub struct ConnectReport {
     pub tunnel_port: Option<u16>,
 }
 
+/// What the forwarding task tells its tunnel.
+struct ForwardState {
+    /// Cleared when the task ends (its SSH session closed).
+    alive: AtomicBool,
+    /// Why the SSH server refused the last connection it was asked to forward.
+    refused: Mutex<Option<String>>,
+}
+
 /// An open tunnel: a local listener whose connections are forwarded over SSH to the
 /// connection's `host:port`. Dropping it closes the listener, its forwards and the SSH
 /// session(s).
@@ -48,8 +56,7 @@ pub(crate) struct Tunnel {
     /// The local port the driver connects to.
     pub port: u16,
     pub host_key: HostKeyInfo,
-    /// Cleared when the forwarding task ends (its SSH session closed).
-    alive: Arc<AtomicBool>,
+    state: Arc<ForwardState>,
     /// The SSH session to the server that forwards.
     handle: Arc<Handle<Client>>,
     /// Dropped with the tunnel, which stops the forwarding task.
@@ -60,7 +67,16 @@ impl Tunnel {
     /// Whether the tunnel still forwards: a dead one (its SSH session closed, e.g. by a
     /// network loss) must be replaced, not reused.
     pub(crate) fn is_alive(&self) -> bool {
-        self.alive.load(Ordering::SeqCst) && !self.handle.is_closed()
+        self.state.alive.load(Ordering::SeqCst) && !self.handle.is_closed()
+    }
+
+    /// `e`, a connect's failure through the tunnel, with why the SSH server refused to
+    /// forward it: the driver only saw its local connection close.
+    pub(crate) fn explain(&self, mut e: DriverError) -> DriverError {
+        if let Some(reason) = self.state.refused.lock().as_ref() {
+            e.message = format!("{reason} ({})", e.message);
+        }
+        e
     }
 }
 
@@ -99,14 +115,26 @@ enum SshError {
     #[error("SSH host certificates are not supported ({host})")]
     HostCertificate { host: String },
     /// The host key differs from the one in `known_hosts`.
-    #[error("Host key changed for {host}")]
-    HostKeyChanged { host: String },
+    #[error(
+        "Host key changed for {host}: it answered with {fingerprint}, not with the key in \
+         {known}. Another machine may be answering in its place. If you know the server's key \
+         changed, delete its line from that file and connect again"
+    )]
+    HostKeyChanged {
+        host: String,
+        fingerprint: String,
+        known: String,
+    },
     /// The host key is not in `known_hosts` and new keys are not trusted.
     #[error(
-        "Host key for {host} is not known ({fingerprint}). Verify it and add it to known_hosts, \
+        "Host key for {host} is not known ({fingerprint}). Verify it and add it to {known}, \
          or enable \"Trust new host keys\" for this connection"
     )]
-    HostKeyUnknown { host: String, fingerprint: String },
+    HostKeyUnknown {
+        host: String,
+        fingerprint: String,
+        known: String,
+    },
     /// `known_hosts` could not be read or written.
     #[error("Could not check the host key of {host}: {source}")]
     HostKeyCheck {
@@ -136,6 +164,14 @@ enum KeyCheck {
 }
 
 impl KnownHosts {
+    /// Where the keys are, for messages.
+    fn place(&self) -> String {
+        self.path.as_ref().map_or_else(
+            || "the keys of this run".to_string(),
+            |path| path.display().to_string(),
+        )
+    }
+
     fn check(
         &self,
         host: &str,
@@ -216,6 +252,8 @@ impl client::Handler for Client {
             Ok(KeyCheck::Changed) => (
                 Err(SshError::HostKeyChanged {
                     host: self.host.clone(),
+                    fingerprint: key.fingerprint(HashAlg::Sha256).to_string(),
+                    known: self.known.place(),
                 }),
                 false,
             ),
@@ -223,6 +261,7 @@ impl client::Handler for Client {
                 Err(SshError::HostKeyUnknown {
                     host: self.host.clone(),
                     fingerprint: key.fingerprint(HashAlg::Sha256).to_string(),
+                    known: self.known.place(),
                 }),
                 false,
             ),
@@ -498,7 +537,10 @@ async fn open_tunnel(
         .port();
     let (stop, stopped) = oneshot::channel();
     let handle = Arc::new(handle);
-    let alive = Arc::new(AtomicBool::new(true));
+    let state = Arc::new(ForwardState {
+        alive: AtomicBool::new(true),
+        refused: Mutex::new(None),
+    });
     tokio::spawn(forward(
         listener,
         handle.clone(),
@@ -506,12 +548,12 @@ async fn open_tunnel(
         target_host,
         target_port,
         stopped,
-        alive.clone(),
+        state.clone(),
     ));
     Ok(Tunnel {
         port,
         host_key,
-        alive,
+        state,
         handle,
         _stop: stop,
     })
@@ -529,7 +571,7 @@ async fn forward(
     host: String,
     port: u16,
     mut stopped: oneshot::Receiver<()>,
-    alive: Arc<AtomicBool>,
+    state: Arc<ForwardState>,
 ) {
     let mut forwards = JoinSet::new();
     let mut check = tokio::time::interval(LIVENESS_CHECK);
@@ -549,6 +591,7 @@ async fn forward(
         };
         let handle = handle.clone();
         let host = host.clone();
+        let state = state.clone();
         forwards.spawn(async move {
             let channel = handle
                 .channel_open_direct_tcpip(
@@ -560,16 +603,22 @@ async fn forward(
                 .await;
             match channel {
                 Ok(channel) => {
+                    *state.refused.lock() = None;
                     let mut stream = channel.into_stream();
                     let _ = tokio::io::copy_bidirectional(&mut socket, &mut stream).await;
                 }
-                Err(e) => tracing::warn!(%host, port, error = %e, "SSH forward refused"),
+                Err(e) => {
+                    tracing::warn!(%host, port, error = %e, "SSH forward refused");
+                    // Before the socket closes: the driver's error is explained with it.
+                    *state.refused.lock() =
+                        Some(format!("The SSH server could not reach {host}:{port}: {e}"));
+                }
             }
         });
         // Finished forwards are reaped as new ones arrive.
         while forwards.try_join_next().is_some() {}
     }
-    alive.store(false, Ordering::SeqCst);
+    state.alive.store(false, Ordering::SeqCst);
     drop(listener);
     forwards.shutdown().await;
     let bye = russh::Disconnect::ByApplication;
@@ -727,16 +776,25 @@ mod ssh_error_tests {
     #[test]
     fn host_key_messages_stay_as_the_user_saw_them() {
         assert_eq!(
-            SshError::HostKeyChanged { host: "db".into() }.to_string(),
-            "Host key changed for db"
+            SshError::HostKeyChanged {
+                host: "db".into(),
+                fingerprint: "SHA256:abc".into(),
+                known: "/data/known_hosts".into(),
+            }
+            .to_string(),
+            "Host key changed for db: it answered with SHA256:abc, not with the key in \
+             /data/known_hosts. Another machine may be answering in its place. If you know the \
+             server's key changed, delete its line from that file and connect again"
         );
         assert_eq!(
             SshError::HostKeyUnknown {
                 host: "db".into(),
-                fingerprint: "SHA256:abc".into()
+                fingerprint: "SHA256:abc".into(),
+                known: "/data/known_hosts".into(),
             }
             .to_string(),
-            "Host key for db is not known (SHA256:abc). Verify it and add it to known_hosts, \
+            "Host key for db is not known (SHA256:abc). Verify it and add it to \
+             /data/known_hosts, \
              or enable \"Trust new host keys\" for this connection"
         );
         assert_eq!(

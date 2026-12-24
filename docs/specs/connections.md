@@ -27,6 +27,8 @@ The connection dialog creates and edits Connections. Its left list shows the sav
 
 When "Save password" is off, connecting asks for the secrets in a "Connect to `<name>`" prompt: the Driver's secret fields, plus the SSH password or key passphrase when the tunnel uses that method. Entered secrets stay in memory until sqlr quits. A connect that fails for any other reason than the network (refused credentials, a configuration error) forgets them, so the next connect asks again. A timeout, an unreachable server, a lost connection or a cancelled connect keeps them, so the next run reconnects without asking. A run that triggered the connect starts once the prompt is answered; Cancel drops the connect.
 
+When the server refuses the login of a connect the user started, the same prompt opens with the server's message, whether the Connection saves its secrets or not. It covers a password that changed, one never saved and one mistyped. For a Connection that saves its secrets it offers **Save it once it works**, on by default: the vault takes the new secrets only after a connect succeeded with them, so a mistyped one never replaces the saved one; a field left empty keeps using the saved value. The run that was waiting starts again if the refused login is all that happened to it. Cancel leaves the Connection failed, and nothing asks again until the user connects. Only one prompt is open at a time, and the first field has the keyboard.
+
 ### Folders and ordering
 
 Connections and Folders appear in the explorer in the order the user arranged them, which is the order of `connections.toml`.
@@ -68,15 +70,17 @@ The form's URL box accepts `scheme://[user@]host[:port][/database][?key=value&â€
 
 Connecting opens the Connection's explorer Session (see [Query execution](query-execution.md)). The engine reads the secrets once per connect: those the user entered, then, for a Connection that saves its secrets, the vault's value for every other secret field, SSH ones included, read on a blocking worker. Later Sessions of the same Connection reuse them until the configuration or the secrets change. A vault read failure becomes a notice and the connect proceeds with what it has. Each successful explorer connect records the Connection in the recent list. A Connection whose Driver is missing fails with "unknown driver"; one whose Driver can be downloaded opens the Driver Manager on it (see [Drivers](drivers.md)).
 
+The dialogs that work on Connections (Schema compare, the transfer wizard, the ER diagram) connect the ones that are down, a disconnected one included. A prompt cancelled there does not come back while the dialog is open.
+
 ### SSH tunnels
 
 With "Use SSH tunnel" on, the engine opens a tunnel and the Driver connects to `127.0.0.1` on the tunnel's local port; the TLS server name stays the host the user named, so certificate checks still verify the real server.
 
 - Fields: SSH host (required), SSH port (22), SSH user (required), Authentication (Password, Key file or SSH agent), SSH password, Private key (a file), Key passphrase, Trust new host keys (off), Jump host, Jump port (22) and Jump user (defaults to the SSH user).
 - One jump host is supported: sqlr connects and authenticates to it, opens a channel to the SSH host and runs the second SSH session through it. Both hops use the same authentication method and secret.
-- Host keys are checked against `known_hosts` in the data directory. A known key passes; a changed key is refused ("Host key changed"); an unknown key is refused with its SHA-256 fingerprint unless the Connection enables "Trust new host keys", in which case it is recorded and the test reports it as new. Host certificates are refused.
+- Host keys are checked against `known_hosts` in the data directory. A known key passes; a changed key is refused with the fingerprint the server answered with, the full path of the file to correct and the warning that another machine may be answering; an unknown key is refused with its SHA-256 fingerprint and that path unless the Connection enables "Trust new host keys", in which case it is recorded and the test reports it as new. Host certificates are refused.
 - The tunnel sends a keepalive every 30 s and checks every 500 ms that its SSH session is still open. One tunnel serves every Session of a Connection; a dead tunnel is replaced on the next connect, and the tunnel closes when the last Session holding it ends.
-- SSH errors are Connection errors with a readable message (the jump host could not reach the SSH host, authentication failed, the host key check).
+- SSH errors are Connection errors with a readable message (the jump host could not reach the SSH host, the SSH server could not reach the database, authentication failed, the host key check).
 
 ### TLS
 

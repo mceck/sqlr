@@ -1139,13 +1139,15 @@ fn render_row(
         } => {
             row_ui(ui, |ui| {
                 ui.add_space(*depth as f32 * INDENT + ARROW_WIDTH);
-                ui.colored_label(palette.error, *message);
+                // The button first: a long message must not push it out of the panel.
                 if ui.small_button("Retry").clicked() {
                     actions.push(TreeAction::Refresh {
                         conn: conn.to_string(),
                         path: (*path).clone(),
                     });
                 }
+                ui.add(egui::Label::new(RichText::new(*message).color(palette.error)).truncate())
+                    .on_hover_text(*message);
             });
         }
         Row::DropEnd => drop_end_row(ui, palette, actions),

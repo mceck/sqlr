@@ -177,6 +177,9 @@ impl Masking {
         if let Some(hint) = &e.hint {
             e.hint = Some(self.scrub(hint));
         }
+        if let Some(detail) = &e.detail {
+            e.detail = Some(self.scrub(detail));
+        }
     }
 
     /// `report` as the user may see it.
@@ -211,8 +214,11 @@ impl Engine {
         let shared = &self.shared;
         let job = shared.jobs.create(JobKind::LoadObject);
         let id = job.id;
-        match shared.live_io(conn) {
-            None => shared.jobs.finish(id, JobOutcome::Failed(not_connected())),
+        match shared.live_io_or_reopen(conn) {
+            None => {
+                let e = shared.absence(&SessionKey::meta(conn));
+                shared.jobs.finish(id, JobOutcome::Failed(e));
+            }
             Some(io) => {
                 let task = shared.clone().run_load(job, conn.to_string(), io, object);
                 shared.send(Command::job(id, Some(conn.to_string()), task));
@@ -231,12 +237,8 @@ impl Engine {
         let job = shared.jobs.create(JobKind::LoadDdl);
         let id = job.id;
         let io = {
-            let inner = shared.inner.lock();
-            inner
-                .sessions
-                .get(key)
-                .filter(|s| s.is_live())
-                .map(|s| s.io.clone())
+            let mut inner = shared.inner.lock();
+            shared.live_or_reopen(&mut inner, key)
         };
         match io {
             None => shared.jobs.finish(id, JobOutcome::Failed(not_connected())),
@@ -264,12 +266,8 @@ impl Engine {
         let job = shared.jobs.create(JobKind::ApplyDdl);
         let id = job.id;
         {
-            let inner = shared.inner.lock();
-            let io = inner
-                .sessions
-                .get(key)
-                .filter(|s| s.is_live())
-                .map(|s| s.io.clone());
+            let mut inner = shared.inner.lock();
+            let io = shared.live_or_reopen(&mut inner, key);
             match io {
                 None => shared.jobs.finish(id, JobOutcome::Failed(not_connected())),
                 Some(io) => {
@@ -346,7 +344,7 @@ impl Engine {
             .get(&SessionKey::meta(conn))
             .filter(|s| s.is_connected())
             .and_then(|s| s.conn.clone())
-            .ok_or_else(not_connected)
+            .ok_or_else(|| inner.absence(&SessionKey::meta(conn)))
     }
 
     fn with_ddl_gen<T>(
@@ -373,8 +371,8 @@ impl Shared {
     ) {
         let key = SessionKey::meta(&conn_id);
         let outcome = match self.connected(&key, &io).await {
-            None => Err(not_connected()),
-            Some(conn) => match conn.relational().and_then(|rel| rel.introspect()) {
+            Err(e) => Err(e),
+            Ok(conn) => match conn.relational().and_then(|rel| rel.introspect()) {
                 None => Err(unsupported("object definitions are not supported")),
                 Some(introspect) => introspect.load_object(&object).await,
             },
@@ -398,8 +396,8 @@ impl Shared {
         node: Node,
     ) {
         let outcome = match self.connected(&key, &io).await {
-            None => Err(not_connected()),
-            Some(conn) => match conn.relational() {
+            Err(e) => Err(e),
+            Ok(conn) => match conn.relational() {
                 None => Err(unsupported("DDL is not supported")),
                 Some(rel) => rel.ddl(&node).await,
             },
@@ -517,10 +515,11 @@ impl Shared {
                     format!("A transaction is open in {place}: commit or roll back first"),
                 ));
             }
+            let absence = inner.absence(key);
             let session = inner
                 .session(key, io)
                 .filter(|s| s.is_connected())
-                .ok_or_else(not_connected)?;
+                .ok_or(absence)?;
             if session.tx.read_only {
                 return Err(DriverError::new(ErrorKind::Permission, READ_ONLY));
             }
@@ -650,7 +649,7 @@ impl Shared {
     /// Drops the cached explorer subtree at `path` and loads `path` again when it was
     /// loaded; an expanded descendant is browsed again when the explorer shows it.
     fn refresh_explorer(&self, conn_id: &str, path: NodePath) {
-        let io = self.live_io(conn_id);
+        let io = self.live_io_or_reopen(conn_id);
         let mut inner = self.inner.lock();
         let Some(cache) = inner.explorer.get_mut(conn_id) else {
             return;

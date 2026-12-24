@@ -411,7 +411,14 @@ async fn host_key_mismatch_refused() {
     let SessionStatus::Failed(e) = status else {
         panic!("connected despite a changed host key: {status:?}")
     };
-    assert_eq!(e.message, "Host key changed for 127.0.0.1");
+    assert!(
+        e.message.starts_with("Host key changed for 127.0.0.1"),
+        "{e:?}"
+    );
+    assert!(
+        e.message.contains(&known.display().to_string()),
+        "the user must find the file: {e:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -463,6 +470,32 @@ async fn unreachable_jump_host_fails_within_timeout() {
     };
     assert_eq!(e.kind, ErrorKind::Connection, "{e:?}");
     assert!(e.message.contains("127.0.0.1"), "{e:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_forward_says_what_the_ssh_server_could_not_reach() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = ssh_server(12, key(9).public_key().clone()).await;
+    // A database port nothing listens on, behind an SSH server that works.
+    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let closed_port = closed.local_addr().unwrap().port();
+    drop(closed);
+    let (engine, _) = engine(&dir.path().join("known_hosts"));
+    engine.connect(
+        tunneled(closed_port, server.port, &[]),
+        password(PASSWORD),
+        dev(),
+    );
+    let status = tokio::task::block_in_place(|| outcome(&engine));
+    let SessionStatus::Failed(e) = status else {
+        panic!("{status:?}")
+    };
+    assert!(
+        e.message.contains(&format!(
+            "The SSH server could not reach 127.0.0.1:{closed_port}"
+        )),
+        "{e:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

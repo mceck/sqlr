@@ -255,8 +255,11 @@ pub struct SqlrApp {
     pub(crate) client_migration: Option<crate::client_migration::MigrationDialog>,
     /// Asks for the secrets of a connection that does not save them.
     pub(crate) secret_prompt: Option<SecretPrompt>,
-    /// Secrets entered for connections that do not save them, kept for the app's lifetime.
+    /// Secrets entered in the prompt, kept for the app's lifetime: of connections that do not
+    /// save them, and of those whose saved ones the server refused.
     pub(crate) entered_secrets: HashMap<String, Secrets>,
+    /// The connects the user asked for that the server has not answered yet.
+    pub(crate) logins: crate::login::Logins,
     /// Object editors' dialogs and explorer jobs.
     pub(crate) objects: crate::objects::ObjectsUi,
     /// Administration confirmations.
@@ -427,6 +430,7 @@ impl SqlrApp {
             client_migration: None,
             secret_prompt: None,
             entered_secrets: HashMap::new(),
+            logins: Default::default(),
             objects: Default::default(),
             admin: Default::default(),
             changes_dialog: None,
@@ -550,6 +554,7 @@ impl SqlrApp {
         self.approval_ui(ui.ctx());
         self.open_pending_redis();
         self.forget_failed_secrets();
+        self.poll_logins();
         let failures = self.engine.take_notices();
         // Only a failed transaction command abandons the end-transaction action: an
         // unrelated persistence notice must not cancel a confirmed disconnect or close.
@@ -801,6 +806,12 @@ impl SqlrApp {
         self.settings.soft_wrap
     }
 
+    /// Opens the schema comparison from connection `id`.
+    #[doc(hidden)]
+    pub fn open_compare_for_tests(&mut self, id: &str) {
+        self.open_compare(Some(id), None, None);
+    }
+
     /// Connects `id` like the tree's Connect does.
     #[doc(hidden)]
     pub fn connect_for_tests(&mut self, id: &str) {
@@ -970,15 +981,22 @@ impl SqlrApp {
             mcp: Some(crate::shell::status::McpView {
                 enabled: self.settings.agents_enabled,
                 running: self.mcp.status.is_running(),
+                failed: self.mcp.failed(),
                 sessions: self.mcp.sessions(),
-                detail: format!(
-                    "{}: {} active session(s){}",
-                    self.mcp.status.label(),
-                    self.mcp.sessions(),
-                    self.mcp
-                        .url()
-                        .map_or(String::new(), |url| format!(" · {url}"))
-                ),
+                detail: if let Some(error) =
+                    self.mcp.last_error.as_ref().filter(|_| self.mcp.failed())
+                {
+                    format!("{}: {error}", self.mcp.status.label())
+                } else {
+                    format!(
+                        "{}: {} active session(s){}",
+                        self.mcp.status.label(),
+                        self.mcp.sessions(),
+                        self.mcp
+                            .url()
+                            .map_or(String::new(), |url| format!(" · {url}"))
+                    )
+                },
             }),
         };
         let action = status_bar(ui, &mut self.status_bar, &view);
@@ -1004,6 +1022,7 @@ impl SqlrApp {
             Some(StatusAction::ToggleMcp) => {
                 self.set_agents_enabled(!self.settings.agents_enabled, ui.ctx());
             }
+            Some(StatusAction::RetryMcp) => self.mcp.retry(),
             Some(StatusAction::OpenAgents) => {
                 self.open_preferences_section("Agents");
             }
@@ -1149,6 +1168,9 @@ impl SqlrApp {
                 TabCommand::Changes { tab, q, action } => self.changes_action(tab, q, action),
                 TabCommand::Grid { tab, q, action } => self.grid_action(tab, q, action),
                 TabCommand::Export { tab, q } => self.open_result_export(tab, q),
+                TabCommand::Refresh { tab, q } => self.refresh_result(tab, q),
+                TabCommand::Reconnect(conn) => self.request_reconnect(&conn),
+                TabCommand::EditConnection(conn) => self.open_edit_connection(&conn),
             }
         }
     }
@@ -1674,7 +1696,8 @@ impl SqlrApp {
                     return false;
                 }
             },
-            _ => Secrets::default(),
+            // What the user typed after the server refused the saved ones.
+            _ => self.entered_secrets.get(id).cloned().unwrap_or_default(),
         };
         let profile = self.profile_for(&cfg);
         if matches!(cfg.driver.as_str(), "postgres" | "mysql") {
@@ -1714,6 +1737,7 @@ impl SqlrApp {
             }
         }
         self.engine.connect(cfg, secrets, profile);
+        self.logins.started(id);
         true
     }
 

@@ -166,12 +166,25 @@ pub(crate) fn redis_ui(
         }
         Some(SessionStatus::Failed(e)) => {
             ui.add_space(Spacing::L);
-            ui.colored_label(p.error, e.message);
+            ui.add(egui::Label::new(RichText::new(e.message).color(p.error)).wrap());
+            ui.add_space(Spacing::S);
+            ui.horizontal(|ui| {
+                if ui.button("Reconnect").clicked() {
+                    commands.push(TabCommand::Reconnect(conn.to_string()));
+                }
+                if ui.button("Edit connection…").clicked() {
+                    commands.push(TabCommand::EditConnection(conn.to_string()));
+                }
+            });
             return;
         }
         _ => {
             ui.add_space(Spacing::L);
-            theme::hint(ui, "Not connected: connect it from the explorer.");
+            theme::hint(ui, "Not connected");
+            ui.add_space(Spacing::S);
+            if ui.button("Connect").clicked() {
+                commands.push(TabCommand::Reconnect(conn.to_string()));
+            }
             return;
         }
     }

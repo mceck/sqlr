@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use sqlr_core::{CatalogNeed, Connection, DriverError, ErrorKind, NodeKind, SchemaCatalog};
@@ -146,6 +147,9 @@ struct Pending {
     io: Arc<SessionIo>,
 }
 
+/// A failed load is asked again after this long, when something still needs it.
+const RETRY_FAILED_AFTER: Duration = Duration::from_secs(30);
+
 #[derive(Default)]
 struct ConnState {
     snapshot: Arc<ConnCatalog>,
@@ -153,6 +157,9 @@ struct ConnState {
     /// `Ready` entries not reloaded since the session (re)connected: restored from `sqlr.db`,
     /// or loaded before a reconnect (`reload_needs` marks every `Ready` entry stale).
     stale: HashSet<CatalogNeed>,
+    /// When the loads that may work later failed: a timeout or a lost connection must not
+    /// leave completion off for good.
+    failed_at: HashMap<CatalogNeed, Instant>,
 }
 
 #[derive(Default)]
@@ -224,6 +231,11 @@ impl CatalogCache {
         let kind = kind(&conn.snapshot, need);
         let ready = kind == Some(Kind::Ready);
         let fresh = ready && !conn.stale.contains(need);
+        let retry_failed = retry_failed
+            || conn
+                .failed_at
+                .get(need)
+                .is_some_and(|at| at.elapsed() >= RETRY_FAILED_AFTER);
         if fresh || (kind == Some(Kind::Failed) && !retry_failed) {
             return None;
         }
@@ -261,6 +273,12 @@ impl CatalogCache {
             return false;
         }
         conn.pending.remove(need);
+        conn.failed_at.remove(need);
+        if let Some(Err(e)) = &outcome
+            && matches!(e.kind, ErrorKind::Connection | ErrorKind::Timeout)
+        {
+            conn.failed_at.insert(need.clone(), Instant::now());
+        }
         let cat = Arc::make_mut(&mut conn.snapshot);
         // Whether the server answered for this entry, so it is no longer stale.
         let answered = match outcome {
@@ -348,6 +366,7 @@ impl CatalogCache {
             st.conns.insert(
                 key(&s.conn_id, None),
                 ConnState {
+                    failed_at: HashMap::new(),
                     snapshot: Arc::new(cat),
                     pending: HashMap::new(),
                     stale,
@@ -471,8 +490,8 @@ impl Shared {
         );
         let request = async {
             match self.connected(&key, &io).await {
-                None => None,
-                Some(_) => {
+                Err(_) => None,
+                Ok(_) => {
                     let result = match self
                         .session_connection(&key, &io, database.as_deref())
                         .await

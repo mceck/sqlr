@@ -247,12 +247,21 @@ impl Shared {
             let mut was_cancelled = false;
             match end.status {
                 QueryStatus::Failed(e) => {
+                    let detail = e.detail.clone();
                     s.output.push(OutputLine {
                         statement: i,
                         text: format!("Statement {k}: {}", e.message),
                         error: Some(e),
                     });
-                    if on_error == ScriptOnError::Stop {
+                    if let Some(text) = detail {
+                        s.output.push(OutputLine {
+                            statement: i,
+                            text,
+                            error: None,
+                        });
+                    }
+                    // Every further statement would only log in and be refused again.
+                    if on_error == ScriptOnError::Stop || self.connect_failed(&key) {
                         s.output.push(OutputLine {
                             statement: i,
                             text: format!("Script stopped after statement {k}"),

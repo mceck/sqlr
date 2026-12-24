@@ -39,7 +39,7 @@ A failure at any step leaves the rest of the app running and reports a precise s
 - `Keychain error` when the vault or its key cannot be read;
 - `Error` for an unavailable data directory or any other startup failure.
 
-The same failure is retried when the port changes or the server is disabled and enabled again; the app does not retry the same failed port on every frame.
+A busy port is tried again every 30 seconds, because the program holding it is often another sqlr about to quit; the status stays `Port busy` meanwhile. Any failure is retried when the port changes, when the server is disabled and enabled again, or on request: **Retry** beside the error in Settings → Agents, or a click on the status dot, which is red while the server is on but not running, with the error in its tooltip.
 
 Stopping the server stops accepting requests, cancels in-flight tool calls, denies pending Approvals, drops every MCP session together with its Agent Sessions and Results, removes the discovery file, and reports `Stopped`. Disabling the server at runtime does the same, and quitting the app stops the server before the process exits.
 

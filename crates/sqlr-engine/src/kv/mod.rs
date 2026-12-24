@@ -16,7 +16,7 @@ use sqlr_core::{
     SCAN_COUNT, VALUE_PAGE,
 };
 
-use crate::engine::{Command, Engine, Shared, not_connected};
+use crate::engine::{Command, Engine, Shared};
 use crate::job::{JobControl, JobId, JobKind, JobOutcome};
 use crate::session::SessionKey;
 
@@ -294,10 +294,7 @@ impl Shared {
     }
 
     async fn kv_connection(&self, conn_id: &str) -> Result<Arc<dyn Connection>, DriverError> {
-        let io = self.live_io(conn_id).ok_or_else(not_connected)?;
-        self.connected(&SessionKey::meta(conn_id), &io)
-            .await
-            .ok_or_else(not_connected)
+        self.meta_connected(conn_id).await
     }
 
     fn start_scan(
@@ -638,7 +635,8 @@ impl Shared {
         match failed {
             Some(e) => {
                 self.notice(format!(
-                    "Could not delete the keys of {conn}: {}",
+                    "Could not delete the keys of {}: {}",
+                    self.conn_name(&conn),
                     e.message
                 ));
                 Err(e)

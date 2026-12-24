@@ -127,12 +127,12 @@ Finished Operations stay listed for `operations.keep_finished_s` seconds (30 by 
 
 ### Errors and failure containment
 
-Every Driver error carries a kind, a message, an optional character position in the statement and an optional hint. The kinds are:
+Every Driver error carries a kind, a message, an optional character position in the statement, an optional hint and an optional detail. The detail is what the server adds to its message (PostgreSQL's `DETAIL`, such as the key a constraint refused); it can quote values of the data, so it is shown and copied but never logged or kept in the History. The kinds are:
 
 | Kind | Meaning | How the UI shows it | Log level |
 | --- | --- | --- | --- |
 | Connection | the link to the server is gone or unreachable | the Session fails; the result shows the error and the explorer offers Retry or Reconnect | warn |
-| Auth | credentials refused | error in the result tab or the connection test | info |
+| Auth | credentials refused, or missing | the secrets prompt opens again with the message; error in the result tab or the connection test | info |
 | Syntax | the server rejected the statement | the editor underlines the position when there is one | info |
 | Timeout | a time limit passed | error in the result tab | info |
 | Cancelled | the user stopped it | the result ends Cancelled | debug |
@@ -196,7 +196,7 @@ The Rust code follows one set of rules, declared once for the whole workspace an
 
 - **Command**: a request from the UI to the engine (connect, browse, execute, fetch, cancel, close stream, load catalog, run script, transaction command, apply Changeset, describe, transfer, native tool, generic task). Commands carry what they need and return nothing; results appear in shared state.
 - **Operation**: id, kind, label, Connection, start time, progress, state, cancellable flag, elapsed time; retained for the retention window after it ends.
-- **Driver error**: kind, message, optional position, optional hint.
+- **Driver error**: kind, message, optional position, optional hint, optional detail.
 - **Result chunk**: columns (name, physical kind, display hint, source table column when known), row count, per-column validity and values. **Doc chunk**: a page of documents in one buffer.
 
 ## Non-functional requirements

@@ -192,6 +192,9 @@ pub(crate) struct Session {
     /// When a query last finished on the session, or it connected: the idle ping waits for
     /// a quiet minute from here.
     pub last_used: std::time::Instant,
+    /// The session is `Failed` because its connect failed, not because it lost a connection
+    /// it had: opening it again at once would only log in and fail again.
+    pub connect_failed: bool,
 }
 
 impl Session {
@@ -207,6 +210,7 @@ impl Session {
             tx_conn: None,
             tunnel: None,
             last_used: std::time::Instant::now(),
+            connect_failed: false,
         }
     }
 

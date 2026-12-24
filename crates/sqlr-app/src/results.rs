@@ -13,7 +13,7 @@ use sqlr_ui::{
 };
 
 use crate::app::{SqlrApp, tab_mut};
-use crate::tabs::{QueryTab, ServerView, TabRun};
+use crate::tabs::{ApplyFailure, QueryTab, ServerView, TabRun};
 use crate::transfer_dialogs::{JobWhat, TrackedJob};
 
 /// Why the pending edits of a result cannot be turned into a changeset.
@@ -251,6 +251,9 @@ impl SqlrApp {
                     if let Some(grid) = t.grids.get_mut(&q) {
                         grid.clear_edits();
                     }
+                    if let Some(edit) = t.edits.get_mut(&q) {
+                        edit.failed = None;
+                    }
                     t.value_edit = None;
                 }
             }
@@ -307,7 +310,9 @@ impl SqlrApp {
         };
         let key = t.session(engine, &conn);
         let job = engine.apply_changeset(&key, changeset);
-        t.edits.entry(q).or_default().applying = Some(job);
+        let edit = t.edits.entry(q).or_default();
+        edit.applying = Some(job);
+        edit.failed = None;
     }
 
     pub(crate) fn changes_dialog_ui(&mut self, ctx: &egui::Context) {
@@ -381,20 +386,29 @@ impl SqlrApp {
                         );
                         self.rerun_result(tab, q);
                     }
-                    Some((row, e)) => {
-                        let message = if e.message.contains(&row) {
-                            e.message
-                        } else {
-                            format!("{row}: {}", e.message)
-                        };
-                        self.notify(format!("Nothing was applied. {message}"));
+                    Some((row, mut e)) => {
+                        if !e.message.contains(&row) {
+                            e.message = format!("{row}: {}", e.message);
+                        }
+                        self.apply_failed(tab, q, e);
                     }
                 },
                 JobOutcome::Failed(e) => {
-                    self.notify(format!("Nothing was applied. {}", e.message));
+                    self.apply_failed(tab, q, e);
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Says above the result's grid why its changeset was undone.
+    fn apply_failed(&mut self, tab: u64, q: QueryId, e: sqlr_core::DriverError) {
+        if let Some(edit) = tab_mut(&mut self.dock, tab).and_then(|t| t.edits.get_mut(&q)) {
+            edit.failed = Some(ApplyFailure {
+                message: e.message,
+                detail: e.detail,
+                hint: e.hint,
+            });
         }
     }
 

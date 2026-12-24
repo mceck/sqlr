@@ -137,10 +137,7 @@ impl SqlrApp {
         if conn.is_none() {
             self.notify_as(
                 ToastKind::Info,
-                format!(
-                    "Connection {} is no longer saved: the query opened without one",
-                    e.conn_id
-                ),
+                "The connection this query ran on is no longer saved: it opened without one",
             );
         }
         let before = self.next_tab;

@@ -643,7 +643,8 @@ impl Shared {
                 }
                 // PostgreSQL turns the COMMIT of an aborted transaction into a rollback.
                 if op == TxOp::Commit && tx.phase == TxPhase::Failed {
-                    self.notice(format!("{}: {FAILED_COMMIT_NOTE}", key.conn));
+                    let name = self.conn_name(&key.conn);
+                    self.notice(format!("{name}: {FAILED_COMMIT_NOTE}"));
                 }
             }
             Err(e) => {
@@ -682,7 +683,8 @@ impl Shared {
                 };
                 self.tx_failure
                     .store(true, std::sync::atomic::Ordering::Relaxed);
-                self.notice(format!("{what} failed on {}: {}", key.conn, e.message));
+                let name = self.conn_name(&key.conn);
+                self.notice(format!("{what} failed on {name}: {}", e.message));
             }
         }
         self.repaint();

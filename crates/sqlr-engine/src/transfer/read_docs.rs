@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 
 use super::EXPORT_CHUNK;
 use super::pipeline::Records;
-use crate::engine::{Shared, not_connected};
+use crate::engine::Shared;
 use crate::session::SessionKey;
 
 impl Shared {
@@ -26,8 +26,10 @@ impl Shared {
         docs: bool,
     ) -> Result<Records, DriverError> {
         let key = SessionKey::meta(conn);
-        let io = self.live_io(conn).ok_or_else(not_connected)?;
-        let connection = self.connected(&key, &io).await.ok_or_else(not_connected)?;
+        let io = self
+            .live_io_or_reopen(conn)
+            .ok_or_else(|| self.absence(&key))?;
+        let connection = self.connected(&key, &io).await?;
         let doc = connection.document().ok_or_else(|| {
             DriverError::new(ErrorKind::Unsupported, "this connection has no documents")
         })?;

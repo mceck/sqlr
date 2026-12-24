@@ -49,8 +49,8 @@ pub(crate) fn test_summary(
     out
 }
 
-/// Asks for the secrets of a connection that does not save them; they are kept in memory
-/// for the app's lifetime.
+/// Asks for the secrets of a connection that does not save them, or whose secrets the server
+/// refused; they are kept in memory for the app's lifetime, and saved when the user wants.
 pub struct SecretPrompt {
     conn: String,
     name: String,
@@ -59,6 +59,13 @@ pub struct SecretPrompt {
     values: std::collections::BTreeMap<String, String>,
     /// A run waiting for the connection.
     pub(crate) resume: Option<(u64, crate::confirm::PendingKind)>,
+    /// What the server answered to the secrets used before.
+    refused: Option<String>,
+    /// Whether to save the secrets once they worked; `None` for a connection that keeps them
+    /// in memory only.
+    save: Option<bool>,
+    /// The first field takes the keyboard when the prompt opens.
+    focused: bool,
 }
 
 impl SecretPrompt {
@@ -83,7 +90,31 @@ impl SecretPrompt {
             fields,
             values: Default::default(),
             resume: None,
+            refused: None,
+            save: None,
+            focused: false,
         }
+    }
+
+    /// Asks again after the server answered `message` to the secrets it was given; `resume`
+    /// is the run that waited for them.
+    pub(crate) fn refused(
+        cfg: &ConnectionConfig,
+        manifest: &DriverManifest,
+        message: String,
+        resume: Option<crate::login::WaitingRun>,
+    ) -> Self {
+        Self {
+            resume,
+            refused: Some(message),
+            save: cfg.save_secrets.then_some(true),
+            ..Self::new(cfg, manifest)
+        }
+    }
+
+    /// Whether there is anything to ask for.
+    pub(crate) fn asks(&self) -> bool {
+        !self.fields.is_empty()
     }
 }
 
@@ -1007,6 +1038,9 @@ impl SqlrApp {
             let open_folder = std::mem::take(&mut window.open_settings_folder);
             let copy_mcp = std::mem::take(&mut window.copy_mcp_config);
             let rotate = std::mem::take(&mut window.rotate_token);
+            if std::mem::take(&mut window.retry_mcp) {
+                self.mcp.retry();
+            }
             let open_terminal = std::mem::take(&mut window.open_terminal);
             let check_updates = std::mem::take(&mut window.check_updates);
             if open_drivers {
@@ -1141,20 +1175,40 @@ impl SqlrApp {
         };
         let title = format!("Connect to {}", prompt.name);
         let response = theme::Dialog::new("secret_prompt", icons::KEY, &title)
-            .subtitle("Secrets stay in memory until sqlr quits")
+            .subtitle(match prompt.save {
+                Some(_) => "The saved credentials did not work",
+                None => "Secrets stay in memory until sqlr quits",
+            })
             .width(420.0)
             .show(ctx, |d| {
                 d.body(|ui| {
+                    if let Some(message) = &prompt.refused {
+                        let error = theme::palette(ui.ctx()).error;
+                        ui.add(egui::Label::new(RichText::new(message).color(error)).wrap());
+                        ui.add_space(Spacing::S);
+                    }
                     for (key, label) in &prompt.fields {
                         let caption = ui.label(label);
                         let value = prompt.values.entry(key.clone()).or_default();
-                        text_edit_secret(
+                        let field = text_edit_secret(
                             ui,
                             egui::TextEdit::singleline(value)
                                 .password(true)
+                                .hint_text(if prompt.save.is_some() && prompt.fields.len() > 1 {
+                                    "Leave empty to use the saved one"
+                                } else {
+                                    ""
+                                })
                                 .desired_width(f32::INFINITY),
                         )
                         .labelled_by(caption.id);
+                        if !std::mem::replace(&mut prompt.focused, true) {
+                            field.request_focus();
+                        }
+                    }
+                    if let Some(save) = &mut prompt.save {
+                        ui.add_space(Spacing::S);
+                        ui.checkbox(save, "Save it once it works");
                     }
                 });
                 d.footer(|f| {
@@ -1186,9 +1240,13 @@ impl SqlrApp {
                 .filter(|(_, v)| !v.is_empty())
                 .collect(),
         );
-        self.entered_secrets.insert(prompt.conn.clone(), secrets);
+        self.enter_secrets(&prompt.conn, secrets, prompt.save == Some(true));
+        // A run refused with the old secrets starts again only if none of it ran.
+        let resume = prompt
+            .resume
+            .filter(|(tab, _)| prompt.refused.is_none() || self.run_never_started(*tab));
         if self.connect(&prompt.conn)
-            && let Some((tab, kind)) = prompt.resume
+            && let Some((tab, kind)) = resume
         {
             self.start_kind(tab, &prompt.conn, kind);
         }
@@ -1311,6 +1369,7 @@ impl SqlrApp {
         // failed delete lists it again).
         self.store.send(StoreOp::Delete { cfg, manifest });
         self.connections.retain(|c| c.id != id);
+        self.logins.forget(id);
         self.engine.disconnect(id);
         self.engine.invalidate_catalog(id);
         if self.tree.selected.as_ref().is_some_and(|(c, _)| c == id) {

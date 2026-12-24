@@ -233,6 +233,15 @@ impl SqlrApp {
         let Some(q) = shown_result(tab, engine) else {
             return;
         };
+        self.refresh_result(key, q);
+    }
+
+    /// Reads the result `q` of tab `key` again, asking first when it holds edits.
+    pub(crate) fn refresh_result(&mut self, key: u64, q: sqlr_engine::QueryId) {
+        let engine = &self.engine;
+        let Some(tab) = tab_mut(&mut self.dock, key) else {
+            return;
+        };
         // Refresh only reads again: a statement that writes is never repeated by it.
         let syntax = tab.editor.syntax();
         let reads = engine

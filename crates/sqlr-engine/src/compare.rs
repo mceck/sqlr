@@ -10,7 +10,6 @@ use sqlr_core::{
 
 use crate::engine::{Command, Engine, Shared, not_connected};
 use crate::job::{JobControl, JobId, JobKind, JobOutcome};
-use crate::session::SessionKey;
 
 /// One side of a compare: a connection, a database on it (`None`: its own) and a schema.
 pub type SchemaSide = (String, Option<String>, String);
@@ -110,11 +109,7 @@ impl Engine {
 impl Shared {
     async fn snapshot(&self, side: &SchemaSide) -> Result<SchemaSnapshot, DriverError> {
         let (conn, database, schema) = side;
-        let io = self.live_io(conn).ok_or_else(not_connected)?;
-        let connection = self
-            .connected(&SessionKey::meta(conn), &io)
-            .await
-            .ok_or_else(not_connected)?;
+        let connection = self.meta_connected(conn).await?;
         let introspect = connection
             .relational()
             .and_then(|rel| rel.introspect())
@@ -152,11 +147,7 @@ impl Shared {
         }
         let from = self.snapshot(source).await?;
         let to = self.snapshot(target).await?;
-        let io = self.live_io(&target.0).ok_or_else(not_connected)?;
-        let connection = self
-            .connected(&SessionKey::meta(&target.0), &io)
-            .await
-            .ok_or_else(not_connected)?;
+        let connection = self.meta_connected(&target.0).await?;
         let generator = connection
             .relational()
             .and_then(|rel| rel.dialect().ddl_gen())

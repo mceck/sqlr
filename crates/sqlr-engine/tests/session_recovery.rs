@@ -476,3 +476,98 @@ fn describing_a_table_after_a_lost_connection_reconnects() {
     );
     assert_eq!(engine.table_info("c", &table), Some(LoadState::Ready(info)));
 }
+
+/// An engine whose connects fail with `error`, once the explorer session reported it.
+fn refusing(error: DriverError) -> (Engine, Arc<FakeDriver>) {
+    let fake = FakeDriver::new(FakeScript {
+        connect_error: Some(error),
+        ..Default::default()
+    });
+    let mut drivers = DriverRegistry::default();
+    drivers.register(fake.clone());
+    let engine = Engine::new(drivers, no_repaint());
+    engine.connect(config("c", "fake"), Secrets::default(), dev());
+    assert!(wait_until(TIMEOUT, || matches!(
+        engine.session_status("c"),
+        Some(SessionStatus::Failed(_))
+    )));
+    (engine, fake)
+}
+
+#[test]
+fn a_run_that_cannot_connect_says_why_after_one_attempt() {
+    let refused = DriverError::new(ErrorKind::Auth, "password authentication failed");
+    let (engine, fake) = refusing(refused.clone());
+    assert_eq!(fake.connects().len(), 1);
+
+    let q = engine.execute_in(&engine.session("c", Some(1)), None, "select 1".into(), 100);
+    assert_eq!(settled(&engine, q), QueryStatus::Failed(refused));
+    assert_eq!(
+        fake.connects().len(),
+        2,
+        "the tab's own session logs in once: a server locks accounts that keep failing"
+    );
+}
+
+#[test]
+fn a_job_on_a_refused_explorer_session_says_why_without_another_login() {
+    let refused = DriverError::new(ErrorKind::Auth, "password authentication failed");
+    let (engine, fake) = refusing(refused.clone());
+
+    let job = engine.admin_snapshot("c", sqlr_engine::AdminQuery::Sessions);
+    assert!(wait_until(TIMEOUT, || engine
+        .job(job)
+        .is_some_and(|j| j.outcome.is_some())));
+    assert_eq!(
+        engine.job(job).and_then(|j| j.outcome),
+        Some(JobOutcome::Failed(refused))
+    );
+    assert_eq!(fake.connects().len(), 1);
+}
+
+#[test]
+fn an_admin_tab_reconnects_after_a_lost_connection() {
+    let fake = FakeDriver::new(FakeScript {
+        connection_error_matching: Some("select fail".into()),
+        ..Default::default()
+    });
+    let mut drivers = DriverRegistry::default();
+    drivers.register(fake.clone());
+    let engine = Engine::new(drivers, no_repaint());
+    engine.connect(config("c", "fake"), Secrets::default(), dev());
+    let lost = engine.execute("c", "select fail".into(), 100);
+    assert!(matches!(settled(&engine, lost), QueryStatus::Failed(_)));
+    let before = fake.connects().len();
+
+    let job = engine.admin_snapshot("c", sqlr_engine::AdminQuery::Sessions);
+    assert!(wait_until(TIMEOUT, || engine
+        .job(job)
+        .is_some_and(|j| j.outcome.is_some())));
+    let outcome = engine.job(job).and_then(|j| j.outcome);
+    assert_eq!(fake.connects().len(), before + 1, "{outcome:?}");
+    assert!(
+        matches!(
+            engine.session_status("c"),
+            Some(SessionStatus::Connected(_))
+        ),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn a_script_that_goes_on_after_errors_logs_in_once() {
+    let refused = DriverError::new(ErrorKind::Auth, "password authentication failed");
+    let (engine, fake) = refusing(refused);
+    let key = engine.session("c", Some(1));
+    let id = engine.execute_script_in(
+        &key,
+        None,
+        vec!["select 1".into(), "select 2".into(), "select 3".into()],
+        100,
+        sqlr_engine::ScriptOnError::Continue,
+    );
+    let script = engine.script(id).expect("the script");
+    assert!(wait_until(TIMEOUT, || script.read().running.is_none()
+        && !script.read().output.is_empty()));
+    assert_eq!(fake.connects().len(), 2, "{:?}", script.read().output);
+}

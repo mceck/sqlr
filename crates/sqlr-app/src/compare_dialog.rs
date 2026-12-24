@@ -138,8 +138,11 @@ impl CompareDialog {
             Some(SessionStatus::Failed(e)) => {
                 ui.label(RichText::new(e.message).small().color(p.error));
             }
-            _ if !id.is_empty() => {
+            Some(SessionStatus::Connecting) => {
                 ui.label(RichText::new("connecting…").small().color(p.text_muted));
+            }
+            _ if !id.is_empty() => {
+                ui.label(RichText::new("not connected").small().color(p.text_muted));
             }
             _ => {}
         }
@@ -375,11 +378,8 @@ impl SqlrApp {
         let Some(dialog) = &self.compare_dialog else {
             return;
         };
-        for id in dialog.needed_connections() {
-            if self.engine.session_status(&id).is_none() {
-                self.connect(&id);
-            }
-        }
+        let needed = dialog.needed_connections();
+        self.connect_for_dialog(needed);
         let Some(dialog) = &mut self.compare_dialog else {
             return;
         };

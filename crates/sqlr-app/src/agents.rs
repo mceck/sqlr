@@ -398,6 +398,8 @@ pub struct AgentsUi {
     seen_enabled: bool,
     seen_port: u16,
     failed_port: Option<u16>,
+    /// When a busy port is tried again: the program holding it may have quit.
+    retry_at: Option<Instant>,
 }
 
 impl Default for AgentsUi {
@@ -411,11 +413,29 @@ impl Default for AgentsUi {
             seen_enabled: false,
             seen_port: 0,
             failed_port: None,
+            retry_at: None,
         }
     }
 }
 
+/// How long a busy port is left alone before the server tries it again.
+const PORT_RETRY: Duration = Duration::from_secs(30);
+
 impl AgentsUi {
+    /// Tries the port that failed again at the next [`Self::sync`].
+    pub fn retry(&mut self) {
+        self.failed_port = None;
+        self.retry_at = None;
+    }
+
+    /// Whether the server is on but could not start.
+    pub fn failed(&self) -> bool {
+        matches!(
+            self.status,
+            McpStatus::PortBusy | McpStatus::KeychainError | McpStatus::Error
+        )
+    }
+
     pub fn url(&self) -> Option<String> {
         match (&self.running, &self.rotation) {
             (Some(running), _) => Some(running.server.url().to_string()),
@@ -479,12 +499,17 @@ impl AgentsUi {
                     self.running = Some(running);
                 }
                 Err((status, error)) => {
-                    tracing::warn!(
-                        target: "sqlr_mcp",
-                        ?status,
-                        error = %error,
-                        "MCP server did not start"
-                    );
+                    // The retries of a busy port are not worth a line each.
+                    if self.last_error.as_ref() != Some(&error) {
+                        tracing::warn!(
+                            target: "sqlr_mcp",
+                            ?status,
+                            error = %error,
+                            "MCP server did not start"
+                        );
+                    }
+                    self.retry_at =
+                        (status == McpStatus::PortBusy).then(|| Instant::now() + PORT_RETRY);
                     self.status = status;
                     self.last_error = Some(error);
                     self.failed_port = Some(self.seen_port);
@@ -499,6 +524,7 @@ impl AgentsUi {
             self.seen_enabled = false;
             self.seen_port = port;
             self.failed_port = None;
+            self.last_error = None;
             return;
         }
         // The server is with the rotation thread: it comes back before anything changes.
@@ -517,13 +543,19 @@ impl AgentsUi {
             self.failed_port = None;
         }
         if self.failed_port == Some(port) {
-            return;
+            if self.retry_at.is_none_or(|at| Instant::now() < at) {
+                return;
+            }
+            self.retry();
         }
         if self.running.is_some() {
             self.status = McpStatus::Running;
             return;
         }
-        self.status = McpStatus::Starting;
+        // A port still busy keeps saying so while it is tried again.
+        if self.status != McpStatus::PortBusy {
+            self.status = McpStatus::Starting;
+        }
         let (tx, rx) = mpsc::channel();
         self.start = Some(rx);
         std::thread::Builder::new()
@@ -1602,6 +1634,35 @@ mod tests {
     use crate::app::AppDeps;
     use sqlr_engine::DriverRegistry;
     use sqlr_store::{ConnectionRepo, MemorySecretStore, Settings};
+
+    #[test]
+    fn a_busy_port_is_an_error_until_a_retry_finds_it_free() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app_for_agent_tests(dir.path());
+        // Never the person's own keychain.
+        app.mcp_token_store = Arc::new(sqlr_store::MemoryMcpTokenStore::default());
+        let holder = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        app.settings.agents_port = holder.local_addr().unwrap().port();
+        app.settings.agents_enabled = true;
+        let ctx = egui::Context::default();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !app.mcp.failed() {
+            app.agents_tick(&ctx);
+            assert!(Instant::now() < deadline, "{:?}", app.mcp.status);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(app.mcp.status, McpStatus::PortBusy);
+        assert!(app.mcp.last_error.is_some());
+        drop(holder);
+        app.mcp.retry();
+        while !app.mcp.status.is_running() {
+            app.agents_tick(&ctx);
+            assert!(Instant::now() < deadline, "{:?}", app.mcp.status);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(app.mcp.last_error, None);
+        app.mcp.stop();
+    }
 
     fn app_for_agent_tests(dir: &std::path::Path) -> SqlrApp {
         let mut drivers = DriverRegistry::default();
