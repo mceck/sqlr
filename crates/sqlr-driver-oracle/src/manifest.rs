@@ -24,13 +24,18 @@ fn field(
     }
 }
 
-/// Tables, views and indexes; DDL commits as it goes, so it is not atomic.
+/// Tables, views and indexes are edited in a form; routines, triggers and sequences are read
+/// as DDL and dropped. DDL commits as it goes, so it is not atomic.
 fn editing() -> ObjectEditing {
     use ObjectKind::*;
     let creatable = vec![Table, View, Index];
     ObjectEditing {
         alter: vec![Table, View],
-        drop: creatable.clone(),
+        drop: [
+            creatable.as_slice(),
+            &[Function, Procedure, Trigger, Sequence],
+        ]
+        .concat(),
         rename: creatable.clone(),
         create: creatable,
         transactional_ddl: false,
@@ -39,16 +44,26 @@ fn editing() -> ObjectEditing {
             "NUMBER(10)",
             "NUMBER(10,2)",
             "FLOAT",
+            "BINARY_FLOAT",
             "BINARY_DOUBLE",
             "VARCHAR2(255)",
             "NVARCHAR2(255)",
             "CHAR(10)",
+            "NCHAR(10)",
             "CLOB",
+            "NCLOB",
             "BLOB",
             "RAW(16)",
             "DATE",
             "TIMESTAMP",
             "TIMESTAMP WITH TIME ZONE",
+            "TIMESTAMP WITH LOCAL TIME ZONE",
+            "INTERVAL YEAR TO MONTH",
+            "INTERVAL DAY TO SECOND",
+            "BOOLEAN",
+            "JSON",
+            "XMLTYPE",
+            "ROWID",
         ]
         .iter()
         .map(|t| t.to_string())

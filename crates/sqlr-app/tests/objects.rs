@@ -1217,3 +1217,28 @@ fn database_drop_screenshot() {
         .save(std::env::temp_dir().join("sqlr-database-drop.png"))
         .unwrap();
 }
+
+/// A kind the driver only reads and drops has no form to open.
+#[test]
+fn an_object_the_driver_cannot_edit_offers_its_ddl_and_no_editor() {
+    let root = NodePath::root();
+    let schema = node(&root, "s", NodeKind::Schema);
+    let mut vat = node(&schema.path, "vat", NodeKind::Function);
+    vat.has_children = false;
+    let mut editing = editing(true);
+    editing.drop.push(ObjectKind::Function);
+    let (mut h, _, _dir) = harness(FakeScript {
+        editing: Some(editing),
+        tree: vec![schema, vat],
+        ..Default::default()
+    });
+    h.get_by_label("Expand fake-conn").click();
+    wait_for_label(&mut h, "Expand s");
+    h.get_by_label("Expand s").click();
+    wait_for_label(&mut h, "vat");
+    h.get_by_label("vat").click_secondary();
+    h.run_steps(3);
+    h.get_by_label("Open DDL");
+    h.get_by_label("Drop…");
+    assert!(h.query_by_label("Open editor").is_none());
+}

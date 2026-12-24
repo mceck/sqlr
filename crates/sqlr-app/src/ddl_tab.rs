@@ -2,7 +2,7 @@
 //! editor tab" and "Copy". The statement is written by the engine (`Engine::load_ddl`).
 
 use egui::RichText;
-use sqlr_core::{Node, SqlSyntax};
+use sqlr_core::{Node, NodeKind, SqlSyntax};
 use sqlr_engine::{Engine, JobId, JobOutcome, SessionKey};
 use sqlr_ui::theme::{self, Spacing, icons};
 use sqlr_ui::{ToastKind, sql_view};
@@ -139,7 +139,13 @@ impl DdlTab {
         if !self.formatted
             && let DdlState::Ready(text) = &mut self.state
         {
-            *text = formatted_ddl(syntax, text);
+            // A routine reads as its author wrote it.
+            if !matches!(
+                self.node.kind,
+                NodeKind::Function | NodeKind::Procedure | NodeKind::Trigger
+            ) {
+                *text = formatted_ddl(syntax, text);
+            }
             self.formatted = true;
         }
         let palette = theme::palette(ui.ctx());

@@ -1757,3 +1757,30 @@ fn an_expanded_empty_connection_says_it_has_no_objects() {
     h.run_steps(2);
     h.get_by_label("No objects");
 }
+
+/// An object without an editor of its own is read: a double-click opens its DDL.
+#[test]
+fn double_click_opens_the_ddl_of_an_object_without_an_editor() {
+    let mut source = StubSource {
+        ddl: true,
+        ..StubSource::new()
+    };
+    let add = node(
+        &NodePath::root().child("public"),
+        "add",
+        NodeKind::Function,
+        false,
+    );
+    source.prod_public.push(add.clone());
+    let mut h = harness(source);
+    open_prod(&mut h);
+    h.state_mut().actions.clear();
+    double_click(&mut h, "add");
+    assert_eq!(
+        h.state().actions,
+        [TreeAction::OpenDdl {
+            conn: "prod".into(),
+            node: add,
+        }]
+    );
+}

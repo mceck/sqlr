@@ -43,7 +43,11 @@ fn editing() -> ObjectEditing {
     let creatable = vec![Schema, Table, View, Index];
     ObjectEditing {
         alter: vec![Table, View],
-        drop: creatable.clone(),
+        drop: [
+            creatable.as_slice(),
+            &[Function, Procedure, Trigger, Sequence],
+        ]
+        .concat(),
         rename: vec![Table, View, Index],
         create: creatable,
         transactional_ddl: true,
@@ -54,21 +58,33 @@ fn editing() -> ObjectEditing {
             "tinyint",
             "bit",
             "decimal(18,2)",
+            "numeric(18,2)",
             "float",
             "real",
             "money",
+            "smallmoney",
             "nvarchar(255)",
             "nvarchar(max)",
             "varchar(255)",
             "varchar(max)",
             "char(10)",
+            "nchar(10)",
             "date",
+            "datetime",
+            "smalldatetime",
             "datetime2",
             "datetimeoffset",
             "time",
             "uniqueidentifier",
+            "binary(16)",
+            "varbinary(255)",
             "varbinary(max)",
             "xml",
+            "rowversion",
+            "sql_variant",
+            "hierarchyid",
+            "geography",
+            "geometry",
         ]
         .iter()
         .map(|t| t.to_string())

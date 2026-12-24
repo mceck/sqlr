@@ -299,7 +299,7 @@ async fn load_object_covers_each_kind() {
     assert!(no_schema.unwrap_err().message.contains("no schema"));
     assert!(matches!(database.unwrap(), ObjectDef::Database(_)));
     assert!(matches!(schema.unwrap(), ObjectDef::Schema(_)));
-    assert_eq!(sequence.unwrap_err().kind, ErrorKind::Unsupported);
+    assert!(sequence.unwrap_err().message.contains("not found"));
     assert!(roles.unwrap().iter().any(|r| r == "SQLR_TEST"));
 }
 
@@ -495,4 +495,94 @@ async fn connecting_by_sid_is_attempted() {
     if let Ok(conn) = result {
         conn.ping().await.unwrap();
     }
+}
+
+/// Routines, triggers and sequences are read back as a statement that runs again, and a
+/// routine that does not compile is in the tree too.
+#[tokio::test]
+async fn routines_triggers_and_sequences_have_their_ddl() {
+    sqlr_testkit::skip_container_tests!();
+    let conn = support::connect().await;
+    let base = unique_name("SQLR_SRC").to_uppercase();
+    let named = |suffix: &str| format!("{base}_{suffix}");
+    run(&conn, &format!("CREATE TABLE {base} (id NUMBER)")).await;
+    run(
+        &conn,
+        &format!(
+            "CREATE PROCEDURE {}(a NUMBER) IS\nBEGIN\n  NULL; -- as written\nEND;",
+            named("P")
+        ),
+    )
+    .await;
+    run(
+        &conn,
+        &format!(
+            "CREATE FUNCTION {} RETURN NUMBER IS BEGIN RETURN 1; END;",
+            named("F")
+        ),
+    )
+    .await;
+    run(
+        &conn,
+        &format!(
+            "CREATE TRIGGER {} BEFORE INSERT ON {base} BEGIN NULL; END;",
+            named("T")
+        ),
+    )
+    .await;
+    run(
+        &conn,
+        &format!(
+            "CREATE SEQUENCE {} START WITH 10 INCREMENT BY 5 NOCACHE CYCLE MAXVALUE 100",
+            named("S")
+        ),
+    )
+    .await;
+    // Oracle creates it, and says that it does not compile.
+    let _ = conn
+        .relational()
+        .unwrap()
+        .execute(&format!(
+            "CREATE PROCEDURE {} IS BEGIN nope; END;",
+            named("BAD")
+        ))
+        .await;
+
+    let rel = conn.relational().unwrap();
+    let ddl = rel.dialect().ddl_gen().unwrap();
+    let intro = rel.introspect().unwrap();
+    for (kind, suffix, expected) in [
+        (ObjectKind::Procedure, "P", "NULL; -- as written\nEND;\n/"),
+        (ObjectKind::Function, "F", "RETURN 1; END;\n/"),
+        (ObjectKind::Trigger, "T", "BEFORE INSERT"),
+        (ObjectKind::Sequence, "S", "START WITH 10 INCREMENT BY 5"),
+    ] {
+        let o = object(kind, &named(suffix), None);
+        let def = intro.load_object(&o).await.unwrap();
+        let sql = ddl.create_ddl(&def).unwrap();
+        assert!(sql.contains(expected), "{sql}");
+        let drop = ddl
+            .ddl(&[sqlr_core::SchemaChange::Drop {
+                object: o,
+                cascade: false,
+            }])
+            .unwrap();
+        run(&conn, &drop[0]).await;
+        for r in rel
+            .dialect()
+            .syntax()
+            .split(&sql, sqlr_core::LexState::Normal)
+        {
+            run(&conn, &sql[r]).await;
+        }
+        run(&conn, &drop[0]).await;
+    }
+    let procedures = conn
+        .browse(&path(&["SQLR_TEST", "procedures"]))
+        .await
+        .unwrap();
+    run(&conn, &format!("DROP PROCEDURE {}", named("BAD"))).await;
+    run(&conn, &format!("DROP TABLE {base} PURGE")).await;
+    let bad = procedures.iter().find(|n| n.name == named("BAD")).unwrap();
+    assert_eq!(bad.detail.as_deref(), Some("INVALID"));
 }

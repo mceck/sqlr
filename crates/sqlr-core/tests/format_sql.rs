@@ -102,3 +102,17 @@ fn formatter_preserves_adjacent_dialect_lexemes() {
         );
     }
 }
+
+#[test]
+fn a_sign_stays_with_its_number() {
+    let s = SqlSyntax::ansi();
+    for (sql, expected) in [
+        (
+            "select -1, +2, (-3), a = -4, a - -5",
+            "SELECT -1, +2, (-3), a = -4, a - -5",
+        ),
+        ("select a-1, a -1, f(x)-1", "SELECT a - 1, a - 1, f(x) - 1"),
+    ] {
+        assert_eq!(format_sql(&s, sql, &FormatOptions::default()), expected);
+    }
+}

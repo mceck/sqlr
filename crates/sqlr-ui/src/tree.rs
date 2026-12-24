@@ -2294,6 +2294,11 @@ fn open_action(conn: &str, node: &Node, source: &dyn SchemaSource) -> Option<Tre
             conn: conn_id(),
             node: node.clone(),
         })
+    } else if !node.has_children && source.ddl(conn, node) {
+        Some(TreeAction::OpenDdl {
+            conn: conn_id(),
+            node: node.clone(),
+        })
     } else {
         None
     }

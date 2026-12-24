@@ -330,6 +330,25 @@ impl ObjectEditorState {
         tabs
     }
 
+    /// Whether `tab` has something to show on this database. A driver that does not handle
+    /// triggers does not load them either: the sub-tab would say that there are none.
+    fn has_content(&self, tab: ObjectSubTab, editing: &ObjectEditing) -> bool {
+        let options = match (&self.after, tab) {
+            (ObjectDef::Table(t), ObjectSubTab::Triggers) => {
+                return !t.triggers.is_empty() || editing.create.contains(&ObjectKind::Trigger);
+            }
+            (ObjectDef::Table(t), ObjectSubTab::Properties) => &t.options,
+            (ObjectDef::View(v), ObjectSubTab::Properties) => &v.options,
+            _ => return true,
+        };
+        let declared = editing
+            .forms
+            .options
+            .as_ref()
+            .is_none_or(|known| known.iter().any(|o| o.kinds.contains(&self.kind())));
+        editing.comments || self.statistics || declared || !options.is_empty()
+    }
+
     fn form_tabs(&self) -> Vec<ObjectSubTab> {
         use ObjectSubTab::*;
         let data = !self.is_new();
@@ -890,7 +909,8 @@ fn object_editor_body(
     }
 
     // Sub-tabs.
-    let tabs = state.sub_tabs();
+    let mut tabs = state.sub_tabs();
+    tabs.retain(|tab| state.has_content(*tab, editing));
     if !tabs.contains(&state.tab) {
         state.tab = tabs[0];
     }

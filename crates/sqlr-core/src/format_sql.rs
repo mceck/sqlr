@@ -160,7 +160,16 @@ pub fn format_sql(syntax: &SqlSyntax, text: &str, opts: &FormatOptions) -> Strin
                 && prev != ","
                 && !spaced_operator(token.kind, raw)
                 && !previous.is_some_and(|(kind, value)| spaced_operator(kind, value));
+            // A sign belongs to its operand when nothing before it can be subtracted from.
+            let signed = gap.is_empty()
+                && matches!(previous, Some((TokenKind::Operator, "-" | "+")))
+                && (index < 2 || {
+                    let before = &tokens[index - 2];
+                    matches!(before.kind, TokenKind::Keyword | TokenKind::Operator)
+                        || matches!(&text[before.start..before.end], "(" | "," | ";")
+                });
             let tight = ambiguous
+                || signed
                 || prefix
                 || matches!(raw, "," | ";" | ")" | ".")
                 || matches!(prev, "(" | ".")

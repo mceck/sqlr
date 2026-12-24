@@ -32,7 +32,7 @@ The Explorer is the left-hand tree where the user finds every Connection and, be
 - a `●` mark with the tooltip "Open transaction" while any Session of the Connection has an open transaction;
 - on hover or selection of a live Connection, **Reconnect** and **Disconnect** buttons.
 
-**Expanding.** Opening a disconnected or failed Connection connects it and loads its root. Opening a Node loads its children once; while they load the row below says "Loading…". Double-clicking a table, view or materialized view opens its data; an object with nothing under it and an editor of its own (a function, a procedure, a sequence, a trigger) opens in its editor; double-clicking any other Node toggles it. After a click on a row the keyboard walks the tree: ↑ and ↓ move the selection, Home and End go to the first and last row, → opens a row or goes into it, ← closes it or goes to its parent, and Enter does what a double-click does. A press anywhere else gives the keys back. A name too long for the panel is cut, with the whole name on hover, so a folder's count stays in sight. A Node with no children shows "No objects".
+**Expanding.** Opening a disconnected or failed Connection connects it and loads its root. Opening a Node loads its children once; while they load the row below says "Loading…". Double-clicking a table, view or materialized view opens its data; an object with nothing under it and an editor of its own (a function, a procedure, a sequence, a trigger) opens in its editor, or in the DDL viewer when the Driver only reads that kind; double-clicking any other Node toggles it. After a click on a row the keyboard walks the tree: ↑ and ↓ move the selection, Home and End go to the first and last row, → opens a row or goes into it, ← closes it or goes to its parent, and Enter does what a double-click does. A press anywhere else gives the keys back. A name too long for the panel is cut, with the whole name on hover, so a folder's count stays in sight. A Node with no children shows "No objects".
 
 **The only schema.** A Connection or a Database opened for the first time also opens the one schema or database inside it; the server's own schemas do not count. Closed by hand, it stays closed.
 
@@ -85,7 +85,7 @@ Details per Driver are in [Drivers](drivers.md).
 
 **Node menu.** Entries appear only where they apply:
 
-- **Open editor**: when the Node stands for an object the Driver edits (not for roles).
+- **Open editor**: when the Node stands for an object the Driver creates or alters (not for roles). An object it only reads offers **Open DDL** instead.
 - **Open data**: tables, views and materialized views. On a relational Connection it opens an Editor tab titled with the object (and its database when it is not the Connection's own) running the Dialect's `SELECT * FROM …` without a row limit; results page as usual, and the object becomes a Recent object in the Palette. Document and key-value Nodes open their own views (see [Results and editing](results-and-editing.md)).
 - **Open DDL**: when the Connection is connected, its Driver has object editing and the Node stands for an object.
 - **Import/Export ▸**: **Export data…** on tables and views (Redis: on databases, prefix groups and keys); **Import data…**, **Generate data…** and **Transfer data…** on relational tables (see [Data and schema tools](data-and-schema-tools.md)).
@@ -127,7 +127,8 @@ The next request loads it again from the server. An invalidation that arrives be
 **Open DDL** opens a read-only DDL viewer tab titled "DDL · <name>"; opening it again for the same object focuses the existing tab. An Agent's `show_in_app` with the `ddl` view opens the same tab, and `get_ddl` returns the same statement as text. The statement is written by the engine as a Job ("Writing the DDL…" meanwhile):
 
 - **SQLite** returns the statements SQLite keeps for the object, exactly as written, comments and formatting included;
-- **other Drivers** load the object definition from the server catalogs and generate its `CREATE` script with the Dialect's DDL generator (PostgreSQL reads view, index and trigger definitions through `pg_get_viewdef`, `pg_get_indexdef` and `pg_get_triggerdef`).
+- **SQL Server** and **Oracle** return the source their author wrote for a function, a procedure or a trigger, as `CREATE OR ALTER` and `CREATE OR REPLACE`, so it can be changed and run again; a source the server hides (encrypted, or not visible to the login) is said so;
+- **other Drivers**, and these two for the other objects, load the object definition from the server catalogs and generate its `CREATE` script with the Dialect's DDL generator (PostgreSQL reads view, index and trigger definitions through `pg_get_viewdef`, `pg_get_indexdef` and `pg_get_triggerdef`).
 
 A `CREATE TABLE` is shown with one column or constraint per line, split at top-level commas with the Driver's lexer so quoted text and nested expressions stay intact. The tab's toolbar offers **Open in new editor tab** (an Editor tab named `<name>.sql`), **Copy** ("DDL copied") and **Reload DDL**; a failure shows its message, or "The DDL could not be written".
 
@@ -168,10 +169,10 @@ DROP is offered only when the Driver drops that kind; roles have no templates. T
 - **Indexes**: columns or expressions with direction and prefix length, unique, method, `INCLUDE` columns and a partial predicate.
 - **Constraints**: primary key, unique and check constraints.
 - **Foreign keys**: the target table picked from the Catalog, then column pairs and `ON DELETE` / `ON UPDATE` actions (no action, restrict, cascade, set null, set default).
-- **Triggers**: timing, events, for each row, condition and body.
+- **Triggers**: timing, events, for each row, condition and body. Shown when the Driver creates triggers; the tree lists them in any case.
 - **Partitions** (PostgreSQL): attach and detach existing tables with their bounds.
 - **Definition**: a view's query and column names; a routine's arguments, return type, language and body; the form of a sequence, a standalone index or a standalone trigger.
-- **Properties**: owner, comment (when the Driver takes comments) and the options the Driver declares for that kind of object, each with its own control: a switch, a choice or a text, with what it does on hover (a table's engine, a function's volatility). One that can only be set at creation is off on an existing object. An option the definition has and the Driver does not declare is shown as it is. A Driver that declares none takes free name and value pairs; for tables, the table's statistics from the administration support.
+- **Properties**: owner, comment (when the Driver takes comments) and the options the Driver declares for that kind of object, each with its own control: a switch, a choice or a text, with what it does on hover (a table's engine, a function's volatility). One that can only be set at creation is off on an existing object. An option the definition has and the Driver does not declare is shown as it is. A Driver that declares none takes free name and value pairs; for tables, the table's statistics from the administration support. A table or view with none of these has no Properties sub-tab.
 - **Permissions**: the object's grants per role in a privilege grid with its own Apply and Revert. It appears when the Driver administers grants, once the object exists, and only for objects of the Session's own database.
 - **DDL**: the pending statements, highlighted and read-only.
 - **Data**: the object's first page in the result grid of the hosting tab, with the full Changeset editing of [Results and editing](results-and-editing.md). When an apply changed the definition, the stale Data page asks before it drops its row edits and is read again.

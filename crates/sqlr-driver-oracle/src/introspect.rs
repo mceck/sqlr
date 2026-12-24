@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use oracle_rs::{Connection, Row};
 use sqlr_core::{
     ColumnDef, ConstraintDef, DatabaseDef, DriverError, ErrorKind, FkAction, Identity, IndexColumn,
-    IndexDef, ObjectDef, ObjectKind, ObjectRef, SchemaDef, SchemaSnapshot, TableDef, TableRef,
-    ViewDef,
+    IndexDef, ObjectDef, ObjectKind, ObjectRef, RoutineDef, SchemaDef, SchemaSnapshot, SequenceDef,
+    TableDef, TableRef, TriggerDef, ViewDef,
 };
 
 use crate::browse::{int, query, type_name};
@@ -293,6 +293,53 @@ pub(crate) async fn load_schema(
     })
 }
 
+/// The statement that defines a routine or a trigger, as its author wrote it (the
+/// dictionary leaves out `CREATE OR REPLACE`). `None` when there is no such object.
+async fn source(
+    conn: &Connection,
+    kind: ObjectKind,
+    schema: &str,
+    name: &str,
+) -> Result<Option<String>, DriverError> {
+    let result = query(
+        conn,
+        "SELECT text FROM all_source WHERE owner = :1 AND type = :2 AND name = :3 ORDER BY line",
+        &[schema, kind.keyword(), name],
+    )
+    .await?;
+    if result.rows.is_empty() {
+        return Ok(None);
+    }
+    let source: String = result.rows.iter().map(|r| text(r, 0)).collect();
+    Ok(Some(format!("CREATE OR REPLACE {}", source.trim())))
+}
+
+async fn sequence(
+    conn: &Connection,
+    schema: &str,
+    name: &str,
+) -> Result<Option<SequenceDef>, DriverError> {
+    let result = query(
+        conn,
+        "SELECT last_number, increment_by, min_value, max_value, cache_size, cycle_flag \
+         FROM all_sequences WHERE sequence_owner = :1 AND sequence_name = :2",
+        &[schema, name],
+    )
+    .await?;
+    Ok(result.rows.first().map(|r| SequenceDef {
+        sequence: table_ref(schema, name),
+        data_type: None,
+        start: int(r, 0),
+        increment: int(r, 1),
+        min_value: int(r, 2),
+        // The default limit is beyond an `i64`: none is written for it.
+        max_value: int(r, 3),
+        cache: int(r, 4),
+        cycle: text(r, 5) == "Y",
+        comment: None,
+    }))
+}
+
 pub(crate) async fn load_object(
     conn: &Connection,
     object: &ObjectRef,
@@ -339,6 +386,48 @@ pub(crate) async fn load_object(
                     .ok_or_else(|| missing("index")),
                 _ => Err(missing(&object.kind.keyword().to_lowercase())),
             }
+        }
+        ObjectKind::Function
+        | ObjectKind::Procedure
+        | ObjectKind::Trigger
+        | ObjectKind::Sequence => {
+            let schema = object
+                .schema
+                .as_deref()
+                .ok_or_else(|| DriverError::new(ErrorKind::Other, "no schema given"))?;
+            let kind = object.kind;
+            let what = kind.keyword().to_lowercase();
+            if kind == ObjectKind::Sequence {
+                return sequence(conn, schema, &object.name)
+                    .await?
+                    .map(ObjectDef::Sequence)
+                    .ok_or_else(|| missing(&what));
+            }
+            let body = source(conn, kind, schema, &object.name)
+                .await?
+                .ok_or_else(|| missing(&what))?;
+            if kind == ObjectKind::Trigger {
+                return Ok(ObjectDef::Trigger(TriggerDef {
+                    name: object.name.clone(),
+                    table: table_ref(schema, object.parent.as_deref().unwrap_or_default()),
+                    timing: String::new(),
+                    events: Vec::new(),
+                    for_each_row: false,
+                    condition: None,
+                    body,
+                }));
+            }
+            Ok(ObjectDef::Routine(RoutineDef {
+                schema: Some(schema.to_string()),
+                name: object.name.clone(),
+                kind,
+                arguments: String::new(),
+                identity_arguments: None,
+                returns: None,
+                language: None,
+                body,
+                options: Vec::new(),
+            }))
         }
         other => Err(DriverError::new(
             ErrorKind::Unsupported,

@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use sqlr_core::{
     ColumnDef, ConstraintDef, DatabaseDef, DriverError, ErrorKind, FkAction, Identity, IndexColumn,
-    IndexDef, ObjectDef, ObjectKind, ObjectRef, SchemaDef, SchemaSnapshot, TableDef, TableRef,
-    ViewDef,
+    IndexDef, ObjectDef, ObjectKind, ObjectRef, RoutineDef, SchemaDef, SchemaSnapshot, SequenceDef,
+    TableDef, TableRef, TriggerDef, ViewDef,
 };
 use tiberius::Row;
 
@@ -114,6 +114,22 @@ fn action(code: u8) -> FkAction {
 async fn query(client: &mut MsClient, sql: &str, schema: &str) -> Result<Vec<Row>, DriverError> {
     client
         .query(sql, &[&schema])
+        .await
+        .map_err(map_error)?
+        .into_first_result()
+        .await
+        .map_err(map_error)
+}
+
+/// [`query`] about one object of the schema.
+async fn query_object(
+    client: &mut MsClient,
+    sql: &str,
+    schema: &str,
+    name: &str,
+) -> Result<Vec<Row>, DriverError> {
+    client
+        .query(sql, &[&schema, &name])
         .await
         .map_err(map_error)?
         .into_first_result()
@@ -284,6 +300,80 @@ pub(crate) async fn load_schema(
     })
 }
 
+/// The whole statement that defines a routine or a trigger, as its author wrote it. `None`
+/// when there is no such object.
+async fn source(
+    client: &mut MsClient,
+    schema: &str,
+    name: &str,
+) -> Result<Option<String>, DriverError> {
+    let rows = query_object(
+        client,
+        "SELECT m.definition FROM sys.objects o \
+         JOIN sys.schemas s ON s.schema_id = o.schema_id \
+         LEFT JOIN sys.sql_modules m ON m.object_id = o.object_id \
+         WHERE s.name = @P1 AND o.name = @P2",
+        schema,
+        name,
+    )
+    .await?;
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    match row.get::<&str, _>(0) {
+        Some(source) => Ok(Some(source.trim().to_string())),
+        None => Err(DriverError::new(
+            ErrorKind::Unsupported,
+            format!(
+                "The source of {name} cannot be read: it is encrypted, compiled from .NET, or \
+                 your login may not see it"
+            ),
+        )),
+    }
+}
+
+async fn sequence(
+    client: &mut MsClient,
+    schema: &str,
+    name: &str,
+) -> Result<Option<SequenceDef>, DriverError> {
+    let rows = query_object(
+        client,
+        "SELECT ty.name, CAST(q.start_value AS bigint), CAST(q.increment AS bigint), \
+                CAST(q.minimum_value AS bigint), CAST(q.maximum_value AS bigint), \
+                CAST(q.cache_size AS bigint), q.is_cycling \
+         FROM sys.sequences q \
+         JOIN sys.schemas s ON s.schema_id = q.schema_id \
+         JOIN sys.types ty ON ty.user_type_id = q.user_type_id \
+         WHERE s.name = @P1 AND q.name = @P2",
+        schema,
+        name,
+    )
+    .await?;
+    let Some(r) = rows.first() else {
+        return Ok(None);
+    };
+    let data_type = text(r, 0);
+    let limits: (i64, i64) = match data_type.as_str() {
+        "tinyint" => (u8::MIN.into(), u8::MAX.into()),
+        "smallint" => (i16::MIN.into(), i16::MAX.into()),
+        "int" => (i32::MIN.into(), i32::MAX.into()),
+        _ => (i64::MIN, i64::MAX),
+    };
+    Ok(Some(SequenceDef {
+        sequence: table_ref(schema, name),
+        data_type: Some(data_type),
+        start: r.get(1),
+        increment: r.get(2),
+        // The limits of the type itself say nothing.
+        min_value: r.get(3).filter(|v| *v != limits.0),
+        max_value: r.get(4).filter(|v| *v != limits.1),
+        cache: r.get(5),
+        cycle: r.get(6).unwrap_or(false),
+        comment: None,
+    }))
+}
+
 pub(crate) async fn load_object(
     client: &mut MsClient,
     database: &str,
@@ -329,6 +419,41 @@ pub(crate) async fn load_object(
                     .ok_or_else(|| missing("index")),
                 _ => Err(missing(&object.kind.keyword().to_lowercase())),
             }
+        }
+        ObjectKind::Function | ObjectKind::Procedure | ObjectKind::Trigger => {
+            let schema = object.schema.as_deref().unwrap_or("dbo");
+            let source = source(client, schema, &object.name)
+                .await?
+                .ok_or_else(|| missing(&object.kind.keyword().to_lowercase()))?;
+            Ok(match object.kind {
+                ObjectKind::Trigger => ObjectDef::Trigger(TriggerDef {
+                    name: object.name.clone(),
+                    table: table_ref(schema, object.parent.as_deref().unwrap_or_default()),
+                    timing: String::new(),
+                    events: Vec::new(),
+                    for_each_row: false,
+                    condition: None,
+                    body: source,
+                }),
+                kind => ObjectDef::Routine(RoutineDef {
+                    schema: Some(schema.to_string()),
+                    name: object.name.clone(),
+                    kind,
+                    arguments: String::new(),
+                    identity_arguments: None,
+                    returns: None,
+                    language: None,
+                    body: source,
+                    options: Vec::new(),
+                }),
+            })
+        }
+        ObjectKind::Sequence => {
+            let schema = object.schema.as_deref().unwrap_or("dbo");
+            sequence(client, schema, &object.name)
+                .await?
+                .map(ObjectDef::Sequence)
+                .ok_or_else(|| missing("sequence"))
         }
         other => Err(DriverError::new(
             ErrorKind::Unsupported,

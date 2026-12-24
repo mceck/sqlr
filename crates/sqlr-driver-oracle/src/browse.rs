@@ -194,16 +194,19 @@ async fn routines(
 ) -> Result<Vec<Node>, DriverError> {
     let result = query(
         conn,
-        "SELECT object_name FROM all_objects \
-         WHERE owner = :1 AND object_type = :2 AND status = 'VALID' ORDER BY object_name",
+        "SELECT object_name, status FROM all_objects \
+         WHERE owner = :1 AND object_type = :2 ORDER BY object_name",
         &[schema, object_type],
     )
     .await?;
     Ok(result
         .rows
         .iter()
-        .filter_map(|r| text(r, 0))
-        .map(|name| node(path, name, kind, false, None))
+        .filter_map(|r| {
+            // One that does not compile is listed too: it is the one to look for.
+            let status = text(r, 1).filter(|s| s != "VALID");
+            Some(node(path, text(r, 0)?, kind, false, status))
+        })
         .collect())
 }
 

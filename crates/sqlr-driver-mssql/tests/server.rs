@@ -211,7 +211,7 @@ async fn schema_corners_and_object_loading() {
         assert!(err.message.contains("not found"), "{err:?}");
     }
     let err = intro
-        .load_object(&object(ObjectKind::Function, Some("shop"), "f", None))
+        .load_object(&object(ObjectKind::Role, None, "f", None))
         .await
         .unwrap_err();
     assert_eq!(err.kind, ErrorKind::Unsupported);
@@ -534,4 +534,60 @@ async fn an_empty_schema_is_listed_and_the_role_schemas_are_not() {
     let names: Vec<_> = schemas.iter().map(|n| n.name.as_str()).collect();
     assert!(names.contains(&"shop"), "{names:?}");
     assert!(!names.contains(&"db_owner"), "{names:?}");
+}
+
+/// Routines, triggers and sequences are read back as a statement that runs again.
+#[tokio::test]
+async fn routines_triggers_and_sequences_have_their_ddl() {
+    sqlr_testkit::skip_container_tests!();
+    let (_c, conn) = server().await;
+    for sql in [
+        "CREATE SCHEMA shop",
+        "CREATE TABLE shop.t (id int NOT NULL PRIMARY KEY)",
+        "CREATE PROCEDURE shop.p @a int AS\nBEGIN\n  SELECT @a; -- as written\nEND",
+        "CREATE FUNCTION shop.f() RETURNS int AS BEGIN RETURN 1 END",
+        "CREATE FUNCTION shop.hidden() RETURNS int WITH ENCRYPTION AS BEGIN RETURN 1 END",
+        "CREATE TRIGGER shop.tr ON shop.t AFTER INSERT AS SELECT 1",
+        "CREATE SEQUENCE shop.s AS int START WITH 10 INCREMENT BY 5 CYCLE",
+    ] {
+        run(&conn, sql).await;
+    }
+    let rel = conn.relational().unwrap();
+    let ddl = rel.dialect().ddl_gen().unwrap();
+    let intro = rel.introspect().unwrap();
+    for (kind, name, parent, expected) in [
+        (
+            ObjectKind::Procedure,
+            "p",
+            None,
+            "SELECT @a; -- as written\n",
+        ),
+        (ObjectKind::Function, "f", None, "RETURN 1"),
+        (ObjectKind::Trigger, "tr", Some("t"), "AFTER INSERT"),
+        (
+            ObjectKind::Sequence,
+            "s",
+            None,
+            "AS int START WITH 10 INCREMENT BY 5 CYCLE;",
+        ),
+    ] {
+        let o = object(kind, Some("shop"), name, parent);
+        let def = intro.load_object(&o).await.unwrap();
+        let sql = ddl.create_ddl(&def).unwrap();
+        assert!(sql.contains(expected), "{sql}");
+        let drop = ddl
+            .ddl(&[sqlr_core::SchemaChange::Drop {
+                object: o,
+                cascade: false,
+            }])
+            .unwrap();
+        run(&conn, &drop[0]).await;
+        run(&conn, &sql).await;
+        run(&conn, &drop[0]).await;
+    }
+    let hidden = object(ObjectKind::Function, Some("shop"), "hidden", None);
+    let err = intro.load_object(&hidden).await.unwrap_err();
+    assert!(err.message.contains("encrypted"), "{}", err.message);
+    let nope = object(ObjectKind::Function, Some("shop"), "nope", None);
+    assert!(intro.load_object(&nope).await.is_err());
 }

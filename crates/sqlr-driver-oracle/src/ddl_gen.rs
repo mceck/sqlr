@@ -1,11 +1,13 @@
 //! DDL generation for Oracle. Identifiers go through [`Dialect::quote_ident`]; expression
-//! fields (defaults, checks, view queries) are written as is. Tables, views and indexes are
-//! covered; comments, sequences, routines and triggers are not. Oracle commits before and
+//! fields (defaults, checks, view queries) are written as is. Tables, views, indexes and
+//! sequences are covered; a routine or a trigger is the statement its author wrote, and
+//! comments are not covered. Oracle commits before and
 //! after every DDL statement, so a list of them is not atomic.
 
 use sqlr_core::{
     ColumnDef, ConstraintDef, DdlGen, Dialect, DriverError, ErrorKind, FkAction, Identity,
-    IndexDef, ObjectDef, ObjectKind, ObjectRef, SchemaChange, TableDef, TableRef, ViewDef, script,
+    IndexDef, ObjectDef, ObjectKind, ObjectRef, SchemaChange, SequenceDef, TableDef, TableRef,
+    ViewDef, script,
 };
 
 use crate::dialect::OracleDialect;
@@ -189,11 +191,37 @@ impl OracleDialect {
         ))
     }
 
+    fn create_sequence(&self, s: &SequenceDef) -> String {
+        let mut out = format!("CREATE SEQUENCE {}", self.qualified(&s.sequence));
+        for (word, value) in [
+            ("START WITH", s.start),
+            ("INCREMENT BY", s.increment),
+            ("MINVALUE", s.min_value),
+            ("MAXVALUE", s.max_value),
+        ] {
+            if let Some(value) = value {
+                out.push_str(&format!(" {word} {value}"));
+            }
+        }
+        match s.cache {
+            Some(0) => out.push_str(" NOCACHE"),
+            Some(n) => out.push_str(&format!(" CACHE {n}")),
+            None => {}
+        }
+        if s.cycle {
+            out.push_str(" CYCLE");
+        }
+        out
+    }
+
     fn create(&self, def: &ObjectDef) -> Result<Vec<String>, DriverError> {
         Ok(match def {
             ObjectDef::Table(t) => self.create_table(t)?,
             ObjectDef::View(v) => vec![self.create_view(v, false)?],
             ObjectDef::Index { table, index } => vec![self.create_index(table, index)?],
+            ObjectDef::Sequence(s) => vec![self.create_sequence(s)],
+            ObjectDef::Routine(r) if !r.body.trim().is_empty() => vec![r.body.clone()],
+            ObjectDef::Trigger(t) if !t.body.trim().is_empty() => vec![t.body.clone()],
             other => {
                 return Err(unsupported(format!(
                     "cannot create a {} here",
@@ -266,9 +294,15 @@ impl OracleDialect {
                     self.qualified(&object.table_ref()),
                     if *cascade { " CASCADE CONSTRAINTS" } else { "" }
                 ),
-                ObjectKind::View => {
-                    format!("DROP VIEW {}", self.qualified(&object.table_ref()))
-                }
+                ObjectKind::View
+                | ObjectKind::Sequence
+                | ObjectKind::Function
+                | ObjectKind::Procedure
+                | ObjectKind::Trigger => format!(
+                    "DROP {} {}",
+                    object.kind.keyword(),
+                    self.qualified(&object.table_ref())
+                ),
                 other => {
                     return Err(unsupported(format!(
                         "cannot drop a {}",
@@ -366,7 +400,12 @@ impl DdlGen for OracleDialect {
     }
 
     fn create_ddl(&self, def: &ObjectDef) -> Result<String, DriverError> {
-        Ok(script(&self.create(def)?))
+        let text = script(&self.create(def)?);
+        // A PL/SQL unit ends at a `/` in every Oracle tool.
+        Ok(match def {
+            ObjectDef::Routine(_) | ObjectDef::Trigger(_) => format!("{text}\n/"),
+            _ => text,
+        })
     }
 }
 

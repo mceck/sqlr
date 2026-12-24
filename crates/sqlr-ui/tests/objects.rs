@@ -523,3 +523,23 @@ fn problems_of_many_columns_are_cheap() {
         started.elapsed()
     );
 }
+
+/// A sub-tab with nothing to say is not there: triggers the driver does not read would look
+/// like none, and Properties would be a blank page.
+#[test]
+fn sub_tabs_without_content_are_not_shown() {
+    let mut bare = editing(true);
+    bare.comments = false;
+    bare.forms.options = Some(Vec::new());
+    let h = harness(orders(&["id"]), bare);
+    h.get_by_label("Foreign keys");
+    h.get_by_label("DDL");
+    assert!(h.query_by_label("Triggers").is_none());
+    assert!(h.query_by_label("Properties").is_none());
+
+    let mut full = editing(true);
+    full.create.push(ObjectKind::Trigger);
+    let h = harness(orders(&["id"]), full);
+    h.get_by_label("Triggers");
+    h.get_by_label("Properties");
+}

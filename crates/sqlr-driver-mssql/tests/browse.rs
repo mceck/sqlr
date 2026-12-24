@@ -159,7 +159,10 @@ async fn the_explorer_tree_walks_schemas_down_to_columns() {
     let ix = object(&idx[1]).unwrap();
     assert_eq!(ix.kind, ObjectKind::Index);
     assert_eq!(ix.parent.as_deref(), Some("orders"));
-    assert!(object(&procs[0]).is_none());
+    assert_eq!(object(&procs[0]).unwrap().kind, ObjectKind::Procedure);
+    let trigger = object(&trg[0]).unwrap();
+    assert_eq!(trigger.kind, ObjectKind::Trigger);
+    assert_eq!(trigger.parent.as_deref(), Some("orders"));
 }
 
 #[tokio::test]

@@ -80,7 +80,9 @@ pub(crate) fn node_menu(
             .collect()
     };
     NodeMenu {
-        open: kind != ObjectKind::Role,
+        // Without a form to edit it, the object is read as its DDL.
+        open: kind != ObjectKind::Role
+            && (editing.create.contains(&kind) || editing.alter.contains(&kind)),
         new,
         drop: writable && editing.drop.contains(&kind),
         rename: writable && editing.rename.contains(&kind),

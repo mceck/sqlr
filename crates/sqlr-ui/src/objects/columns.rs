@@ -14,7 +14,7 @@ pub(crate) const ROW: f32 = 26.0;
 
 const W_NUM: f32 = 28.0;
 const W_NAME: f32 = 150.0;
-const W_TYPE: f32 = 105.0;
+const W_TYPE: f32 = 140.0;
 const W_PK: f32 = 52.0;
 const W_NULL: f32 = 44.0;
 /// The type field and its picker button.

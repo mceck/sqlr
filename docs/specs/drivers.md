@@ -228,7 +228,7 @@ Every Bundled driver is registered at startup. Installed Sidecar drivers are reg
 - `money` and `smallmoney` are exact decimal text up to about 900 billion, the most the client delivers without rounding. A `NULL` parameter is written as `NULL` in the statement, because no typed one converts to every column type.
 - Tree: schema → `tables`, `views`, `functions`, `procedures`, `sequences`; tables have `columns`, `indexes`, `triggers`. Only the connection's own database is browsed. An empty schema is listed; the schemas of the fixed roles are not.
 - A whole schema is read for Schema compare in six queries. Showplans come back as a rowset only for a batch of their own, so explain runs its statements as separate batches.
-- Object editing: create, drop and rename schemas (create and drop only), tables, views and indexes; alter tables and views; transactional DDL; no comments; no column reordering. DDL generation covers tables, views, indexes and schemas.
+- Object editing: create, drop and rename schemas (create and drop only), tables, views and indexes; alter tables and views; drop functions, procedures, triggers and sequences, which are read as DDL and have no form; transactional DDL; no comments; no column reordering.
 
 #### Oracle
 
@@ -240,7 +240,8 @@ Every Bundled driver is registered at startup. Installed Sidecar drivers are reg
 - Rows are prefetched and paged with `OFFSET … FETCH NEXT`.
 - Tree from the `ALL_*` dictionary views: schema → `tables`, `views`, `sequences`, `functions`, `procedures`, `triggers`; tables have `columns`, `indexes`, `triggers`. Only the connection's own pluggable database is browsed.
 - A whole schema is read for Schema compare in five queries.
-- Object editing: create, drop and rename tables, views and indexes; alter tables and views; DDL is not transactional; no comments; no column reordering.
+- A routine that does not compile is listed with its status (`INVALID`).
+- Object editing: create, drop and rename tables, views and indexes; alter tables and views; drop functions, procedures, triggers and sequences, which are read as DDL and have no form; DDL is not transactional; no comments; no column reordering.
 
 #### Snowflake
 

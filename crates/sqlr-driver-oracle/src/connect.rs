@@ -337,6 +337,24 @@ impl RelationalConn for OracleConnection {
             (NodeKind::View, [schema, "views", name]) => {
                 Some(object(sqlr_core::ObjectKind::View, schema, name, None))
             }
+            (NodeKind::Function, [schema, "functions", name]) => {
+                Some(object(sqlr_core::ObjectKind::Function, schema, name, None))
+            }
+            (NodeKind::Procedure, [schema, "procedures", name]) => {
+                Some(object(sqlr_core::ObjectKind::Procedure, schema, name, None))
+            }
+            (NodeKind::Sequence, [schema, "sequences", name]) => {
+                Some(object(sqlr_core::ObjectKind::Sequence, schema, name, None))
+            }
+            (NodeKind::Trigger, [schema, "triggers", name]) => {
+                Some(object(sqlr_core::ObjectKind::Trigger, schema, name, None))
+            }
+            (NodeKind::Trigger, [schema, "tables", table, "triggers", name]) => Some(object(
+                sqlr_core::ObjectKind::Trigger,
+                schema,
+                name,
+                Some(table),
+            )),
             _ => None,
         }
     }

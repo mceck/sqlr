@@ -1,11 +1,12 @@
 //! DDL generation for SQL Server. Identifiers go through [`Dialect::quote_ident`];
 //! expression fields (defaults, checks, view queries) are written as is. Tables, views,
-//! indexes and schemas are covered; comments (extended properties), sequences, routines
-//! and triggers are not.
+//! indexes, schemas and sequences are covered. A routine or a trigger is the statement its
+//! author wrote. Comments (extended properties) are not covered.
 
 use sqlr_core::{
     ColumnDef, ConstraintDef, DdlGen, Dialect, DriverError, ErrorKind, FkAction, IndexDef,
-    ObjectDef, ObjectKind, ObjectRef, SchemaChange, TableDef, TableRef, ViewDef, script,
+    LexState, ObjectDef, ObjectKind, ObjectRef, SchemaChange, SequenceDef, TableDef, TableRef,
+    TokenKind, ViewDef, script,
 };
 
 use crate::dialect::MsDialect;
@@ -187,12 +188,55 @@ impl MsDialect {
         Ok(out)
     }
 
+    fn create_sequence(&self, s: &SequenceDef) -> String {
+        let mut out = format!("CREATE SEQUENCE {}", self.qualified(&s.sequence));
+        if let Some(ty) = &s.data_type {
+            out.push_str(&format!(" AS {ty}"));
+        }
+        for (word, value) in [
+            ("START WITH", s.start),
+            ("INCREMENT BY", s.increment),
+            ("MINVALUE", s.min_value),
+            ("MAXVALUE", s.max_value),
+            ("CACHE", s.cache),
+        ] {
+            if let Some(value) = value {
+                out.push_str(&format!(" {word} {value}"));
+            }
+        }
+        if s.cycle {
+            out.push_str(" CYCLE");
+        }
+        out
+    }
+
+    /// The source of a routine or trigger as `CREATE OR ALTER`, so it can be changed and run
+    /// again. The server keeps it as it was first written.
+    fn or_alter(&self, source: &str) -> String {
+        let mut tokens = Vec::new();
+        self.syntax().lex(source, LexState::Normal, &mut tokens);
+        let mut code = tokens.iter().filter(|t| t.kind != TokenKind::Comment);
+        let word = |t: Option<&sqlr_core::Token>, word: &str| {
+            t.is_some_and(|t| source[t.start..t.end].eq_ignore_ascii_case(word))
+        };
+        let create = code.next();
+        match create {
+            Some(t) if word(create, "CREATE") && !word(code.next(), "OR") => {
+                format!("{} OR ALTER{}", &source[..t.end], &source[t.end..])
+            }
+            _ => source.to_string(),
+        }
+    }
+
     fn create(&self, def: &ObjectDef) -> Result<Vec<String>, DriverError> {
         Ok(match def {
             ObjectDef::Table(t) => self.create_table(t)?,
             ObjectDef::View(v) => vec![self.create_view(v, false)?],
             ObjectDef::Index { table, index } => vec![self.create_index(table, index)?],
             ObjectDef::Schema(s) => vec![format!("CREATE SCHEMA {}", self.q(&s.name))],
+            ObjectDef::Sequence(s) => vec![self.create_sequence(s)],
+            ObjectDef::Routine(r) if !r.body.trim().is_empty() => vec![self.or_alter(&r.body)],
+            ObjectDef::Trigger(t) if !t.body.trim().is_empty() => vec![self.or_alter(&t.body)],
             other => {
                 return Err(unsupported(format!(
                     "cannot create a {} here",
@@ -289,7 +333,12 @@ impl MsDialect {
                     self.q(&object.name),
                     self.qualified(&self.index_table(object)?)
                 ),
-                ObjectKind::Table | ObjectKind::View => format!(
+                ObjectKind::Table
+                | ObjectKind::View
+                | ObjectKind::Function
+                | ObjectKind::Procedure
+                | ObjectKind::Trigger
+                | ObjectKind::Sequence => format!(
                     "DROP {} {}",
                     object.kind.keyword(),
                     self.qualified(&object.table_ref())
@@ -527,6 +576,22 @@ mod tests {
             ddl,
             ["CREATE INDEX [ix] ON [s]]x].[t] ([a], (lower([b])) DESC)"]
         );
+    }
+
+    #[test]
+    fn a_routine_is_its_source_ready_to_run_again() {
+        for (source, expected) in [
+            (
+                "-- CREATE it\nCREATE   PROCEDURE p AS SELECT 1",
+                "-- CREATE it\nCREATE OR ALTER   PROCEDURE p AS SELECT 1",
+            ),
+            (
+                "create or alter function f() returns int as begin return 1 end",
+                "create or alter function f() returns int as begin return 1 end",
+            ),
+        ] {
+            assert_eq!(MsDialect.or_alter(source), expected);
+        }
     }
 
     #[test]
