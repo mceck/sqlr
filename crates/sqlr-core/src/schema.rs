@@ -316,6 +316,17 @@ impl ConstraintDef {
         }
     }
 
+    /// Changes the constraint's name; `None` leaves the choice to the server.
+    pub fn set_name(&mut self, to: Option<String>) {
+        match self {
+            ConstraintDef::PrimaryKey { name, .. }
+            | ConstraintDef::Unique { name, .. }
+            | ConstraintDef::Check { name, .. }
+            | ConstraintDef::ForeignKey { name, .. }
+            | ConstraintDef::Raw { name, .. } => *name = to,
+        }
+    }
+
     /// Whether the constraint is a foreign key (also a raw one that reads `FOREIGN KEY`).
     pub fn is_foreign_key(&self) -> bool {
         match self {

@@ -51,6 +51,15 @@ fn a_connection_without_a_name_is_named_after_its_database() {
     s.name = " mine ".into();
     assert_eq!(s.to_config("id".into(), &m).0.name, "mine");
 
+    // Oracle has a service where others have a database.
+    let mut oracle = rich_manifest();
+    let field = oracle.fields.iter_mut().find(|f| f.key == "database");
+    field.unwrap().key = "service".into();
+    let mut s = FormState::new(&oracle);
+    s.values.insert("service".into(), "FREEPDB1".into());
+    let name = s.suggested_name(&oracle);
+    assert_eq!(name.as_deref(), Some("FREEPDB1@localhost"));
+
     let mut file = rich_manifest();
     file.fields.retain(|f| f.key == "path");
     let mut s = FormState::new(&file);

@@ -587,6 +587,26 @@ fn is_relevant(o: &&ObjectDef) -> bool {
     )
 }
 
+/// Gives the constraints of `table` whose name the server made up the name of the same
+/// constraint in `have` (also made up), or none: the server then makes up another.
+fn forget_generated_names(table: &mut TableDef, have: &[ConstraintDef], generator: &dyn DdlGen) {
+    let generated = |c: &ConstraintDef| c.name().is_some_and(|n| generator.is_generated_name(n));
+    let bare = |c: &ConstraintDef| {
+        let mut c = c.clone();
+        c.set_name(None);
+        if let ConstraintDef::Check { expression, .. } = &mut c {
+            *expression = collapse_ws(expression);
+        }
+        c
+    };
+    let mut free: Vec<&ConstraintDef> = have.iter().filter(|c| generated(c)).collect();
+    for c in table.constraints.iter_mut().filter(|c| generated(c)) {
+        let same = free.iter().position(|h| bare(h) == bare(c));
+        let name = same.and_then(|i| free.remove(i).name().map(str::to_string));
+        c.set_name(name);
+    }
+}
+
 /// The differences that turn `target` into `source` (both of one engine), by object. A
 /// source object is renamed into the target's schema, so the schemas' names do not matter.
 /// Objects are matched by name: a renamed object is a drop and a create. Differences of
@@ -608,9 +628,17 @@ pub fn compare(
         .filter(is_relevant)
         .map(|o| {
             let key = key_of(o);
-            let moved = retarget(o, &source.schema, &target.schema);
             let there = existing.get(&key).copied();
-            (key, with_definer_of(moved, there))
+            let moved = retarget(o, &source.schema, &target.schema);
+            let mut def = with_definer_of(moved, there);
+            if let ObjectDef::Table(t) = &mut def {
+                let have = match there {
+                    Some(ObjectDef::Table(have)) => &have.constraints[..],
+                    _ => &[],
+                };
+                forget_generated_names(t, have, generator);
+            }
+            (key, def)
         })
         .collect();
     let source_names = relation_names(source);
@@ -895,7 +923,18 @@ pub fn migration_script(
             want.dependents = have.dependents.clone();
             match generator.table_ddl(&have, &want) {
                 Ok(mut lines) => rebuilt.append(&mut lines),
-                Err(e) => rebuilt.push(format!("-- cannot generate: {}", e.message)),
+                // One change the database cannot make: the others are still in the script.
+                Err(_) => {
+                    for change in diff_table(&have, &want) {
+                        match generator.ddl(std::slice::from_ref(&change)) {
+                            Ok(mut lines) => rebuilt.append(&mut lines),
+                            Err(e) => rebuilt.push(format!(
+                                "-- cannot generate, {}: {}",
+                                want.table.name, e.message
+                            )),
+                        }
+                    }
+                }
             }
         }
     }
@@ -990,6 +1029,11 @@ mod tests {
 
     impl DdlGen for Lines {
         fn ddl(&self, changes: &[SchemaChange]) -> Result<Vec<String>, DriverError> {
+            let refused = |c: &&SchemaChange| matches!(c, SchemaChange::AlterColumn { after, .. } if after.identity.is_some());
+            if changes.iter().any(|c| refused(&c)) {
+                let message = "no identity on an existing column";
+                return Err(DriverError::new(crate::ErrorKind::Unsupported, message));
+            }
             Ok(changes
                 .iter()
                 .map(|c| match c {
@@ -1028,6 +1072,10 @@ mod tests {
         fn create_ddl(&self, def: &ObjectDef) -> Result<String, DriverError> {
             let r = def.object_ref();
             Ok(format!("CREATE {} {};", r.kind.keyword(), r.name))
+        }
+
+        fn is_generated_name(&self, name: &str) -> bool {
+            name.starts_with("SYS_")
         }
     }
 
@@ -1130,6 +1178,52 @@ mod tests {
             panic!("{added:?}");
         };
         assert_eq!(v.options, [("security".to_string(), "DEFINER".to_string())]);
+    }
+
+    #[test]
+    fn names_the_server_made_up_are_not_a_difference() {
+        let with = |schema: &str, key: &str, unique: &str| {
+            let mut def = table(schema, "users", &[("id", "integer"), ("email", "text")]);
+            def.constraints = vec![
+                ConstraintDef::PrimaryKey {
+                    name: Some(key.into()),
+                    columns: vec!["id".into()],
+                },
+                ConstraintDef::Unique {
+                    name: Some(unique.into()),
+                    columns: vec!["email".into()],
+                },
+            ];
+            snapshot(schema, vec![ObjectDef::Table(def)])
+        };
+        let source = with("s", "SYS_1", "SYS_2");
+        assert!(compare(&source, &with("t", "SYS_8", "SYS_9"), &Lines).is_empty());
+        // A name chosen in the target stays: the source has none to put in its place.
+        let chosen = with("t", "SYS_8", "uq_email");
+        assert!(compare(&source, &chosen, &Lines).is_empty());
+        // One chosen in the source counts.
+        let diffs = compare(&chosen, &source, &Lines);
+        assert_eq!(diffs[0].changes.len(), 2, "{:?}", diffs[0].changes);
+        // A new table lets the server name its constraints again.
+        let diffs = compare(&source, &snapshot("t", vec![]), &Lines);
+        let Some(ObjectDef::Table(new)) = &diffs[0].source_def else {
+            panic!("a table");
+        };
+        assert!(new.constraints.iter().all(|c| c.name().is_none()));
+    }
+
+    #[test]
+    fn a_change_the_database_refuses_leaves_the_others_in_the_script() {
+        let mut wanted = table("s", "users", &[("id", "integer"), ("email", "text")]);
+        wanted.columns[0].identity = Some(crate::schema::Identity::Always);
+        let source = snapshot("s", vec![ObjectDef::Table(wanted)]);
+        let have = table("t", "users", &[("id", "integer")]);
+        let target = snapshot("t", vec![ObjectDef::Table(have)]);
+        let diffs = compare(&source, &target, &Lines);
+        let script = migration_script(&diffs, &HashSet::new(), &Lines, "x");
+        assert!(script.contains("ADD COLUMN users.email"), "{script}");
+        let told = "-- cannot generate, users: no identity on an existing column";
+        assert!(script.contains(told), "{script}");
     }
 
     #[test]

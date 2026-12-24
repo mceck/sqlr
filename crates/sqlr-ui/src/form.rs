@@ -341,7 +341,8 @@ impl FormState {
         (config, Secrets(secrets))
     }
 
-    /// The name a connection without one is saved under: `database@host`, or the file's
+    /// The name a connection without one is saved under: `database@host` (Oracle:
+    /// `service@host`), or the file's
     /// name for a file database.
     pub fn suggested_name(&self, manifest: &DriverManifest) -> Option<String> {
         let value = |key: &str| {
@@ -363,7 +364,7 @@ impl FormState {
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned());
         }
-        match (value("database"), value("host")) {
+        match (value("database").or(value("service")), value("host")) {
             // A database that has only a number (Redis) is named as the explorer names it.
             (Some(n), Some(host)) if n.bytes().all(|b| b.is_ascii_digit()) => {
                 Some(format!("db{n}@{host}"))

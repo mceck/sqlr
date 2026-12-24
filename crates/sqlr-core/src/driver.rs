@@ -545,6 +545,15 @@ pub trait DdlGen: Send + Sync {
     fn drops_if_exists(&self) -> bool {
         true
     }
+    /// Whether a schema snapshot of this database holds its sequences, functions and
+    /// procedures, and the triggers of its tables, or only tables and views.
+    fn snapshots_programs(&self) -> bool {
+        true
+    }
+    /// Whether the server made up this constraint name, so that it says nothing.
+    fn is_generated_name(&self, _name: &str) -> bool {
+        false
+    }
     /// Where `statement`, one this generator wrote, must run.
     fn placement(&self, _statement: &str) -> Placement {
         Placement::Transaction

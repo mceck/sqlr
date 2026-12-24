@@ -40,6 +40,8 @@ pub(crate) struct CompareDialog {
     error: Option<String>,
     excluded: HashSet<ObjectRef>,
     selected: Option<usize>,
+    /// The result covers tables and views only.
+    tables_only: bool,
 }
 
 impl CompareDialog {
@@ -79,6 +81,7 @@ impl CompareDialog {
             error: None,
             excluded: HashSet::new(),
             selected: None,
+            tables_only: false,
         }
     }
 
@@ -117,6 +120,7 @@ impl CompareDialog {
                 self.excluded.clear();
                 self.selected = (!diffs.is_empty()).then_some(0);
                 self.diffs = Some(diffs);
+                self.tables_only = !engine.compares_programs(&self.t_conn);
             }
             JobOutcome::Failed(e) => self.error = Some(e.message),
             _ => {}
@@ -334,7 +338,7 @@ impl CompareDialog {
     fn script_blocked(&self) -> Option<&'static str> {
         let diffs = self.diffs.as_ref()?;
         if diffs.is_empty() {
-            Some("The schemas are the same")
+            Some("There is nothing to change")
         } else if diffs.iter().all(|d| self.excluded.contains(&d.object)) {
             Some("Every object is left out: tick one")
         } else {
@@ -396,6 +400,16 @@ impl CompareDialog {
             .join(" · ")
     }
 
+    /// What the result says nothing about.
+    fn not_compared(&self, ui: &mut egui::Ui) {
+        if self.tables_only {
+            theme::hint(
+                ui,
+                "Sequences, functions, procedures and triggers are not compared for this database.",
+            );
+        }
+    }
+
     fn results(&mut self, ui: &mut egui::Ui, conns: &[ConnChoice]) {
         let p = theme::palette(ui.ctx());
         let source = Self::side_name(conns, &self.s_conn, &self.s_database, &self.s_schema);
@@ -418,7 +432,12 @@ impl CompareDialog {
         };
         if diffs.is_empty() {
             ui.add_space(Spacing::M);
-            ui.label("Nothing to do: the schemas are the same.");
+            ui.label(if self.tables_only {
+                "Nothing to do: the tables and views are the same."
+            } else {
+                "Nothing to do: the schemas are the same."
+            });
+            self.not_compared(ui);
         } else {
             let counts = |kind: DiffKind| diffs.iter().filter(|d| d.kind == kind).count();
             ui.label(
@@ -430,6 +449,7 @@ impl CompareDialog {
                 ))
                 .color(p.text_muted),
             );
+            self.not_compared(ui);
             ui.add_space(Spacing::M);
             // A scrolled body has no height limit: size the panes from the window.
             let height = (ui.ctx().content_rect().height() * 0.5).clamp(240.0, 560.0);
@@ -601,6 +621,19 @@ mod tests {
             panic!("a script to open");
         };
         assert_eq!(database.as_deref(), Some("shop"));
+    }
+
+    #[test]
+    fn a_result_says_what_was_not_compared() {
+        use egui_kittest::kittest::Queryable;
+        let conns = conns(&[("a", "oracle")]);
+        let mut dialog = CompareDialog::new(&conns, Some("a"), None, Some("SHOP".into()));
+        dialog.diffs = Some(Vec::new());
+        dialog.tables_only = true;
+        let mut harness = egui_kittest::Harness::new_ui(|ui| dialog.results(ui, &conns));
+        harness.run();
+        harness.get_by_label_contains("the tables and views are the same");
+        harness.get_by_label_contains("procedures and triggers are not compared");
     }
 
     #[test]

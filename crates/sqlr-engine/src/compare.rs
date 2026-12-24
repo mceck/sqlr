@@ -88,6 +88,17 @@ impl Engine {
         });
     }
 
+    /// Whether a compare on `conn` covers sequences, routines and triggers, or only tables
+    /// and views.
+    pub fn compares_programs(&self, conn: &str) -> bool {
+        self.meta_conn(conn).is_ok_and(|connection| {
+            let dialect = connection.relational().map(|rel| rel.dialect());
+            dialect
+                .and_then(|d| d.ddl_gen())
+                .is_some_and(|g| g.snapshots_programs())
+        })
+    }
+
     /// The migration script for `diffs` (without the `excluded` objects) in `conn`'s dialect:
     /// `conn` is the target of the compare. It only writes text.
     pub fn migration_script(

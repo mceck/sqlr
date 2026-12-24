@@ -274,10 +274,11 @@ A compare reads both schemas into snapshots and computes the Diff without writin
 
 - Which schema changes to be like which, in the place of the form, with Change… to go back to it.
 - Counts of the objects to create, change and drop, which are also the filters of the tree.
+- What was not compared: Oracle and SQL Server give only tables and views, so the result says that sequences, routines and triggers are left out.
 - A tree of differences grouped by object kind, each with a checkbox; unchecking an object leaves it out of the migration script.
 - A side-by-side definition diff for the selected object, with the target on the left and the source on the right.
 
-Objects are matched by kind, name and, for routines, signature. Definitions are compared after normalizing type names and whitespace, so a formatting difference is not a change. The normalized text is only for comparing: the migration script carries the source's own, with its line breaks, comments and type names. The diff reports the pieces of a definition that changed, marks the changes that lose data, and lists the dependencies of each object. A schema rename is applied to the target snapshot by requalifying its objects, while string literals and name-taking casts stay as written.
+Objects are matched by kind, name and, for routines, signature. Definitions are compared after normalizing type names and whitespace, so a formatting difference is not a change. Neither is the name of a constraint that the server made up (Oracle `SYS_C008936`, SQL Server `PK__orders__3213E83F5EBF139D`): a new table lets the target server make up its own, and a name chosen in the target stays. The normalized text is only for comparing: the migration script carries the source's own, with its line breaks, comments and type names. The diff reports the pieces of a definition that changed, marks the changes that lose data, and lists the dependencies of each object. A schema rename is applied to the target snapshot by requalifying its objects, while string literals and name-taking casts stay as written.
 
 Opening the migration script closes the dialog and shows the script in its Editor tab, on the target's Connection and in the target's database; its first line names both sides in full. The script transforms the target into the source:
 
@@ -285,7 +286,7 @@ Opening the migration script closes the dialog and shows the script in its Edito
 2. New sequences.
 3. New tables without foreign keys or triggers.
 4. Removed views first, so their dependents can go.
-5. Changed tables.
+5. Changed tables. A change the database cannot make is a comment with its reason; the other changes of the table are still written.
 6. Attach partitions after their tables exist and table changes have applied.
 7. Views in dependency order.
 8. Routines.

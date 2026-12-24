@@ -1367,7 +1367,7 @@ fn an_object_the_driver_cannot_edit_offers_its_ddl_and_no_editor() {
 fn a_driver_that_edits_objects_has_the_diagram_without_a_dump() {
     let (mut h, _, _dir) = harness(FakeScript::default());
     h.get_by_label("Expand fake-conn").click();
-    wait_for_label(&mut h, "Expand s");
+    wait_for_label(&mut h, "Collapse s");
     context_menu(&mut h, "s", None, "ER diagram");
     step_until(&mut h, "the diagram tab", |h| {
         h.state().tab_titles().iter().any(|t| t == "ER · s")

@@ -436,6 +436,19 @@ impl MsDialect {
 }
 
 impl DdlGen for MsDialect {
+    fn snapshots_programs(&self) -> bool {
+        false
+    }
+
+    /// `PK__customer__3213E83F5EBF139D`: a kind, a piece of the table and a number.
+    fn is_generated_name(&self, name: &str) -> bool {
+        let kind = ["PK__", "UQ__", "CK__", "FK__"];
+        let number = name.rsplit("__").next().unwrap_or_default();
+        kind.iter().any(|k| name.starts_with(k))
+            && matches!(number.len(), 8 | 16)
+            && number.bytes().all(|b| b.is_ascii_hexdigit())
+    }
+
     fn ddl(&self, changes: &[SchemaChange]) -> Result<Vec<String>, DriverError> {
         let mut out = Vec::new();
         for change in changes {
@@ -460,6 +473,15 @@ mod tests {
             schema: Some("s]x".into()),
             name: name.into(),
         }
+    }
+
+    #[test]
+    fn a_name_the_server_made_up_is_known() {
+        let made_up = |name: &str| MsDialect.is_generated_name(name);
+        assert!(made_up("PK__customer__3213E83F5EBF139D"));
+        assert!(made_up("CK__orders__total__4BAC3F29"));
+        assert!(!made_up("PK__customer"));
+        assert!(!made_up("PK_orders"));
     }
 
     #[test]

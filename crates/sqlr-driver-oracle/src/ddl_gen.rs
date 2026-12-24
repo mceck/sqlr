@@ -394,9 +394,18 @@ impl OracleDialect {
 }
 
 impl DdlGen for OracleDialect {
+    fn snapshots_programs(&self) -> bool {
+        false
+    }
+
     /// Only from Oracle 23 on.
     fn drops_if_exists(&self) -> bool {
         false
+    }
+
+    fn is_generated_name(&self, name: &str) -> bool {
+        name.strip_prefix("SYS_C")
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
     }
 
     fn ddl(&self, changes: &[SchemaChange]) -> Result<Vec<String>, DriverError> {
@@ -427,6 +436,13 @@ mod tests {
             schema: Some("S\"x".into()),
             name: name.into(),
         }
+    }
+
+    #[test]
+    fn a_name_the_server_made_up_is_known() {
+        let made_up = |name: &str| OracleDialect::default().is_generated_name(name);
+        assert!(made_up("SYS_C008936"));
+        assert!(!made_up("SYS_C") && !made_up("SYS_CUSTOMERS") && !made_up("PK_ORDERS"));
     }
 
     #[test]
