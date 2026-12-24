@@ -8,6 +8,8 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::{Arc, LazyLock};
 
+use crate::batch::{BatchLine, batch_line_at};
+
 /// What the lexer is inside of at the end of a text (and so at the start of the next).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum LexState {
@@ -62,7 +64,7 @@ pub enum TokenKind {
     Operator,
     /// Other punctuation.
     Punct,
-    /// A top-level `;`.
+    /// A top-level `;`, or a line that ends a batch.
     Semicolon,
     /// A bound parameter placeholder.
     Param,
@@ -115,6 +117,8 @@ pub struct SqlSyntax {
     pub double_quote_strings: bool,
     /// Every string literal takes backslash escapes (MySQL).
     pub backslash_escapes: bool,
+    /// The line of its own that ends a batch: `GO` (SQL Server), `/` (Oracle).
+    pub batch_line: Option<BatchLine>,
     /// tree-sitter grammar id; `"sequel"` is tree-sitter-sequel.
     pub grammar: &'static str,
 }
@@ -221,6 +225,7 @@ static ANSI: LazyLock<Arc<SqlSyntax>> = LazyLock::new(|| {
         ident_quotes: DOUBLE_QUOTE_IDENTS,
         double_quote_strings: false,
         backslash_escapes: false,
+        batch_line: None,
         grammar: "sequel",
     })
 });
@@ -433,8 +438,12 @@ impl SqlSyntax {
 
     /// Byte ranges of the statements in `text`: split at top-level `;` and at a blank line
     /// outside parentheses, trimmed of whitespace, dropping ranges that hold only
-    /// whitespace and comments.
+    /// whitespace and comments. A dialect with batch lines also splits at those and keeps
+    /// its programs whole.
     pub fn split(&self, text: &str, start: LexState) -> Vec<Range<usize>> {
+        if let Some(kind) = self.batch_line {
+            return self.split_batches(kind, text, start);
+        }
         let mut ranges = Vec::new();
         // The current statement: its first token start, last token end, and whether
         // it holds anything but comments.
@@ -657,6 +666,15 @@ impl SqlSyntax {
                     .position(|&c| c == b'\n')
                     .map_or(len, |p| i + p);
                 emit!(s, i, TokenKind::Comment);
+                continue;
+            }
+            if let Some(kind) = self.batch_line
+                && matches!(b, b'/' | b'G' | b'g')
+                && let Some(end) = batch_line_at(kind, text, i)
+            {
+                semicolon = true;
+                i = end;
+                emit!(s, i, TokenKind::Semicolon);
                 continue;
             }
             match b {

@@ -488,10 +488,35 @@ static TSQL: LazyLock<Arc<SqlSyntax>> = LazyLock::new(|| {
         ident_quotes: BRACKET_QUOTES,
         double_quote_strings: false,
         backslash_escapes: false,
+        batch_line: Some(sqlr_core::BatchLine::Go),
         grammar: "sequel",
     })
 });
 
 pub fn tsql_syntax() -> Arc<SqlSyntax> {
     TSQL.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The policy checks see what a batch kept whole does.
+    #[test]
+    fn a_batch_is_classed_by_what_it_does() {
+        let s = tsql_syntax();
+        for sql in [
+            "DECLARE @a int = 1; DELETE FROM t WHERE id = @a",
+            "IF 1=1 BEGIN SELECT 1; UPDATE t SET a = 1 WHERE b = 2; END",
+            "SELECT 1\nGO\nINSERT INTO t VALUES (1)",
+        ] {
+            assert!(s.classify_script(sql).modifies(), "{sql}");
+            assert!(
+                s.split(sql, sqlr_core::LexState::Normal)
+                    .iter()
+                    .any(|r| s.classify_script(&sql[r.clone()]).modifies()),
+                "{sql}"
+            );
+        }
+    }
 }

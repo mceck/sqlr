@@ -640,6 +640,10 @@ impl SyntaxLayer {
         if self.language == QueryLanguage::EsConsole {
             return self.es_statement_within(buf, caret_char, max_bytes);
         }
+        // A batch over the limit is split between its `;` lines, like any other SQL.
+        if let Some(found) = self.batch_statement_within(buf, caret_char, max_bytes) {
+            return Ok(found);
+        }
         let n = self.lines.len();
         let rope = buf.rope();
         let caret = caret_char.min(buf.len_chars());
@@ -694,6 +698,73 @@ impl SyntaxLayer {
                 _ => fwd += 1,
             }
         }
+    }
+
+    /// [`Self::statement_within`] for a dialect whose batches end at a line of their own. A
+    /// program or a T-SQL variable can reach over the whole batch, so all of it is split.
+    /// `None` when there are no batches, or this one is longer than `max_bytes`.
+    fn batch_statement_within(
+        &mut self,
+        buf: &TextBuffer,
+        caret_char: usize,
+        max_bytes: usize,
+    ) -> Option<Option<Range<usize>>> {
+        let kind = self.syntax.batch_line?;
+        if self.language != QueryLanguage::Sql {
+            return None;
+        }
+        let rope = buf.rope();
+        let caret = caret_char.min(buf.len_chars());
+        let caret_byte = rope.char_to_byte(caret);
+        let cl = rope.char_to_line(caret);
+        self.ensure(buf, cl, None);
+        let ends = |layer: &Self, l: usize| {
+            layer.lines[l].start == LexState::Normal
+                && buf.line_len_bytes(l) <= LONG_LINE_BYTES
+                && kind.runs(&buf.line(l)).is_some()
+        };
+        // On the batch line itself the caret still belongs to the batch it ends.
+        let mut lo = cl;
+        while lo > 0 && !ends(self, lo - 1) {
+            lo -= 1;
+            if caret_byte - rope.line_to_byte(lo) > max_bytes {
+                return None;
+            }
+        }
+        let mut hi = cl;
+        while hi < self.lines.len() {
+            self.ensure(buf, hi, None);
+            if ends(self, hi) {
+                break;
+            }
+            hi += 1;
+            if hi < self.lines.len() && rope.line_to_byte(hi) - rope.line_to_byte(lo) > max_bytes {
+                return None;
+            }
+        }
+        let origin = rope.line_to_char(lo);
+        let end = if hi < self.lines.len() {
+            rope.line_to_char(hi)
+        } else {
+            buf.len_chars()
+        };
+        if rope.char_to_byte(end) - rope.char_to_byte(origin) > max_bytes {
+            return None;
+        }
+        let text = rope.slice(origin..end).to_string();
+        self.split_bytes += text.len() as u64;
+        let ranges = split(&self.syntax, self.language, &text, self.lines[lo].start);
+        let at = caret_byte - rope.char_to_byte(origin);
+        let pick = ranges
+            .iter()
+            .position(|r| r.start <= at && at <= r.end)
+            .or_else(|| ranges.iter().rposition(|r| r.end <= at))
+            .or_else(|| (!ranges.is_empty()).then_some(0));
+        if pick.is_none() && (lo > 0 || hi < self.lines.len()) {
+            // An empty batch: the nearest statement is in another one.
+            return None;
+        }
+        Some(pick.and_then(|i| char_ranges(&text, origin, [ranges[i].clone()]).pop()))
     }
 
     /// [`Self::statement_within`] for the Elasticsearch console: the region runs from the
@@ -917,7 +988,8 @@ fn merge_ranges(sorted: Vec<Range<usize>>) -> Vec<Range<usize>> {
     out
 }
 
-/// Maps ascending byte ranges of `text` (which starts at buffer char `origin`) to char ranges.
+/// Maps byte ranges of `text` (which starts at buffer char `origin`) to char ranges. They
+/// ascend, but for a batch that runs more than once (`GO 5`).
 fn char_ranges(
     text: &str,
     origin: usize,
@@ -925,6 +997,9 @@ fn char_ranges(
 ) -> Vec<Range<usize>> {
     let (mut byte, mut ch) = (0, origin);
     let mut advance = |to: usize| {
+        if to < byte {
+            (byte, ch) = (0, origin);
+        }
         ch += text[byte..to].chars().count();
         byte = to;
         ch
@@ -1201,6 +1276,33 @@ mod tests {
         let r = l.statement_at(&buf, c).expect("a statement");
         assert!(text_of(&buf, r.clone()).starts_with("create function f()"));
         assert!(text_of(&buf, r).ends_with("language plpgsql"));
+    }
+
+    #[test]
+    fn a_batch_is_split_whole_around_the_caret() {
+        let syntax = SqlSyntax {
+            batch_line: Some(sqlr_core::BatchLine::Go),
+            ..(*SqlSyntax::ansi()).clone()
+        };
+        let used = "DECLARE @a int = 1;\nSELECT 1;\nSELECT 2;\nSELECT 3;\nSELECT @a";
+        let text = format!("SELECT 0;\nGO\n{used};\nSELECT 4\nGO 2\n\nGO\nSELECT 5");
+        let buf = TextBuffer::from_str(&text);
+        let mut l = SyntaxLayer::new(Arc::new(syntax), &buf);
+        for (line, expected) in [
+            (0, "SELECT 0"),
+            (1, "SELECT 0"),
+            (2, used),
+            (4, used),
+            (6, used),
+            (7, "SELECT 4"),
+            (8, "SELECT 4"),
+            (11, "SELECT 5"),
+        ] {
+            let c = buf.char_index(Pos { line, col: 1 });
+            let found = l.statement_at(&buf, c).map(|r| text_of(&buf, r));
+            assert_eq!(found.as_deref(), Some(expected), "line {line}");
+        }
+        assert_eq!(l.statements(&buf, 0..buf.len_chars()).len(), 6);
     }
 
     #[test]

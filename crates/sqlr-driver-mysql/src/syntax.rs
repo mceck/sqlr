@@ -1352,6 +1352,7 @@ fn syntax(backslash_escapes: bool) -> Arc<SqlSyntax> {
         ident_quotes: BACKTICK_IDENTS,
         double_quote_strings: true,
         backslash_escapes,
+        batch_line: None,
         grammar: "sequel",
     })
 }

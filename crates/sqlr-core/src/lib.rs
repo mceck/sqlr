@@ -4,6 +4,7 @@
 #![deny(missing_docs)]
 
 pub mod admin;
+mod batch;
 pub mod catalog;
 pub mod changeset;
 pub mod chunk;
@@ -56,6 +57,7 @@ pub mod value;
 pub mod wire;
 
 pub use admin::*;
+pub use batch::BatchLine;
 pub use catalog::*;
 pub use changeset::*;
 pub use chunk::*;

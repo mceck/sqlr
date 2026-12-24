@@ -149,6 +149,7 @@ impl SyntaxSpec {
             ident_quotes: quotes,
             double_quote_strings: self.double_quote_strings,
             backslash_escapes: self.backslash_escapes,
+            batch_line: None,
             grammar: leak(&self.grammar),
         });
         CACHE.lock().insert(key, syntax.clone());

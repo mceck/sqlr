@@ -340,6 +340,7 @@ static ORACLE: LazyLock<Arc<SqlSyntax>> = LazyLock::new(|| {
         ident_quotes: DOUBLE_QUOTE_IDENTS,
         double_quote_strings: false,
         backslash_escapes: false,
+        batch_line: Some(sqlr_core::BatchLine::Slash),
         grammar: "sequel",
     })
 });

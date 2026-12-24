@@ -364,8 +364,77 @@ impl SqlSyntax {
     pub fn classify(&self, sql: &str) -> StatementClass {
         let mut toks = Vec::new();
         let mut depth = 0u32;
-        self.significant_tokens(sql, &mut toks, &mut depth);
-        self.classify_tokens(&toks)
+        let whole = self.significant_tokens(sql, &mut toks, &mut depth);
+        let class = self.classify_tokens(&toks);
+        // A block, or the statements that share a variable, run as one.
+        if self.batch_line.is_some()
+            && matches!(
+                class,
+                StatementClass::Other | StatementClass::Transaction(TxVerb::Begin)
+            )
+            && let Some(hidden) = self.destroys_inside(sql, whole)
+        {
+            return hidden;
+        }
+        class
+    }
+
+    /// The first destructive statement inside a block or batch. `whole` when `sql` holds no
+    /// `;`, so its tokens are those of one statement.
+    fn destroys_inside(&self, sql: &str, whole: bool) -> Option<StatementClass> {
+        const OPENS: &[&str] = &["BEGIN", "ELSE", "THEN", "LOOP", "TRY", "CATCH"];
+        const VERBS: &[&str] = &["DELETE", "DROP", "TRUNCATE", "UPDATE"];
+        let mut raw = Vec::new();
+        self.lex(sql, LexState::Normal, &mut raw);
+        let mut depth = 0u32;
+        let mut segment: Vec<Tok<'_>> = Vec::new();
+        let mut found = None;
+        let mut close = |segment: &mut Vec<Tok<'_>>| {
+            let class = self.classify_tokens(segment);
+            segment.clear();
+            if found.is_none() && matches!(class, StatementClass::Destructive(_)) {
+                found = Some(class);
+            }
+        };
+        for t in raw {
+            let text = &sql[t.start..t.end];
+            match t.kind {
+                TokenKind::Comment => continue,
+                TokenKind::Semicolon if !whole => {
+                    close(&mut segment);
+                    continue;
+                }
+                _ => {}
+            }
+            if t.kind == TokenKind::Punct && text == ")" {
+                depth = depth.saturating_sub(1);
+            }
+            let tok = Tok {
+                text,
+                kind: t.kind,
+                depth,
+            };
+            if t.kind == TokenKind::Punct && text == "(" {
+                depth += 1;
+            }
+            // These hold the same words with another meaning (`ON DELETE`, `THEN UPDATE`).
+            let opaque = segment
+                .first()
+                .is_some_and(|t| t.is_any(&["CREATE", "ALTER", "MERGE", "GRANT", "REVOKE"]));
+            if tok.is_word() && tok.depth == 0 && !opaque {
+                if tok.is_any(OPENS) {
+                    close(&mut segment);
+                    continue;
+                }
+                let locks = segment.last().is_some_and(|t| t.is("FOR"));
+                if tok.is_any(VERBS) && !locks {
+                    close(&mut segment);
+                }
+            }
+            segment.push(tok);
+        }
+        close(&mut segment);
+        found
     }
 
     /// Classifies `sql` as a whole script rather than by its first statement.
@@ -1147,6 +1216,41 @@ mod tests {
                 "{sql}"
             );
         }
+    }
+
+    #[test]
+    fn a_block_is_as_destructive_as_what_it_holds() {
+        let s = SqlSyntax {
+            batch_line: Some(crate::BatchLine::Go),
+            ..(*SqlSyntax::ansi()).clone()
+        };
+        for sql in [
+            "DECLARE @a int = 1; DELETE FROM t; SELECT @a",
+            "IF 1 = 1 DROP TABLE t",
+            "IF 1 = 1 BEGIN SELECT 1; TRUNCATE TABLE t; END",
+            "BEGIN UPDATE t SET a = 1; END;",
+        ] {
+            let class = s.classify(sql);
+            assert!(
+                matches!(class, StatementClass::Destructive(_)),
+                "{sql}: {class:?}"
+            );
+        }
+        for sql in [
+            "DECLARE @a int = 1; DELETE FROM t WHERE id = @a",
+            "BEGIN SELECT a INTO b FROM t FOR UPDATE; END",
+            "DECLARE @a int; MERGE t USING u ON 1=1 WHEN MATCHED THEN UPDATE SET a = @a; ",
+        ] {
+            let class = s.classify(sql);
+            assert!(
+                !matches!(class, StatementClass::Destructive(_)),
+                "{sql}: {class:?}"
+            );
+        }
+        assert_eq!(
+            s.classify("CREATE PROCEDURE p AS BEGIN DELETE FROM t; END"),
+            StatementClass::Ddl
+        );
     }
 
     #[test]
