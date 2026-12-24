@@ -824,6 +824,60 @@ pub fn parse_oracle_text(text: &str) -> Result<PlanTree, DriverError> {
     })
 }
 
+/// The parts of a showplan argument: `WHERE:([a]=(1)), ORDERED FORWARD` is `Where` with
+/// `[a]=(1)`. What stands outside a `NAME:(…)` part says little and is left out.
+fn mssql_arguments(argument: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = argument;
+    while let Some(at) = rest.find(":(") {
+        let name = rest[..at]
+            .rsplit([',', ')'])
+            .next()
+            .unwrap_or_default()
+            .trim();
+        let body = &rest[at + 2..];
+        let mut depth = 1u32;
+        let mut quote = None;
+        let end = body
+            .char_indices()
+            .find(|&(_, c)| {
+                match (quote, c) {
+                    (Some(q), c) if c == q => quote = None,
+                    (Some(_), _) => {}
+                    (None, '\'') => quote = Some('\''),
+                    (None, '[') => quote = Some(']'),
+                    (None, '(') => depth += 1,
+                    (None, ')') => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            })
+            .map_or(body.len(), |(i, _)| i);
+        let mut name = name.to_lowercase();
+        if let Some(first) = name.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        out.push((name, body[..end].to_string()));
+        rest = body.get(end + 1..).unwrap_or_default();
+    }
+    out
+}
+
+/// The table (`schema.table`) and the index of `[db].[schema].[table].[index] AS [a]`.
+fn mssql_object(object: &str) -> (String, Option<String>) {
+    let name = object.split("] AS [").next().unwrap_or(object);
+    let parts: Vec<&str> = name
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .split("].[")
+        .collect();
+    match parts.as_slice() {
+        [_, schema, table] => (format!("{schema}.{table}"), None),
+        [_, schema, table, index] => (format!("{schema}.{table}"), Some((*index).to_string())),
+        _ => (object.to_string(), None),
+    }
+}
+
 /// SQL Server's `SET SHOWPLAN_ALL ON` rows (`StmtText`, `StmtId`, `NodeId`, `Parent`,
 /// `PhysicalOp`, `LogicalOp`, `Argument`, `DefinedValues`, `EstimateRows`, `EstimateIO`,
 /// `EstimateCPU`, `AvgRowSize`, `TotalSubtreeCost`, …): the tree is `NodeId` / `Parent`.
@@ -841,32 +895,43 @@ pub fn parse_mssql_showplan(rows: &[Vec<Value>]) -> Result<PlanTree, DriverError
         .filter_map(|r| {
             let id = number(r, 2)? as i64;
             let text = r.first()?.display().into_owned();
-            let label = text.trim_start_matches([' ', '|', '-']).trim().to_string();
-            let argument = r
-                .get(6)
-                .map(|v| v.display().into_owned())
-                .unwrap_or_default();
-            let relation = argument.split("OBJECT:(").nth(1).and_then(|rest| {
-                let end = rest.find(')')?;
-                Some(rest[..end].to_string())
-            });
-            let physical = r
-                .get(4)
-                .map(|v| v.display().into_owned())
-                .unwrap_or_default();
+            let cell = |i: usize| match r.get(i) {
+                None | Some(Value::Null) => String::new(),
+                Some(v) => v.display().into_owned(),
+            };
+            let (physical, logical) = (cell(4), cell(5));
+            // The statement itself has no operator: its first word names it, the whole text
+            // stands above the plan.
+            let kind = if physical.is_empty() {
+                text.split_whitespace().next().unwrap_or("").to_string()
+            } else {
+                physical
+            };
+            let label = if logical.is_empty() || kind.contains(&logical) {
+                kind.clone()
+            } else {
+                format!("{kind} ({logical})")
+            };
+            let mut extra = mssql_arguments(&cell(6));
+            let mut relation = None;
+            if let Some(at) = extra.iter().position(|(name, _)| name == "Object") {
+                let (table, index) = mssql_object(&extra[at].1);
+                match index {
+                    Some(index) => extra[at] = ("Index".into(), index),
+                    None => drop(extra.remove(at)),
+                }
+                relation = Some(table);
+            }
             Some(Row {
                 id,
                 parent: number(r, 3).unwrap_or(0.0) as i64,
                 node: PlanNode {
-                    kind: if physical.is_empty() || physical == "NULL" {
-                        label.split_whitespace().next().unwrap_or("").to_string()
-                    } else {
-                        physical
-                    },
+                    kind,
                     label,
                     relation,
                     cost: number(r, 12).map(|c| (0.0, c)),
                     rows_estimate: number(r, 8),
+                    extra,
                     ..PlanNode::default()
                 },
             })
@@ -977,14 +1042,15 @@ mod tests {
 
     #[test]
     fn mssql_showplan_rows_become_a_tree() {
-        let row = |text: &str, id: i64, parent: i64, op: Option<&str>, arg: &str, rows: f64| {
+        type Op<'a> = Option<&'a str>;
+        let row = |text: &str, id, parent, (op, logical): (Op, Op), arg: &str, rows: f64| {
             let mut r = vec![
                 Value::Text(text.into()),
                 Value::Int(1),
                 Value::Int(id),
                 Value::Int(parent),
                 op.map_or(Value::Null, |o| Value::Text(o.into())),
-                Value::Null,
+                logical.map_or(Value::Null, |o| Value::Text(o.into())),
                 Value::Text(arg.into()),
                 Value::Null,
                 Value::Float(rows),
@@ -997,24 +1063,52 @@ mod tests {
             r
         };
         let rows = vec![
-            row("SELECT * FROM t", 1, 0, None, "", 5.0),
+            row("SELECT * FROM t JOIN u", 1, 0, (None, None), "", 5.0),
             row(
-                "  |--Table Scan(OBJECT:([db].[dbo].[t]))",
+                "  |--Nested Loops(Inner Join, WHERE:([t].[a]=(1)))",
                 2,
                 1,
-                Some("Table Scan"),
+                (Some("Nested Loops"), Some("Inner Join")),
+                "WHERE:([t].[a]=(1) AND [t].[b)]=')')",
+                5.0,
+            ),
+            row(
+                "       |--Table Scan(OBJECT:([db].[dbo].[t]))",
+                3,
+                2,
+                (Some("Table Scan"), Some("Table Scan")),
                 "OBJECT:([db].[dbo].[t])",
+                5.0,
+            ),
+            row(
+                "       |--Clustered Index Scan(…)",
+                4,
+                2,
+                (Some("Clustered Index Scan"), Some("Clustered Index Scan")),
+                "OBJECT:([db].[dbo].[u].[pk_u] AS [x]), WHERE:([a]>(2)) ORDERED FORWARD",
                 5.0,
             ),
         ];
         let plan = parse_mssql_showplan(&rows).unwrap();
-        assert_eq!(plan.root.label, "SELECT * FROM t");
-        assert_eq!(plan.root.children.len(), 1);
-        let scan = &plan.root.children[0];
+        // The statement is no join, whatever its text says.
+        assert_eq!(plan.root.label, "SELECT");
+        assert_eq!(plan.root.role(), PlanRole::Other);
+        let join = &plan.root.children[0];
+        assert_eq!(join.title(), "Nested Loops (Inner Join)");
+        let part = |name: &str, value: &str| (name.to_string(), value.to_string());
+        assert_eq!(join.extra, [part("Where", "[t].[a]=(1) AND [t].[b)]=')'")]);
+        let scan = &join.children[0];
         assert_eq!(scan.kind, "Table Scan");
-        assert_eq!(scan.relation.as_deref(), Some("[db].[dbo].[t]"));
+        assert_eq!(scan.title(), "Table Scan on dbo.t");
+        assert!(scan.extra.is_empty());
         assert_eq!(scan.cost, Some((0.0, 0.5)));
         assert_eq!(scan.rows_estimate, Some(5.0));
+        let scan = &join.children[1];
+        assert_eq!(scan.title(), "Clustered Index Scan on dbo.u");
+        assert_eq!(
+            scan.extra,
+            [part("Index", "pk_u"), part("Where", "[a]>(2)")]
+        );
         assert!(parse_mssql_showplan(&[]).is_err());
     }
 

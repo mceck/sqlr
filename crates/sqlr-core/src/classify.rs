@@ -376,7 +376,39 @@ impl SqlSyntax {
         {
             return hidden;
         }
+        if self.batch_line == Some(crate::BatchLine::Go) && self.only_reads_variables(sql) {
+            return StatementClass::Read;
+        }
         class
+    }
+
+    /// Whether `sql` is a T-SQL batch that declares variables and only reads.
+    fn only_reads_variables(&self, sql: &str) -> bool {
+        let mut toks = Vec::new();
+        let mut raw = Vec::new();
+        self.lex(sql, LexState::Normal, &mut raw);
+        let mut first = true;
+        for part in raw.split(|t| t.kind == TokenKind::Semicolon) {
+            toks.clear();
+            toks.extend(part.iter().filter(|t| t.kind != TokenKind::Comment));
+            let text = |i: usize| {
+                toks.get(i)
+                    .map_or("", |t: &&crate::Token| &sql[t.start..t.end])
+            };
+            let declares = text(0).eq_ignore_ascii_case("DECLARE");
+            if std::mem::take(&mut first) && !declares {
+                return false;
+            }
+            let sets = text(0).eq_ignore_ascii_case("SET") && text(1).starts_with('@');
+            let (Some(from), Some(to)) = (toks.first(), toks.last()) else {
+                continue;
+            };
+            if !declares && !sets && self.classify(&sql[from.start..to.end]) != StatementClass::Read
+            {
+                return false;
+            }
+        }
+        !first && self.batch_write(sql).is_none()
     }
 
     /// The first destructive statement inside a block or batch. `whole` when `sql` holds no
@@ -1251,6 +1283,22 @@ mod tests {
             s.classify("CREATE PROCEDURE p AS BEGIN DELETE FROM t; END"),
             StatementClass::Ddl
         );
+        // Variables alone change nothing: a read-only session runs these.
+        for sql in [
+            "DECLARE @a int = 1; SELECT * FROM t WHERE id = @a",
+            "DECLARE @a int; SET @a = 1; SELECT @a; WITH c AS (SELECT 1 x) SELECT x FROM c",
+        ] {
+            assert_eq!(s.classify(sql), StatementClass::Read, "{sql}");
+            assert_eq!(s.classify_script(sql), StatementClass::Read, "{sql}");
+        }
+        for sql in [
+            "DECLARE @a int = 1; EXEC p @a",
+            "DECLARE @a int = 1 INSERT INTO t VALUES (@a)",
+            "DECLARE @a int = 1; SELECT @a INTO t",
+            "DECLARE @a int; SET ROWCOUNT 1; SELECT @a",
+        ] {
+            assert!(s.classify(sql).modifies(), "{sql}");
+        }
     }
 
     #[test]

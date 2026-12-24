@@ -197,7 +197,7 @@ fn header(
             metric(ui, p, "planning", fmt_ms(planning));
         }
         if let Some((_, cost)) = plan.root.cost {
-            metric(ui, p, "cost", fmt_num(cost));
+            metric(ui, p, "cost", fmt_cost(cost));
         }
         if let Some(rows) = output_rows(plan) {
             metric(ui, p, "rows", fmt_num(rows));
@@ -578,7 +578,7 @@ fn draw_node(
                         let metric = match (node.self_time_ms, node.time_ms, node.cost) {
                             (Some(own), Some(total), _) => format!("self {} · total {} · {percent}", fmt_ms(own), fmt_ms(total)),
                             (_, Some(total), _) => format!("total {} · {percent}", fmt_ms(total)),
-                            (_, _, Some((_, cost))) => format!("cost {} · {percent}", fmt_num(cost)),
+                            (_, _, Some((_, cost))) => format!("cost {} · {percent}", fmt_cost(cost)),
                             _ => String::new(),
                         };
                         ui.label(RichText::new(metric).small().color(if node.time_ms.is_some() { p.text } else { p.text_muted }))
@@ -747,7 +747,7 @@ fn inspector(
                 row(
                     ui,
                     "Cost",
-                    format!("{} .. {}", fmt_num(start), fmt_num(total)),
+                    format!("{} .. {}", fmt_cost(start), fmt_cost(total)),
                 );
             }
             if let Some(rows) = node.rows_estimate {
@@ -906,6 +906,17 @@ fn fmt_num(value: f64) -> String {
     if value < 0 { format!("-{out}") } else { out }
 }
 
+/// A cost: SQL Server's are fractions, which would all round to 0.
+fn fmt_cost(cost: f64) -> String {
+    if cost == 0.0 || cost >= 100.0 {
+        fmt_num(cost)
+    } else if cost >= 1.0 {
+        format!("{cost:.2}")
+    } else {
+        format!("{cost:.4}")
+    }
+}
+
 fn fmt_ms(ms: f64) -> String {
     if ms >= 100.0 {
         format!("{ms:.0} ms")
@@ -921,5 +932,18 @@ fn fmt_percent(percent: f64) -> String {
         "<1%".to_string()
     } else {
         format!("{percent:.0}%")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fmt_cost;
+
+    #[test]
+    fn a_small_cost_does_not_read_as_nothing() {
+        assert_eq!(fmt_cost(0.0), "0");
+        assert_eq!(fmt_cost(0.01312), "0.0131");
+        assert_eq!(fmt_cost(1.5), "1.50");
+        assert_eq!(fmt_cost(12_345.6), "12,346");
     }
 }
