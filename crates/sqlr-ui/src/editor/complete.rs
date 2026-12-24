@@ -274,7 +274,7 @@ pub fn candidates(
                     if !seen.contains(&col.name.as_str()) {
                         seen.push(&col.name);
                         b.identifier(&col.name, ItemKind::Column, || {
-                            format!("{}.{}", rel.name, col.type_name)
+                            format!("{} · {}", rel.name, col.type_name)
                         });
                     }
                 }
@@ -723,7 +723,7 @@ mod tests {
             &src,
         );
         assert_eq!(c.items[0].label, "name");
-        assert_eq!(c.items[0].detail, "users.int4");
+        assert_eq!(c.items[0].detail, "users · int4");
         let c = candidates(
             &ctx("us", ContextKind::Relation { schema: None }),
             &scope(Vec::new()),

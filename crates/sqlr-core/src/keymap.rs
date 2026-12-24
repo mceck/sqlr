@@ -106,7 +106,7 @@ actions! {
     ToggleSoftWrap => ("toggle_soft_wrap", "Toggle soft wrap", "Editor", Global),
     Commands => ("commands", "Command palette", "Navigation", Global),
     OpenObject => ("open_object", "Go to a table or view", "Navigation", Global),
-    NewTab => ("new_tab", "New query tab (no connection)", "Navigation", Global),
+    NewTab => ("new_tab", "New query tab", "Navigation", Global),
     NewTabOnConnection => ("new_tab_on_connection", "New query tab on the current connection", "Navigation", Global),
     CloseTab => ("close_tab", "Close tab", "Navigation", Global),
     NextTab => ("next_tab", "Next tab", "Navigation", Global),

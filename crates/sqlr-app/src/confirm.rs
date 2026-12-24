@@ -74,15 +74,29 @@ pub(crate) fn transaction_confirmation(
     if ending.is_empty() {
         return None;
     }
-    let prompt = format!(
-        "{conn_name} is in {} mode, but this script ends the transaction on its own. \
-         Changes would be committed or discarded without your decision. Run it anyway?",
-        if mode == CommitMode::Manual {
-            "manual commit"
+    let mode = if mode == CommitMode::Manual {
+        "manual commit"
+    } else {
+        "smart commit"
+    };
+    // A typed COMMIT or ROLLBACK, or only schema changes the server commits before.
+    let prompt = if ending.iter().any(|s| syntax.ends_transaction(s, false)) {
+        let what = if statements.len() == 1 {
+            "statement"
         } else {
-            "smart commit"
-        }
-    );
+            "script"
+        };
+        format!(
+            "{conn_name} is in {mode} mode and this {what} ends the transaction by itself. \
+             Run it anyway?"
+        )
+    } else {
+        format!(
+            "{conn_name} is in {mode} mode, but its server commits before a schema change. \
+             The changes made so far in the transaction cannot be rolled back after it. \
+             Run it anyway?"
+        )
+    };
     Some((prompt, lines(&ending)))
 }
 

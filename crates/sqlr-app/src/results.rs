@@ -65,9 +65,10 @@ pub(crate) fn refresh_editability(
     let key = tab.session(engine, &conn);
     let mut origins = columns.iter().filter_map(|c| c.origin.as_ref());
     let first = origins.next();
+    let session_read_only = engine.transaction(&key).is_some_and(|t| t.read_only);
     let state = if !driver_edits {
         Editability::ReadOnly("driver does not support editing".into())
-    } else if engine.transaction(&key).is_some_and(|t| t.read_only) {
+    } else if session_read_only {
         Editability::ReadOnly("session is read-only".into())
     } else {
         match first {
@@ -112,6 +113,7 @@ pub(crate) fn refresh_editability(
     let edit = tab.edits.entry(q).or_default();
     let grid = tab.grids.entry(q).or_default();
     edit.no_key = false;
+    edit.nowhere = !driver_edits || session_read_only;
     match state {
         Editability::ReadOnly(reason) => {
             edit.read_only = Some(reason);

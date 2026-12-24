@@ -646,81 +646,176 @@ pub fn parse_mysql_tree(text: &str) -> Result<PlanTree, DriverError> {
     })
 }
 
+/// The steps inside `v`, an object or a list of a MySQL or MariaDB JSON plan. Whatever holds
+/// a table somewhere is a step, so a kind this does not know still shows.
+fn mysql_steps(v: &Json) -> Vec<PlanNode> {
+    match v {
+        Json::Array(items) => items.iter().flat_map(mysql_steps).collect(),
+        Json::Object(fields) => {
+            let steps = fields.iter().filter(|(_, v)| v.is_object() || v.is_array());
+            steps
+                .filter_map(|(key, v)| match key.as_str() {
+                    "table" => Some(vec![mysql_table(v)]),
+                    // A list of blocks, each with its own node.
+                    "query_specifications" | "sorts" => Some(mysql_steps(v)),
+                    // One table is no join.
+                    "nested_loop" if v.as_array().is_some_and(|l| l.len() == 1) => {
+                        Some(mysql_steps(v))
+                    }
+                    _ => {
+                        let step = mysql_step(key, v);
+                        (!step.children.is_empty() || key == "query_block").then(|| vec![step])
+                    }
+                })
+                .flatten()
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// A step that is not a table: a sort, a join, a query block.
+fn mysql_step(key: &str, v: &Json) -> PlanNode {
+    let label = match key {
+        "nested_loop" => "Nested loop join".to_string(),
+        "block-nl-join" => "Block nested loop join".to_string(),
+        "filesort" => "Sort".to_string(),
+        _ => {
+            let words = key.replace('_', " ");
+            let mut letters = words.chars();
+            letters.next().map_or(String::new(), |first| {
+                first.to_uppercase().chain(letters).collect()
+            })
+        }
+    };
+    let mut n = PlanNode {
+        kind: label.clone(),
+        label,
+        cost: v["cost_info"]
+            .get("query_cost")
+            .and_then(json_number)
+            .or_else(|| num(v, "cost"))
+            .map(|c| (0.0, c)),
+        rows_actual: num(v, "r_rows").or_else(|| num(v, "r_output_rows")),
+        loops: num(v, "r_loops"),
+        time_ms: num(v, "r_total_time_ms"),
+        extra: mysql_extra(v),
+        ..PlanNode::default()
+    };
+    n.children = mysql_steps(v);
+    n
+}
+
+fn mysql_table(v: &Json) -> PlanNode {
+    let name = v["table_name"].as_str();
+    let access = v["access_type"].as_str().unwrap_or("table");
+    let label = match (name, v["message"].as_str()) {
+        (None, message) => message.unwrap_or("No table").to_string(),
+        (Some(name), _) => {
+            let how = match access {
+                "ALL" => "Table scan",
+                "index" => "Index scan",
+                "range" => "Index range scan",
+                "ref" | "eq_ref" | "ref_or_null" | "const" | "system" => "Index lookup",
+                "index_merge" => "Index merge",
+                "fulltext" => "Full-text search",
+                other => other,
+            };
+            format!("{how} on {name}")
+        }
+    };
+    // MySQL gives the cost up to this table, and the two parts of the table's own.
+    let costs = &v["cost_info"];
+    let own = ["read_cost", "eval_cost"].map(|key| costs.get(key).and_then(json_number));
+    let cost = match own {
+        [Some(read), Some(eval)] => Some(read + eval),
+        _ => costs.get("prefix_cost").and_then(json_number),
+    };
+    let measured = ["r_table_time_ms", "r_other_time_ms"].map(|key| num(v, key));
+    let measured = measured.into_iter().flatten().reduce(|a, b| a + b);
+    PlanNode {
+        label,
+        kind: access.to_string(),
+        relation: name.map(String::from),
+        cost: cost.or_else(|| num(v, "cost")).map(|c| (0.0, c)),
+        rows_estimate: num(v, "rows_examined_per_scan").or_else(|| num(v, "rows")),
+        rows_actual: num(v, "r_rows"),
+        loops: num(v, "r_loops"),
+        time_ms: num(v, "r_total_time_ms").or(measured),
+        extra: mysql_extra(v),
+        children: mysql_steps(v),
+        ..PlanNode::default()
+    }
+}
+
+fn json_number(v: &Json) -> Option<f64> {
+    v.as_f64().or_else(|| v.as_str()?.parse().ok())
+}
+
+/// The fields of a step that no other part of its node shows.
+fn mysql_extra(v: &Json) -> Vec<(String, String)> {
+    const SHOWN: [&str; 12] = [
+        "table_name",
+        "access_type",
+        "message",
+        "cost",
+        "rows",
+        "rows_examined_per_scan",
+        "loops",
+        "r_loops",
+        "r_rows",
+        "r_total_time_ms",
+        "r_table_time_ms",
+        "r_other_time_ms",
+    ];
+    let fields = v.as_object().into_iter().flatten();
+    fields
+        .filter(|(key, _)| !SHOWN.contains(&key.as_str()))
+        .filter_map(|(key, v)| {
+            let text = match v {
+                Json::String(text) => text.clone(),
+                Json::Number(n) => n.to_string(),
+                Json::Bool(b) => b.to_string(),
+                Json::Array(items) => {
+                    let names: Option<Vec<&str>> = items.iter().map(Json::as_str).collect();
+                    names?.join(", ")
+                }
+                _ => return None,
+            };
+            let key = match key.as_str() {
+                "attached_condition" => "condition".to_string(),
+                key => key.replace('_', " "),
+            };
+            Some((key, text))
+        })
+        .collect()
+}
+
+/// Only tables and query blocks have a cost and a time: the steps between them get the sum
+/// of what is below, so the work is seen where it is done.
+fn fill_mysql_totals(n: &mut PlanNode) {
+    n.children.iter_mut().for_each(fill_mysql_totals);
+    if n.cost.is_none() {
+        let costs = n.children.iter().filter_map(|c| c.cost.map(|c| c.1));
+        n.cost = costs.reduce(|a, b| a + b).map(|c| (0.0, c));
+    }
+    // The time of a query block holds what is below it, that of a sort does not.
+    let below = n.children.iter().filter_map(|c| c.time_ms);
+    let below = below.reduce(|a, b| a + b);
+    n.time_ms = match (n.time_ms, below) {
+        (Some(own), Some(below)) if own < below => Some(own + below),
+        (own, below) => own.or(below),
+    };
+}
+
 /// MySQL and MariaDB `EXPLAIN FORMAT=JSON` (and MariaDB's `ANALYZE FORMAT=JSON`).
 pub fn parse_mysql_json(text: &str) -> Result<PlanTree, DriverError> {
     let json: Json = serde_json::from_str(text).map_err(|e| bad(format!("plan: {e}")))?;
     let block = json
         .get("query_block")
         .ok_or_else(|| bad("the plan has no query block"))?;
-    fn table(v: &Json) -> PlanNode {
-        let access = v["access_type"].as_str().unwrap_or("table");
-        let name = v["table_name"].as_str().unwrap_or("?");
-        let cost = v["cost_info"].get("prefix_cost").and_then(|c| match c {
-            Json::String(s) => s.parse::<f64>().ok(),
-            Json::Number(n) => n.as_f64(),
-            _ => None,
-        });
-        let mut n = PlanNode {
-            label: format!("{access} on {name}"),
-            kind: access.to_string(),
-            relation: Some(name.to_string()),
-            cost: cost.map(|c| (0.0, c)),
-            rows_estimate: num(v, "rows_examined_per_scan").or_else(|| num(v, "rows")),
-            rows_actual: num(v, "r_rows"),
-            loops: num(v, "r_loops"),
-            time_ms: num(v, "r_total_time_ms"),
-            ..PlanNode::default()
-        };
-        if let Some(key) = v["key"].as_str() {
-            n.extra.push(("key".into(), key.to_string()));
-        }
-        if let Some(c) = v["attached_condition"].as_str() {
-            n.extra.push(("condition".into(), c.to_string()));
-        }
-        n
-    }
-    fn walk(label: &str, v: &Json) -> PlanNode {
-        let mut n = PlanNode {
-            label: label.to_string(),
-            kind: label.to_string(),
-            cost: v["cost_info"]
-                .get("query_cost")
-                .and_then(|c| {
-                    c.as_str()
-                        .and_then(|s| s.parse().ok())
-                        .or_else(|| c.as_f64())
-                })
-                .map(|c| (0.0, c)),
-            ..PlanNode::default()
-        };
-        let Some(obj) = v.as_object() else {
-            return n;
-        };
-        for (k, val) in obj {
-            match (k.as_str(), val) {
-                ("table", t) if t.is_object() => n.children.push(table(t)),
-                ("nested_loop", Json::Array(items)) => {
-                    for item in items {
-                        if let Some(t) = item.get("table") {
-                            n.children.push(table(t));
-                        }
-                    }
-                }
-                (
-                    "ordering_operation"
-                    | "grouping_operation"
-                    | "duplicates_removal"
-                    | "buffer_result"
-                    | "materialized_from_subquery"
-                    | "union_result",
-                    inner,
-                ) if inner.is_object() => n.children.push(walk(&k.replace('_', " "), inner)),
-                _ => {}
-            }
-        }
-        n
-    }
-    let mut root = walk("Query block", block);
+    let mut root = mysql_step("query_block", block);
+    fill_mysql_totals(&mut root);
     root.fill_self_times();
     Ok(PlanTree {
         root,
@@ -1218,13 +1313,65 @@ mod tests {
                        "rows_examined_per_scan": 2, "cost_info": {"prefix_cost": "3.4"}}}]}}"#;
         let plan = parse_mysql_json(text).unwrap();
         assert_eq!(plan.root.cost, Some((0.0, 3.4)));
-        assert_eq!(plan.root.children.len(), 2);
-        assert_eq!(plan.root.children[1].relation.as_deref(), Some("t2"));
+        let join = &plan.root.children[0];
+        assert_eq!(join.role(), PlanRole::Join);
+        assert_eq!(join.children[1].label, "Index lookup on t2");
         assert!(
-            plan.root.children[1]
+            join.children[1]
                 .extra
                 .contains(&("key".into(), "idx".into()))
         );
+    }
+
+    #[test]
+    fn mariadb_json_shows_every_step() {
+        let text = r#"{"query_optimization": {"r_total_time_ms": 0.1}, "query_block": {
+          "select_id": 1, "cost": 6.5, "r_loops": 1, "r_total_time_ms": 9.0,
+          "filesort": {"sort_key": "sum(o.total) desc", "r_loops": 1, "r_total_time_ms": 0.4,
+            "temporary_table": {"nested_loop": [
+              {"table": {"table_name": "o", "access_type": "ALL", "rows": 3000, "cost": 0.5,
+                         "r_loops": 1, "r_rows": 3000, "r_table_time_ms": 0.5,
+                         "r_other_time_ms": 0.1}},
+              {"table": {"table_name": "c", "access_type": "eq_ref", "key": "PRIMARY",
+                         "used_key_parts": ["id"], "ref": ["o.cid"], "rows": 1, "cost": 6.0}}]}},
+          "subqueries": [{"query_block": {"select_id": 2, "union_result": {
+            "table_name": "<union2,3>", "access_type": "ALL", "query_specifications": [
+              {"query_block": {"select_id": 2, "table": {"table_name": "b",
+                               "access_type": "index", "using_index": true}}},
+              {"query_block": {"select_id": 3, "table": {"message": "No tables used"}}}]}}}]}}"#;
+        fn outline(n: &PlanNode, depth: usize, out: &mut Vec<String>) {
+            out.push(format!("{}{}", " ".repeat(depth), n.label));
+            n.children.iter().for_each(|c| outline(c, depth + 1, out));
+        }
+        let plan = parse_mysql_json(text).unwrap();
+        let mut lines = Vec::new();
+        outline(&plan.root, 0, &mut lines);
+        assert_eq!(
+            lines,
+            [
+                "Query block",
+                " Sort",
+                "  Temporary table",
+                "   Nested loop join",
+                "    Table scan on o",
+                "    Index lookup on c",
+                " Subqueries",
+                "  Query block",
+                "   Union result",
+                "    Query block",
+                "     Index scan on b",
+                "    Query block",
+                "     No tables used",
+            ]
+        );
+        assert_eq!(plan.execution_ms, Some(9.0));
+        let sort = &plan.root.children[0];
+        assert_eq!(sort.extra[0].1, "sum(o.total) desc");
+        assert_eq!(sort.cost, Some((0.0, 6.5)), "the sum of what is below");
+        assert_eq!(plan.root.weight(), 8.0);
+        let lookup = plan.node(&[0, 0, 0, 1]).unwrap();
+        assert!(lookup.extra.contains(&("ref".into(), "o.cid".into())));
+        assert_eq!(plan.node(&[0, 0, 0, 0]).unwrap().time_ms, Some(0.6));
     }
 
     #[test]
@@ -1356,7 +1503,8 @@ mod tests {
             insights
                 .issues
                 .iter()
-                .any(|i| i.message == "ALL on orders is expected to read 20,000 rows (full scan)"),
+                .any(|i| i.message
+                    == "Table scan on orders is expected to read 20,000 rows (full scan)"),
             "{:?}",
             insights.issues
         );

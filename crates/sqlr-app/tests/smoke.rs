@@ -1784,6 +1784,9 @@ fn read_only_asks_before_dropping_pending_changes() {
     step_until(&mut h, "the edits to go", |h| {
         h.query_by_label("1 pending change").is_none()
     });
+    // The table on its own is just as read-only.
+    wait_for_label(&mut h, "Read-only: session is read-only");
+    assert!(h.query_by_label("Open table to edit").is_none());
 }
 
 #[test]

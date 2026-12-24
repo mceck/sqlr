@@ -43,6 +43,8 @@ const MAX_PREFIX_CHARS: usize = 256;
 /// Bytes around the caret the tint scans for the caret's statement; a larger statement is
 /// left untinted rather than copied every frame.
 const TINT_STATEMENT_BYTES: usize = 64 * 1024;
+/// Texts with more lines are not measured again after each edit.
+const MAX_MEASURED_LINES: usize = 5_000;
 
 /// SQL to run, and where it starts in the buffer.
 #[derive(Clone, Debug, PartialEq)]
@@ -151,7 +153,9 @@ pub struct EditorState {
     blink_key: (u64, Vec<Caret>),
     blink_start: f64,
     geom: Geometry,
+    /// Width of the widest line seen, and the text revision it was last measured from.
     max_width: f32,
+    width_revision: u64,
     dragging: bool,
     scroll_to_caret: bool,
     marker_spans: Vec<Range<usize>>,
@@ -188,6 +192,19 @@ pub struct EditorState {
 }
 
 impl EditorState {
+    /// Measures the widest line again after an edit, so that the sideways scroll bar goes
+    /// away with the long line that needed it. A long text keeps the width it had.
+    fn forget_removed_width(&mut self, char_width: f32) {
+        let revision = self.model.revision();
+        let buf = self.model.buffer();
+        if self.width_revision == revision || buf.len_lines() > MAX_MEASURED_LINES {
+            return;
+        }
+        self.width_revision = revision;
+        let longest = (0..buf.len_lines()).map(|l| buf.line_len_chars(l)).max();
+        self.max_width = longest.unwrap_or(0) as f32 * char_width;
+    }
+
     pub fn new(text: &str, syntax: Arc<SqlSyntax>) -> Self {
         crate::editor::scope::warm_up();
         let mut model = EditorModel::new(text);
@@ -209,6 +226,7 @@ impl EditorState {
             blink_start: 0.0,
             geom: Geometry::default(),
             max_width: 0.0,
+            width_revision: u64::MAX,
             dragging: false,
             scroll_to_caret: false,
             marker_spans: Vec::new(),
@@ -1120,6 +1138,7 @@ pub fn query_editor(
             // With wrap on the content is never wider than the viewport: a content width
             // equal to it makes the horizontal scrollbar toggle and the wrap width follow,
             // rebuilding the row index every frame.
+            state.forget_removed_width(cw);
             let width = if state.soft_wrap {
                 // Long lines are never wrapped, so they keep their horizontal scroll.
                 (viewport.width() - 1.0).max(gutter_w + state.max_width + 4.0 * cw)
@@ -1981,4 +2000,19 @@ fn paint_carets(
         });
     }
     primary_rect
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_removed_long_line_takes_its_width_with_it() {
+        let mut state = EditorState::new(&"x".repeat(300), sqlr_core::SqlSyntax::ansi());
+        state.forget_removed_width(8.0);
+        assert_eq!(state.max_width, 2400.0);
+        state.model.replace_range(0..300, "short", 0.0);
+        state.forget_removed_width(8.0);
+        assert_eq!(state.max_width, 40.0);
+    }
 }

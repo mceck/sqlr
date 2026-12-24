@@ -125,14 +125,13 @@ pub(crate) fn log_rows<'a>(
                         .id_salt(i)
                         .max_rect(rect)
                         .layout(layout);
-                    ui.scope_builder(builder, |ui| {
-                        ui.spacing_mut().item_spacing.x = Spacing::M;
-                        row(ui, i);
-                    });
+                    let mut child = ui.new_child(builder);
+                    child.spacing_mut().item_spacing.x = Spacing::M;
+                    row(&mut child, i);
                 }
                 y += height;
             }
-            ui.set_height(y);
+            ui.allocate_space(egui::vec2(area.width(), y));
         });
 }
 

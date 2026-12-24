@@ -150,6 +150,15 @@ impl Driver for MysqlDriver {
         Some(Arc::new(MyDialect::default()))
     }
 
+    /// Knows the database of the connection, where completion looks for a bare name.
+    fn dialect_for(&self, cfg: &ConnectionConfig) -> Option<Arc<dyn sqlr_core::Dialect>> {
+        let database = cfg.value(&self.manifest, "database").map(str::trim);
+        Some(Arc::new(MyDialect {
+            database: database.filter(|d| !d.is_empty()).map(String::from),
+            ..MyDialect::default()
+        }))
+    }
+
     async fn connect(
         &self,
         cfg: &ConnectionConfig,
@@ -550,6 +559,26 @@ impl CancelHandle for MyCancel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_dialect_of_a_connection_knows_its_database() {
+        let driver = MysqlDriver::new();
+        let mut cfg = ConnectionConfig {
+            id: "c".into(),
+            name: "c".into(),
+            driver: "mysql".into(),
+            group: None,
+            color: None,
+            values: Default::default(),
+            profile: None,
+            save_secrets: false,
+            agent_access: Default::default(),
+        };
+        let schemas = |cfg: &ConnectionConfig| driver.dialect_for(cfg).unwrap().default_schemas();
+        assert!(schemas(&cfg).is_empty());
+        cfg.values.insert("database".into(), "shop".into());
+        assert_eq!(schemas(&cfg), ["shop"]);
+    }
 
     #[test]
     fn ssl_modes() {

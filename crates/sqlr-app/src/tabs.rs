@@ -167,6 +167,8 @@ pub struct ResultEdit {
     pub read_only: Option<String>,
     /// They cannot because the table has no key.
     pub no_key: bool,
+    /// They cannot in any tab: the driver edits no result, or the session is read-only.
+    pub nowhere: bool,
     pub applying: Option<sqlr_engine::JobId>,
     /// Why the last Apply changed nothing, until the next one or until it is dismissed.
     pub failed: Option<ApplyFailure>,
@@ -402,8 +404,7 @@ impl QueryTab {
         let Some(target) = self.editor.run_target() else {
             return false;
         };
-        let writes =
-            dialect.is_none_or(|d| d.syntax().classify(&target.sql) != StatementClass::Read);
+        let writes = analyze_writes(dialect, &target.sql);
         self.start_explain(engine, conn, target.sql, analyze, writes);
         true
     }
@@ -735,6 +736,15 @@ impl QueryTab {
         let p = self.editor.model().buffer().pos_of_char(at);
         (p.line + 1, p.col + 1)
     }
+}
+
+/// Whether Explain Analyze of `sql` changes data, which the user confirms first. A database
+/// that refuses to analyze it says so at once instead.
+fn analyze_writes(dialect: Option<&dyn Dialect>, sql: &str) -> bool {
+    dialect.is_none_or(|d| {
+        d.syntax().classify(sql) != StatementClass::Read
+            && !matches!(d.explain_spec(sql, true), Err(e) if e.kind == ErrorKind::Unsupported)
+    })
 }
 
 /// Work the dock area asks for; applied once the dock is drawn (and no result guard is held).
@@ -1439,9 +1449,7 @@ fn explain_controls(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>) 
         }
     });
     if let (Some(analyze), Some(target), Some(conn)) = (requested, target, conn) {
-        let writes = cx
-            .dialect
-            .is_none_or(|d| d.syntax().classify(&target.sql) != StatementClass::Read);
+        let writes = analyze_writes(cx.dialect, &target.sql);
         tab.start_explain(cx.engine, &conn, target.sql, analyze, writes);
     }
 }
@@ -1633,9 +1641,7 @@ fn plan_pane_content(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>)
         tab.plan.cancel(engine);
     }
     if retry && let Some(conn) = &conn {
-        let writes = cx
-            .dialect
-            .is_none_or(|d| d.syntax().classify(&sql) != StatementClass::Read);
+        let writes = analyze_writes(cx.dialect, &sql);
         tab.start_explain(engine, conn, sql, analyzed, writes);
     }
     if (recompute || analyze)
@@ -1864,7 +1870,7 @@ fn result_view(
                     ui.label("Running…");
                 });
             } else if *status == QueryStatus::Cancelled && r.rows.row_count() == 0 {
-                hint(ui, "Cancelled before the first row");
+                hint(ui, "Cancelled");
             } else {
                 let more = *status == QueryStatus::Ready { more: true };
                 let edit = tab.edits.get(&q).cloned().unwrap_or_default();
@@ -1918,8 +1924,8 @@ fn result_view(
                         .is_none()
                         .then_some(edit.read_only.as_deref())
                         .flatten(),
-                    // Without a key the table on its own is just as read-only.
-                    can_open_table: edit.table.is_some() && !edit.no_key,
+                    // The table on its own can be just as read-only.
+                    can_open_table: edit.table.is_some() && !edit.no_key && !edit.nowhere,
                     can_add_key: edit.no_key
                         && alters_tables(cx.engine, cx.connections, tab.conn.as_deref())
                         && tab.conn.as_deref().is_some_and(|conn| {

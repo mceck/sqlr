@@ -1886,7 +1886,7 @@ fn connection_menu(
     let keymap = crate::keymap::ui_keymap(ui.ctx());
 
     // Open.
-    let new_tab = keymap.label(sqlr_core::ActionId::NewTabOnConnection);
+    let new_tab = keymap.label(sqlr_core::ActionId::NewTab);
     if menu::item(ui, icons::QUERY, "New editor tab", new_tab.as_deref()).clicked() {
         act(ui, TreeAction::NewEditorTab(id()));
     }
