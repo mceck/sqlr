@@ -653,6 +653,14 @@ fn result_ui(
         }
         _ => {}
     }
+    // The session may have become read-only since the statement ran.
+    let locked = engine
+        .transaction(&engine.session(cx.conn, Some(cx.tab)))
+        .is_some_and(|tx| tx.read_only);
+    let read_only = r
+        .read_only
+        .as_deref()
+        .or(locked.then_some("The session is read-only"));
     // The status bar: counts, fetch, the reason the documents are read-only.
     let more = r.status == QueryStatus::Ready { more: true };
     egui::Panel::bottom(egui::Id::new(("doc_status", q.0)))
@@ -693,14 +701,14 @@ fn result_ui(
                 }
                 if r.written.is_some() {
                     // The counts say it all.
-                } else if let Some(reason) = &r.read_only {
+                } else if let Some(reason) = read_only {
                     ui.label(RichText::new(format!("Read-only: {reason}")).color(p.text_muted));
                 } else if ui.button("Insert document").clicked() {
                     open_insert(views, Vec::new(), &mut d.view, &mut d.status);
                 }
             });
         });
-    let editable = r.read_only.is_none();
+    let editable = read_only.is_none();
     let es = d.language == QueryLanguage::EsConsole;
     let action = match d.view {
         DocView::Table | DocView::Tree if r.is_empty() => {

@@ -215,7 +215,7 @@ async fn crash_fails_only_its_connections() {
     let later = other.ping().await.err().unwrap();
     assert_eq!(later.kind, ErrorKind::Connection);
     assert!(
-        later.message.contains("exited unexpectedly"),
+        later.message.contains("stopped unexpectedly"),
         "{}",
         later.message
     );

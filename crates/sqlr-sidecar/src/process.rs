@@ -255,7 +255,7 @@ impl Process {
                     },
                     Ok(None) => {
                         reader.fail_all(protocol_error(format!(
-                            "driver {} exited unexpectedly",
+                            "The {} driver stopped unexpectedly",
                             reader.id
                         )));
                         break;
@@ -295,7 +295,7 @@ impl Process {
                     );
                     }
                     waiter.fail_all(protocol_error(format!(
-                        "driver {} exited unexpectedly ({how})", waiter.id
+                        "The {} driver stopped unexpectedly ({how})", waiter.id
                     )));
                 }
                 _ = kill_rx => {

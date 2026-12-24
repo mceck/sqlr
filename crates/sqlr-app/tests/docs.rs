@@ -321,6 +321,38 @@ fn stop_in_the_toolbar_stops_a_document_statement() {
 }
 
 #[test]
+fn a_session_made_read_only_edits_nothing_and_asks_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = app(dir.path());
+    expand_to_users(&mut h);
+    double_click(&mut h, "users");
+    wait_for_label(&mut h, "Insert document");
+    h.get_by_label("Read-only").click();
+    // The documents already shown follow the session.
+    wait_for_label(&mut h, "Read-only: The session is read-only");
+    assert!(h.query_by_label("Insert document").is_none());
+    // Into the editor, above the results.
+    let pos = h.get_by_label("Result").rect().center() - egui::vec2(0.0, 60.0);
+    h.event(egui::Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    h.run_steps(2);
+    run_text(&mut h, "db.users.deleteMany({})");
+    wait_for_label(&mut h, "Query failed");
+    assert_eq!(
+        driver.runs().len(),
+        1,
+        "the delete never reached the server"
+    );
+}
+
+#[test]
 fn create_and_drop_mongo_index() {
     let dir = tempfile::tempdir().unwrap();
     let (mut h, driver) = app(dir.path());

@@ -1,6 +1,6 @@
 //! The one thing the launcher says itself: when the bridge cannot start (no Java), it
 //! answers the handshake with an error carrying the reason, so the user reads it in the
-//! Driver Manager or the connection dialog instead of "driver exited unexpectedly".
+//! Driver Manager or the connection dialog instead of "driver stopped unexpectedly".
 
 use std::io::{Read, Write};
 
