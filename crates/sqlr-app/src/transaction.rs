@@ -6,10 +6,10 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use egui::{ComboBox, RichText};
+use egui::ComboBox;
 use sqlr_core::CommitMode;
 use sqlr_engine::{SessionKey, Slot, TxPhase, TxState};
-use sqlr_ui::theme::{self, Spacing, icons};
+use sqlr_ui::theme::{self, icons};
 use sqlr_ui::{ToastKind, format_when};
 
 use crate::app::{SqlrApp, tab_mut};
@@ -202,14 +202,14 @@ impl SqlrApp {
                     .show_ui(ui, |ui| {
                         ui.set_min_width(280.0);
                         for m in [CommitMode::Auto, CommitMode::Manual, CommitMode::Smart] {
-                            let response = ui.selectable_label(m == mode, commit_mode_status(m));
-                            ui.label(
-                                RichText::new(mode_help(m))
-                                    .small()
-                                    .color(palette.text_muted),
-                            );
-                            ui.add_space(Spacing::S);
-                            if response.clicked() {
+                            if theme::described_choice(
+                                ui,
+                                m == mode,
+                                commit_mode_status(m),
+                                mode_help(m),
+                            )
+                            .clicked()
+                            {
                                 picked = Some(m);
                             }
                         }

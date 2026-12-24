@@ -1870,7 +1870,7 @@ fn result_view(
                     ui.label("Running…");
                 });
             } else if *status == QueryStatus::Cancelled && r.rows.row_count() == 0 {
-                hint(ui, "Cancelled");
+                hint(ui, "Cancelled before the first row");
             } else {
                 let more = *status == QueryStatus::Ready { more: true };
                 let edit = tab.edits.get(&q).cloned().unwrap_or_default();

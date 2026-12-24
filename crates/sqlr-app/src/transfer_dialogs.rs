@@ -642,6 +642,13 @@ impl Preview {
 /// Rows read, rows written and the rejected rows (line, reason) of a finished import.
 type Summary = (u64, u64, Vec<(u64, String)>);
 
+/// The columns an import can write to.
+enum Targets {
+    Loading,
+    Ready(Vec<String>),
+    Failed(String),
+}
+
 pub(crate) struct ImportDialog {
     background: Background,
     conn: String,
@@ -662,6 +669,8 @@ pub(crate) struct ImportDialog {
     preview: Option<Preview>,
     /// Per source column: the target column, `None` to skip it.
     mapping: Vec<Option<String>>,
+    /// The mapping by name waits for the file's columns and the table's.
+    unmapped: bool,
     options: ImportOptions,
     /// The question asked before the import runs, while it waits for the answer.
     confirming: Option<String>,
@@ -705,6 +714,7 @@ impl ImportDialog {
             preview_job: None,
             preview: None,
             mapping: Vec::new(),
+            unmapped: false,
             options: ImportOptions::default(),
             confirming: None,
             run: None,
@@ -771,15 +781,21 @@ impl ImportDialog {
         }
     }
 
-    /// The table's columns, once described.
-    fn target_columns(&self, engine: &sqlr_engine::Engine) -> Option<Vec<String>> {
+    /// The columns the file's can go to.
+    fn targets(&self, engine: &sqlr_engine::Engine) -> Targets {
         // A collection has no columns: fields take the file's names.
         if self.collection.is_some() {
-            return self.preview.as_ref().map(|p| p.columns.clone());
+            return match &self.preview {
+                Some(preview) => Targets::Ready(preview.columns.clone()),
+                None => Targets::Loading,
+            };
         }
-        match engine.table_info(&self.conn, &self.target)? {
-            LoadState::Ready(info) => Some(info.columns.iter().map(|c| c.name.clone()).collect()),
-            _ => None,
+        match engine.table_info(&self.conn, &self.target) {
+            Some(LoadState::Ready(info)) => {
+                Targets::Ready(info.columns.iter().map(|c| c.name.clone()).collect())
+            }
+            Some(LoadState::Failed(e)) => Targets::Failed(e.message),
+            _ => Targets::Loading,
         }
     }
 
@@ -809,7 +825,7 @@ impl ImportDialog {
             Step::Hidden => return true,
             Step::Close => return false,
         }
-        let targets = self.target_columns(engine);
+        let targets = self.targets(engine);
         let mut close = false;
         let title = format!("Import into {}", self.target.name);
         let response = theme::Dialog::new("import_dialog", theme::icons::IMPORT, &title)
@@ -896,7 +912,7 @@ impl ImportDialog {
                                 result_grid(ui, &mut preview.grid, &preview.rows, false);
                             });
                             ui.separator();
-                            mapping_ui(ui, &preview.columns, &mut self.mapping, targets.as_deref());
+                            mapping_ui(ui, &preview.columns, &mut self.mapping, &targets);
                             let mapped: Vec<&str> =
                                 self.mapping.iter().flatten().map(String::as_str).collect();
                             missing_values_ui(ui, engine, &self.conn, &self.target, &mapped);
@@ -920,13 +936,17 @@ impl ImportDialog {
     }
 
     /// Why Run import is disabled, if it is.
-    fn run_blocked(&self) -> Option<&'static str> {
+    fn run_blocked(&self, targets: &Targets) -> Option<&'static str> {
         if self.path.is_none() {
             Some("Choose a file to import")
         } else if self.preview_job.is_some() {
             Some("Reading the file…")
         } else if self.preview.is_none() {
             Some("The file could not be read")
+        } else if matches!(targets, Targets::Loading) {
+            Some("Reading the table's columns…")
+        } else if matches!(targets, Targets::Failed(_)) {
+            Some("The table's columns could not be read")
         } else if !self.mapping.iter().any(Option::is_some) {
             Some("Map at least one column")
         } else {
@@ -1021,7 +1041,8 @@ impl ImportDialog {
             }
             return;
         }
-        if f.primary("Run import", self.run_blocked()) {
+        let blocked = self.run_blocked(&self.targets(engine));
+        if f.primary("Run import", blocked) {
             match self.run_prompt() {
                 Some(prompt) => self.confirming = Some(prompt),
                 None => self.start(engine),
@@ -1134,19 +1155,25 @@ impl ImportDialog {
             engine.forget_job(job);
             match outcome {
                 JobOutcome::Preview { columns, rows } => {
-                    let targets = match self.collection {
-                        Some(_) => columns.clone(),
-                        None => self.target_columns(engine).unwrap_or_default(),
-                    };
-                    self.mapping = columns
-                        .iter()
-                        .map(|c| targets.iter().find(|t| t.eq_ignore_ascii_case(c)).cloned())
-                        .collect();
+                    self.mapping = vec![None; columns.len()];
+                    self.unmapped = true;
                     self.preview = Some(Preview::new(columns, &rows));
                 }
                 JobOutcome::Failed(e) => self.error = Some(e.message),
                 _ => {}
             }
+        }
+        // The table can be described after the file was read.
+        if self.unmapped
+            && let Some(preview) = &self.preview
+            && let Targets::Ready(targets) = self.targets(engine)
+        {
+            self.mapping = preview
+                .columns
+                .iter()
+                .map(|c| targets.iter().find(|t| t.eq_ignore_ascii_case(c)).cloned())
+                .collect();
+            self.unmapped = false;
         }
         if let Some(job) = self.run
             && let Some(outcome) = engine.job(job).and_then(|j| j.outcome)
@@ -1223,14 +1250,25 @@ fn mapping_ui(
     ui: &mut egui::Ui,
     sources: &[String],
     mapping: &mut [Option<String>],
-    targets: Option<&[String]>,
+    targets: &Targets,
 ) {
-    let Some(targets) = targets else {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            theme::hint(ui, "Reading the table's columns…");
-        });
-        return;
+    let targets = match targets {
+        Targets::Ready(targets) => targets,
+        Targets::Loading => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                theme::hint(ui, "Reading the table's columns…");
+            });
+            return;
+        }
+        Targets::Failed(e) => {
+            theme::error_message(
+                ui,
+                &format!("The table's columns could not be read: {e}"),
+                4,
+            );
+            return;
+        }
     };
     theme::section_title(ui, "Columns");
     theme::hint(

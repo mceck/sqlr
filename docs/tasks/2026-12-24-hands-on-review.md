@@ -29,7 +29,7 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 
 ### Workspace
 
-- [ ] W1 Welcome: first start, with recent connections (one, many, a long name), without sidecar drivers, narrow
+- [x] W1 Welcome: first start, with recent connections (one, many, a long name), without sidecar drivers, narrow
 - [ ] W2 Toolbar: connection chip (none, selected, connecting, connected, failed), buttons enabled and disabled with their tooltips, narrow window
 - [ ] W3 Breadcrumb: connection, database, schema, object; copying; a tab without a connection
 - [ ] W4 Status bar: each connection state, rows and time, selection of one and many cells, sum, stopped early, transaction, running export with Cancel
@@ -37,8 +37,8 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [ ] W6 Tabs: open, close, reorder, split, close others, reopen, more tabs than fit, rename, dirty marks
 - [ ] W7 Closing with pending work: edits, open transaction, running query, running job, several at once
 - [ ] W8 Session restore: every kind of tab, split layout, a tab whose connection was deleted
-- [ ] W9 Command palette: search, no match, disabled commands, shortcuts shown, connections
-- [ ] W10 Go to a table: recent objects, closed connection, loading, no match, long names, views
+- [x] W9 Command palette: search, no match, disabled commands, shortcuts shown, connections
+- [x] W10 Go to a table: recent objects, closed connection, loading, no match, long names, views
 - [ ] W11 Native menu bar: every entry, enabled state, agreement with the in-window menus
 - [ ] W12 Side panels: explorer, value, history hidden and shown, resized, remembered
 - [ ] W13 UI scale 0.75, 1.5 and 2; smallest window
@@ -62,14 +62,14 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [ ] C13 Demo database: first time, again, reset
 - [ ] C14 Import from every client, with a wrong file, with nothing to import, with duplicates
 - [ ] C15 Export in every format, with and without credentials
-- [ ] C16 Profiles: edit, reset, add, delete one in use
+- [x] C16 Profiles: edit, reset, add, delete one in use
 - [ ] C17 Vault: password asked, saved once it works, vault that cannot be read
 
 ### Explorer and objects
 
 - [ ] E1 Tree: expand, collapse, loading, empty, failed and Retry, long names, counts, thousands of tables
 - [ ] E2 Keyboard: arrows, Home, End, Enter, F2, and who has the keys after a click elsewhere
-- [ ] E3 Filter: match, no match, clear, objects not loaded yet
+- [x] E3 Filter: match, no match, clear, objects not loaded yet
 - [ ] E4 Double-click on every kind of node
 - [ ] E5 Context menu of every kind of node, connected and not, read-only
 - [ ] E6 Show empty folders; refresh of each level; refresh after DDL
@@ -215,12 +215,12 @@ Ticked when fixed.
 - [x] The toolbar cuts the connection name with free space next to it.
 - [x] Welcome: "More databases…" is cut at 1280 px.
 - [x] The toolbar says "No connection" while one is selected in the explorer.
-- [ ] The only schema of a new connection stays collapsed.
+- [x] The only schema of a new connection stays collapsed.
 - [x] Accessibility: unnamed form fields, checkboxes and colour dots; dock tabs missing from the tree.
 - [x] Transfer says "Reading the source preview…" while it shows "Load preview".
 - [x] Operations entries do not say what the operation was, or show the connection's internal id.
 - [x] "Go to a table" and completion show fewer rows than they found; completion is too wide.
-- [ ] Import says "Map at least one column" while the columns load.
+- [x] Import says "Map at least one column" while the columns load; a file read before the table was described was never mapped by name, and a table that could not be described kept a spinner for ever.
 - [x] The filter bar loses the focus after Enter, also when the filter failed.
 - [x] Applying a filter drops the sort.
 - [x] A script with a failed statement looks successful.
@@ -231,7 +231,7 @@ Ticked when fixed.
 - [x] "Open table to edit" for a result that comes from no table.
 - [x] Tab context menu: odd order, "Eject" is unclear, no "Close others".
 - [x] Running without a connection only shows a toast instead of offering the choice.
-- [ ] Commit-mode menu: names and descriptions are misaligned.
+- [x] Commit-mode menu: names and descriptions are misaligned.
 - [x] A right-click on a column header opens the menu of the selected cell.
 - [x] "Revert selected cells" is enabled with nothing to revert.
 - [x] The value panel does not offer JSON for JSON kept in a text column.

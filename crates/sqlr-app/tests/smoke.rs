@@ -2299,6 +2299,8 @@ fn result_without_origins_explains_why_it_is_read_only() {
         },
     );
     open_orders(&mut h);
+    replace_text(&mut h, "select count(*) from orders");
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
     wait_for_label(&mut h, "Read-only: computed columns");
 }
 
@@ -2447,6 +2449,55 @@ fn export_of_a_complete_result_defaults_to_loaded_rows() {
         driver.executed().len(),
         runs,
         "the loaded rows were written"
+    );
+}
+
+/// The file can be read before the server has described the table.
+#[test]
+fn an_import_maps_the_columns_when_the_table_is_described_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+    let script = FakeScript {
+        describe_gate: Some(gate.clone()),
+        ..orders_table_script()
+    };
+    let (mut h, _driver) = harness_with_script(&dir, script);
+    let path = dir.path().join("in.csv");
+    std::fs::write(&path, "ID,Total\n7,70\n8,80\n").unwrap();
+    h.state_mut().set_file_dialog_answer(Some(path));
+    expand_to_orders(&mut h);
+    context_menu_sub(&mut h, "orders", "Import/Export", "Import data…");
+    h.get_by_label("Choose file…").click();
+    wait_for_label(&mut h, "80");
+    // Beside the mapping and beside the button.
+    step_until(&mut h, "the wait for the columns", |h| {
+        h.query_all_by_label("Reading the table's columns…").count() == 2
+    });
+    assert!(h.query_by_label("Map at least one column").is_none());
+    gate.add_permits(10);
+    wait_for_label(&mut h, "Table column");
+    h.get_by_label("Run import").click_accesskit();
+    wait_for_label(&mut h, "Read 2 rows, wrote 2, rejected 0");
+}
+
+#[test]
+fn an_import_tells_that_the_table_could_not_be_described() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = FakeScript {
+        tables: Vec::new(),
+        ..orders_table_script()
+    };
+    let (mut h, _driver) = harness_with_script(&dir, script);
+    let path = dir.path().join("in.csv");
+    std::fs::write(&path, "ID,Total\n7,70\n8,80\n").unwrap();
+    h.state_mut().set_file_dialog_answer(Some(path));
+    expand_to_orders(&mut h);
+    context_menu_sub(&mut h, "orders", "Import/Export", "Import data…");
+    h.get_by_label("Choose file…").click();
+    wait_for_label(&mut h, "80");
+    wait_for_label(
+        &mut h,
+        "The table's columns could not be read: no such table",
     );
 }
 

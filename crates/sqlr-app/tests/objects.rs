@@ -1233,8 +1233,7 @@ fn an_object_the_driver_cannot_edit_offers_its_ddl_and_no_editor() {
         ..Default::default()
     });
     h.get_by_label("Expand fake-conn").click();
-    wait_for_label(&mut h, "Expand s");
-    h.get_by_label("Expand s").click();
+    // The only schema opens by itself.
     wait_for_label(&mut h, "vat");
     h.get_by_label("vat").click_secondary();
     h.run_steps(3);

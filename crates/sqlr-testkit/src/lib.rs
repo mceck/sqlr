@@ -232,6 +232,8 @@ pub struct FakeScript {
     /// When set, each `catalog` call takes one permit before answering, so a test can
     /// hold catalog loads in flight.
     pub catalog_gate: Option<Arc<Semaphore>>,
+    /// When set, `describe` waits for a permit before it answers.
+    pub describe_gate: Option<Arc<Semaphore>>,
     /// Like `block_on_fetch`, only for streams whose SQL contains this text.
     pub block_fetch_matching: Option<String>,
     /// When set, `execute` fails with `ErrorKind::Connection` for any SQL containing this
@@ -1186,6 +1188,9 @@ impl RelationalConn for FakeConnection {
     }
 
     async fn describe(&self, table: &TableRef) -> Result<TableInfo, DriverError> {
+        if let Some(gate) = &self.shared.script.describe_gate {
+            gate.acquire().await.expect("describe gate open").forget();
+        }
         self.shared
             .script
             .tables

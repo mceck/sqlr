@@ -267,6 +267,28 @@ pub fn segment(ui: &mut egui::Ui, active: bool, label: &str) -> Response {
     response
 }
 
+/// A choice of a menu with a line on what it does under its name; all of it is clickable.
+pub fn described_choice(ui: &mut egui::Ui, selected: bool, name: &str, help: &str) -> Response {
+    let p = palette(ui.ctx());
+    let font = |style: egui::TextStyle| style.resolve(ui.style());
+    let mut text = egui::text::LayoutJob::default();
+    let format = |font, color| egui::TextFormat {
+        font_id: font,
+        color,
+        ..Default::default()
+    };
+    text.append(name, 0.0, format(font(egui::TextStyle::Button), p.text));
+    text.append("\n", 0.0, Default::default());
+    text.append(
+        help,
+        0.0,
+        format(font(egui::TextStyle::Small), p.text_muted),
+    );
+    let response = ui.add(egui::Button::selectable(selected, text));
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, selected, name));
+    response
+}
+
 /// A 1 px line in the panel color, spanning the available width.
 pub fn hairline(ui: &mut egui::Ui) {
     let p = palette(ui.ctx());
