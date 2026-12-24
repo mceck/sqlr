@@ -9,6 +9,7 @@ use std::ops::Range;
 use std::sync::{Arc, LazyLock};
 
 use crate::batch::{BatchLine, batch_line_at};
+use crate::script::Body;
 
 /// What the lexer is inside of at the end of a text (and so at the start of the next).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -439,10 +440,14 @@ impl SqlSyntax {
     /// Byte ranges of the statements in `text`: split at top-level `;` and at a blank line
     /// outside parentheses, trimmed of whitespace, dropping ranges that hold only
     /// whitespace and comments. A dialect with batch lines also splits at those and keeps
-    /// its programs whole.
+    /// its programs whole; in the others the `BEGIN … END` body of a routine is not split,
+    /// and a `DELIMITER` line sets another separator, as in the MySQL client.
     pub fn split(&self, text: &str, start: LexState) -> Vec<Range<usize>> {
         if let Some(kind) = self.batch_line {
             return self.split_batches(kind, text, start);
+        }
+        if let Some(ranges) = self.split_delimited(text, start) {
+            return ranges;
         }
         let mut ranges = Vec::new();
         // The current statement: its first token start, last token end, and whether
@@ -456,18 +461,25 @@ impl SqlSyntax {
         };
         let mut depth = 0u32;
         let mut prev_end = 0;
+        let mut body = Body::default();
         self.lex_with(text, start, &mut |t| {
+            // A `BEGIN` or an `END` just before this token counts from here on.
+            let in_body = body.inside(text, &t);
             // A blank line between two tokens ends the statement, like a `;`, unless it is
             // inside parentheses.
             if cur.is_some()
                 && depth == 0
+                && !in_body
                 && t.kind != TokenKind::Semicolon
                 && blank_line(&text[prev_end..t.start])
             {
                 flush(&mut cur);
+                body = Body::default();
+                body.inside(text, &t);
             }
-            if t.kind == TokenKind::Semicolon {
+            if t.kind == TokenKind::Semicolon && !in_body {
                 flush(&mut cur);
+                body = Body::default();
             } else {
                 let significant = t.kind != TokenKind::Comment;
                 cur = Some(match cur {
@@ -582,7 +594,12 @@ impl SqlSyntax {
     }
 
     /// The lexer core: `emit` gets every token and returns `false` to stop early.
-    fn lex_with(&self, text: &str, start: LexState, emit: &mut dyn FnMut(Token) -> bool) -> LexEnd {
+    pub(crate) fn lex_with(
+        &self,
+        text: &str,
+        start: LexState,
+        emit: &mut dyn FnMut(Token) -> bool,
+    ) -> LexEnd {
         let bytes = text.as_bytes();
         let len = bytes.len();
         let mut semicolon = false;

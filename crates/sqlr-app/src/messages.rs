@@ -52,29 +52,87 @@ pub(crate) fn messages_view(
             ui.ctx().copy_text(messages_text(messages));
         }
     });
-    let row_height = ui.spacing().interact_size.y;
+    let row = |ui: &mut egui::Ui, i: usize| {
+        let m = &messages[i];
+        ui.add(egui::Label::new(
+            RichText::new(clock(m.at_ms))
+                .monospace()
+                .color(palette.text_muted),
+        ));
+        let color = match m.level {
+            MessageLevel::Info => palette.text,
+            MessageLevel::Notice => palette.accent,
+            MessageLevel::Warning => palette.warning,
+            MessageLevel::Error => palette.error,
+        };
+        ui.add(egui::Label::new(RichText::new(&m.text).color(color)).wrap());
+    };
+    log_rows(
+        ui,
+        id,
+        CLOCK_WIDTH,
+        messages.len(),
+        |i| &messages[i].text,
+        row,
+    );
+}
+
+/// What the time of a message takes from its line.
+const CLOCK_WIDTH: f32 = 90.0;
+
+/// A log: one row per entry, as high as its wrapped text needs. Only the rows in view are
+/// drawn, and only a text that may not fit on one line is measured. `taken` is the width
+/// that a row uses for anything but its text.
+pub(crate) fn log_rows<'a>(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    taken: f32,
+    count: usize,
+    text: impl Fn(usize) -> &'a str,
+    mut row: impl FnMut(&mut egui::Ui, usize),
+) {
+    let line = ui.spacing().interact_size.y;
+    let font = egui::TextStyle::Body.resolve(ui.style());
     egui::ScrollArea::vertical()
         .id_salt(id)
         .auto_shrink(false)
-        .show_rows(ui, row_height, messages.len(), |ui, range| {
-            for m in &messages[range] {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = Spacing::M;
-                    ui.add_space(0.0);
-                    ui.label(
-                        RichText::new(clock(m.at_ms))
-                            .monospace()
-                            .color(palette.text_muted),
+        .show_viewport(ui, |ui, viewport| {
+            let area = ui.max_rect();
+            let width = (area.width() - taken - 2.0 * Spacing::M).max(80.0);
+            let mut y = 0.0;
+            for i in 0..count {
+                let text = text(i);
+                // No letter of the font is wider than its size.
+                let one_line = !text.contains('\n') && text.len() as f32 * font.size <= width;
+                let height = if one_line {
+                    line
+                } else {
+                    let galley = ui.painter().layout(
+                        text.to_owned(),
+                        font.clone(),
+                        egui::Color32::PLACEHOLDER,
+                        width,
                     );
-                    let color = match m.level {
-                        MessageLevel::Info => palette.text,
-                        MessageLevel::Notice => palette.accent,
-                        MessageLevel::Warning => palette.warning,
-                        MessageLevel::Error => palette.error,
-                    };
-                    ui.label(RichText::new(&m.text).color(color));
-                });
+                    line.max(galley.size().y + Spacing::S)
+                };
+                if y + height >= viewport.min.y && y <= viewport.max.y {
+                    let rect = egui::Rect::from_min_size(
+                        area.min + egui::vec2(Spacing::M, y),
+                        egui::vec2(area.width() - 2.0 * Spacing::M, height),
+                    );
+                    let layout = egui::Layout::left_to_right(egui::Align::Center);
+                    let builder = egui::UiBuilder::new()
+                        .id_salt(i)
+                        .max_rect(rect)
+                        .layout(layout);
+                    ui.scope_builder(builder, |ui| {
+                        ui.spacing_mut().item_spacing.x = Spacing::M;
+                        row(ui, i);
+                    });
+                }
+                y += height;
             }
+            ui.set_height(y);
         });
 }
 

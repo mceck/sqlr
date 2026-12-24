@@ -53,7 +53,17 @@ pub fn value_panel(ui: &mut egui::Ui, value: Option<(&ColumnMeta, Cell<'_>)>) {
     ui.separator();
 
     let key = cell_key(meta, cell);
-    let text = cached_text(ui.ctx(), key, || panel_text(meta, cell));
+    let font = theme::monospace(ui.ctx());
+    let glyph = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
+    // A full line of 16 bytes takes 57 characters, and a wrapped dump cannot be read.
+    let per_line = if ui.available_width() > glyph * 60.0 {
+        16
+    } else {
+        8
+    };
+    let text = cached_text(ui.ctx(), (key, per_line), || {
+        panel_text(meta, cell, per_line)
+    });
     let image = match cell {
         Cell::Bytes(bytes) => image_format(bytes).map(|ext| image_uri(ui.ctx(), key, ext, bytes)),
         _ => None,
@@ -76,7 +86,7 @@ pub fn value_panel(ui: &mut egui::Ui, value: Option<(&ColumnMeta, Cell<'_>)>) {
             crate::text_menu::text_edit_read_only(
                 ui,
                 TextEdit::multiline(&mut shown)
-                    .font(theme::monospace(ui.ctx()))
+                    .font(font)
                     .desired_width(f32::INFINITY),
             );
         });
@@ -101,11 +111,13 @@ pub struct ValueEdit {
     pub mode: ValueEditMode,
     pub text: String,
     pub error: Option<String>,
+    /// The text the editor opened with.
+    original: String,
+    /// The text field takes the keyboard on the next frame.
+    focus: bool,
     /// The query editor of a JSON value: same highlighting, editing and error markers as a
     /// query tab. Created on the first frame.
     editor: Option<Box<EditorState>>,
-    /// The text field had the keyboard once: it takes it when the editor opens.
-    focused: bool,
 }
 
 impl Clone for ValueEdit {
@@ -117,8 +129,9 @@ impl Clone for ValueEdit {
             mode: self.mode,
             text: self.text.clone(),
             error: self.error.clone(),
+            original: self.original.clone(),
+            focus: self.focus,
             editor: None,
-            focused: false,
         }
     }
 }
@@ -170,11 +183,17 @@ impl ValueEdit {
             row,
             col,
             mode,
+            original: text.clone(),
             text,
             error: None,
+            focus: true,
             editor: None,
-            focused: false,
         }
+    }
+
+    /// Whether the text differs from the one the editor opened with.
+    pub fn changed(&self) -> bool {
+        self.text != self.original
     }
 
     /// Replaces the text, dropping the JSON editor's undo history with it.
@@ -201,8 +220,8 @@ impl ValueEdit {
     }
 }
 
-/// The value panel in edit mode: the column, a multi-line editor and Save, Set NULL
-/// (disabled on a `NOT NULL` column) and Cancel.
+/// The value panel in edit mode: the column, a multi-line editor that takes the keyboard, and
+/// Save, Set NULL (disabled on a `NOT NULL` column) and Cancel (also Esc).
 pub fn value_editor(
     ui: &mut egui::Ui,
     meta: &ColumnMeta,
@@ -259,24 +278,36 @@ pub fn value_editor(
     }
     ui.separator();
     if edit.mode == ValueEditMode::Json {
+        // Esc also closes the editor's own find bar.
+        let find_open = edit.editor.as_ref().is_some_and(|e| e.find_open());
         json_editor(ui, edit);
+        let focused = edit.editor.as_ref().is_some_and(|e| e.has_focus());
+        if focused && !find_open && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            action = Some(ValueEditAction::Cancel);
+        }
         return action;
     }
     egui::ScrollArea::vertical()
         .id_salt("value_editor_scroll")
         .auto_shrink(false)
         .show(ui, |ui| {
-            let field = crate::text_menu::text_edit(
+            let response = crate::text_menu::text_edit(
                 ui,
                 TextEdit::multiline(&mut edit.text)
+                    // Its own caret and undo history for every cell.
+                    .id_salt(("value_editor", edit.row, edit.col))
                     .font(theme::monospace(ui.ctx()))
                     .desired_width(f32::INFINITY),
             );
-            if !std::mem::replace(&mut edit.focused, true) {
-                field.request_focus();
+            if std::mem::take(&mut edit.focus) {
+                response.request_focus();
             }
-            if field.changed() {
+            if response.changed() {
                 edit.error = None;
+            }
+            // Esc takes the focus from the field.
+            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                action = Some(ValueEditAction::Cancel);
             }
         });
     action
@@ -316,9 +347,11 @@ fn json_editor(ui: &mut egui::Ui, edit: &mut ValueEdit) {
         // A JSON value has no names to complete.
         state.set_completion(false);
         state.set_markers(json_markers(&text));
-        state.request_focus();
         Box::new(state)
     });
+    if std::mem::take(&mut edit.focus) {
+        editor.request_focus();
+    }
     let out = query_editor(ui, editor, &NoCatalog);
     if out.changed {
         edit.text = editor.text();
@@ -361,9 +394,13 @@ fn cell_key(meta: &ColumnMeta, cell: Cell<'_>) -> u64 {
 }
 
 /// The panel text for `key`, computed once while the same cell stays selected.
-fn cached_text(ctx: &egui::Context, key: u64, make: impl FnOnce() -> String) -> Arc<String> {
+fn cached_text(
+    ctx: &egui::Context,
+    key: (u64, usize),
+    make: impl FnOnce() -> String,
+) -> Arc<String> {
     let id = Id::new("value_panel_text");
-    if let Some((k, text)) = ctx.data(|d| d.get_temp::<(u64, Arc<String>)>(id))
+    if let Some((k, text)) = ctx.data(|d| d.get_temp::<((u64, usize), Arc<String>)>(id))
         && k == key
     {
         return text;
@@ -404,9 +441,13 @@ pub(crate) fn image_format(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-fn panel_text(meta: &ColumnMeta, cell: Cell<'_>) -> String {
+/// The value laid out for reading; bytes as a dump of `per_line` bytes a line.
+fn panel_text(meta: &ColumnMeta, cell: Cell<'_>, per_line: usize) -> String {
     match (meta.hint, cell) {
-        (_, Cell::Bytes(bytes)) => hex_dump(bytes),
+        (DisplayHint::Geometry, Cell::Bytes(bytes)) if bytes.len() <= PRETTY_MAX => {
+            sqlr_core::geometry_text(bytes).unwrap_or_else(|| hex_dump(bytes, per_line))
+        }
+        (_, Cell::Bytes(bytes)) => hex_dump(bytes, per_line),
         (DisplayHint::Json, Cell::Text(raw)) if raw.len() <= PRETTY_MAX => {
             sqlr_core::pretty_json(raw).unwrap_or_else(|| raw.to_string())
         }
@@ -428,26 +469,25 @@ fn looks_like_json(raw: &str) -> bool {
         && ((t.starts_with('{') && t.ends_with('}')) || (t.starts_with('[') && t.ends_with(']')))
 }
 
-/// `N bytes`, then lines of `offset  16 hex bytes  |ASCII|`.
-fn hex_dump(bytes: &[u8]) -> String {
+/// `N bytes`, then lines of `offset hex bytes ASCII`, `per_line` bytes each.
+fn hex_dump(bytes: &[u8], per_line: usize) -> String {
     use std::fmt::Write;
     let unit = if bytes.len() == 1 { "byte" } else { "bytes" };
     let mut out = format!("{} {unit}", bytes.len());
     let shown = &bytes[..bytes.len().min(HEX_DUMP_MAX)];
-    for (n, line) in shown.chunks(16).enumerate() {
-        let _ = write!(out, "\n{:08x}  ", n * 16);
-        for i in 0..16 {
+    for (n, line) in shown.chunks(per_line).enumerate() {
+        let _ = write!(out, "\n{:04x} ", n * per_line);
+        for i in 0..per_line {
             match line.get(i) {
                 Some(b) => {
-                    let _ = write!(out, "{b:02x} ");
+                    let _ = write!(out, "{b:02x}");
                 }
-                None => out.push_str("   "),
+                None => out.push_str("  "),
             }
-            if i == 7 {
+            if i % 4 == 3 {
                 out.push(' ');
             }
         }
-        out.push_str(" |");
         out.extend(line.iter().map(|&b| {
             if b.is_ascii_graphic() || b == b' ' {
                 char::from(b)
@@ -455,7 +495,6 @@ fn hex_dump(bytes: &[u8]) -> String {
                 '.'
             }
         }));
-        out.push('|');
     }
     if bytes.len() > shown.len() {
         let _ = write!(out, "\n… {} more bytes", bytes.len() - shown.len());
@@ -489,6 +528,13 @@ fn tag_end(rest: &str) -> Option<usize> {
     None
 }
 
+/// The end of the element whose start tag ends at `open`, when it holds nothing but text.
+fn text_element_end(rest: &str, open: usize) -> Option<usize> {
+    let close = open + rest[open..].find('<')?;
+    let inline = rest[close..].starts_with("</") && !rest[open..close].contains('\n');
+    inline.then(|| tag_end(&rest[close..]).map(|end| close + end))?
+}
+
 /// One element, comment or text run per line, indented by nesting; `None` when `raw` does
 /// not look like well-nested XML.
 fn pretty_xml(raw: &str) -> Option<String> {
@@ -515,6 +561,11 @@ fn pretty_xml(raw: &str) -> Option<String> {
                 line(depth, tag, &mut out);
             } else if tag.starts_with("<?") || tag.starts_with("<!") || tag.ends_with("/>") {
                 line(depth, tag, &mut out);
+            } else if let Some(end) = text_element_end(rest, end) {
+                // An element that holds only text stays on its line.
+                line(depth, &rest[..end], &mut out);
+                rest = &rest[end..];
+                continue;
             } else {
                 line(depth, tag, &mut out);
                 depth += 1;
@@ -546,20 +597,20 @@ mod tests {
         let m = ColumnMeta::new("b", "bytea", ColumnKind::Bytes, DisplayHint::Binary);
         let bytes: Vec<u8> = (0x41..0x41 + 18).collect();
         assert_eq!(
-            panel_text(&m, Cell::Bytes(&bytes)),
+            panel_text(&m, Cell::Bytes(&bytes), 16),
             "18 bytes\n\
-             00000000  41 42 43 44 45 46 47 48  49 4a 4b 4c 4d 4e 4f 50  |ABCDEFGHIJKLMNOP|\n\
-             00000010  51 52                                             |QR|"
+             0000 41424344 45464748 494a4b4c 4d4e4f50 ABCDEFGHIJKLMNOP\n\
+             0010 5152                                QR"
         );
         assert_eq!(
-            panel_text(&m, Cell::Bytes(&[0, 0xff]))
+            panel_text(&m, Cell::Bytes(&[0, 0xff]), 8)
                 .lines()
                 .nth(1)
                 .unwrap(),
-            "00000000  00 ff                                             |..|"
+            "0000 00ff              .."
         );
         let big = vec![0u8; HEX_DUMP_MAX + 100];
-        let text = panel_text(&m, Cell::Bytes(&big));
+        let text = panel_text(&m, Cell::Bytes(&big), 16);
         assert!(
             text.ends_with("… 100 more bytes"),
             "{}",
@@ -569,23 +620,41 @@ mod tests {
     }
 
     #[test]
+    fn a_geometry_is_shown_as_text() {
+        let m = ColumnMeta::new("g", "geometry", ColumnKind::Bytes, DisplayHint::Geometry);
+        let mut point = vec![1, 1, 0, 0, 0];
+        point.extend(1.5f64.to_le_bytes());
+        point.extend(2f64.to_le_bytes());
+        assert_eq!(panel_text(&m, Cell::Bytes(&point), 8), "POINT(1.5 2)");
+        assert_eq!(
+            panel_text(&m, Cell::Bytes(&[1]), 8),
+            "1 byte\n0000 01                ."
+        );
+        assert_eq!(
+            crate::grid::grid_text(None, &m, Cell::Bytes(&point)),
+            "POINT(1.5 2)"
+        );
+    }
+
+    #[test]
     fn xml_is_indented() {
         let m = ColumnMeta::new("x", "xml", ColumnKind::Text, DisplayHint::Xml);
         assert_eq!(
             panel_text(
                 &m,
-                Cell::Text("<?xml version=\"1.0\"?><a x=\"1\"><b>text</b><c/><!-- n --></a>")
+                Cell::Text("<?xml version=\"1.0\"?><a x=\"1\"><b>text</b><c/><!-- n --></a>"),
+                16
             ),
-            "<?xml version=\"1.0\"?>\n<a x=\"1\">\n  <b>\n    text\n  </b>\n  <c/>\n  <!-- n -->\n</a>"
+            "<?xml version=\"1.0\"?>\n<a x=\"1\">\n  <b>text</b>\n  <c/>\n  <!-- n -->\n</a>"
         );
-        assert_eq!(panel_text(&m, Cell::Text("not xml")), "not xml");
+        assert_eq!(panel_text(&m, Cell::Text("not xml"), 16), "not xml");
     }
 
     #[test]
     fn xml_attributes_may_hold_greater_than_signs() {
         let m = ColumnMeta::new("x", "xml", ColumnKind::Text, DisplayHint::Xml);
         assert_eq!(
-            panel_text(&m, Cell::Text(r#"<a b="x>y"><c/></a>"#)),
+            panel_text(&m, Cell::Text(r#"<a b="x>y"><c/></a>"#), 16),
             "<a b=\"x>y\">\n  <c/>\n</a>"
         );
     }
@@ -606,7 +675,8 @@ mod tests {
         assert_eq!(
             panel_text(
                 &m,
-                Cell::Text("{\"n\": 123456789012345678901234, \"d\": 1.10}")
+                Cell::Text("{\"n\": 123456789012345678901234, \"d\": 1.10}"),
+                16
             ),
             "{\n  \"n\": 123456789012345678901234,\n  \"d\": 1.10\n}"
         );
@@ -628,21 +698,28 @@ mod tests {
     #[test]
     fn json_is_pretty_printed_only_when_valid() {
         let m = meta(DisplayHint::Json);
-        assert_eq!(panel_text(&m, Cell::Text(r#"{"a":1}"#)), "{\n  \"a\": 1\n}");
-        assert_eq!(panel_text(&m, Cell::Text("{oops")), "{oops");
         assert_eq!(
-            panel_text(&meta(DisplayHint::Plain), Cell::Text(r#"{"a":1}"#)),
+            panel_text(&m, Cell::Text(r#"{"a":1}"#), 16),
+            "{\n  \"a\": 1\n}"
+        );
+        assert_eq!(panel_text(&m, Cell::Text("{oops"), 16), "{oops");
+        assert_eq!(
+            panel_text(&meta(DisplayHint::Plain), Cell::Text(r#"{"a":1}"#), 16),
             "{\n  \"a\": 1\n}",
             "JSON kept in a text column"
         );
         assert_eq!(
-            panel_text(&meta(DisplayHint::Plain), Cell::Text("[draft] call back")),
+            panel_text(
+                &meta(DisplayHint::Plain),
+                Cell::Text("[draft] call back"),
+                16
+            ),
             "[draft] call back"
         );
         assert_eq!(
-            panel_text(&meta(DisplayHint::Plain), Cell::Text("[1, 2")),
+            panel_text(&meta(DisplayHint::Plain), Cell::Text("[1, 2"), 16),
             "[1, 2"
         );
-        assert_eq!(panel_text(&m, Cell::Null), "NULL");
+        assert_eq!(panel_text(&m, Cell::Null, 16), "NULL");
     }
 }

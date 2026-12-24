@@ -191,6 +191,9 @@ Every Bundled driver is registered at startup. Installed Sidecar drivers are reg
 - Results stream row by row off the wire. The protocol cannot abandon a result, so a stream closed early first stops the statement with `KILL QUERY` from the control connection, then reads what is left.
 - The Driver holds an explorer connection (browse, catalog, describe, DDL, administration and ping) and a query connection (user statements). Ping checks both, because the idle ping keeps the explorer connection alive and must still notice a query connection the server closed while idle.
 - Cancel is `KILL QUERY <id>` from a separate connection.
+- `BIT(n)` up to 63 bits is a number; `BIT(64)`, which can exceed a signed 64-bit integer, is carried as its eight bytes.
+- The server gives the place of an error only in words. A syntax error ("near '…' at line `n`") and an unknown name that the statement holds exactly once get a position.
+- A procedure may return several row sets. The first one is the Result; a notice says how many more there were.
 - TCP keepalive starts after 60 s of silence, so a network that drops without closing the socket fails a waiting statement instead of holding the Session forever.
 - Databases are schemas. Without Show all databases the root lists the connection's database and a **System** folder holding `information_schema`, `mysql`, `performance_schema` and `sys`; with it, every database. Under a database: `tables`, `views`, `functions`, `procedures`, `triggers` (functions and procedures have separate folders because they may share a name); tables have `columns` and `indexes`.
 - Loads run in UTC: the session time zone is saved, set to `+00:00` and restored afterwards. Bulk loads turn `FOREIGN_KEY_CHECKS` and `UNIQUE_CHECKS` off and back on.

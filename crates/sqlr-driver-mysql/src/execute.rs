@@ -16,7 +16,7 @@ use sqlr_core::{
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::connect::Killer;
-use crate::map_error;
+use crate::errors::{map_error, statement_error};
 use crate::syntax::mysql_syntax;
 use crate::types::{self, Decode, Decoded};
 
@@ -74,16 +74,13 @@ impl QueryConn {
         }
     }
 
-    /// Reads and drops whatever is left of the last statement's results.
-    async fn drain(&mut self, binary: bool) -> mysql_async::Result<()> {
+    /// Reads and drops whatever is left of the last statement's results; returns how many
+    /// sets of rows that was.
+    async fn drain(&mut self, binary: bool) -> mysql_async::Result<usize> {
         if binary {
-            QueryResult::<'_, '_, BinaryProtocol>::new(&mut self.conn)
-                .drop_result()
-                .await
+            drain(QueryResult::<'_, '_, BinaryProtocol>::new(&mut self.conn)).await
         } else {
-            QueryResult::<'_, '_, TextProtocol>::new(&mut self.conn)
-                .drop_result()
-                .await
+            drain(QueryResult::<'_, '_, TextProtocol>::new(&mut self.conn)).await
         }
     }
 
@@ -111,6 +108,18 @@ impl QueryConn {
             tracing::debug!("draining an unfinished MySQL result: {e}");
         }
     }
+}
+
+async fn drain<P>(mut result: QueryResult<'_, '_, P>) -> mysql_async::Result<usize>
+where
+    P: mysql_async::prelude::Protocol,
+{
+    let mut sets = 0;
+    while !result.is_empty() {
+        sets += usize::from(result.columns().is_some_and(|c| !c.is_empty()));
+        while result.next().await?.is_some() {}
+    }
+    Ok(sets)
 }
 
 /// Appends the server's `SHOW WARNINGS` to `notices`.
@@ -145,7 +154,7 @@ pub(crate) async fn execute(
                 .conn
                 .query_iter(trim_statement_in(&mysql_syntax(), sql))
                 .await
-                .map_err(map_error)?;
+                .map_err(|e| statement_error(e, sql))?;
             (result.columns(), false)
         }
         Statement::Prepared(sql, params) => {
@@ -158,7 +167,7 @@ pub(crate) async fn execute(
                 .conn
                 .exec_iter(trim_statement_in(&mysql_syntax(), sql), params)
                 .await
-                .map_err(map_error)?;
+                .map_err(|e| statement_error(e, sql))?;
             (result.columns(), true)
         }
     };
@@ -218,7 +227,13 @@ impl MyRowStream {
         let warnings = guard.conn.get_warnings();
         guard.pending = None;
         if more {
-            guard.drain(self.binary).await.map_err(map_error)?;
+            let sets = guard.drain(self.binary).await.map_err(map_error)?;
+            if sets > 0 {
+                let sets = sqlr_core::counted(sets as u64, "more result set");
+                self.notices.lock().push(format!(
+                    "The statement returned {sets}. Only the first is shown"
+                ));
+            }
         }
         if warnings > 0 {
             collect_warnings(&mut guard.conn, &self.notices).await;

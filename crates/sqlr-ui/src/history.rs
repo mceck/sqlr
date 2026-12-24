@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use egui::{ComboBox, RichText, TextEdit};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use sqlr_core::{HistoryEntry, HistoryOutcome, HistoryQuery};
+use sqlr_core::{HistoryEntry, HistoryOutcome, HistoryQuery, statement_line};
 
 use crate::first_line;
 use crate::theme::{self, Spacing, icons};
@@ -191,8 +191,14 @@ fn entry_row(
             if let HistoryOutcome::Failed(message) = &entry.outcome {
                 badge.on_hover_text(message);
             }
-            ui.add(plain(RichText::new(first_line(&entry.sql, LINE_CHARS))).truncate())
-                .on_hover_text(&entry.sql);
+            ui.add(
+                plain(RichText::new(first_line(
+                    statement_line(&entry.sql),
+                    LINE_CHARS,
+                )))
+                .truncate(),
+            )
+            .on_hover_text(&entry.sql);
         },
     )
     .response;

@@ -109,7 +109,7 @@ fn header(
     chrome: PlanChrome<'_>,
 ) -> Option<PlanAction> {
     let mut action = None;
-    let line = chrome.sql.lines().next().unwrap_or_default().trim();
+    let line = sqlr_core::statement_line(chrome.sql);
     // Row 1: what was explained, its state, and the view's tools on the right.
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = Spacing::S;

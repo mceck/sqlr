@@ -672,6 +672,29 @@ fn fetch_all_stops_at_row_cap() {
 }
 
 #[test]
+fn notices_stay_with_the_statement_that_raised_them() {
+    let texts = |engine: &Engine, q| -> Vec<String> {
+        let result = engine.result(q).unwrap();
+        let r = result.read();
+        r.messages.iter().map(|m| m.text.clone()).collect()
+    };
+    let (engine, _) = connected(FakeScript {
+        rows: 5,
+        notices: vec!["careful".into()],
+        fail_matching: Some("wrong".into()),
+        ..Default::default()
+    });
+    // Raised while the rows are read, and before an error.
+    for sql in ["SELECT n", "SELECT wrong"] {
+        let q = engine.execute("c", sql.into(), 2);
+        settled(&engine, q);
+        let messages = texts(&engine, q);
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert_eq!(messages[1], "careful");
+    }
+}
+
+#[test]
 fn page_size_change_applies_to_next_fetch() {
     let (engine, _fake) = connected(FakeScript {
         rows: 1200,

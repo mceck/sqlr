@@ -183,17 +183,32 @@ pub fn compare_cells(a: Cell<'_>, b: Cell<'_>) -> Ordering {
     })
 }
 
+/// A float as short text that reads back to the same number, as databases write it: plain
+/// digits, an exponent for the very large and the very small ones, `Infinity` and `NaN`.
+pub(crate) struct FloatText(pub f64);
+
+impl fmt::Display for FloatText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let v = self.0;
+        if v.is_nan() {
+            f.write_str("NaN")
+        } else if v.is_infinite() {
+            f.write_str(if v > 0.0 { "Infinity" } else { "-Infinity" })
+        } else if v != 0.0 && !(1e-5..1e15).contains(&v.abs()) {
+            write!(f, "{v:e}")
+        } else {
+            write!(f, "{v}")
+        }
+    }
+}
+
 impl fmt::Display for Cell<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Cell::Null => f.write_str("NULL"),
             Cell::Bool(v) => write!(f, "{v}"),
             Cell::Int(v) => write!(f, "{v}"),
-            // As databases print them: 1e308 instead of 309 digits.
-            Cell::Float(v) if v.is_finite() && *v != 0.0 && !(1e-5..1e16).contains(&v.abs()) => {
-                write!(f, "{v:e}")
-            }
-            Cell::Float(v) => write!(f, "{v}"),
+            Cell::Float(v) => FloatText(*v).fmt(f),
             Cell::Text(v) => f.write_str(v),
             Cell::Bytes(v) => f.write_str(&hex_bytes(v)),
         }
@@ -646,7 +661,7 @@ mod tests {
         assert_eq!(Cell::Null.to_string(), "NULL");
         assert_eq!(Cell::Bool(false).to_string(), "false");
         assert_eq!(Cell::Float(0.25).to_string(), "0.25");
-        assert_eq!(Cell::Float(1e15).to_string(), "1000000000000000");
+        assert_eq!(Cell::Float(1e14).to_string(), "100000000000000");
         assert_eq!(Cell::Float(1e308).to_string(), "1e308");
         assert_eq!(Cell::Float(-2.5e-7).to_string(), "-2.5e-7");
     }
@@ -673,6 +688,24 @@ mod tests {
         assert_eq!(c.cell(2, 0), Cell::Null);
         assert_eq!(c.cell(3, 0), Cell::Bytes(&big));
         assert_eq!(Cell::Bytes(&[0, 0x1f]).to_string(), "0x001f");
+    }
+
+    #[test]
+    fn floats_read_as_a_database_writes_them() {
+        for (value, text) in [
+            (0.0, "0"),
+            (1.5, "1.5"),
+            (-120.0, "-120"),
+            (0.00001, "0.00001"),
+            (123_456_789_012_345.0, "123456789012345"),
+            (1e300, "1e300"),
+            (-2.5e-10, "-2.5e-10"),
+            (f64::INFINITY, "Infinity"),
+            (f64::NEG_INFINITY, "-Infinity"),
+            (f64::NAN, "NaN"),
+        ] {
+            assert_eq!(Cell::Float(value).to_string(), text);
+        }
     }
 
     #[test]

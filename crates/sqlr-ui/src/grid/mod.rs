@@ -326,18 +326,14 @@ impl GridState {
                 .edits
                 .as_ref()
                 .map_or_else(|| rows.cell(row, col), |e| e.cell(rows, row, col))?;
-            let length = match value {
+            let place = format!("Row {} · Column {}", self.selection.cursor.0 + 1, col + 1);
+            // The size of a number or of a NULL says nothing.
+            let bytes = match value {
                 Cell::Text(s) => s.len(),
                 Cell::Bytes(b) => b.len(),
-                Cell::Null => 0,
-                _ => value.to_string().len(),
+                _ => return Some(place),
             };
-            return Some(format!(
-                "Row {} · Column {} · {} bytes",
-                self.selection.cursor.0 + 1,
-                col + 1,
-                length
-            ));
+            return Some(format!("{place} · {}", sqlr_core::counted(bytes, "byte")));
         }
         let mut text = sqlr_core::counted(count, "cell");
         if count > 10_000 {
@@ -520,6 +516,11 @@ impl GridState {
                 false
             }
         }
+    }
+
+    /// Gives the grid the keyboard on the next frame.
+    pub fn take_focus(&mut self) {
+        self.refocus = true;
     }
 
     /// Closes the open inline cell editor without staging its value, as Esc does.
@@ -766,12 +767,22 @@ fn null_text(formats: Option<&DataFormats>) -> Cow<'static, str> {
 /// the cell is visible, so larger values only get `⏎` for their line breaks.
 const COMPACT_JSON_BYTES: usize = 4096;
 
-/// A cell as the grid shows it: [`cell_display`], with JSON compacted to one line.
+/// A geometry up to this size is shown as text, which is written every frame too.
+const GEOMETRY_TEXT_BYTES: usize = 4096;
+
+/// A cell as the grid shows it: [`cell_display`], with JSON compacted to one line and
+/// geometries as text.
 pub(crate) fn grid_text<'a>(
     formats: Option<&DataFormats>,
     meta: &ColumnMeta,
     cell: Cell<'a>,
 ) -> Cow<'a, str> {
+    if let (DisplayHint::Geometry, Cell::Bytes(raw)) = (meta.hint, cell)
+        && raw.len() <= GEOMETRY_TEXT_BYTES
+        && let Some(text) = sqlr_core::geometry_text(raw)
+    {
+        return Cow::Owned(text_display(&text).into_owned());
+    }
     if let Some(formats) = formats {
         return Cow::Owned(text_display(&formats.format(meta, cell)).into_owned());
     }

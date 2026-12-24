@@ -747,6 +747,18 @@ impl SqlrApp {
             value_panel(ui, None);
             return;
         };
+        // Going to another cell keeps what was typed, as the grid's own editor does.
+        let left = tab.value_edit.as_ref().is_some_and(|(edit_q, edit)| {
+            *edit_q == q
+                && edit.error.is_none()
+                && tab
+                    .grids
+                    .get(&q)
+                    .is_some_and(|g| g.selected != Some((edit.row, edit.col)))
+        });
+        if left {
+            tab.commit_value_edit(q, &result.read().rows);
+        }
         if let Some((edit_q, edit)) = &mut tab.value_edit
             && *edit_q == q
         {
@@ -767,6 +779,9 @@ impl SqlrApp {
                 None => return,
                 Some(ValueEditAction::Cancel) => {
                     tab.value_edit = None;
+                    if let Some(grid) = tab.grids.get_mut(&q) {
+                        grid.take_focus();
+                    }
                     return;
                 }
                 Some(ValueEditAction::Save(v)) => v,
@@ -780,7 +795,12 @@ impl SqlrApp {
             };
             drop(r);
             match outcome {
-                Ok(()) => tab.value_edit = None,
+                Ok(()) => {
+                    tab.value_edit = None;
+                    if let Some(grid) = tab.grids.get_mut(&q) {
+                        grid.take_focus();
+                    }
+                }
                 Err(e) => {
                     if let Some((_, edit)) = &mut tab.value_edit {
                         edit.error = Some(e);

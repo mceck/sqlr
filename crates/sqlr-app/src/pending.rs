@@ -112,6 +112,14 @@ impl SqlrApp {
         if tab.edits.get(&q).is_some_and(|e| e.applying.is_some()) {
             return;
         }
+        if tab.value_edit.as_ref().is_some_and(|(e, _)| *e == q) {
+            let Some(result) = engine.result(q) else {
+                return;
+            };
+            if !tab.commit_value_edit(q, &result.read().rows) {
+                return;
+            }
+        }
         let Some(grid) = tab.grids.get_mut(&q) else {
             return;
         };

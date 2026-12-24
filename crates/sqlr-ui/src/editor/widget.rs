@@ -524,6 +524,11 @@ impl EditorState {
         self.focus_requested = true;
     }
 
+    /// Whether the find bar is open.
+    pub fn find_open(&self) -> bool {
+        self.find.open
+    }
+
     /// Whether the editor had keyboard focus in the last frame.
     pub fn has_focus(&self) -> bool {
         self.focused

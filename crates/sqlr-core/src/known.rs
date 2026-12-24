@@ -382,7 +382,7 @@ mod tests {
         let mongo = known_database("mongodb").unwrap();
         assert_eq!(mongo.status, KnownStatus::Installable { driver: "mongodb" });
         assert_eq!(mongo.family, Family::Document);
-        assert!(mongo.notes.contains("downloaded"));
+        assert!(mongo.notes.contains("separate download"));
     }
 
     #[test]

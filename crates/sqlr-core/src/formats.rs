@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::str::FromStr;
 
-use crate::chunk::{Cell, ColumnMeta, DisplayHint, hex_bytes};
+use crate::chunk::{Cell, ColumnMeta, DisplayHint, FloatText, hex_bytes};
 use crate::settings_model::{SettingValue, setting_defs};
 
 /// Bytes a grid cell shows before "…"; exports are not bounded.
@@ -144,8 +144,8 @@ impl DataFormats {
             Cell::Int(i) => Cow::Owned(group(&i.to_string(), self.grouping)),
             Cell::Float(f) => {
                 let raw = match self.decimals {
-                    Some(n) if f.is_finite() => format!("{f:.n$}"),
-                    _ => f.to_string(),
+                    Some(n) if f.abs() < 1e15 => format!("{f:.n$}"),
+                    _ => FloatText(f).to_string(),
                 };
                 Cow::Owned(group(&raw, self.grouping))
             }

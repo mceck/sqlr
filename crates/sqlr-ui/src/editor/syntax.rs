@@ -13,7 +13,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use sqlr_core::{LexEnd, LexState, QueryLanguage, SqlSyntax, Token, TokenKind, is_es_request_line};
+use sqlr_core::{
+    LexEnd, LexState, QueryLanguage, SqlSyntax, Token, TokenKind, delimiter_command,
+    is_es_request_line, starts_routine,
+};
 
 use crate::editor::buffer::{Change, TextBuffer};
 
@@ -653,10 +656,16 @@ impl SyntaxLayer {
         let floor = rope.byte_to_line(caret_byte.saturating_sub(max_bytes));
         let ceil = rope.byte_to_line(caret_byte.saturating_add(max_bytes).min(rope.len_bytes()));
         self.ensure(buf, cl, None);
+        let opening = self.opening_line(buf, cl, floor);
         // How many `;` lines the region spans before and from the caret line.
         let (mut back, mut fwd) = (2, 2);
         loop {
-            let lo = self.semi_line_before(cl, back, floor);
+            let mut lo = self.semi_line_before(cl, back, floor);
+            // A line that opens a statement holds no end of the one before.
+            let opens = opening.is_some_and(|(line, body)| line >= lo || body);
+            if let Some((line, _)) = opening.filter(|_| opens) {
+                lo = line;
+            }
             let hi = self.semi_line_from(buf, cl, fwd, ceil);
             let origin = rope.line_to_char(lo);
             let end = if hi + 1 < n {
@@ -671,7 +680,7 @@ impl SyntaxLayer {
             let text = rope.slice(origin..end).to_string();
             self.split_bytes += text.len() as u64;
             let mut ranges = split(&self.syntax, self.language, &text, self.lines[lo].start);
-            if lo > 0 {
+            if lo > 0 && !opens {
                 // The region starts on a `;` line, maybe inside a statement: drop that part.
                 let first = self.lines[lo].first_semi.map_or(0, |s| s as usize);
                 ranges.retain(|r| r.start > first);
@@ -683,7 +692,7 @@ impl SyntaxLayer {
                 Some(i) => Some(i),
                 None => match ranges.iter().rposition(|r| r.end <= at) {
                     Some(i) => Some(i),
-                    None if lo > 0 => {
+                    None if lo > 0 && !opens => {
                         back += 1;
                         continue;
                     }
@@ -695,6 +704,8 @@ impl SyntaxLayer {
                     return Ok(char_ranges(&text, origin, [ranges[i].clone()]).pop());
                 }
                 None if hi + 1 >= n => return Ok(None),
+                // The body of a routine may hold many `;` lines.
+                _ if opens => fwd *= 2,
                 _ => fwd += 1,
             }
         }
@@ -767,6 +778,35 @@ impl SyntaxLayer {
         Some(pick.and_then(|i| char_ranges(&text, origin, [ranges[i].clone()]).pop()))
     }
 
+    /// The nearest line above `line` that starts a new statement for sure, and whether the
+    /// statement may hold `;` lines: the definition of a routine, or a `DELIMITER` command.
+    fn opening_line(&self, buf: &TextBuffer, line: usize, floor: usize) -> Option<(usize, bool)> {
+        // With batch lines the splitter itself keeps a program whole.
+        if self.language != QueryLanguage::Sql || self.syntax.batch_line.is_some() {
+            return None;
+        }
+        let floor = floor.max(line.saturating_sub(MAX_BODY_LINES));
+        let mut routine = None;
+        for l in (floor..=line).rev() {
+            if self.lines[l].start != LexState::Normal || buf.line_len_bytes(l) > LONG_LINE_BYTES {
+                continue;
+            }
+            let text = buf.line(l);
+            if l < line
+                && let Some(delimiter) = delimiter_command(&text)
+            {
+                return match delimiter {
+                    ";" => routine.or(Some((l, false))),
+                    _ => Some((l, true)),
+                };
+            }
+            if routine.is_none() && starts_routine(&text) {
+                routine = Some((l, true));
+            }
+        }
+        routine
+    }
+
     /// [`Self::statement_within`] for the Elasticsearch console: the region runs from the
     /// request line at or before the caret to the next request line, so only the requests
     /// around the caret are copied and split.
@@ -829,8 +869,11 @@ impl SyntaxLayer {
         if a >= b {
             return Vec::new();
         }
-        let first = rope.char_to_line(a);
+        let mut first = rope.char_to_line(a);
         self.ensure(buf, first, None);
+        if let Some((line, true)) = self.opening_line(buf, first, 0) {
+            first = line;
+        }
         let origin = rope.line_to_char(first);
         let text = rope.slice(origin..b).to_string();
         self.split_bytes += text.len() as u64;
@@ -889,6 +932,9 @@ impl SyntaxLayer {
         last
     }
 }
+
+/// How far above the caret the definition of a routine is looked for.
+const MAX_BODY_LINES: usize = 5_000;
 
 /// Lexes with the SQL `syntax`, or with `language`'s own lexer.
 fn lex(
@@ -1303,6 +1349,40 @@ mod tests {
             assert_eq!(found.as_deref(), Some(expected), "line {line}");
         }
         assert_eq!(l.statements(&buf, 0..buf.len_chars()).len(), 6);
+    }
+
+    #[test]
+    fn a_routine_is_one_statement_wherever_the_caret_is() {
+        let routine = "CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\n\n  SELECT 2;\n  SELECT 3;\nEND";
+        let check = |text: &str, expected: &[(usize, &str)]| {
+            let (buf, mut l) = layer(text);
+            for &(line, statement) in expected {
+                let c = buf.char_index(Pos { line, col: 1 });
+                let found = l.statement_at(&buf, c).map(|r| text_of(&buf, r));
+                assert_eq!(found.as_deref(), Some(statement), "line {line} of {text}");
+            }
+        };
+        let lines = |first: usize| (first..first + 7).map(|l| (l, routine));
+        let mut expected = vec![(0, "SELECT 0")];
+        expected.extend(lines(1));
+        expected.push((8, "SELECT 9"));
+        check(&format!("SELECT 0;\n{routine};\nSELECT 9;"), &expected);
+        // The same between two DELIMITER lines, without a word on what follows.
+        let mut expected = vec![(0, "SELECT 0")];
+        expected.extend(lines(2));
+        expected.extend([(9, routine), (10, "SELECT 9"), (11, "SELECT 10")]);
+        check(
+            &format!("SELECT 0;\nDELIMITER //\n{routine}//\nDELIMITER ;\nSELECT 9;\nSELECT 10;"),
+            &expected,
+        );
+
+        // A selection inside the delimited part runs without the delimiter.
+        let text = format!("DELIMITER //\n{routine}//\nDELIMITER ;");
+        let (buf, mut l) = layer(&text);
+        let end = text.find("//\nDELIMITER").unwrap() + 2;
+        let found = l.statements(&buf, 13..end);
+        assert_eq!(found.len(), 1);
+        assert_eq!(text_of(&buf, found[0].clone()), routine);
     }
 
     #[test]

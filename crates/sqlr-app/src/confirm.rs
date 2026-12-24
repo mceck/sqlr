@@ -235,7 +235,7 @@ fn lines(statements: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = statements
         .iter()
         .take(LISTED)
-        .map(|s| sqlr_ui::first_line(s, LINE_CHARS).into_owned())
+        .map(|s| sqlr_ui::first_line(sqlr_core::statement_line(s), LINE_CHARS).into_owned())
         .collect();
     if statements.len() > LISTED {
         out.push(format!("…and {} more", statements.len() - LISTED));

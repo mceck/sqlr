@@ -428,6 +428,21 @@ async fn procedure_call_returns_rows(server: Server) {
         Execution::Rows(_) => panic!("rows from a procedure without results"),
     }
     assert_eq!(query(&conn, "SELECT 6").await, [[Value::Int(6)]]);
+    // Only the first of several row sets is shown, and the messages say so.
+    let rel = conn.relational().unwrap();
+    rel.take_notices().await;
+    let two = "CREATE PROCEDURE shop.p_two() BEGIN SELECT 1; SELECT 2; END";
+    run(&conn, &[two]).await;
+    assert_eq!(query(&conn, "CALL shop.p_two()").await, [[Value::Int(1)]]);
+    assert_eq!(
+        rel.take_notices().await,
+        ["The statement returned 1 more result set. Only the first is shown"]
+    );
+    // The place of an error is known.
+    let error = rel.execute("SELECT 1,\n  2 FRM t").await.err().unwrap();
+    assert_eq!(error.position, Some(18), "{}", error.message);
+    let error = rel.execute("SELECT nope").await.err().unwrap();
+    assert_eq!(error.position, Some(7), "{}", error.message);
 }
 
 async fn kill_query_cancels_within_2s(server: Server) {
@@ -566,6 +581,27 @@ async fn typed_values_matrix(server: Server) {
         Execution::Affected(n) => panic!("affected {n}"),
     };
     assert_eq!(binary, text);
+
+    // A BIT too wide for a signed number goes back as it was read.
+    run(
+        &conn,
+        &[
+            "CREATE TABLE bits (id INT PRIMARY KEY, b BIT(64))",
+            "INSERT INTO bits VALUES (1, 5)",
+        ],
+    )
+    .await;
+    let read = query(&conn, "SELECT b FROM bits").await;
+    assert_eq!(read, [[Value::Bytes(vec![0, 0, 0, 0, 0, 0, 0, 5])]]);
+    conn.relational()
+        .unwrap()
+        .execute_with("UPDATE bits SET b = ? WHERE id = 1", &[read[0][0].clone()])
+        .await
+        .unwrap();
+    assert_eq!(
+        query(&conn, "SELECT b = 5 FROM bits").await,
+        [[Value::Int(1)]]
+    );
 }
 
 async fn origins_on_table_select(server: Server) {

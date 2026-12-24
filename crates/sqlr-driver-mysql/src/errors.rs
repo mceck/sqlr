@@ -1,7 +1,9 @@
 //! Mapping from `mysql_async` errors to the shared `DriverError`.
 
 use mysql_async::{DriverError as MyDriverError, Error, IoError};
-use sqlr_core::{DriverError, ErrorKind};
+use sqlr_core::{DriverError, ErrorKind, LexState, TokenKind};
+
+use crate::syntax::mysql_syntax;
 
 /// Message for a server that refuses TLS when the connection requires it.
 pub(crate) const NO_TLS: &str = "The server does not support TLS, but the SSL mode requires it. Set the SSL mode to \
@@ -24,6 +26,65 @@ pub(crate) fn map_error(e: Error) -> DriverError {
         Error::Driver(d) => DriverError::new(ErrorKind::Protocol, d.to_string()),
         other => DriverError::new(ErrorKind::Other, chain(&other)),
     }
+}
+
+/// [`map_error`] for a statement: the server names the place of an error only in its
+/// message, which is turned into a position in `sql`.
+pub(crate) fn statement_error(e: Error, sql: &str) -> DriverError {
+    let code = match &e {
+        Error::Server(s) => s.code,
+        _ => 0,
+    };
+    let error = map_error(e);
+    let at = match code {
+        1064 => syntax_error_at(&error.message, sql),
+        1054 | 1146 | 1305 | 1109 | 1049 => name_at(&error.message, sql),
+        _ => None,
+    };
+    match at {
+        Some(at) => error.with_position(sql[..at].chars().count()),
+        None => error,
+    }
+}
+
+/// The byte offset of `… near 'TEXT' at line N` in `sql`. TEXT is the statement from the
+/// error on, cut by the server; it is empty when the statement ends too early.
+fn syntax_error_at(message: &str, sql: &str) -> Option<usize> {
+    let (rest, line) = message.rsplit_once("' at line ")?;
+    let (_, near) = rest.split_once(" near '")?;
+    let line: usize = line.trim().parse().ok()?;
+    let end = sql.trim_end().len();
+    if near.is_empty() {
+        return Some(end);
+    }
+    let from = match line.checked_sub(2) {
+        Some(n) => sql.match_indices('\n').nth(n)?.0 + 1,
+        None => 0,
+    };
+    let at = from + sql[from..].find(near)?;
+    // A short text can come twice on the line: the one that runs to the end is meant.
+    match sql[..end].strip_suffix(near) {
+        Some(before) if before.len() >= from => Some(before.len()),
+        _ => Some(at),
+    }
+}
+
+/// The byte offset of the name that `message` quotes first, when `sql` has it only once.
+fn name_at(message: &str, sql: &str) -> Option<usize> {
+    let quoted = message.split('\'').nth(1)?;
+    let name = quoted.rsplit('.').next().filter(|n| !n.is_empty())?;
+    let mut tokens = Vec::new();
+    mysql_syntax().lex(sql, LexState::Normal, &mut tokens);
+    let mut found = tokens
+        .iter()
+        .filter(|t| !matches!(t.kind, TokenKind::Comment | TokenKind::String))
+        .filter(|t| {
+            sql[t.start..t.end]
+                .trim_matches('`')
+                .eq_ignore_ascii_case(name)
+        });
+    let at = found.next()?.start;
+    found.next().is_none().then_some(at)
 }
 
 /// `e` and its sources, joined by `: `.
@@ -71,6 +132,48 @@ mod tests {
             state: state.into(),
         }))
         .kind
+    }
+
+    #[test]
+    fn a_statement_error_has_a_position() {
+        let at = |code: u16, message: &str, sql: &str| {
+            let error = Error::Server(ServerError {
+                code,
+                message: message.into(),
+                state: "42000".into(),
+            });
+            let position = statement_error(error, sql).position;
+            position.map(|p| sql.chars().skip(p).collect::<String>())
+        };
+        let near = |text: &str, line: u32| {
+            format!(
+                "You have an error in your SQL syntax; check the manual that corresponds to \
+                 your MySQL server version for the right syntax to use near '{text}' at line {line}"
+            )
+        };
+        let found = |s: &str| Some(s.to_string());
+        let sql = "select 'è',\n  a frm t\nwhere a = 1";
+        assert_eq!(
+            at(1064, &near("t\nwhere a = 1", 2), sql),
+            found("t\nwhere a = 1")
+        );
+        // The rest of a long statement is cut.
+        assert_eq!(
+            at(1064, &near("frm t", 2), sql),
+            found("frm t\nwhere a = 1")
+        );
+        assert_eq!(at(1064, &near("", 1), "select 1 +\n"), found("\n"));
+        assert_eq!(at(1064, &near(")", 1), "select (1) + )"), found(")"));
+        assert_eq!(at(1064, &near("gone", 9), sql), None);
+        assert_eq!(at(1064, "a message of another kind", sql), None);
+
+        let sql = "select `Nope`, 'nope' from t";
+        let unknown = "Unknown column 'nope' in 'field list'";
+        assert_eq!(at(1054, unknown, sql), found("`Nope`, 'nope' from t"));
+        assert_eq!(at(1054, unknown, "select nope from t where nope = 1"), None);
+        let missing = "Table 'uxmy.gone' doesn't exist";
+        assert_eq!(at(1146, missing, "select * from gone"), found("gone"));
+        assert_eq!(at(1062, "Duplicate entry 't' for key 'x'", sql), None);
     }
 
     #[test]

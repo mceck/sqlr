@@ -433,13 +433,48 @@ impl QueryTab {
         self.editor.close_completion();
     }
 
-    /// The row edits staged in the run's grids and not applied yet: `close_run` drops them.
+    /// The row edits staged in the run's grids and not applied yet, and the value typed in the
+    /// Value panel: `close_run` drops them.
     pub fn grid_pending(&self) -> usize {
+        let typed = self.value_edit.as_ref().is_some_and(|(_, e)| e.changed());
         self.grids
             .values()
             .filter_map(|g| g.edits.as_ref())
             .map(|e| e.pending())
-            .sum()
+            .sum::<usize>()
+            + usize::from(typed)
+    }
+
+    /// Stages what was typed in the Value panel for result `q` and closes its editor; an
+    /// untouched one just closes. `false` when the text is not a value of the column: the
+    /// editor stays, with the reason.
+    pub(crate) fn commit_value_edit(&mut self, q: QueryId, rows: &sqlr_core::RowBuffer) -> bool {
+        let Some((_, edit)) = &mut self.value_edit else {
+            return true;
+        };
+        let staged = if edit.changed() {
+            rows.columns()
+                .get(edit.col)
+                .ok_or_else(|| "The result is closed".to_owned())
+                .and_then(|meta| edit.save(meta).map_err(|e| e.to_string()))
+                .and_then(|value| {
+                    let grid = self.grids.get_mut(&q).ok_or("The result is closed")?;
+                    grid.set_cell(rows, edit.row, edit.col, value)
+                        .map_err(|e| e.to_string())
+                })
+        } else {
+            Ok(())
+        };
+        match staged {
+            Ok(()) => {
+                self.value_edit = None;
+                true
+            }
+            Err(e) => {
+                edit.error = Some(e);
+                false
+            }
+        }
     }
 
     /// Everything typed in the tab and not applied or saved yet: row edits, an object's or
@@ -1324,7 +1359,7 @@ fn explain_controls(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>) 
                 "Explain the statement at the caret",
                 sqlr_core::ActionId::Explain
             ),
-            target.sql.lines().next().unwrap_or_default()
+            sqlr_core::statement_line(&target.sql)
         )
     } else {
         "Put the caret in a statement to explain".to_string()
@@ -1514,7 +1549,7 @@ fn plan_pane_content(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>)
                     ui.label(
                         RichText::new(format!(
                             "Explain Analyze runs this statement: {}",
-                            request.sql.lines().next().unwrap_or_default()
+                            sqlr_core::statement_line(&request.sql)
                         ))
                         .color(p.warning),
                     );
@@ -1698,32 +1733,36 @@ fn script_view(
             // Drawing the log calls no engine method, so the guard may be held.
             let s = script.read();
             let mut go_to = None;
-            let row_height = ui.spacing().interact_size.y;
-            egui::ScrollArea::vertical()
-                .id_salt(("script_output", tab.key))
-                .auto_shrink(false)
-                .show_rows(ui, row_height, s.output.len(), |ui, range| {
-                    for line in &s.output[range] {
-                        ui.horizontal(|ui| {
-                            ui.add_space(Spacing::S);
-                            if line.error.is_none() {
-                                ui.label(&line.text);
-                                return;
-                            }
-                            let error = theme::palette(ui.ctx()).error;
-                            icons::paint(ui, icons::FAILED, error);
-                            ui.colored_label(error, &line.text);
-                            if let Some((l, c)) = tab.error_at(line.statement)
-                                && ui
-                                    .link(format!("line {l}, column {c}"))
-                                    .on_hover_text("Go to the error in the editor")
-                                    .clicked()
-                            {
-                                go_to = Some((l, c));
-                            }
-                        });
-                    }
+            let row = |ui: &mut egui::Ui, i: usize| {
+                let line = &s.output[i];
+                if line.error.is_none() {
+                    ui.add(egui::Label::new(&line.text).wrap());
+                    return;
+                }
+                let error = theme::palette(ui.ctx()).error;
+                icons::paint(ui, icons::FAILED, error);
+                let at = tab.error_at(line.statement);
+                ui.scope(|ui| {
+                    ui.set_max_width(ui.available_width() - OUTPUT_LINK_WIDTH);
+                    ui.add(egui::Label::new(RichText::new(&line.text).color(error)).wrap());
                 });
+                if let Some((l, c)) = at
+                    && ui
+                        .link(format!("line {l}, column {c}"))
+                        .on_hover_text("Go to the error in the editor")
+                        .clicked()
+                {
+                    go_to = Some((l, c));
+                }
+            };
+            crate::messages::log_rows(
+                ui,
+                ("script_output", tab.key),
+                OUTPUT_LINK_WIDTH + 30.0,
+                s.output.len(),
+                |i| &s.output[i].text,
+                row,
+            );
             drop(s);
             if let Some((line, column)) = go_to {
                 tab.go_to(line, column);
@@ -1731,6 +1770,9 @@ fn script_view(
         }
     }
 }
+
+/// Kept beside an error in the Output pane for the link to its position.
+const OUTPUT_LINK_WIDTH: f32 = 150.0;
 
 /// One result: its edit strip and grid, row count, error or progress. `statement` is its
 /// index in the run (0 for a single query), which locates its error in the buffer.

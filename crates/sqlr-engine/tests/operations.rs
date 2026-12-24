@@ -229,16 +229,21 @@ fn a_failed_query_logs_one_structured_line_subject_to_the_sql_setting() {
         )));
     };
     query("select bad");
-    let lines: Vec<Event> = events()
-        .lock()
-        .iter()
-        .filter(|e| {
-            e.fields.get("op").map(String::as_str) == Some("query")
-                && e.fields.get("conn").map(String::as_str) == Some("logging-c")
-                && e.fields.get("error_kind").map(String::as_str) == Some("Syntax")
-        })
-        .cloned()
-        .collect();
+    let logged = || -> Vec<Event> {
+        events()
+            .lock()
+            .iter()
+            .filter(|e| {
+                e.fields.get("op").map(String::as_str) == Some("query")
+                    && e.fields.get("conn").map(String::as_str) == Some("logging-c")
+                    && e.fields.get("error_kind").map(String::as_str) == Some("Syntax")
+            })
+            .cloned()
+            .collect()
+    };
+    // The line is written just after the status changes.
+    assert!(wait_until(TIMEOUT, || !logged().is_empty()));
+    let lines = logged();
     assert_eq!(lines.len(), 1, "{lines:?}");
     let line = &lines[0];
     assert_eq!(

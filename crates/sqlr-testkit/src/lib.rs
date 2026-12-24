@@ -286,6 +286,9 @@ pub struct FakeScript {
     /// The dialect quotes identifiers in ANSI double quotes (by default it leaves them as
     /// they are).
     pub quote_idents: bool,
+    /// What the server says while it runs any statement: raised by the first fetch of its
+    /// rows, or by `execute` before `fail_matching` fails it.
+    pub notices: Vec<String>,
     /// When set, every `SELECT` returns these columns and rows instead of the "n" rows.
     pub result: Option<FakeResult>,
     /// When set, `check_origin` fails with this error.
@@ -351,6 +354,14 @@ struct Shared {
     admin_calls: Mutex<Vec<String>>,
     /// `connection_error_once` already fired.
     once_fired: AtomicBool,
+    /// Notices raised and not taken yet.
+    raised: Mutex<Vec<String>>,
+}
+
+impl Shared {
+    fn raise_notices(&self) {
+        self.raised.lock().extend(self.script.notices.clone());
+    }
 }
 
 struct Live {
@@ -703,6 +714,7 @@ impl FakeDriver {
                 connections: AtomicUsize::new(0),
                 admin_calls: Mutex::new(Vec::new()),
                 once_fired: AtomicBool::new(false),
+                raised: Mutex::new(Vec::new()),
             }),
         })
     }
@@ -1012,6 +1024,10 @@ impl CancelHandle for FakeCancel {
 
 #[async_trait::async_trait]
 impl RelationalConn for FakeConnection {
+    async fn take_notices(&self) -> Vec<String> {
+        std::mem::take(&mut self.shared.raised.lock())
+    }
+
     async fn execute(&self, sql: &str) -> Result<Execution, DriverError> {
         self.shared
             .executed
@@ -1041,6 +1057,7 @@ impl RelationalConn for FakeConnection {
         .flatten()
         {
             if sql.contains(pattern.as_str()) {
+                self.shared.raise_notices();
                 return Err(DriverError::new(
                     ErrorKind::Syntax,
                     format!("syntax error near \"{pattern}\""),
@@ -1498,6 +1515,9 @@ impl RowStream for FakeStream {
             && self.chunks >= *n
         {
             return Err(err.clone());
+        }
+        if self.chunks == 0 {
+            self.shared.raise_notices();
         }
         let total = self.shared.script.rows;
         if self.next_row >= total {

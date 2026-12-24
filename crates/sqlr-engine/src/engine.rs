@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -1684,6 +1684,8 @@ struct ResultEntry {
     retried: bool,
     /// The session was replaced under the queued query and it was moved to the new one.
     rebounded: bool,
+    /// The connection the statement ran on, which holds what the server said about it.
+    ran_on: Option<Weak<dyn Connection>>,
 }
 
 /// What a native tool needs from a connection, cloned out of [`Inner`].
@@ -2192,6 +2194,7 @@ impl Shared {
                     outside_tx: false,
                     retried: false,
                     rebounded: false,
+                    ran_on: None,
                 },
             );
         }
@@ -2338,6 +2341,7 @@ impl Shared {
                     outside_tx,
                     retried: false,
                     rebounded: false,
+                    ran_on: None,
                 },
             );
             (q, connected)
@@ -3305,6 +3309,9 @@ impl Shared {
         let guard = self
             .set_statement_savepoint(key, io, conn, &stmt, rules, first)
             .await;
+        if let Some(entry) = self.inner.lock().results.get_mut(&q) {
+            entry.ran_on = Some(Arc::downgrade(conn));
+        }
         let outcome = rel.execute(sql).await;
         // A read on a connection the server closed while idle is run again on a new one.
         // The whole script must be a read: a batch whose first statement reads but which
@@ -3366,8 +3373,9 @@ impl Shared {
                 }
             }
         }
-        if outcome.is_ok() {
-            notes.extend(notices(rel.take_notices().await));
+        // Rows are produced as they are read: `fetch_pages` takes their notices.
+        if !matches!(outcome, Ok(Execution::Rows(_))) {
+            notes.extend(self.notices_of(q).await);
         }
         match outcome {
             Ok(Execution::Affected(n)) => {
@@ -3719,6 +3727,9 @@ impl Shared {
                 }
             };
             let running = status == QueryStatus::Running;
+            if !running {
+                notes.extend(self.notices_of(q).await);
+            }
             self.finish_with(
                 q,
                 status,
@@ -4006,8 +4017,26 @@ impl Shared {
         self.finish_with(q, status, Vec::new());
     }
 
+    /// Takes what the server said since the last time on the connection that ran `q`.
+    async fn notices_of(&self, q: QueryId) -> Vec<RunMessage> {
+        let conn = {
+            let inner = self.inner.lock();
+            let entry = inner.results.get(&q);
+            entry
+                .and_then(|e| e.ran_on.as_ref())
+                .and_then(Weak::upgrade)
+        };
+        let Some(rel) = conn.as_ref().and_then(|c| c.relational()) else {
+            return Vec::new();
+        };
+        let notices = rel.take_notices().await.into_iter();
+        notices
+            .map(|n| RunMessage::new(MessageLevel::Notice, n))
+            .collect()
+    }
+
     /// Like [`Shared::finish`]; the first time the status leaves `Running` the outcome
-    /// message and then `notes` are added to the result's messages.
+    /// message is added, then `notes` are added to the result's messages.
     fn finish_with(self: &Arc<Self>, q: QueryId, status: QueryStatus, notes: Vec<RunMessage>) {
         let terminal = status != QueryStatus::Running;
         let entry = {
@@ -4036,8 +4065,8 @@ impl Shared {
                 if report {
                     let outcome = outcome_message(&r);
                     r.messages.push(outcome);
-                    r.messages.extend(notes);
                 }
+                r.messages.extend(notes);
                 if settled {
                     failure = match &r.status {
                         QueryStatus::Failed(e) => Some((
@@ -4258,12 +4287,7 @@ pub(crate) async fn apply_read_only(
 
 /// The Messages line of a result whose status just left `Running`.
 fn outcome_message(r: &QueryResult) -> RunMessage {
-    let line = r
-        .sql
-        .lines()
-        .find(|l| !l.trim().is_empty())
-        .unwrap_or("")
-        .trim();
+    let line = sqlr_core::statement_line(&r.sql);
     let line = match line.char_indices().nth(MESSAGE_SQL_CHARS) {
         Some((cut, _)) => format!("{}…", &line[..cut]),
         None => line.to_string(),

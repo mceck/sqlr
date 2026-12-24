@@ -18,10 +18,9 @@ pub(crate) enum Decode {
     Float,
     /// `BIT(1)`.
     Bool,
-    /// `BIT(n)`, big-endian; `wide` (more than 63 bits) is carried as text.
-    Bits {
-        wide: bool,
-    },
+    /// `BIT(n)` of up to 63 bits, big-endian. A wider one is carried as its bytes: a number
+    /// in text form would be stored as the characters of its digits.
+    Bits,
     Text,
     Date,
     /// `DATETIME`/`TIMESTAMP` with `decimals` fractional digits.
@@ -92,18 +91,10 @@ pub(crate) fn column(col: &Column) -> (ColumnMeta, Decode) {
         MYSQL_TYPE_BIT if col.column_length() <= 1 => {
             ("bit".into(), ColumnKind::Bool, H::Plain, Decode::Bool)
         }
-        MYSQL_TYPE_BIT if col.column_length() <= 63 => (
-            "bit".into(),
-            ColumnKind::Int,
-            H::Plain,
-            Decode::Bits { wide: false },
-        ),
-        MYSQL_TYPE_BIT => (
-            "bit".into(),
-            ColumnKind::Text,
-            H::Decimal,
-            Decode::Bits { wide: true },
-        ),
+        MYSQL_TYPE_BIT if col.column_length() <= 63 => {
+            ("bit".into(), ColumnKind::Int, H::Plain, Decode::Bits)
+        }
+        MYSQL_TYPE_BIT => bytes("bit", H::Binary),
         MYSQL_TYPE_JSON => text("json", H::Json),
         MYSQL_TYPE_GEOMETRY => bytes("geometry", H::Geometry),
         MYSQL_TYPE_VECTOR => bytes("vector", H::Binary),
@@ -228,25 +219,9 @@ pub(crate) fn decode(decode: Decode, value: &Value) -> Result<Decoded<'_>, Drive
         (D::Bool, Value::Bytes(b)) => cell(Cell::Bool(b.iter().any(|&x| x != 0))),
         (D::Bool, Value::Int(i)) => cell(Cell::Bool(*i != 0)),
         (D::Bool, Value::UInt(u)) => cell(Cell::Bool(*u != 0)),
-        (D::Bits { wide }, Value::Bytes(b)) => {
-            let n = big_endian(b);
-            if wide {
-                Ok(Decoded::Owned(n.to_string()))
-            } else {
-                cell(Cell::Int(n as i64))
-            }
-        }
-        (D::Bits { .. }, Value::Int(_) | Value::UInt(_)) => {
-            let n = match value {
-                Value::Int(i) => *i as u64,
-                Value::UInt(u) => *u,
-                _ => unreachable!(),
-            };
-            match decode {
-                D::Bits { wide: true } => Ok(Decoded::Owned(n.to_string())),
-                _ => cell(Cell::Int(n as i64)),
-            }
-        }
+        (D::Bits, Value::Bytes(b)) => cell(Cell::Int(big_endian(b) as i64)),
+        (D::Bits, Value::Int(i)) => cell(Cell::Int(*i)),
+        (D::Bits, Value::UInt(u)) => cell(Cell::Int(*u as i64)),
         (D::Bytes, Value::Bytes(b)) => cell(Cell::Bytes(b)),
         (D::Date, Value::Date(y, m, d, ..)) => Ok(Decoded::Owned(format!("{y:04}-{m:02}-{d:02}"))),
         (D::DateTime { decimals }, Value::Date(y, mo, d, h, mi, s, us)) => {
@@ -306,14 +281,7 @@ mod tests {
             "Text(\"18446744073709551615\")"
         );
         assert_eq!(cell(Decode::Bool, &Value::Bytes(vec![1])), "Bool(true)");
-        assert_eq!(
-            cell(Decode::Bits { wide: false }, &Value::Bytes(vec![1, 2])),
-            "Int(258)"
-        );
-        assert_eq!(
-            cell(Decode::Bits { wide: true }, &Value::Bytes(vec![0xff; 8])),
-            "Text(\"18446744073709551615\")"
-        );
+        assert_eq!(cell(Decode::Bits, &Value::Bytes(vec![1, 2])), "Int(258)");
         assert_eq!(
             cell(Decode::Bytes, &Value::Bytes(vec![0, 1])),
             "Bytes([0, 1])"

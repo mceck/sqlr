@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use crate::chunk::FloatText;
 use crate::driver::Dialect;
 use crate::table::TableRef;
 use crate::value::Value;
@@ -82,14 +83,8 @@ pub fn sql_literal(dialect: &dyn Dialect, value: &Value) -> String {
         Value::Null => "NULL".into(),
         Value::Bool(b) => dialect.bool_literal(*b).into(),
         Value::Int(i) => i.to_string(),
-        Value::Float(f) if f.is_finite() => f.to_string(),
-        Value::Float(f) => dialect.string_literal(if f.is_nan() {
-            "NaN"
-        } else if *f > 0.0 {
-            "Infinity"
-        } else {
-            "-Infinity"
-        }),
+        Value::Float(f) if f.is_finite() => FloatText(*f).to_string(),
+        Value::Float(f) => dialect.string_literal(&FloatText(*f).to_string()),
         Value::Text(t) => dialect.string_literal(t),
         Value::Bytes(b) => dialect.bytes_literal(b),
     }

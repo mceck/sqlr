@@ -1482,6 +1482,88 @@ fn cmd_s_commits_the_open_cell_editor_first() {
     );
 }
 
+/// [`orders_table_script`] with bytes in `total`, which are edited in the Value panel.
+fn blobs_table_script() -> FakeScript {
+    use sqlr_core::{ColumnKind, DisplayHint, Value};
+    let mut script = orders_table_script();
+    let result = script.result.as_mut().unwrap();
+    result.columns[1].kind = ColumnKind::Bytes;
+    result.columns[1].hint = DisplayHint::Binary;
+    result.rows[0][1] = Value::Bytes(vec![0xab]);
+    result.rows[1][1] = Value::Bytes(vec![0xef]);
+    script
+}
+
+/// Opens `orders`, then the Value panel's editor on its first row's bytes with Enter, and
+/// types `text` over them.
+fn type_bytes(h: &mut Harness<'static, SqlrApp>, text: &str) {
+    expand_to_orders(h);
+    double_click(h, "orders");
+    wait_for_label(h, "0xab (1 byte)");
+    wait_for_label(h, "No pending changes");
+    h.get_by_label("0xab (1 byte)").click();
+    h.run_steps(2);
+    press(h, Modifiers::NONE, Key::Enter);
+    h.run_steps(3);
+    press(h, Modifiers::COMMAND, Key::A);
+    h.event(egui::Event::Text(text.into()));
+    h.run_steps(3);
+}
+
+#[test]
+fn the_value_editor_takes_the_keyboard_and_cmd_s_applies_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = harness_with_script(&dir, blobs_table_script());
+    type_bytes(&mut h, "0xcd");
+    press(&mut h, Modifiers::COMMAND, Key::S);
+    step_until(&mut h, "the typed bytes to apply", |_| {
+        updates(&driver) == 1
+    });
+    assert_eq!(
+        driver.executed_with().last().unwrap().1,
+        vec![
+            sqlr_core::Value::Bytes(vec![0xcd]),
+            sqlr_core::Value::Int(1)
+        ]
+    );
+}
+
+#[test]
+fn leaving_the_value_editor_keeps_what_was_typed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_script(&dir, blobs_table_script());
+    type_bytes(&mut h, "0xcd");
+    h.get_by_label("0xef (1 byte)").click();
+    wait_for_label(&mut h, "1 pending change");
+    assert!(h.query_by_label("Cancel").is_none(), "the editor is closed");
+    // What is not a value stays in the editor, with the reason.
+    h.get_by_label("0xcd (1 byte)").click();
+    h.run_steps(2);
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    h.run_steps(3);
+    h.event(egui::Event::Text("zz".into()));
+    h.run_steps(3);
+    h.get_by_label("0xef (1 byte)").click();
+    h.run_steps(3);
+    h.get_by_label_contains("Not hex bytes");
+    h.get_by_label("Cancel");
+}
+
+#[test]
+fn escape_closes_the_value_editor_and_goes_back_to_the_grid() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_script(&dir, blobs_table_script());
+    type_bytes(&mut h, "0xcd");
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label("Cancel").is_none(), "the editor is closed");
+    h.get_by_label("No pending changes");
+    // The grid has the keyboard: Enter opens the same cell again.
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    h.run_steps(3);
+    h.get_by_label("Cancel");
+}
+
 #[test]
 fn cmd_s_keeps_an_invalid_cell_editor_open_and_applies_nothing() {
     let dir = tempfile::tempdir().unwrap();

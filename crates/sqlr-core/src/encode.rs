@@ -397,7 +397,7 @@ impl<'d> Encoder<'d> {
                 match cell {
                     Cell::Null => csv_field(&o, None, out),
                     Cell::Text(t) => csv_field_safe(&o, Some(t), out, self.spreadsheet_safe),
-                    other => csv_field(&o, Some(&plain_text(*other)), out),
+                    other => csv_field(&o, Some(&other.to_string()), out),
                 }
             }
             out.push_str(if o.crlf { "\r\n" } else { "\n" });
@@ -432,7 +432,7 @@ impl<'d> Encoder<'d> {
                     out.push(' ');
                     match cell {
                         Cell::Text(t) => markdown_text(t, out),
-                        other => markdown_text(&plain_text(*other), out),
+                        other => markdown_text(&other.to_string(), out),
                     }
                     out.push_str(" |");
                 }
@@ -465,7 +465,7 @@ impl<'d> Encoder<'d> {
                 Cell::Int(v) => out.push_str(&v.to_string()),
                 Cell::Float(f) => match serde_json::Number::from_f64(*f) {
                     Some(n) => out.push_str(&n.to_string()),
-                    None => json_string(&f.to_string(), out),
+                    None => json_string(&cell.to_string(), out),
                 },
                 Cell::Text(t) => {
                     let embedded = (hint == DisplayHint::Json)
@@ -503,31 +503,14 @@ impl<'d> Encoder<'d> {
                 }
             }),
             Cell::Int(v) => out.push_str(&v.to_string()),
-            Cell::Float(f) if f.is_finite() => out.push_str(&f.to_string()),
-            Cell::Float(f) => {
-                let text = if f.is_nan() {
-                    "NaN"
-                } else if f > 0.0 {
-                    "Infinity"
-                } else {
-                    "-Infinity"
-                };
-                out.push_str(&self.string_literal(text));
-            }
+            Cell::Float(f) if f.is_finite() => out.push_str(&cell.to_string()),
+            Cell::Float(_) => out.push_str(&self.string_literal(&cell.to_string())),
             Cell::Text(t) => out.push_str(&self.string_literal(t)),
             Cell::Bytes(b) => out.push_str(&match self.dialect {
                 Some(d) => d.bytes_literal(b),
                 None => format!("X'{}'", &hex_bytes(b)[2..]),
             }),
         }
-    }
-}
-
-/// A non-text, non-NULL cell as text.
-fn plain_text(cell: Cell<'_>) -> String {
-    match cell {
-        Cell::Float(f) if f.is_nan() => "NaN".into(),
-        other => other.to_string(),
     }
 }
 

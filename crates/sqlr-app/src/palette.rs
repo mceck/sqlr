@@ -710,7 +710,10 @@ impl SqlrApp {
                             .connection(&e.conn_id)
                             .map_or(e.conn_id.as_str(), |c| c.name.as_str());
                         push(
-                            format!("History: {}", first_line(&e.sql, HISTORY_LABEL_CHARS)),
+                            format!(
+                                "History: {}",
+                                first_line(sqlr_core::statement_line(&e.sql), HISTORY_LABEL_CHARS)
+                            ),
                             format!("{conn} · {}", format_when(e.started_at_ms)),
                             PaletteGroup::History,
                             false,
