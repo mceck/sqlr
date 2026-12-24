@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use egui::{Align, ComboBox, Layout, RichText, TextEdit, vec2};
+use egui::{Align, ComboBox, Layout, RichText, vec2};
 use sqlr_core::{DiffKind, ObjectDiff, ObjectRef};
 use sqlr_engine::{Engine, JobId, JobOutcome, SessionStatus};
 use sqlr_ui::theme::{self, Spacing};
@@ -216,11 +216,17 @@ impl CompareDialog {
         } else if self.s_conn.is_empty() {
             Some("Choose the source connection")
         } else if self.s_schema.trim().is_empty() {
-            Some("Enter the source schema")
+            Some(match ConnChoice::schema_label(conns, &self.s_conn) {
+                "Schema" => "Enter the source schema",
+                _ => "Enter the source database",
+            })
         } else if self.t_conn.is_empty() {
             Some("Choose the target connection")
         } else if self.t_schema.trim().is_empty() {
-            Some("Enter the target schema")
+            Some(match ConnChoice::schema_label(conns, &self.t_conn) {
+                "Schema" => "Enter the target schema",
+                _ => "Enter the target database",
+            })
         } else if driver(&self.s_conn) != driver(&self.t_conn) {
             Some("Choose two connections of the same kind of database")
         } else if Self::side(&self.s_conn, &self.s_database, &self.s_schema)
@@ -270,19 +276,27 @@ impl CompareDialog {
                         theme::hint(ui, hint);
                         ui.add_space(Spacing::M);
                         theme::field_label(ui, "Connection");
+                        let before = conn.clone();
                         Self::conn_combo(ui, id, conns, conn);
+                        if *conn != before {
+                            database.clear();
+                        }
                         Self::status(ui, engine, conn);
-                        theme::field_label(ui, "Database");
-                        ui.add(
-                            TextEdit::singleline(database)
-                                .hint_text("The connection's default")
-                                .desired_width(f32::INFINITY),
-                        )
-                        .on_hover_text(format!(
-                            "Optional: the {} database, when the server has several",
-                            title.to_lowercase()
-                        ));
-                        theme::field_label(ui, "Schema");
+                        let label = ConnChoice::schema_label(conns, conn);
+                        // Where a database is a schema, one field names both.
+                        if label == "Schema" {
+                            theme::field_label(ui, "Database");
+                            let names = crate::catalog_picker::database_names(engine, conn);
+                            crate::catalog_picker::name(
+                                ui,
+                                &format!("{id}-database"),
+                                database,
+                                &names,
+                                "The connection's default",
+                                ui.available_width(),
+                            );
+                        }
+                        theme::field_label(ui, label);
                         let names = crate::catalog_picker::schema_names(
                             engine,
                             conn,
@@ -293,7 +307,11 @@ impl CompareDialog {
                             id,
                             schema,
                             &names,
-                            "Schema name",
+                            if label == "Schema" {
+                                "Schema name"
+                            } else {
+                                "Database name"
+                            },
                             ui.available_width(),
                         );
                     });
@@ -497,6 +515,8 @@ impl SqlrApp {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     fn conns(drivers: &[(&str, &str)]) -> Vec<ConnChoice> {
@@ -506,6 +526,7 @@ mod tests {
                 id: (*id).into(),
                 name: id.to_uppercase(),
                 driver: (*driver).into(),
+                database_is_schema: *driver == "mysql",
             })
             .collect()
     }
@@ -519,6 +540,20 @@ mod tests {
             ("c", "main")
         );
         assert_eq!(dialog.compare_blocked(&conns), None);
+    }
+
+    #[test]
+    fn mysql_asks_for_one_database_only() {
+        use egui_kittest::kittest::Queryable;
+        let engine = Engine::new(sqlr_engine::DriverRegistry::default(), Arc::new(|| {}));
+        for (driver, databases, schemas) in [("mysql", 2, 0), ("postgres", 2, 2)] {
+            let conns = conns(&[("a", driver)]);
+            let mut dialog = CompareDialog::new(&conns, Some("a"), None, None);
+            let mut h = egui_kittest::Harness::new_ui(|ui| dialog.header(ui, &engine, &conns));
+            h.run_steps(2);
+            assert_eq!(h.query_all_by_label("Database").count(), databases);
+            assert_eq!(h.query_all_by_label("Schema").count(), schemas);
+        }
     }
 
     #[test]

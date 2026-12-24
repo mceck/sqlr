@@ -266,7 +266,7 @@ A preview of 20 rows shows the result before anything is written; value-from-tab
 
 ### Schema compare
 
-Compare takes a source and a target Schema side: a Connection, an optional database and a schema. The two sides must be Connections of the same Driver. The dialog proposes another Connection of the same Driver as the target, or the source's own Connection with its schema left to fill in. It offers Swap, and enables Compare once both sides are complete, are of the same Driver and are not the same schema.
+Compare takes a source and a target Schema side: a Connection, an optional database and a schema. Where a database is a schema (MySQL, MariaDB) each side has one Database field instead of the two. The two sides must be Connections of the same Driver. The dialog proposes another Connection of the same Driver as the target, or the source's own Connection with its schema left to fill in. It offers Swap, and enables Compare once both sides are complete, are of the same Driver and are not the same schema.
 
 A compare reads both schemas into snapshots and computes the Diff without writing to either database. The result shows:
 
@@ -275,7 +275,7 @@ A compare reads both schemas into snapshots and computes the Diff without writin
 - A tree of differences grouped by object kind, each with a checkbox; unchecking an object leaves it out of the migration script.
 - A side-by-side definition diff for the selected object, with the target on the left and the source on the right.
 
-Objects are matched by kind, name and, for routines, signature. Definitions are compared after normalizing type names and whitespace, so a formatting difference is not a change. The diff reports the pieces of a definition that changed, marks the changes that lose data, and lists the dependencies of each object. A schema rename is applied to the target snapshot by requalifying its objects, while string literals and name-taking casts stay as written.
+Objects are matched by kind, name and, for routines, signature. Definitions are compared after normalizing type names and whitespace, so a formatting difference is not a change. The normalized text is only for comparing: the migration script carries the source's own, with its line breaks, comments and type names. The diff reports the pieces of a definition that changed, marks the changes that lose data, and lists the dependencies of each object. A schema rename is applied to the target snapshot by requalifying its objects, while string literals and name-taking casts stay as written.
 
 Opening the migration script closes the dialog and shows the script in its Editor tab, on the target's Connection and in the target's database; its first line names both sides in full. The script transforms the target into the source:
 

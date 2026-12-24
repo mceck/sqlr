@@ -26,6 +26,19 @@ pub(crate) struct ConnChoice {
     pub id: String,
     pub name: String,
     pub driver: String,
+    /// Its databases are its schemas (MySQL): forms ask for a database only.
+    pub database_is_schema: bool,
+}
+
+impl ConnChoice {
+    /// What the connection `id` calls the container of its tables, for a field's label.
+    pub fn schema_label(conns: &[ConnChoice], id: &str) -> &'static str {
+        if conns.iter().any(|c| c.id == id && c.database_is_schema) {
+            "Database"
+        } else {
+            "Schema"
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1038,7 +1051,8 @@ impl TransferWizard {
                     let database = self.s_database.trim().to_string();
                     let database = (!database.is_empty()).then_some(database.as_str());
                     ui.horizontal(|ui| {
-                        ui.label("Schema");
+                        let schema_label = ConnChoice::schema_label(conns, &self.s_conn);
+                        ui.label(schema_label);
                         let schemas =
                             crate::catalog_picker::schema_names(engine, &self.s_conn, database);
                         crate::catalog_picker::name(
@@ -1046,7 +1060,7 @@ impl TransferWizard {
                             "source_schema",
                             &mut self.s_schema,
                             &schemas,
-                            "Schema",
+                            schema_label,
                             160.0,
                         );
                         ui.label("Table");
@@ -1246,7 +1260,8 @@ impl TransferWizard {
                 let database = self.t_database.trim().to_string();
                 let database = (!database.is_empty()).then_some(database.as_str());
                 ui.horizontal(|ui| {
-                    ui.label("Schema");
+                    let schema_label = ConnChoice::schema_label(conns, &self.t_conn);
+                    ui.label(schema_label);
                     let schemas =
                         crate::catalog_picker::schema_names(engine, &self.t_conn, database);
                     crate::catalog_picker::name(
@@ -1254,7 +1269,7 @@ impl TransferWizard {
                         "target_schema",
                         &mut self.t_schema,
                         &schemas,
-                        "Schema",
+                        schema_label,
                         160.0,
                     );
                     ui.label("Table");
@@ -1688,6 +1703,10 @@ impl SqlrApp {
                 id: c.id.clone(),
                 name: c.name.clone(),
                 driver: c.driver.clone(),
+                database_is_schema: self
+                    .dialects
+                    .get(&c.id)
+                    .is_some_and(|d| d.database_is_schema()),
             })
             .collect()
     }
@@ -1833,11 +1852,13 @@ mod tests {
                 id: "a".into(),
                 name: "A".into(),
                 driver: "sqlite".into(),
+                database_is_schema: false,
             },
             ConnChoice {
                 id: "b".into(),
                 name: "B".into(),
                 driver: "postgres".into(),
+                database_is_schema: false,
             },
         ]
     }

@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::driver::{DdlGen, script};
 use crate::schema::{
-    ColumnDef, ConstraintDef, IndexDef, ObjectDef, ObjectKind, ObjectRef, TableDef, ViewDef,
+    ColumnDef, ConstraintDef, IndexDef, ObjectDef, ObjectKind, ObjectRef, TableDef, TriggerDef,
+    ViewDef,
 };
 use crate::schema_change::{SchemaChange, diff_table};
 use crate::table::TableRef;
@@ -205,6 +206,71 @@ fn normalize_index(i: &IndexDef) -> IndexDef {
     }
 }
 
+fn normalize_constraint(c: &ConstraintDef) -> ConstraintDef {
+    let mut c = c.clone();
+    match &mut c {
+        ConstraintDef::Check { expression, .. } => *expression = collapse_ws(expression),
+        ConstraintDef::Raw { definition, .. } => *definition = collapse_ws(definition),
+        _ => {}
+    }
+    c
+}
+
+fn normalize_trigger(t: &TriggerDef) -> TriggerDef {
+    TriggerDef {
+        body: collapse_ws(&t.body),
+        condition: t.condition.as_deref().map(collapse_ws),
+        ..t.clone()
+    }
+}
+
+/// `have` with everything that differs from `want` only in spelling written as `want` has
+/// it. The changes between the two are then the real differences, and carry the source's
+/// own text: a body whose whitespace is folded would end at its first `--` comment, and a
+/// folded type is spelled as another database does.
+fn spelled_like(have: &TableDef, want: &TableDef) -> TableDef {
+    /// The pieces of `have`, each replaced by the piece of `want` it equals once normalized.
+    fn matched<T: Clone + PartialEq>(have: &[T], want: &[T], normal: fn(&T) -> T) -> Vec<T> {
+        have.iter()
+            .map(|h| {
+                let n = normal(h);
+                want.iter().find(|w| normal(w) == n).unwrap_or(h).clone()
+            })
+            .collect()
+    }
+    let text = |have: &Option<String>, want: &Option<String>| match (have, want) {
+        (Some(h), Some(w)) if collapse_ws(h) == collapse_ws(w) => want.clone(),
+        _ => have.clone(),
+    };
+    TableDef {
+        columns: have
+            .columns
+            .iter()
+            .map(|h| {
+                let Some(w) = want.columns.iter().find(|w| w.name == h.name) else {
+                    return h.clone();
+                };
+                let same_type = normalize_type(&h.type_name) == normalize_type(&w.type_name);
+                ColumnDef {
+                    type_name: if same_type {
+                        &w.type_name
+                    } else {
+                        &h.type_name
+                    }
+                    .clone(),
+                    default: text(&h.default, &w.default),
+                    generated: text(&h.generated, &w.generated),
+                    ..h.clone()
+                }
+            })
+            .collect(),
+        indexes: matched(&have.indexes, &want.indexes, normalize_index),
+        constraints: matched(&have.constraints, &want.constraints, normalize_constraint),
+        triggers: matched(&have.triggers, &want.triggers, normalize_trigger),
+        ..have.clone()
+    }
+}
+
 /// `def` with the spellings a server may vary made equal (types, whitespace in expressions
 /// and bodies), so that only real differences are compared.
 pub fn normalize(def: &ObjectDef) -> ObjectDef {
@@ -213,19 +279,8 @@ pub fn normalize(def: &ObjectDef) -> ObjectDef {
             let mut t = t.clone();
             t.columns = t.columns.iter().map(normalize_column).collect();
             t.indexes = t.indexes.iter().map(normalize_index).collect();
-            for c in &mut t.constraints {
-                match c {
-                    ConstraintDef::Check { expression, .. } => {
-                        *expression = collapse_ws(expression)
-                    }
-                    ConstraintDef::Raw { definition, .. } => *definition = collapse_ws(definition),
-                    _ => {}
-                }
-            }
-            for tr in &mut t.triggers {
-                tr.body = collapse_ws(&tr.body);
-                tr.condition = tr.condition.as_deref().map(collapse_ws);
-            }
+            t.constraints = t.constraints.iter().map(normalize_constraint).collect();
+            t.triggers = t.triggers.iter().map(normalize_trigger).collect();
             ObjectDef::Table(t)
         }
         ObjectDef::View(v) => ObjectDef::View(ViewDef {
@@ -581,9 +636,9 @@ pub fn compare(
                 if without_dependents(&n_have) == without_dependents(&n_want) {
                     continue;
                 }
-                let (changes, destructive) = match (&n_have, &n_want) {
+                let (changes, destructive) = match (*have, wanted_def) {
                     (ObjectDef::Table(a), ObjectDef::Table(b)) => {
-                        let changes = diff_table(a, b);
+                        let changes = diff_table(&spelled_like(a, b), b);
                         let lossy = lossy(&changes);
                         (changes, lossy)
                     }
@@ -832,9 +887,9 @@ pub fn migration_script(
     let mut rebuilt: Vec<String> = Vec::new();
     for d in of_kind(&[ObjectKind::Table], DiffKind::Changed) {
         if let (Some(have), Some(want)) = (&d.target_def, &d.source_def)
-            && let (ObjectDef::Table(have), ObjectDef::Table(mut want)) =
-                (normalize(have), normalize(want))
+            && let (ObjectDef::Table(have), ObjectDef::Table(want)) = (have, want)
         {
+            let (have, mut want) = (spelled_like(have, want), want.clone());
             // The target is where the table is rebuilt: its dependents are the ones to
             // recreate.
             want.dependents = have.dependents.clone();
@@ -924,7 +979,7 @@ mod tests {
     use crate::driver::DdlGen;
     use crate::error::DriverError;
     use crate::schema::{
-        ColumnDef, ConstraintDef, FkAction, IndexDef, ObjectDef, ObjectKind, ObjectRef,
+        ColumnDef, ConstraintDef, FkAction, IndexDef, ObjectDef, ObjectKind, ObjectRef, RoutineDef,
         SequenceDef, TableDef, ViewDef,
     };
     use crate::schema_change::SchemaChange;
@@ -1138,6 +1193,66 @@ mod tests {
         let source = snapshot("s", vec![ObjectDef::Table(a), ObjectDef::View(va)]);
         let target = snapshot("s", vec![ObjectDef::Table(b), ObjectDef::View(vb)]);
         assert_eq!(compare(&source, &target, &Lines), Vec::new());
+    }
+
+    #[test]
+    fn a_change_is_written_as_the_source_has_it() {
+        // Folding the whitespace of a body would put all of it behind its first comment.
+        let body = "BEGIN\n  -- a note\n  SET x = 1;\nEND";
+        let routine = |body: &str| {
+            ObjectDef::Routine(RoutineDef {
+                schema: Some("s".into()),
+                name: "p".into(),
+                kind: ObjectKind::Procedure,
+                arguments: String::new(),
+                identity_arguments: None,
+                returns: None,
+                language: None,
+                body: body.into(),
+                options: Vec::new(),
+            })
+        };
+        let query = "SELECT a -- a note\n  , b FROM t";
+        let mut wanted = table("s", "t", &[("id", "int"), ("name", "varchar(20)")]);
+        let check = |text: &str| ConstraintDef::Check {
+            name: Some("c".into()),
+            expression: text.into(),
+        };
+        wanted.constraints = vec![check("id  > 0")];
+        let mut there = table("s", "t", &[("id", "INTEGER"), ("name", "varchar(10)")]);
+        there.constraints = vec![check("id > 0")];
+        let source = snapshot(
+            "s",
+            vec![
+                routine(body),
+                ObjectDef::View(view("s", "v", query)),
+                ObjectDef::Table(wanted),
+            ],
+        );
+        let target = snapshot(
+            "s",
+            vec![
+                routine("BEGIN END"),
+                ObjectDef::View(view("s", "v", "SELECT 1")),
+                ObjectDef::Table(there),
+            ],
+        );
+        let diffs = compare(&source, &target, &Lines);
+        let changes: Vec<&SchemaChange> = diffs.iter().flat_map(|d| &d.changes).collect();
+        assert_eq!(changes.len(), 3, "{changes:?}");
+        assert!(changes.iter().any(|c| matches!(c,
+            SchemaChange::ReplaceRoutine(r) if r.body == body)));
+        assert!(changes.iter().any(|c| matches!(c,
+            SchemaChange::ReplaceView(v) if v.query == query)));
+        // Only the column that differs, with the server's own name for its type.
+        assert!(changes.iter().any(|c| matches!(c,
+            SchemaChange::AlterColumn { after, .. } if after.type_name == "varchar(20)")));
+        let script = migration_script(&diffs, &HashSet::new(), &Lines, "");
+        assert!(
+            script.contains("ALTER COLUMN t.name varchar(20)"),
+            "{script}"
+        );
+        assert!(!script.contains("t.id"), "{script}");
     }
 
     #[test]
