@@ -5,8 +5,8 @@ use sqlr_core::{EditingForms, SqlSyntax, TableRef, TriggerDef};
 
 use super::indexes::table_picker;
 use super::{
-    ObjectEditorContext, caption, choice, code_editor, expr_field, focus_new_part, form_grid,
-    master_detail, part_name, take_new_part_focus,
+    ObjectEditorContext, caption, check_field, choice, code_editor, expr_field, focus_new_part,
+    form_grid, master_detail, part_name, take_new_part_focus, text_field,
 };
 use crate::theme::{Spacing, icons};
 
@@ -64,8 +64,7 @@ pub(super) fn trigger_form(
 ) {
     form_grid(ui, id, |ui| {
         caption(ui, "Name");
-        let name =
-            crate::text_menu::text_edit(ui, TextEdit::singleline(&mut t.name).desired_width(240.0));
+        let name = text_field(ui, TextEdit::singleline(&mut t.name).desired_width(240.0));
         take_new_part_focus(ui, &name, &t.name);
         ui.end_row();
         caption(ui, "Timing");
@@ -106,8 +105,7 @@ pub(super) fn trigger_form(
         });
         ui.end_row();
         if forms.trigger_per_statement || !t.for_each_row {
-            caption(ui, "For each row");
-            ui.checkbox(&mut t.for_each_row, "");
+            check_field(ui, "For each row", &mut t.for_each_row);
             ui.end_row();
         }
         if forms.trigger_when || t.condition.is_some() {
@@ -117,7 +115,7 @@ pub(super) fn trigger_form(
         }
     });
     ui.add_space(Spacing::S);
-    caption(ui, "Action (written as is)");
+    caption(ui, "Action");
     code_editor(ui, &mut t.body, syntax, 8, &forms.trigger_action);
 }
 

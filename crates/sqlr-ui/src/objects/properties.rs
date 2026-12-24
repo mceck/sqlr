@@ -6,7 +6,11 @@ use sqlr_core::{
     ObjectDef, ObjectEditing, ObjectOption, PartitionDef, SequenceDef, TableDef, TableRef,
 };
 
-use super::{ObjectEditorContext, caption, form_grid, optional_text};
+use super::{
+    ObjectEditorAction, ObjectEditorContext, caption, check_field, form_grid, optional_text,
+    text_field,
+};
+use crate::picker::{Picked, PickerText, name_picker};
 use crate::theme::{self, Spacing, icons};
 
 pub(super) fn properties_tab(
@@ -16,53 +20,55 @@ pub(super) fn properties_tab(
     is_new: bool,
 ) {
     let kind = def.object_ref().kind;
-    let options =
-        |ui: &mut egui::Ui, values: &mut Vec<(String, String)>| match &editing.forms.options {
-            Some(known) => {
+    // One grid, so that the comment's field and the options' line up.
+    let page = |ui: &mut egui::Ui,
+                comment: Option<&mut Option<String>>,
+                values: &mut Vec<(String, String)>| {
+        form_grid(ui, "properties", |ui| {
+            if let Some(comment) = comment {
+                comment_row(ui, comment, editing);
+            }
+            if let Some(known) = &editing.forms.options {
                 let known: Vec<&ObjectOption> =
                     known.iter().filter(|o| o.kinds.contains(&kind)).collect();
                 known_options(ui, &known, values, is_new);
             }
-            None => free_options(ui, values),
-        };
+        });
+        if editing.forms.options.is_none() {
+            free_options(ui, values);
+        }
+    };
     match def {
-        ObjectDef::Table(t) => {
-            comment_row(ui, &mut t.comment, editing);
-            options(ui, &mut t.options);
-        }
-        ObjectDef::View(v) => {
-            comment_row(ui, &mut v.comment, editing);
-            options(ui, &mut v.options);
-        }
-        ObjectDef::Routine(r) => options(ui, &mut r.options),
-        ObjectDef::Schema(s) => {
-            form_grid(ui, "schema", |ui| {
-                caption(ui, "Owner");
-                optional_text(ui, &mut s.owner, 240.0, "the current role");
-                ui.end_row();
-            });
+        ObjectDef::Table(t) => page(ui, Some(&mut t.comment), &mut t.options),
+        ObjectDef::View(v) => page(ui, Some(&mut v.comment), &mut v.options),
+        ObjectDef::Routine(r) => page(ui, None, &mut r.options),
+        ObjectDef::Schema(s) => form_grid(ui, "schema", |ui| {
+            caption(ui, "Owner");
+            optional_text(ui, &mut s.owner, 240.0, "the current role");
+            ui.end_row();
             comment_row(ui, &mut s.comment, editing);
-        }
-        ObjectDef::Database(d) => options(ui, &mut d.options),
-        ObjectDef::Sequence(s) => comment_row(ui, &mut s.comment, editing),
+        }),
+        ObjectDef::Database(d) => page(ui, None, &mut d.options),
+        ObjectDef::Sequence(s) => form_grid(ui, "sequence", |ui| {
+            comment_row(ui, &mut s.comment, editing);
+        }),
         _ => {
             caption(ui, "No properties");
         }
     }
 }
 
+/// The comment's row of a form grid, where the database keeps comments.
 fn comment_row(ui: &mut egui::Ui, comment: &mut Option<String>, editing: &ObjectEditing) {
     if !editing.comments {
         return;
     }
-    form_grid(ui, "comment", |ui| {
-        caption(ui, "Comment");
-        optional_text(ui, comment, 420.0, "no comment");
-        ui.end_row();
-    });
+    caption(ui, "Comment");
+    optional_text(ui, comment, 420.0, "no comment");
+    ui.end_row();
 }
 
-/// The options the driver declares for this kind, each with a control for its values. One
+/// The rows of the options the driver declares for this kind, each with a control for its values. One
 /// the definition has and the driver does not declare is shown as it is.
 fn known_options(
     ui: &mut egui::Ui,
@@ -75,43 +81,38 @@ fn known_options(
         .filter(|(key, _)| !known.iter().any(|o| o.key == *key))
         .cloned()
         .collect();
-    if known.is_empty() && others.is_empty() {
-        return;
-    }
-    form_grid(ui, "options", |ui| {
-        for option in known {
-            let label = caption(ui, &option.label);
-            let mut value = values
-                .iter()
-                .find(|(key, _)| *key == option.key)
-                .map(|(_, value)| value.clone());
-            let before = value.clone();
-            let enabled = is_new || !option.create_only;
-            let row = ui.add_enabled_ui(enabled, |ui| option_field(ui, option, &mut value));
-            row.inner.labelled_by(label.id);
-            row.response
-                .on_disabled_hover_text("Set only when the object is created");
-            if value != before {
-                match (values.iter().position(|(key, _)| *key == option.key), value) {
-                    (Some(i), Some(value)) => values[i].1 = value,
-                    (Some(i), None) => {
-                        values.remove(i);
-                    }
-                    (None, Some(value)) => values.push((option.key.clone(), value)),
-                    (None, None) => {}
+    for option in known {
+        let label = caption(ui, &option.label);
+        let mut value = values
+            .iter()
+            .find(|(key, _)| *key == option.key)
+            .map(|(_, value)| value.clone());
+        let before = value.clone();
+        let enabled = is_new || !option.create_only;
+        let row = ui.add_enabled_ui(enabled, |ui| option_field(ui, option, &mut value));
+        row.inner.labelled_by(label.id);
+        row.response
+            .on_disabled_hover_text("Set only when the object is created");
+        if value != before {
+            match (values.iter().position(|(key, _)| *key == option.key), value) {
+                (Some(i), Some(value)) => values[i].1 = value,
+                (Some(i), None) => {
+                    values.remove(i);
                 }
+                (None, Some(value)) => values.push((option.key.clone(), value)),
+                (None, None) => {}
             }
-            ui.end_row();
         }
-        for (key, value) in &others {
-            let words = key.replace('_', " ");
-            let first = words.chars().next().map(|c| c.to_ascii_uppercase());
-            let name: String = first.into_iter().chain(words.chars().skip(1)).collect();
-            caption(ui, &name);
-            ui.label(value);
-            ui.end_row();
-        }
-    });
+        ui.end_row();
+    }
+    for (key, value) in &others {
+        let words = key.replace('_', " ");
+        let first = words.chars().next().map(|c| c.to_ascii_uppercase());
+        let name: String = first.into_iter().chain(words.chars().skip(1)).collect();
+        caption(ui, &name);
+        ui.label(value);
+        ui.end_row();
+    }
 }
 
 /// The control of one option: a switch, a choice or a text.
@@ -190,7 +191,7 @@ pub(super) fn partitions_tab(
     t: &mut TableDef,
     attach: &mut (String, String),
     ctx: &ObjectEditorContext,
-) {
+) -> Option<ObjectEditorAction> {
     if let Some(key) = t.option("partition_by") {
         caption(ui, &format!("Partitioned by {key}"));
     }
@@ -216,30 +217,38 @@ pub(super) fn partitions_tab(
     ui.add_space(Spacing::M);
     caption(ui, "Attach an existing table");
     ui.horizontal(|ui| {
-        egui::ComboBox::from_id_salt("attach_table")
-            .selected_text(if attach.0.is_empty() {
-                "Choose a table…".to_string()
+        // A partition is made of the same schema's table.
+        let names = || -> Vec<String> {
+            ctx.tables
+                .iter()
+                .map(|(table, _)| table)
+                .filter(|x| x.name != t.table.name && x.schema == t.table.schema)
+                .filter(|x| !t.partitions.iter().any(|p| p.table.name == x.name))
+                .map(|x| x.name.clone())
+                .collect()
+        };
+        let text = PickerText {
+            shown: match attach.0.as_str() {
+                "" => "Choose a table…",
+                name => name,
+            },
+            empty: if ctx.tables.is_empty() {
+                ctx.no_tables
             } else {
-                attach.0.clone()
-            })
-            .width(200.0)
-            .show_ui(ui, |ui| {
-                for (table, _) in ctx.tables {
-                    if table.name != t.table.name
-                        && ui
-                            .selectable_label(attach.0 == table.name, &table.name)
-                            .clicked()
-                    {
-                        attach.0 = table.name.clone();
-                    }
-                }
-            });
+                "No other table in this schema"
+            },
+            ..Default::default()
+        };
+        if let (_, Some(Picked::Name(i))) = name_picker(ui, "attach_table", text, 200.0, names, &[])
+        {
+            attach.0 = names().swap_remove(i);
+        }
         crate::text_menu::text_edit(
             ui,
             TextEdit::singleline(&mut attach.1)
                 .desired_width(280.0)
                 .font(theme::monospace(ui.ctx()))
-                .hint_text("FOR VALUES FROM (1) TO (10)"),
+                .hint_text(bound_hint(t.option("partition_by"))),
         );
         let ready = !attach.0.is_empty() && !attach.1.trim().is_empty();
         if ui.add_enabled(ready, egui::Button::new("Attach")).clicked() {
@@ -252,6 +261,21 @@ pub(super) fn partitions_tab(
             });
         }
     });
+    ctx.tables
+        .is_empty()
+        .then_some(ObjectEditorAction::PickTable)
+}
+
+/// An example of a partition's bounds for the way the table is partitioned.
+fn bound_hint(partition_by: Option<&str>) -> &'static str {
+    let by = partition_by.unwrap_or_default().trim().to_uppercase();
+    if by.starts_with("LIST") {
+        "FOR VALUES IN ('a', 'b')"
+    } else if by.starts_with("HASH") {
+        "FOR VALUES WITH (MODULUS 4, REMAINDER 0)"
+    } else {
+        "FOR VALUES FROM (1) TO (10)"
+    }
 }
 
 fn number(ui: &mut egui::Ui, value: &mut Option<i64>, hint: &str) {
@@ -263,7 +287,7 @@ fn number(ui: &mut egui::Ui, value: &mut Option<i64>, hint: &str) {
     if !ok {
         edit = edit.text_color(theme::palette(ui.ctx()).error);
     }
-    if crate::text_menu::text_edit(ui, edit).changed() {
+    if text_field(ui, edit).changed() {
         if text.trim().is_empty() {
             *value = None;
         } else if let Ok(v) = text.trim().parse() {
@@ -294,9 +318,8 @@ pub(super) fn sequence_tab(ui: &mut egui::Ui, s: &mut SequenceDef, editing: &Obj
         caption(ui, "Cache");
         number(ui, &mut s.cache, "1");
         ui.end_row();
-        caption(ui, "Cycle");
-        ui.checkbox(&mut s.cycle, "");
+        check_field(ui, "Cycle", &mut s.cycle);
         ui.end_row();
+        comment_row(ui, &mut s.comment, editing);
     });
-    comment_row(ui, &mut s.comment, editing);
 }

@@ -119,7 +119,7 @@ pub fn code_editor(
         job.wrap.max_width = wrap;
         ui.fonts_mut(|f| f.layout_job(job))
     };
-    crate::text_menu::text_edit(
+    super::text_field(
         ui,
         TextEdit::multiline(text)
             .code_editor()
@@ -128,6 +128,33 @@ pub fn code_editor(
             .hint_text(hint)
             .layouter(&mut layouter),
     )
+}
+
+/// A [`code_editor`] that takes the rest of the page, less `below` points, and scrolls when
+/// the text is longer.
+pub(super) fn page_editor(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    syntax: &SqlSyntax,
+    hint: &str,
+    below: f32,
+) {
+    let height = (ui.available_height() - below - Spacing::S).max(120.0);
+    let row = ui.text_style_height(&egui::TextStyle::Monospace);
+    let rows = ((height - 2.0 * Spacing::XS) / row) as usize;
+    let caption = super::take_caption(ui);
+    egui::ScrollArea::vertical()
+        .id_salt("object_page_editor")
+        .max_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            // Room for its border.
+            ui.add_space(1.0);
+            let editor = code_editor(ui, text, syntax, rows, hint);
+            if let Some(caption) = caption {
+                editor.labelled_by(caption);
+            }
+        });
 }
 
 /// The DDL sub-tab: the object's DDL as loaded, then the pending statements.

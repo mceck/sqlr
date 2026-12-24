@@ -3,14 +3,15 @@
 use egui::TextEdit;
 use sqlr_core::{ObjectKind, RoutineDef};
 
-use super::{ObjectEditorContext, caption, code_editor, form_grid, optional_text};
+use super::pending::page_editor;
+use super::{ObjectEditorContext, caption, form_grid, optional_text, text_field};
 use crate::theme::{self, Spacing};
 
 pub(super) fn routine_tab(ui: &mut egui::Ui, r: &mut RoutineDef, ctx: &ObjectEditorContext) {
     let mono = theme::monospace(ui.ctx());
     form_grid(ui, "routine", |ui| {
         caption(ui, "Arguments");
-        crate::text_menu::text_edit(
+        text_field(
             ui,
             TextEdit::singleline(&mut r.arguments)
                 .desired_width(420.0)
@@ -28,6 +29,6 @@ pub(super) fn routine_tab(ui: &mut egui::Ui, r: &mut RoutineDef, ctx: &ObjectEdi
         ui.end_row();
     });
     ui.add_space(Spacing::S);
-    caption(ui, "Body (written as is)");
-    code_editor(ui, &mut r.body, &ctx.syntax, 16, "");
+    caption(ui, "Body");
+    page_editor(ui, &mut r.body, &ctx.syntax, "", 0.0);
 }

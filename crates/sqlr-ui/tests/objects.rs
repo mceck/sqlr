@@ -678,3 +678,122 @@ fn sub_tabs_without_content_are_not_shown() {
     h.get_by_label("Triggers");
     h.get_by_label("Properties");
 }
+
+/// The caption beside a field is its name for assistive tools.
+#[test]
+fn the_fields_of_an_index_are_named() {
+    let mut h = harness(orders(&["id", "total"]), editing(true));
+    h.get_by_label("Indexes").click();
+    h.run_steps(3);
+    h.get_by_label("Add index").click();
+    h.run_steps(5);
+    let name = h.get(By::new().role(Role::TextInput).label("Name"));
+    assert_eq!(
+        name.accesskit_node().value().as_deref(),
+        Some("orders_idx1")
+    );
+    h.get(By::new().role(Role::CheckBox).label("Unique"))
+        .click();
+    h.run_steps(3);
+    let changes = h.state_mut().state.changes().to_vec();
+    assert!(
+        matches!(&changes[..], [SchemaChange::AddIndex { index, .. }] if index.unique),
+        "{changes:?}"
+    );
+}
+
+/// The body of a routine has the page, and a long one scrolls inside it.
+#[test]
+fn a_routine_body_fills_the_page_and_scrolls() {
+    let routine = |body: String| {
+        ObjectDef::Routine(sqlr_core::RoutineDef {
+            schema: Some("public".into()),
+            name: "add".into(),
+            kind: ObjectKind::Function,
+            arguments: "a integer".into(),
+            identity_arguments: None,
+            returns: Some("integer".into()),
+            language: Some("sql".into()),
+            body,
+            options: Vec::new(),
+        })
+    };
+    let editing = ObjectEditing {
+        alter: vec![ObjectKind::Table, ObjectKind::Function],
+        ..editing(true)
+    };
+    let mut h = harness(orders(&["id"]), editing);
+    h.state_mut().state = ObjectEditorState::new(routine("select 1".into()));
+    h.run_steps(3);
+    let body = h.get(By::new().role(Role::MultilineTextInput).label("Body"));
+    let rect = body.rect();
+    assert!(rect.height() > 400.0 && rect.bottom() <= 800.0, "{rect:?}");
+    h.state_mut().state = ObjectEditorState::new(routine("select 1;\n".repeat(300)));
+    h.run_steps(3);
+    let body = |h: &Harness<'static, App>| {
+        h.get(By::new().role(Role::MultilineTextInput).label("Body"))
+            .rect()
+    };
+    let top = body(&h).top();
+    assert!(body(&h).height() > 800.0);
+    h.hover_at(egui::pos2(600.0, 600.0));
+    h.event(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -300.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(60);
+    assert!(body(&h).top() < top - 100.0, "it scrolled");
+}
+
+/// The comment's field starts where the options' do.
+#[test]
+fn the_fields_of_the_properties_line_up() {
+    let mut editing = editing(true);
+    editing.forms.options = Some(vec![sqlr_core::ObjectOption {
+        kinds: vec![ObjectKind::Table],
+        key: "tablespace".into(),
+        label: "A rather long option name".into(),
+        hint: String::new(),
+        values: Vec::new(),
+        create_only: false,
+    }]);
+    let mut h = harness(orders(&["id"]), editing);
+    h.get_by_label("Properties").click();
+    h.run_steps(3);
+    let left = |label: &str| {
+        h.get(By::new().role(Role::TextInput).label(label))
+            .rect()
+            .left()
+    };
+    assert_eq!(left("Comment"), left("A rather long option name"));
+}
+
+/// The tables to attach are asked for like a foreign key's, and the table itself and its
+/// partitions are not among them.
+#[test]
+fn a_partition_is_chosen_among_the_other_tables() {
+    let mut def = orders(&["id"]);
+    def.options
+        .push(("partition_by".into(), "LIST (region)".into()));
+    def.partitions.push(sqlr_core::PartitionDef {
+        table: t("orders_eu"),
+        bound: "FOR VALUES IN ('eu')".into(),
+    });
+    let mut h = harness(def, editing(true));
+    h.state_mut().tables.clear();
+    h.get_by_label("Partitions").click();
+    h.run_steps(3);
+    assert!(h.state().actions.contains(&ObjectEditorAction::PickTable));
+    h.state_mut().tables = ["orders", "orders_eu", "orders_us"]
+        .map(|n| (t(n), Vec::new()))
+        .to_vec();
+    h.run_steps(2);
+    h.get_by_value("Choose a table…").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("orders").is_none());
+    h.get_by_label("orders_us").click();
+    h.run_steps(3);
+    h.get_by_value("orders_us");
+}

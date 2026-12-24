@@ -308,3 +308,5 @@ Ticked when fixed.
 - [x] After Rollback the grid went on showing (and would have edited) the values that were undone.
 - [x] PostgreSQL: a row changed in a large table left the page after Apply, because the rows were read again without an order.
 - [x] The status bar's "Load all rows" was drawn over "Terminal" while a transaction was open.
+- [x] Partitions page: the list of tables to attach was always empty (nothing asked for the tables); the example of the bounds was a range's whatever the partitioning.
+- [x] A view's query and a routine's body had a small fixed box with half a page empty under it, and a long one could not be scrolled; the fields of Properties were out of line; most fields of the object forms had no accessible name; "written as is" captions.

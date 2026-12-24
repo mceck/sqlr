@@ -5,8 +5,8 @@ use sqlr_core::{ConstraintDef, EditingForms, FkAction, TableDef, TableRef};
 
 use super::indexes::table_picker;
 use super::{
-    ObjectEditorAction, ObjectEditorContext, caption, choice, form_grid, master_detail,
-    optional_text, sql_view,
+    ObjectEditorAction, ObjectEditorContext, caption, check_field, choice, form_grid,
+    master_detail, optional_text, sql_view,
 };
 use crate::picker::{Picked, PickerText, name_picker};
 use crate::theme::{Spacing, icons};
@@ -174,14 +174,13 @@ fn fk_form(
         if !forms.deferrable && !*deferrable {
             return;
         }
-        caption(ui, "Deferrable");
-        ui.horizontal(|ui| {
-            ui.checkbox(deferrable, "");
-            ui.add_enabled(
-                *deferrable,
-                egui::Checkbox::new(initially_deferred, "initially deferred"),
-            );
-        });
+        check_field(ui, "Deferrable", deferrable);
+        ui.end_row();
+        caption(ui, "");
+        ui.add_enabled(
+            *deferrable,
+            egui::Checkbox::new(initially_deferred, "initially deferred"),
+        );
         ui.end_row();
     });
     if !*deferrable {

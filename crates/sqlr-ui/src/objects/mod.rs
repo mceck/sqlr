@@ -249,8 +249,10 @@ impl ObjectEditorState {
 
     /// The page shown lets the user choose a table of the catalog.
     pub fn picks_tables(&self) -> bool {
-        self.tab == ObjectSubTab::ForeignKeys
-            || self.is_new() && matches!(self.kind(), ObjectKind::Index | ObjectKind::Trigger)
+        matches!(
+            self.tab,
+            ObjectSubTab::ForeignKeys | ObjectSubTab::Partitions
+        ) || self.is_new() && matches!(self.kind(), ObjectKind::Index | ObjectKind::Trigger)
     }
 
     /// The Data sub-tab is the one shown: the caller draws the page below the editor.
@@ -654,7 +656,7 @@ pub(crate) fn optional_text(
     hint: &str,
 ) -> egui::Response {
     let mut text = value.clone().unwrap_or_default();
-    let response = crate::text_menu::text_edit(
+    let response = text_field(
         ui,
         TextEdit::singleline(&mut text)
             .desired_width(width)
@@ -683,7 +685,7 @@ pub(crate) fn expr_field(
         job.wrap.max_width = f32::INFINITY;
         ui.fonts_mut(|f| f.layout_job(job))
     };
-    let response = crate::text_menu::text_edit(
+    let response = text_field(
         ui,
         TextEdit::singleline(&mut text)
             .desired_width(width)
@@ -712,7 +714,7 @@ pub(crate) fn choice(
         _ => value.as_str(),
     }
     .to_string();
-    egui::ComboBox::from_id_salt(id)
+    let combo = egui::ComboBox::from_id_salt(id)
         .selected_text(shown)
         .width(140.0)
         .show_ui(ui, |ui| {
@@ -730,12 +732,52 @@ pub(crate) fn choice(
                 }
             }
         });
+    captioned(ui, combo.response);
     changed
 }
 
-/// A caption in the muted color, above or beside a field.
+/// A caption in the muted color, above or beside a field. It names the next field drawn in
+/// the same `ui` (see [`captioned`]).
 pub(crate) fn caption(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    ui.label(RichText::new(text).color(theme::palette(ui.ctx()).text_muted))
+    let response = ui.label(RichText::new(text).color(theme::palette(ui.ctx()).text_muted));
+    let last = caption_id(ui);
+    ui.data_mut(|d| d.insert_temp(last, Some(response.id)));
+    response
+}
+
+fn caption_id(ui: &egui::Ui) -> egui::Id {
+    ui.id().with("object_caption")
+}
+
+/// The caption drawn last in `ui`, which names one field only.
+fn take_caption(ui: &egui::Ui) -> Option<egui::Id> {
+    let last = caption_id(ui);
+    ui.data_mut(|d| d.remove_temp::<Option<egui::Id>>(last))
+        .flatten()
+}
+
+/// Gives the field `response` the name of the caption before it, for assistive tools.
+pub(crate) fn captioned(ui: &egui::Ui, response: egui::Response) -> egui::Response {
+    match take_caption(ui) {
+        Some(caption) => response.labelled_by(caption),
+        None => response,
+    }
+}
+
+/// A text field named by the caption before it.
+pub(crate) fn text_field(ui: &mut egui::Ui, edit: TextEdit<'_>) -> egui::Response {
+    let response = crate::text_menu::text_edit(ui, edit);
+    captioned(ui, response)
+}
+
+/// The caption `name` and its switch.
+pub(crate) fn check_field(ui: &mut egui::Ui, name: &str, on: &mut bool) -> egui::Response {
+    caption(ui, name);
+    let response = ui.checkbox(on, "");
+    let (on, enabled) = (*on, ui.is_enabled());
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, on, name));
+    response
 }
 
 /// A list of names on the left (selectable) and `detail` for the selected one on the right.
@@ -820,6 +862,19 @@ pub(crate) fn focus_and_select(ui: &egui::Ui, response: &egui::Response, text: &
         CCursor::new(text.chars().count()),
     )));
     state.store(ui.ctx(), response.id);
+}
+
+/// A page that may be taller than the window.
+fn page_scroll<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::ScrollArea::vertical()
+        .id_salt("object_page_scroll")
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            // Room for the border of a field on the first line.
+            ui.add_space(1.0);
+            add(ui)
+        })
+        .inner
 }
 
 /// A two-column form grid.
@@ -1028,25 +1083,32 @@ fn object_editor_body(
                 caption(ui, &fixed_note(kind, editing));
                 ui.add_space(Spacing::S);
             }
-            let response = ui.scope_builder(page, |ui| {
-                ui.add_enabled_ui(editable, |ui| content(ui, state, tab, editing, ctx))
-                    .inner
-            });
-            if let Some(a) = response.inner {
-                action = action.or(Some(a));
-            }
-            if tab == ObjectSubTab::Properties && state.statistics {
-                if !std::mem::replace(&mut state.stats_requested, true) {
-                    action = action.or(Some(ObjectEditorAction::LoadStats));
-                }
-                ui.add_space(Spacing::L);
-                ui.label(RichText::new("Statistics").strong());
-                match ctx.stats {
-                    Some(stats) => crate::admin::table_stats_detail(ui, stats),
-                    None => {
-                        caption(ui, "Loading…");
+            let fields = |ui: &mut egui::Ui, state: &mut ObjectEditorState| {
+                ui.scope_builder(page, |ui| {
+                    ui.add_enabled_ui(editable, |ui| content(ui, state, tab, editing, ctx))
+                        .inner
+                })
+                .inner
+            };
+            if tab == ObjectSubTab::Properties {
+                page_scroll(ui, |ui| {
+                    action = action.take().or(fields(ui, state));
+                    if state.statistics {
+                        if !std::mem::replace(&mut state.stats_requested, true) {
+                            action = action.take().or(Some(ObjectEditorAction::LoadStats));
+                        }
+                        ui.add_space(Spacing::L);
+                        ui.label(RichText::new("Statistics").strong());
+                        match ctx.stats {
+                            Some(stats) => crate::admin::table_stats_detail(ui, stats),
+                            None => {
+                                caption(ui, "Loading…");
+                            }
+                        }
                     }
-                }
+                });
+            } else {
+                action = action.or(fields(ui, state));
             }
         }
     }
@@ -1172,13 +1234,13 @@ fn content(
             )
         }
         (ObjectSubTab::Partitions, ObjectDef::Table(t)) => {
-            properties::partitions_tab(ui, t, attach, ctx)
+            return page_scroll(ui, |ui| properties::partitions_tab(ui, t, attach, ctx));
         }
         (ObjectSubTab::Properties, def) => properties::properties_tab(ui, def, editing, is_new),
         (ObjectSubTab::Definition, ObjectDef::View(v)) => view::view_tab(ui, v, editing, ctx),
         (ObjectSubTab::Definition, ObjectDef::Routine(r)) => routine::routine_tab(ui, r, ctx),
         (ObjectSubTab::Definition, ObjectDef::Sequence(s)) => {
-            properties::sequence_tab(ui, s, editing)
+            page_scroll(ui, |ui| properties::sequence_tab(ui, s, editing))
         }
         (ObjectSubTab::Definition, ObjectDef::Index { table, index }) => {
             indexes::index_object_tab(ui, table, index, &editing.forms, ctx)

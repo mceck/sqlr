@@ -4,8 +4,8 @@ use egui::TextEdit;
 use sqlr_core::{EditingForms, IndexColumn, IndexDef, SqlSyntax, TableRef};
 
 use super::{
-    ObjectEditorContext, caption, choice, expr_field, focus_new_part, form_grid, master_detail,
-    part_name, sql_view, take_new_part_focus,
+    ObjectEditorContext, caption, captioned, check_field, choice, expr_field, focus_new_part,
+    form_grid, master_detail, part_name, sql_view, take_new_part_focus, text_field,
 };
 use crate::picker::{Picked, PickerText, name_picker};
 use crate::theme::{self, Spacing, icons};
@@ -64,7 +64,7 @@ pub(super) fn index_form(
     if let Some(definition) = index.definition.clone() {
         form_grid(ui, id, |ui| {
             caption(ui, "Name");
-            crate::text_menu::text_edit(
+            text_field(
                 ui,
                 TextEdit::singleline(&mut index.name).desired_width(240.0),
             );
@@ -79,14 +79,13 @@ pub(super) fn index_form(
     }
     form_grid(ui, id, |ui| {
         caption(ui, "Name");
-        let name = crate::text_menu::text_edit(
+        let name = text_field(
             ui,
             TextEdit::singleline(&mut index.name).desired_width(240.0),
         );
         take_new_part_focus(ui, &name, &index.name);
         ui.end_row();
-        caption(ui, "Unique");
-        ui.checkbox(&mut index.unique, "");
+        check_field(ui, "Unique", &mut index.unique);
         ui.end_row();
         // An option the database lacks is still shown when the index has it.
         if !forms.index_methods.is_empty() || index.method.is_some() {
@@ -119,7 +118,7 @@ pub(super) fn index_form(
         }
         caption(ui, "Include");
         let mut include = index.include.join(", ");
-        let response = crate::text_menu::text_edit(
+        let response = text_field(
             ui,
             TextEdit::singleline(&mut include)
                 .desired_width(320.0)
@@ -229,7 +228,8 @@ pub(super) fn table_picker(
         groups: "Other schemas",
     };
     let names = || ctx.tables.iter().map(|(t, _)| label(t)).collect();
-    let (_, picked) = name_picker(ui, id, text, 240.0, names, ctx.other_schemas);
+    let (picker, picked) = name_picker(ui, id, text, 240.0, names, ctx.other_schemas);
+    captioned(ui, picker);
     match picked {
         Some(Picked::Name(i)) => {
             let changed = ctx.tables[i].0 != *table;
