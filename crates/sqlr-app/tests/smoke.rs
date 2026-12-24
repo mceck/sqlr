@@ -1953,7 +1953,7 @@ fn a_restored_object_tab_waits_for_a_click_to_connect() {
     assert_eq!(driver.open_connections(), 0);
     h.get_by_label("Connect and open").click();
     step_until(&mut h, "the DDL tab to open", |h| {
-        h.query_by_label("Reload DDL").is_some()
+        h.query_by_label("Open in new editor tab").is_some()
     });
     assert_eq!(h.state().tab_titles(), ["DDL · orders", "after"]);
 }
@@ -2000,7 +2000,7 @@ fn opening_what_a_restored_tab_waits_for_does_not_open_it_twice() {
     let before = h.state().tab_titles().len();
     context_menu(&mut h, "orders", "Open DDL");
     step_until(&mut h, "the DDL tab to open", |h| {
-        h.query_by_label("Reload DDL").is_some()
+        h.query_by_label("Open in new editor tab").is_some()
     });
     let titles = h.state().tab_titles();
     assert_eq!(titles.len(), before, "{titles:?}");

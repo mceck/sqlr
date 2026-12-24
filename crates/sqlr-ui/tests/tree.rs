@@ -1358,6 +1358,21 @@ fn tree_folder_shows_loaded_count() {
     assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
 }
 
+/// The bar widens under the pointer: it must not cover the counts then.
+#[test]
+fn the_scroll_bar_stays_clear_of_the_counts() {
+    use egui::accesskit::Role;
+    let mut h = harness(StubSource::with_views());
+    open_prod(&mut h);
+    h.set_size(vec2(400.0, 220.0));
+    h.run_steps(3);
+    h.event(egui::Event::PointerMoved(egui::pos2(396.0, 60.0)));
+    h.run_steps(60);
+    let bar = h.get_by_role(Role::ScrollBar).rect();
+    let count = h.get_by_label("3").rect();
+    assert!(count.right() <= bar.left(), "{count:?} {bar:?}");
+}
+
 #[test]
 fn tree_hides_loaded_empty_folders_unless_asked() {
     let mut source = StubSource::with_views();

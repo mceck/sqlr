@@ -17,6 +17,8 @@ use sqlr_core::{
 use crate::admin::AdminPanel;
 use crate::theme::{self, Palette, Spacing, icons, menu};
 
+/// How far the scroll bar reaches past the rows.
+const SCROLL_BAR_ROOM: f32 = 4.0;
 const INDENT: f32 = Spacing::XL;
 const ARROW_WIDTH: f32 = 16.0;
 /// Room for a live connection's Reconnect and Disconnect buttons.
@@ -1112,13 +1114,23 @@ pub fn schema_tree(
 
     // Rows are separated by a micro gap so adjacent connections and nodes stay distinct.
     ui.spacing_mut().item_spacing.y = Spacing::XS;
+    // The scroll bar reaches into the panel's margin, clear of the counts at the end of the
+    // rows, which keep their width.
+    let area = ui.available_rect_before_wrap();
+    let wider = area.with_max_x(area.right() + SCROLL_BAR_ROOM);
+    ui.advance_cursor_after_rect(area);
+    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(wider));
+    ui.set_clip_rect(ui.clip_rect().union(wider));
     egui::ScrollArea::vertical()
         .id_salt("schema_tree_scroll")
         .auto_shrink(false)
         // A selectable label's hover background is 1 px taller than its row; without the
         // margin, the first row's background is clipped at the top of the scroll area.
-        .content_margin(Margin::symmetric(0, 1))
-        .show_rows(ui, Spacing::ROW_TREE, rows.len(), |ui, range| {
+        .content_margin(Margin {
+            right: SCROLL_BAR_ROOM as i8,
+            ..Margin::symmetric(0, 1)
+        })
+        .show_rows(&mut ui, Spacing::ROW_TREE, rows.len(), |ui, range| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if let Some(row) = reveal {
                 let step = Spacing::ROW_TREE + ui.spacing().item_spacing.y;

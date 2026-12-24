@@ -130,7 +130,7 @@ The next request loads it again from the server. An invalidation that arrives be
 - **SQL Server** and **Oracle** return the source their author wrote for a function, a procedure or a trigger, as `CREATE OR ALTER` and `CREATE OR REPLACE`, so it can be changed and run again; a source the server hides (encrypted, or not visible to the login) is said so;
 - **other Drivers**, and these two for the other objects, load the object definition from the server catalogs and generate its `CREATE` script with the Dialect's DDL generator (PostgreSQL reads view, index and trigger definitions through `pg_get_viewdef`, `pg_get_indexdef` and `pg_get_triggerdef`).
 
-A `CREATE TABLE` is shown with one column or constraint per line, split at top-level commas with the Driver's lexer so quoted text and nested expressions stay intact. The tab's toolbar offers **Open in new editor tab** (an Editor tab named `<name>.sql`), **Copy** ("DDL copied") and **Reload DDL**; a failure shows its message, or "The DDL could not be written".
+A `CREATE TABLE` is shown with one column or constraint per line, split at top-level commas with the Driver's lexer so quoted text and nested expressions stay intact. The tab's toolbar offers **Open in new editor tab** (an Editor tab named `<name>.sql`), **Copy** ("DDL copied") and **Refresh**; a failure shows "Could not read the DDL of <name>", its message (or "The DDL could not be written") and **Retry**.
 
 ### Generate SQL
 

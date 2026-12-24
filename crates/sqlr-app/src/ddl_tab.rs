@@ -167,28 +167,31 @@ impl DdlTab {
                 ui.set_min_size(ui.available_size());
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = Spacing::S;
-                    ui.label(RichText::new("Read-only").small().color(palette.text_muted));
                     let ready = match &self.state {
                         DdlState::Ready(text) => Some(text.clone()),
                         _ => None,
                     };
                     let enabled = ready.is_some();
-                    if ui
-                        .add_enabled(enabled, egui::Button::new("Open in new editor tab"))
+                    if icons::button(ui, enabled, icons::SQL, None, "Open in new editor tab")
                         .clicked()
                         && let Some(text) = &ready
                     {
                         action = Some(DdlAction::OpenInEditor(text.clone()));
                     }
-                    if ui.add_enabled(enabled, egui::Button::new("Copy")).clicked()
+                    if icons::button(ui, enabled, icons::COPY, None, "Copy").clicked()
                         && let Some(text) = ready
                     {
                         ui.ctx().copy_text(text);
                         action = Some(DdlAction::Copied);
                     }
-                    if icons::icon_button(ui, icons::REFRESH, None, "Reload DDL").clicked() {
+                    let idle = self.state != DdlState::Loading;
+                    if icons::button(ui, idle, icons::REFRESH, None, "Refresh")
+                        .on_hover_text("Read the DDL again")
+                        .clicked()
+                    {
                         action = Some(DdlAction::Reload);
                     }
+                    ui.label(RichText::new("Read-only").color(palette.text_muted));
                 });
                 ui.add_space(Spacing::S);
                 match &self.state {
@@ -199,7 +202,10 @@ impl DdlTab {
                         });
                     }
                     DdlState::Failed(message) => {
-                        ui.colored_label(palette.error, message);
+                        let title = format!("Could not read the DDL of {}", self.node.name);
+                        if sqlr_ui::empty_state(ui, &title, message, Some("Retry")) {
+                            action = Some(DdlAction::Reload);
+                        }
                     }
                     DdlState::Ready(text) => {
                         let height = ui.available_height();
@@ -291,6 +297,32 @@ mod tests {
             has_children: true,
             detail: None,
         }
+    }
+
+    #[test]
+    fn a_failed_ddl_can_be_tried_again() {
+        use egui_kittest::kittest::Queryable;
+        let (app, _dir) = crate::palette::tests::bare_app();
+        let mut tab = DdlTab {
+            conn: "c1".into(),
+            node: table_node(),
+            database: None,
+            state: DdlState::Failed("table t not found".into()),
+            job: None,
+            formatted: false,
+        };
+        let mut h = egui_kittest::Harness::new_ui_state(
+            |ui, action: &mut Option<DdlAction>| {
+                let done = tab.show(ui, &app.engine, &SqlSyntax::ansi());
+                *action = action.take().or(done);
+            },
+            None,
+        );
+        h.get_by_label("Could not read the DDL of t");
+        h.get_by_label("table t not found");
+        h.get_by_label("Retry").click();
+        h.run_steps(3);
+        assert_eq!(*h.state(), Some(DdlAction::Reload));
     }
 
     #[test]
