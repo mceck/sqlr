@@ -15,9 +15,8 @@ use crate::transaction::TxLine;
 
 const PRESETS: [usize; 5] = [100, 200, 500, 1000, 5000];
 /// Appended to a result whose stream ended before its last row, so its row count is not
-/// mistaken for the query's total.
-const CUT_SHORT: &str =
-    " · stopped early: another query ran on this connection or it closed — re-run to continue";
+/// mistaken for the query's total; "Run again" next to it says why and reads the rest.
+const CUT_SHORT: &str = " · stopped early";
 
 /// What the status bar shows of one result, copied out of the result lock.
 #[derive(Clone, Debug, PartialEq)]
@@ -127,6 +126,8 @@ pub struct McpView {
 pub enum StatusAction {
     SetPageSize(usize),
     FetchAll,
+    /// Run the statement of a Result that stopped early again.
+    RunAgain,
     /// Cancel the running job.
     CancelJob,
     OpenAgents,
@@ -261,6 +262,17 @@ fn left_group(
             if all.clicked() {
                 *action = Some(StatusAction::FetchAll);
             }
+        }
+        if view.info.is_some_and(|i| i.cut_short)
+            && ui
+                .button("Run again")
+                .on_hover_text(
+                    "Another statement ran on this connection, so the remaining rows can no \
+                     longer be read. Run the query again to load them.",
+                )
+                .clicked()
+        {
+            *action = Some(StatusAction::RunAgain);
         }
     }
     if let Some(job) = view.job
@@ -488,11 +500,7 @@ mod tests {
             cut_short: true,
             ..info(QueryStatus::Ready { more: false }, 500, None)
         };
-        assert_eq!(
-            cut.summary(),
-            "500 rows · 42 ms · stopped early: another query ran on this connection or it \
-             closed — re-run to continue"
-        );
+        assert_eq!(cut.summary(), "500 rows · 42 ms · stopped early");
         assert!(!cut.more_available());
     }
 }

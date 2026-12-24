@@ -195,3 +195,20 @@ fn object_structure_has_a_secondary_keyboard_action() {
         "EditChosen(0)"
     );
 }
+
+/// The popup remembers its last size: a list that was short must grow back.
+#[test]
+fn the_list_grows_back_after_a_narrow_search() {
+    let items: Vec<PaletteItem> = (0..12)
+        .map(|i| item(&format!("public.table_{i:02}"), PaletteGroup::Object, true))
+        .collect();
+    let mut h = harness(items);
+    open(&mut h, PaletteMode::Objects);
+    type_text(&mut h, "table_11");
+    h.run_steps(3);
+    h.state_mut().state.query.clear();
+    h.run_steps(5);
+    let last = h.get_by_label_contains("public.table_11").rect();
+    let area = h.ctx.memory(|m| m.area_rect(egui::Id::new("sqlr_palette")));
+    assert!(area.unwrap().contains_rect(last), "{last:?} in {area:?}");
+}

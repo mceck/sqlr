@@ -1,5 +1,5 @@
-//! The status bar at the bottom of a result: the pending changes with Preview, Apply and
-//! Discard, "Add row", and Export on the right; or, for a result that cannot be edited, the
+//! The status bar at the bottom of a result: "Add row", the pending changes with Preview,
+//! Apply and Discard, and Export on the right; or, for a result that cannot be edited, the
 //! one line that says why.
 
 use egui::{Align, Layout, Margin, RichText, Stroke};
@@ -36,6 +36,8 @@ pub struct ResultBarView<'a> {
     pub exportable: bool,
     /// Why the result cannot be edited, when it cannot.
     pub read_only: Option<&'a str>,
+    /// The rows come from a table the user can open to edit them there.
+    pub can_open_table: bool,
 }
 
 /// The frame of a result bar: the panel fill, with no vertical margin so the bar sits at
@@ -51,7 +53,7 @@ pub fn result_bar_frame(ctx: &egui::Context) -> egui::Frame {
         })
 }
 
-/// The pending changes with their actions, "Add row", and Export on the right. The buttons
+/// "Add row", the pending changes with their actions, and Export on the right. The buttons
 /// are disabled while a changeset is being applied or when nothing is pending. A read-only
 /// result shows the reason instead of the edit actions.
 pub fn result_bar(ui: &mut egui::Ui, view: &ResultBarView<'_>) -> Option<ResultBarAction> {
@@ -68,11 +70,26 @@ pub fn result_bar(ui: &mut egui::Ui, view: &ResultBarView<'_>) -> Option<ResultB
                 .truncate(),
             )
             .on_hover_text(reason);
-            if ui.link("Open table to edit").clicked() {
+            if view.can_open_table && ui.link("Open table to edit").clicked() {
                 action = Some(ResultBarAction::OpenTable);
             }
         } else {
             ui.label(RichText::new("Table data").color(palette.text_muted));
+            // Before the pending changes, so it stays under the pointer when they appear.
+            if view.editable {
+                let add = icons::button(
+                    ui,
+                    !view.applying,
+                    icons::ADD,
+                    Some(palette.success),
+                    "Add row",
+                )
+                .on_hover_text("Append a row of defaults to the pending changes");
+                if add.clicked() {
+                    action = Some(ResultBarAction::AddRow);
+                }
+                icons::toolbar_divider(ui);
+            }
             let text = match view.pending {
                 0 => "No pending changes".to_string(),
                 1 => "1 pending change".to_string(),
@@ -125,20 +142,6 @@ pub fn result_bar(ui: &mut egui::Ui, view: &ResultBarView<'_>) -> Option<ResultB
                     {
                         action = Some(ResultBarAction::Changes(changes));
                     }
-                }
-            }
-            if view.editable {
-                icons::toolbar_divider(ui);
-                let add = icons::button(
-                    ui,
-                    !view.applying,
-                    icons::ADD,
-                    Some(palette.success),
-                    "Add row",
-                )
-                .on_hover_text("Append a row of defaults to the pending changes");
-                if add.clicked() {
-                    action = Some(ResultBarAction::AddRow);
                 }
             }
         }

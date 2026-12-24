@@ -1919,6 +1919,85 @@ fn a_failed_server_filter_keeps_the_previous_result_and_shows_the_error() {
     );
 }
 
+/// The WHERE field above the grid, by its place: it has only a hint.
+fn filter_rows(h: &mut Harness<'static, SqlrApp>, condition: &str) {
+    h.get_all(
+        egui_kittest::kittest::By::new()
+            .role(egui::accesskit::Role::TextInput)
+            .value(""),
+    )
+    .last()
+    .expect("the WHERE field")
+    .click();
+    h.run_steps(2);
+    h.event(egui::Event::Text(condition.into()));
+    h.run_steps(2);
+    press(h, Modifiers::NONE, Key::Enter);
+}
+
+#[test]
+fn a_filter_keeps_the_sort_and_the_focus() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = harness_with_script(&dir, orders_table_script());
+    expand_to_orders(&mut h);
+    double_click(&mut h, "orders");
+    wait_for_label(&mut h, "20");
+    // Every row is here, so the header sorts them without asking the server.
+    h.get_by_label("total").click();
+    h.run_steps(5);
+    filter_rows(&mut h, "id > 0");
+    step_until(&mut h, "the filtered and sorted query", |_| {
+        driver
+            .executed()
+            .iter()
+            .any(|s| s.contains("id > 0") && s.contains("ORDER BY") && s.contains("total"))
+    });
+    h.run_steps(10);
+    // The field is still the one being typed in.
+    h.event(egui::Event::Text(" AND id < 9".into()));
+    h.run_steps(3);
+    assert!(h.query_all_by_value("id > 0 AND id < 9").next().is_some());
+}
+
+#[test]
+fn a_failed_filter_leaves_the_caret_in_the_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_script(
+        &dir,
+        FakeScript {
+            fail_matching: Some("boom".into()),
+            ..orders_table_script()
+        },
+    );
+    expand_to_orders(&mut h);
+    double_click(&mut h, "orders");
+    wait_for_label(&mut h, "20");
+    filter_rows(&mut h, "boom");
+    wait_for_label(&mut h, "Remove filter");
+    h.event(egui::Event::Text("s".into()));
+    h.run_steps(3);
+    assert!(h.query_all_by_value("booms").next().is_some());
+}
+
+#[test]
+fn undoing_the_edit_that_failed_drops_its_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_script(
+        &dir,
+        FakeScript {
+            fail_matching: Some("UPDATE".into()),
+            ..orders_table_script()
+        },
+    );
+    type_total(&mut h, true);
+    press(&mut h, Modifiers::COMMAND, Key::S);
+    wait_for_label(&mut h, "Nothing was applied");
+    press(&mut h, Modifiers::COMMAND, Key::Z);
+    wait_for_label(&mut h, "No pending changes");
+    h.run_steps(3);
+    assert!(h.query_by_label("Nothing was applied").is_none());
+}
+
 #[test]
 fn server_filter_reruns_the_statement() {
     let dir = tempfile::tempdir().unwrap();

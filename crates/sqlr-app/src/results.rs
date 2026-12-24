@@ -524,6 +524,7 @@ impl SqlrApp {
         }) else {
             return;
         };
+        let local_order = t.grids.get(&q).map(|g| g.sort.clone()).unwrap_or_default();
         let mut view = t.server.clone().unwrap_or(ServerView {
             base: sql,
             ..ServerView::default()
@@ -534,8 +535,15 @@ impl SqlrApp {
                 .filter_map(|(c, desc)| Some((*c, names.get(*c)?.clone(), *desc)))
                 .collect();
         }
+        let typed = filter.is_some();
         if let Some(filter) = filter {
             view.filter = filter;
+            // A complete Result is sorted by the grid alone: the server has to sort the
+            // filtered one the same way.
+            view.order = local_order
+                .iter()
+                .filter_map(|(c, desc)| Some((*c, names.get(*c)?.clone(), *desc)))
+                .collect();
         }
         let mut sql = view.base.clone();
         if !view.filter.is_empty() {
@@ -546,7 +554,7 @@ impl SqlrApp {
                 view.order.iter().map(|(_, n, d)| (n.clone(), *d)).collect();
             sql = dialect.wrap_order(&sql, &order);
         }
-        t.start_rerun(engine, &conn, sql, view);
+        t.start_rerun(engine, &conn, sql, view, typed);
     }
 
     fn copy_request(&mut self, tab: u64, q: QueryId, format: CopyFormat) {

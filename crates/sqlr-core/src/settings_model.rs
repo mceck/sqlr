@@ -630,7 +630,7 @@ fn build_defs() -> Vec<SettingDef> {
             "editor.completion_auto_open",
             "Editor",
             "Open completion while typing",
-            "Choose which suggestions appear while you type.",
+            "Suggest names and keywords while you type. When off, the Complete shortcut opens the list.",
             &["autocomplete", "suggestions"],
             K::Bool,
             V::Bool(true),
@@ -640,7 +640,7 @@ fn build_defs() -> Vec<SettingDef> {
             "editor.completion_delay_ms",
             "Editor",
             "Completion delay (ms)",
-            "Suggest names from the active database catalog.",
+            "How long to wait after a key before the suggestions open; 0 opens them at once.",
             &["autocomplete", "suggestions"],
             K::Int { min: 0, max: 2000 },
             V::Int(0),
@@ -650,7 +650,7 @@ fn build_defs() -> Vec<SettingDef> {
             "editor.completion_insert_on_tab",
             "Editor",
             "Insert completion on Tab",
-            "Suggest matching SQL keywords.",
+            "Tab inserts the selected suggestion, like Enter. When off, Tab indents.",
             &["autocomplete", "suggestions"],
             K::Bool,
             V::Bool(true),
@@ -660,7 +660,7 @@ fn build_defs() -> Vec<SettingDef> {
             "editor.completion_keyword_case",
             "Editor",
             "Completion keyword case",
-            "Suggest common SQL functions.",
+            "How a suggested keyword is written; Preserve keeps it as listed.",
             &["autocomplete", "suggestions"],
             K::Choice(&[
                 ("upper", "UPPER"),
@@ -674,7 +674,7 @@ fn build_defs() -> Vec<SettingDef> {
             "formatter.keyword_case",
             "Editor",
             "SQL keyword case",
-            "Configure SQL formatting.",
+            "How Format writes the SQL keywords.",
             &["format", "sql"],
             K::Choice(&[
                 ("upper", "UPPER"),
@@ -688,7 +688,7 @@ fn build_defs() -> Vec<SettingDef> {
             "formatter.indent",
             "Editor",
             "SQL indentation",
-            "Configure SQL formatting.",
+            "What Format indents each level with.",
             &["format", "sql"],
             K::Choice(&[("2", "2 spaces"), ("4", "4 spaces"), ("tabs", "Tabs")]),
             V::Choice("4".into()),
@@ -698,7 +698,7 @@ fn build_defs() -> Vec<SettingDef> {
             "formatter.max_line",
             "Editor",
             "SQL maximum line length",
-            "Configure SQL formatting.",
+            "Format breaks a line that would grow longer than this many characters.",
             &["format", "sql"],
             K::Int { min: 20, max: 1000 },
             V::Int(100),
@@ -708,7 +708,7 @@ fn build_defs() -> Vec<SettingDef> {
             "formatter.comma_first",
             "Editor",
             "Commas at start of line",
-            "Configure SQL formatting.",
+            "Format puts the comma before a column instead of after it.",
             &["format", "sql"],
             K::Bool,
             V::Bool(false),
@@ -718,7 +718,7 @@ fn build_defs() -> Vec<SettingDef> {
             "formatter.break_before_and_or",
             "Editor",
             "Newline before AND and OR",
-            "Configure SQL formatting.",
+            "Format starts a new line at each AND and OR of a condition.",
             &["format", "sql"],
             K::Bool,
             V::Bool(true),
@@ -728,7 +728,7 @@ fn build_defs() -> Vec<SettingDef> {
             "formatter.blank_line_between_statements",
             "Editor",
             "Blank line between statements",
-            "Configure SQL formatting.",
+            "Format leaves an empty line between two statements.",
             &["format", "sql"],
             K::Bool,
             V::Bool(true),
@@ -770,8 +770,8 @@ fn build_defs() -> Vec<SettingDef> {
         def(
             "grid.row_cap",
             "Result grid",
-            "Maximum rows when loading all results",
-            "\"Fetch all\" stops at this many rows; 0 means no cap.",
+            "Row limit of \"Load all rows\"",
+            "Loading all rows stops at this many; 0 is no limit.",
             &["limit", "maximum", "rows"],
             K::Int {
                 min: 0,
@@ -784,7 +784,7 @@ fn build_defs() -> Vec<SettingDef> {
             "grid.result_memory_mib",
             "Result grid",
             "Memory per result",
-            "Keep SQL result buffers in memory up to this budget, then spill older chunks to temporary files; 0 means no limit.",
+            "Keep SQL result buffers in memory up to this budget, then move the older rows to temporary files; 0 is no limit.",
             &["ram", "memory", "limit"],
             K::Int {
                 min: 0,
@@ -797,7 +797,7 @@ fn build_defs() -> Vec<SettingDef> {
             "grid.total_memory_mib",
             "Result grid",
             "Memory for all results",
-            "The combined memory budget of SQL result buffers; older results spill to temporary files when needed. 0 means no limit.",
+            "The combined memory budget of SQL result buffers; older results move to temporary files when needed; 0 is no limit.",
             &["ram", "memory", "limit", "tabs"],
             K::Int {
                 min: 0,
@@ -1061,7 +1061,7 @@ fn build_defs() -> Vec<SettingDef> {
             "drivers.postgres.application_name",
             "Drivers",
             "Application name",
-            "Sets `application_name` for each session; empty keeps the server default.",
+            "Sets application_name for each session; empty keeps the server default.",
             &["property", "connection"],
             K::Text,
             text(""),
@@ -1071,7 +1071,7 @@ fn build_defs() -> Vec<SettingDef> {
             "drivers.postgres.options",
             "Drivers",
             "Startup options",
-            "Sets `options` for each session; empty keeps the server default.",
+            "Sets options for each session; empty keeps the server default.",
             &["property", "connection"],
             K::Text,
             text(""),
@@ -1081,7 +1081,7 @@ fn build_defs() -> Vec<SettingDef> {
             "drivers.postgres.statement_timeout",
             "Drivers",
             "Statement timeout",
-            "Sets `statement_timeout` for each session; empty keeps the server default.",
+            "Sets statement_timeout for each session; empty keeps the server default.",
             &["property", "connection"],
             K::Text,
             text(""),
@@ -1091,7 +1091,7 @@ fn build_defs() -> Vec<SettingDef> {
             "drivers.postgres.search_path",
             "Drivers",
             "Search path",
-            "Sets `search_path` for each session; empty keeps the server default.",
+            "Sets search_path for each session; empty keeps the server default.",
             &["property", "connection"],
             K::Text,
             text(""),
@@ -1101,7 +1101,7 @@ fn build_defs() -> Vec<SettingDef> {
             "drivers.mysql.sql_mode",
             "Drivers",
             "SQL mode",
-            "Sets `sql_mode` for each session; empty keeps the server default.",
+            "Sets sql_mode for each session; empty keeps the server default.",
             &["property", "connection"],
             K::Text,
             text(""),
@@ -1111,7 +1111,7 @@ fn build_defs() -> Vec<SettingDef> {
             "drivers.mysql.time_zone",
             "Drivers",
             "Time zone",
-            "Sets `time_zone` for each session; empty keeps the server default.",
+            "Sets time_zone for each session; empty keeps the server default.",
             &["property", "connection"],
             K::Text,
             text(""),
@@ -1121,7 +1121,7 @@ fn build_defs() -> Vec<SettingDef> {
             "drivers.mysql.wait_timeout",
             "Drivers",
             "Idle timeout (s)",
-            "Sets `wait_timeout` for each session; empty keeps the server default.",
+            "Sets wait_timeout for each session; empty keeps the server default.",
             &["property", "connection"],
             K::Text,
             text(""),
@@ -1131,7 +1131,7 @@ fn build_defs() -> Vec<SettingDef> {
             "drivers.sqlite.foreign_keys",
             "Drivers",
             "Foreign keys",
-            "Sets `foreign_keys` for each session; empty keeps the server default.",
+            "Sets foreign_keys for each session; empty keeps SQLite's default.",
             &["property", "connection"],
             K::Text,
             text(""),
@@ -1141,7 +1141,7 @@ fn build_defs() -> Vec<SettingDef> {
             "drivers.sqlite.journal_mode",
             "Drivers",
             "Journal mode",
-            "Sets `journal_mode` for each session; empty keeps the server default.",
+            "Sets journal_mode for each session; empty keeps SQLite's default.",
             &["property", "connection"],
             K::Text,
             text(""),
@@ -1151,7 +1151,7 @@ fn build_defs() -> Vec<SettingDef> {
             "drivers.sqlite.busy_timeout",
             "Drivers",
             "Busy timeout (ms)",
-            "Sets `busy_timeout` for each session; empty keeps the server default.",
+            "Sets busy_timeout for each session; empty keeps SQLite's default.",
             &["property", "connection"],
             K::Text,
             text(""),
@@ -1161,7 +1161,7 @@ fn build_defs() -> Vec<SettingDef> {
             "drivers.sqlite.cache_size",
             "Drivers",
             "Cache size",
-            "Sets `cache_size` for each session; empty keeps the server default.",
+            "Sets cache_size for each session; empty keeps SQLite's default.",
             &["property", "connection"],
             K::Text,
             text(""),
@@ -1198,6 +1198,23 @@ mod tests {
             }
             // The stored form reads back as the same value.
             assert_eq!(d.from_json(&d.default.to_json()), Some(d.default.clone()));
+        }
+    }
+
+    #[test]
+    fn every_setting_explains_itself_in_plain_words() {
+        let mut seen = std::collections::HashMap::new();
+        for d in setting_defs() {
+            assert!(!d.description.contains('`'), "{} shows a backtick", d.id);
+            // A switch carries its own label; the others share a column of this width.
+            let fits = d.kind == SettingKind::Bool || d.label.chars().count() <= 34;
+            assert!(fits, "{}: {} is cut", d.id, d.label);
+            if let Some(other) = seen.insert(d.description, d.id) {
+                panic!("{} and {other} have one description", d.id);
+            }
+            if d.id.starts_with("drivers.sqlite") {
+                assert!(!d.description.contains("server"), "{}", d.id);
+            }
         }
     }
 

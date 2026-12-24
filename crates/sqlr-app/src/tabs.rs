@@ -206,6 +206,8 @@ pub struct ServerView {
 pub struct PendingRerun {
     pub q: QueryId,
     pub view: ServerView,
+    /// It came from the WHERE field, which keeps the keyboard.
+    pub typed: bool,
 }
 
 pub struct QueryTab {
@@ -488,14 +490,22 @@ impl QueryTab {
     }
 
     /// Runs a server-side sort or filter (`sql`) while the current Result stays shown.
-    pub fn start_rerun(&mut self, engine: &Engine, conn: &str, sql: String, view: ServerView) {
+    /// `typed`: it was asked for in the WHERE field, which keeps the keyboard.
+    pub fn start_rerun(
+        &mut self,
+        engine: &Engine,
+        conn: &str,
+        sql: String,
+        view: ServerView,
+        typed: bool,
+    ) {
         if let Some(previous) = self.rerun.take() {
             engine.close_result(previous.q);
         }
         self.filter_error = None;
         let key = self.session(engine, conn);
         let q = engine.execute_in(&key, self.database.as_deref(), sql, self.page_size);
-        self.rerun = Some(PendingRerun { q, view });
+        self.rerun = Some(PendingRerun { q, view, typed });
     }
 
     /// Swaps in the server-side sort or filter once its first page arrived, or keeps the
@@ -527,6 +537,7 @@ impl QueryTab {
                     origin: None,
                 });
                 let grid = self.grids.entry(rerun.q).or_default();
+                grid.refocus_filter = rerun.typed;
                 grid.sort = rerun.view.order.iter().map(|(c, _, d)| (*c, *d)).collect();
                 grid.where_filter = rerun.view.filter.clone();
                 self.server = Some(rerun.view);
@@ -1695,7 +1706,16 @@ fn result_view(
                         });
                     }
                 }
-                if let Some(failure) = &edit.failed {
+                // Undoing the edits that failed leaves nothing the error is about.
+                let pending = tab
+                    .grids
+                    .get(&q)
+                    .and_then(|g| g.edits.as_ref())
+                    .is_some_and(|e| e.pending() > 0);
+                if !pending && let Some(edit) = tab.edits.get_mut(&q) {
+                    edit.failed = None;
+                }
+                if let Some(failure) = edit.failed.as_ref().filter(|_| pending) {
                     apply_failure_strip(ui, tab, cx, q, failure);
                 }
                 let grid = tab.grids.entry(q).or_default();
@@ -1710,6 +1730,7 @@ fn result_view(
                         .is_none()
                         .then_some(edit.read_only.as_deref())
                         .flatten(),
+                    can_open_table: edit.table.is_some(),
                 };
                 let bar = egui::Panel::bottom(egui::Id::new(("result_bar", tab.key, q)))
                     .exact_size(Spacing::STATUS)

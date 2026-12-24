@@ -533,6 +533,11 @@ impl EditorState {
         self.popup.is_open()
     }
 
+    /// Where the completion popup was drawn, while it is open.
+    pub fn completion_rect(&self) -> Option<egui::Rect> {
+        self.popup.rect()
+    }
+
     /// Whether Esc has something to dismiss here: the completion popup, the find bar, a
     /// selection or extra carets.
     pub fn escape_would_clear(&self) -> bool {

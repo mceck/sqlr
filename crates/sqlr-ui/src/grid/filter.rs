@@ -103,6 +103,7 @@ pub(crate) fn bar(ui: &mut egui::Ui, state: &mut GridState, input: &GridInput<'_
         where_filter,
         actions,
         filter_completion: completion,
+        refocus_filter: refocus,
         ..
     } = state;
 
@@ -183,6 +184,10 @@ pub(crate) fn bar(ui: &mut egui::Ui, state: &mut GridState, input: &GridInput<'_
         .inner;
 
     let run = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    if run || std::mem::take(refocus) {
+        // The condition is often refined, or corrected after an error: keep typing.
+        field.request_focus();
+    }
     let had_focus = field.has_focus();
     if field.secondary_clicked() {
         completion.close();
@@ -281,6 +286,8 @@ fn popup(
                 let mut area = egui::ScrollArea::vertical()
                     .id_salt(id.with("rows"))
                     .max_height(VISIBLE_ROWS as f32 * row_h)
+                    // The area offers only its last height: a short list must grow back.
+                    .min_scrolled_height(VISIBLE_ROWS as f32 * row_h)
                     .auto_shrink([false, true]);
                 if std::mem::take(&mut completion.scroll_to_selected) {
                     area = area.vertical_scroll_offset(completion.top as f32 * row_h);

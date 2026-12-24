@@ -96,6 +96,9 @@ pub struct GridState {
     pub where_filter: String,
     /// The WHERE field's column completion session.
     filter_completion: filter::Completion,
+    /// Give the keyboard to the WHERE field on the next frame (the Result it filtered was
+    /// replaced by this one).
+    pub refocus_filter: bool,
     /// The rows come from no query the grid can re-run (documents, a file, a sample): no
     /// WHERE field or "Filter by this value", and a header click sorts the loaded rows.
     pub fixed_rows: bool,
@@ -969,8 +972,10 @@ pub fn data_grid(ui: &mut egui::Ui, state: &mut GridState, input: &GridInput<'_>
     let total_height = HEADER_HEIGHT + view_len as f32 * ROW_HEIGHT;
 
     area.show_viewport(ui, |ui, viewport| {
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(total_width, total_height), Sense::click_and_drag());
+        let (_, rect) = ui.allocate_space(vec2(total_width, total_height));
+        // A fixed id: an automatic one changes when a notice appears above the grid, and the
+        // grid would lose the keyboard.
+        let response = ui.interact(rect, ui.id().with("cells"), Sense::click_and_drag());
         let geo = Geometry {
             origin: rect.min,
             viewport,

@@ -898,6 +898,7 @@ fn not_editable_explains_reason() {
                     editable: true,
                     exportable: true,
                     read_only: None,
+                    can_open_table: true,
                 };
                 if let Some(a) = result_bar(ui, &view) {
                     *action = Some(a);
@@ -1399,6 +1400,7 @@ fn read_only_result_can_open_its_table() {
                     editable: false,
                     exportable: true,
                     read_only: Some("columns from several tables"),
+                    can_open_table: true,
                 },
             );
         },
@@ -1418,4 +1420,50 @@ fn selection_cells_list_source_cells_in_view_order_up_to_a_limit() {
     press(&mut h, Modifiers::SHIFT, Key::ArrowDown);
     assert_eq!(h.state().state.selection_cells(10), vec![(1, 1), (2, 1)]);
     assert_eq!(h.state().state.selection_cells(1), vec![(1, 1)]);
+}
+
+fn bar_harness(view: ResultBarView<'static>) -> Harness<'static, ResultBarView<'static>> {
+    let mut h = Harness::builder()
+        .with_size(vec2(900.0, 60.0))
+        .build_ui_state(
+            |ui, view: &mut ResultBarView<'static>| {
+                result_bar(ui, view);
+            },
+            view,
+        );
+    h.run_steps(2);
+    h
+}
+
+const BAR: ResultBarView<'static> = ResultBarView {
+    pending: 0,
+    applying: false,
+    editable: true,
+    exportable: true,
+    read_only: None,
+    can_open_table: true,
+};
+
+#[test]
+fn add_row_stays_under_the_pointer_when_changes_appear() {
+    let mut h = bar_harness(BAR);
+    let before = h.get_by_label("Add row").rect();
+    h.state_mut().pending = 3;
+    h.run_steps(2);
+    assert_eq!(h.get_by_label("Add row").rect(), before);
+    h.state_mut().applying = true;
+    h.run_steps(2);
+    assert_eq!(h.get_by_label("Add row").rect(), before);
+}
+
+#[test]
+fn a_result_of_no_table_does_not_offer_to_open_one() {
+    let h = bar_harness(ResultBarView {
+        editable: false,
+        read_only: Some("computed columns"),
+        can_open_table: false,
+        ..BAR
+    });
+    h.get_by_label("Read-only: computed columns");
+    assert!(h.query_by_label("Open table to edit").is_none());
 }

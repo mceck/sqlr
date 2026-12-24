@@ -57,6 +57,8 @@ pub(crate) fn scope_window(
 
 /// Rows shown at once.
 const VISIBLE_ROWS: usize = 10;
+const MIN_WIDTH: f32 = 280.0;
+const MAX_WIDTH: f32 = 520.0;
 
 /// The caret context at one (revision, caret).
 #[derive(Clone, Debug)]
@@ -287,6 +289,11 @@ impl CompletionPopup {
         }
     }
 
+    /// Where the popup was drawn, while it is open.
+    pub(crate) fn rect(&self) -> Option<egui::Rect> {
+        self.rect
+    }
+
     /// Draws the popup with its top left at `pos`; returns the index of a clicked item.
     pub(crate) fn show(
         &mut self,
@@ -306,7 +313,10 @@ impl CompletionPopup {
             .fixed_pos(pos)
             .show(ctx, |ui| {
                 Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_min_width(280.0);
+                    let glyph = ui.ctx().fonts_mut(|f| f.glyph_width(font, 'x'));
+                    let chars = self.items.iter().map(item_chars).max().unwrap_or(0);
+                    ui.set_width((chars as f32 * glyph + 24.0).clamp(MIN_WIDTH, MAX_WIDTH));
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                     if self.loading {
                         ui.label("Loading…");
                         return;
@@ -322,6 +332,8 @@ impl CompletionPopup {
                     let mut area = ScrollArea::vertical()
                         .id_salt(id.with("rows"))
                         .max_height(VISIBLE_ROWS as f32 * row_h)
+                        // The area offers only its last height: a short list must grow back.
+                        .min_scrolled_height(VISIBLE_ROWS as f32 * row_h)
                         .auto_shrink([false, true]);
                     if std::mem::take(&mut self.scroll_to_selected) {
                         area = area.vertical_scroll_offset(self.top as f32 * row_h);
@@ -353,6 +365,11 @@ impl CompletionPopup {
         self.rect = Some(shown.response.rect);
         clicked
     }
+}
+
+/// The characters of an item's row: badge, label and detail.
+fn item_chars(item: &CompletionItem) -> usize {
+    7 + item.label.chars().count() + item.detail.chars().count()
 }
 
 fn badge(kind: ItemKind) -> &'static str {

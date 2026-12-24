@@ -19,6 +19,11 @@ path = "tests/smoke.rs"
 name = "diagnostics"
 path = "tests/diagnostics.rs"
 
+# Not a test: runs the app offscreen from a script, for a review by hand.
+[[test]]
+name = "hands_on"
+path = "tests/hands_on.rs"
+
 # The app menu on macOS is named after the executable; call it sqlr, like the product.
 [[bin]]
 name = "sqlr"

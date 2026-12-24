@@ -33,6 +33,12 @@ pub fn definitions(extra_fallbacks: &[(&'static str, &'static [u8])]) -> FontDef
     let mut icons = proportional.clone();
     icons.insert(0, ICONS.into());
     fonts.families.insert(FontFamily::Name(ICONS.into()), icons);
+    // The monospace font lacks marks the grid draws, such as the `⏎` of a line break.
+    fonts
+        .families
+        .entry(FontFamily::Monospace)
+        .or_default()
+        .push(INTER.into());
     let mut semibold = fonts.families[&FontFamily::Proportional].clone();
     semibold.insert(0, INTER_SEMIBOLD.into());
     fonts
@@ -93,6 +99,22 @@ mod tests {
                 matches!(fonts.font_data[name].font, Cow::Borrowed(_)),
                 "{name} must be borrowed"
             );
+        }
+    }
+
+    #[test]
+    fn the_line_break_mark_of_a_cell_has_a_glyph() {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx, &[]);
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(Default::default(), |_| {});
+            out.textures_delta.clear();
+        }
+        for font in [
+            egui::FontId::monospace(13.0),
+            egui::FontId::proportional(13.0),
+        ] {
+            assert!(ctx.fonts_mut(|f| f.has_glyph(&font, '⏎')), "{font:?}");
         }
     }
 

@@ -156,7 +156,7 @@ The section groups these under Execution, Privacy and diagnostics, Operations an
 #### Result grid
 
 - Rows per fetch: 200 by default, 1 to 1,000,000.
-- Maximum rows when loading all results: 100,000 by default, 0 for no cap.
+- Row limit of "Load all rows": 100,000 by default, 0 for no limit.
 - Memory budget per Result: 128 MiB by default, global only.
 - Total memory budget: 512 MiB by default, global only.
 - Text shown for NULL: `NULL`.

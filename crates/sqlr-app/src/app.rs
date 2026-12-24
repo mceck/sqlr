@@ -1014,6 +1014,11 @@ impl SqlrApp {
                     self.engine.fetch_all(q);
                 }
             }
+            Some(StatusAction::RunAgain) => {
+                if let (Some(tab), Some(q)) = (self.active_key(), result) {
+                    self.refresh_result(tab, q);
+                }
+            }
             Some(StatusAction::CancelJob) => {
                 if let Some((_, id)) = job {
                     self.engine.cancel_job(id);

@@ -28,6 +28,10 @@ pub fn setting_editor(ui: &mut Ui, def: &SettingDef, value: &mut SettingValue) -
                 })
                 .inner
                 .changed();
+            if def.id.ends_with("memory_mib") {
+                ui.label("MiB")
+                    .on_hover_text("One mebibyte is 1,048,576 bytes");
+            }
             if limited && ui.checkbox(&mut unlimited, "No limit").changed() {
                 if unlimited {
                     ui.ctx().data_mut(|d| d.insert_temp(id, *i));
@@ -39,10 +43,6 @@ pub fn setting_editor(ui: &mut Ui, def: &SettingDef, value: &mut SettingValue) -
                         .unwrap_or_else(|| def.default.as_i64().max(1));
                 }
                 changed = true;
-            }
-            if def.id.ends_with("memory_mib") {
-                ui.label("MiB")
-                    .on_hover_text("One mebibyte is 1,048,576 bytes");
             }
         }
         (SettingKind::Float { min, max, step }, SettingValue::Float(f)) => {

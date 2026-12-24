@@ -1281,6 +1281,8 @@ fn completion_popup(
                     ScrollArea::vertical()
                         .id_salt(id.with("completion_rows"))
                         .max_height(row_height * 8.0)
+                        // The area offers only its last height: a short list must grow back.
+                        .min_scrolled_height(row_height * 8.0)
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
                             for (i, item) in items.iter().enumerate() {

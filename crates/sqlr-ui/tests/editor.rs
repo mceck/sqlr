@@ -690,6 +690,25 @@ fn insert_text_is_one_undo_group() {
     assert_eq!(text(&h), "a\nb");
 }
 
+/// The popup remembers its last size: a list that was short must grow back, and it is only
+/// as wide as what it lists.
+#[test]
+fn the_completion_popup_fits_its_items() {
+    let mut h = harness("x\n\n\n\n\n\n");
+    click_pos(&mut h, p(0, 1), Modifiers::NONE);
+    type_text(&mut h, " coal");
+    h.run_steps(3);
+    for _ in 0..3 {
+        key(&mut h, Modifiers::NONE, Key::Backspace);
+    }
+    h.run_steps(5);
+    let labels = h.state().0.completion_labels();
+    assert!(labels.len() > 5, "{labels:?}");
+    let popup = h.state().0.completion_rect().unwrap();
+    assert!(popup.height() > 120.0, "{popup:?}");
+    assert!(popup.width() < 420.0, "{popup:?}");
+}
+
 #[test]
 fn clicking_a_completion_accepts_it() {
     let mut h = harness("x\n\n\n");

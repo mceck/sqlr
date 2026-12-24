@@ -226,6 +226,8 @@ pub fn palette(
                     egui::ScrollArea::vertical()
                         .id_salt("sqlr_palette_rows")
                         .max_height(MAX_LIST_HEIGHT)
+                        // The area offers only its last height: a short list must grow back.
+                        .min_scrolled_height(MAX_LIST_HEIGHT)
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
                             // Object rows keep their groups together only unranked.

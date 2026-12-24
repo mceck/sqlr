@@ -1,0 +1,146 @@
+---
+status: in-progress
+---
+
+# Hands-on review of every feature
+
+## Specs
+
+- [Connections](../specs/connections.md)
+- [Explorer and objects](../specs/explorer-and-objects.md)
+- [Query editor](../specs/query-editor.md)
+- [Query execution](../specs/query-execution.md)
+- [Results and editing](../specs/results-and-editing.md)
+- [Data and schema tools](../specs/data-and-schema-tools.md)
+- [Settings and workspace](../specs/settings-and-workspace.md)
+- [Agents and terminal](../specs/agents-and-terminal.md)
+- [Drivers](../specs/drivers.md)
+- [Diagnostics](../specs/diagnostics.md)
+
+## Problem Statement
+
+The tests drive the app's loop but nobody had gone through every feature in the installed app, in a real window, looking for friction. This task does it and fixes what it finds.
+
+## Checklist
+
+Each line is ticked after the feature was used in the running app, not after reading its code.
+
+### Workspace
+
+- [ ] Welcome screen, empty and with recent connections
+- [ ] Toolbar, breadcrumb, status bar, toasts
+- [ ] Tabs: open, close, reorder, split, reopen, close all
+- [ ] Session restore after quitting
+- [ ] Command palette and Go to a table
+- [ ] Native menu bar
+- [ ] Narrow window and UI scale
+- [ ] Light theme
+
+### Connections
+
+- [ ] New connection: form, URL, test, save, save and connect
+- [ ] Edit, duplicate, delete, copy URL
+- [ ] Folders, order, drag
+- [ ] Failed connection and wrong password
+- [ ] Demo database
+- [ ] Import and export of connections
+- [ ] Profiles
+
+### Explorer and objects
+
+- [ ] Tree, filter, refresh, keyboard
+- [ ] Context menus of connection, schema, folder, table, view, index
+- [ ] Table editor: columns, keys, indexes, preview, apply
+- [ ] Create, rename, truncate, drop
+- [ ] DDL viewer and Generate SQL
+
+### Query
+
+- [ ] Typing, completion, format, comment, find and replace, multiple cursors
+- [ ] Run statement, selection, script; stop
+- [ ] Errors and their position
+- [ ] Commit modes, transaction, savepoints
+- [ ] Confirmations and read-only
+- [ ] History and snippets
+- [ ] Explain and Explain Analyze
+
+### Results
+
+- [ ] Paging, fetch all, sort, filter
+- [ ] Selection, copy, copy as, paste
+- [ ] Inline edit, add, delete, undo, apply, conflict
+- [ ] Value panel
+- [ ] Export
+
+### Tools
+
+- [ ] Import a file
+- [ ] Transfer
+- [ ] Generate data
+- [ ] Compare schemas
+- [ ] ER diagram
+- [ ] Dump and restore
+- [ ] Operations panel
+- [ ] Administration: sessions, users, server properties
+
+### Settings and help
+
+- [ ] Every Settings section, search, levels
+- [ ] Keymap
+- [ ] Shortcuts window, About, updates
+- [ ] Driver Manager
+- [ ] Diagnostics and report
+- [ ] Terminal
+- [ ] Agents (MCP)
+
+### Other databases (Docker services)
+
+Each one with the features only that driver has.
+
+- [ ] PostgreSQL
+- [ ] MySQL and MariaDB
+- [ ] SQL Server
+- [ ] Oracle
+- [ ] ClickHouse
+- [ ] MongoDB (sidecar)
+- [ ] Redis
+- [ ] Elasticsearch
+- [ ] DuckDB (sidecar)
+- [ ] Snowflake and SAP HANA: the forms only, there is no server to test against
+
+## Findings
+
+Ticked when fixed.
+
+- [x] A SQLite result with rows left locks the file: a change from another tab waits 5 s and fails with "database is locked".
+- [x] A line break in a grid cell shows as an empty box: the font has no `⏎`.
+- [x] "Add row" moves when pending changes appear, and another button takes its place under the pointer.
+- [x] A failed Apply or filter ends paging of the result that stays on screen.
+- [x] The Apply error stays after the edit that caused it was undone.
+- [x] Settings › Editor: descriptions that belong to other settings, one text for every formatter setting.
+- [x] Settings: the unit after the "No limit" checkbox, a truncated label, "0 means no cap" next to a checkbox.
+- [x] Driver settings show literal backticks; SQLite speaks of a "server default".
+- [ ] The toolbar cuts the connection name with free space next to it.
+- [ ] Welcome: "More databases…" is cut at 1280 px.
+- [ ] The only schema of a new connection stays collapsed; the toolbar says "No connection" while one is selected.
+- [ ] Accessibility: unnamed form fields, checkboxes and colour dots; dock tabs missing from the tree.
+- [ ] Transfer says "Reading the source preview…" while it shows "Load preview".
+- [ ] Operations entries do not say what the operation was.
+- [x] "Go to a table" and completion show fewer rows than they found; completion is too wide.
+- [ ] Import says "Map at least one column" while the columns load.
+- [x] The filter bar loses the focus after Enter, also when the filter failed.
+- [x] Applying a filter drops the sort.
+- [ ] A script with a failed statement looks successful.
+- [ ] Output, Messages and "N rows affected" have no left margin.
+- [ ] The find bar has no match count and no close button.
+- [ ] The error mark stays after the failing line changed.
+- [ ] The editor's context menu has no "Run statement"; Cut and Copy are enabled without a selection.
+- [x] "Open table to edit" for a result that comes from no table.
+- [ ] Tab context menu: odd order, "Eject" is unclear, no "Close others".
+- [ ] Running without a connection only shows a toast instead of offering the choice.
+- [ ] Commit-mode menu: names and descriptions are misaligned.
+- [ ] A right-click on a column header opens the menu of the selected cell.
+- [ ] "Revert selected cells" is enabled with nothing to revert.
+- [ ] The value panel does not offer JSON for JSON kept in a text column.
+- [ ] Smaller: snippets search alignment, "No saved connections yet." above "New connection", form field widths, "New query tab" and "New editor tab", "Test connection" with required fields empty.
+- [x] A notice above the grid took the keyboard from it: ⌘Z did nothing after a failed Apply.
