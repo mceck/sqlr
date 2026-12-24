@@ -376,16 +376,19 @@ pub fn key_browser(
         .max_height(height)
         .show_rows(ui, Spacing::ROW_TREE, visible.len(), |ui, range| {
             if keys.is_empty() && !loading {
-                theme::hint(
-                    ui,
-                    if more {
-                        "No key found so far. Load more goes on searching."
-                    } else if state.pattern.trim().is_empty() {
-                        "This database has no keys."
-                    } else {
-                        "No key matches the filter."
-                    },
-                );
+                let typed = state.pattern.trim();
+                let text = if more {
+                    "No key found so far. Load more goes on searching.".to_string()
+                } else if typed.is_empty() {
+                    "This database has no keys.".into()
+                } else if typed.contains(['*', '?', '[']) {
+                    "No key matches the filter.".into()
+                } else {
+                    format!(
+                        "No key starts with \"{typed}\". *{typed}* looks for it anywhere in the name."
+                    )
+                };
+                theme::hint(ui, &text);
             }
             if let Some(row) = walked {
                 let step = Spacing::ROW_TREE + ui.spacing().item_spacing.y;

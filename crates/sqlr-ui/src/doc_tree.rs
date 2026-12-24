@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use egui::{RichText, Sense, WidgetInfo, WidgetType, vec2};
-use sqlr_core::{DocChunk, DocValue, Value, doc_field_value};
+use sqlr_core::{DocChunk, DocValue, Value, counted, doc_field_value};
 
 use crate::theme::{self, Spacing, icons, menu};
 
@@ -131,8 +131,8 @@ fn path_text(path: &[Seg]) -> String {
 /// relaxed JSON (cut).
 pub(crate) fn value_line(v: &DocValue) -> String {
     match v {
-        DocValue::Document(f) => format!("{{ {} fields }}", f.len()),
-        DocValue::Array(items) => format!("[ {} items ]", items.len()),
+        DocValue::Document(f) => format!("{{ {} }}", counted(f.len(), "field")),
+        DocValue::Array(items) => format!("[ {} ]", counted(items.len(), "item")),
         other => {
             // The row names the type: `{"$oid": …}` around the value would only hide it.
             let text = match other {
@@ -160,9 +160,10 @@ fn summary(doc: &DocValue) -> String {
         DocValue::Document(f) => f.len(),
         _ => 0,
     };
+    let fields = counted(n, "field");
     match doc.get("_id") {
-        Some(id) => format!("_id: {} · {n} fields", value_line(id)),
-        None => format!("{n} fields"),
+        Some(id) => format!("_id: {} · {fields}", value_line(id)),
+        None => fields,
     }
 }
 
@@ -387,5 +388,14 @@ mod tests {
         ] {
             assert_eq!(value_line(&value), text);
         }
+    }
+
+    #[test]
+    fn one_field_and_one_item_are_singular() {
+        let doc = DocValue::Document(vec![("_id".into(), DocValue::Int32(7))]);
+        assert_eq!(value_line(&doc), "{ 1 field }");
+        assert_eq!(summary(&doc), "_id: 7 · 1 field");
+        assert_eq!(value_line(&DocValue::Array(vec![doc])), "[ 1 item ]");
+        assert_eq!(value_line(&DocValue::Array(vec![])), "[ 0 items ]");
     }
 }

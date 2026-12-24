@@ -249,14 +249,16 @@ fn field(
     response
 }
 
-fn unit_of(ty: &KeyType) -> &'static str {
+/// How long a value is, in what its type is made of.
+fn length_text(ty: &KeyType, n: u64) -> String {
     match ty {
-        KeyType::String => "bytes",
-        KeyType::Hash => "fields",
-        KeyType::List => "items",
-        KeyType::Set | KeyType::ZSet => "members",
-        KeyType::Stream => "entries",
-        KeyType::Json | KeyType::Other(_) => "",
+        KeyType::String => sqlr_core::counted(n, "byte"),
+        KeyType::Hash => sqlr_core::counted(n, "field"),
+        KeyType::List => sqlr_core::counted(n, "item"),
+        KeyType::Set | KeyType::ZSet => sqlr_core::counted(n, "member"),
+        KeyType::Stream if n == 1 => "1 entry".into(),
+        KeyType::Stream => format!("{n} entries"),
+        KeyType::Json | KeyType::Other(_) => n.to_string(),
     }
 }
 
@@ -328,14 +330,8 @@ fn header(
     ui.horizontal_wrapped(|ui| {
         type_badge(ui, &key.ty);
         if let Some(n) = key.length {
-            let unit = unit_of(&key.ty);
-            let unit = if n == 1 && unit != "bytes" {
-                unit.trim_end_matches('s')
-            } else {
-                unit
-            };
             ui.label(
-                RichText::new(format!("{n} {unit}"))
+                RichText::new(length_text(&key.ty, n))
                     .small()
                     .color(p.text_muted),
             );
@@ -1267,5 +1263,13 @@ mod tests {
         assert!(editable(b"text").is_ok());
         assert!(editable(&[0xff]).is_err());
         assert!(editable(&vec![b'x'; CELL_EDIT_MAX + 1]).is_err());
+    }
+
+    #[test]
+    fn a_length_of_one_is_singular() {
+        assert_eq!(length_text(&KeyType::String, 1), "1 byte");
+        assert_eq!(length_text(&KeyType::Stream, 1), "1 entry");
+        assert_eq!(length_text(&KeyType::Stream, 2), "2 entries");
+        assert_eq!(length_text(&KeyType::Hash, 3), "3 fields");
     }
 }

@@ -196,6 +196,10 @@ fn key_browser_says_why_it_is_empty() {
     h.state_mut().state.pattern = "zz*".into();
     h.run_steps(2);
     h.get_by_label("No key matches the filter.");
+    // Plain text is a prefix: it says so, and how to look inside the names.
+    h.state_mut().state.pattern = "zz".into();
+    h.run_steps(2);
+    h.get_by_label("No key starts with \"zz\". *zz* looks for it anywhere in the name.");
     h.state_mut().more = true;
     h.run_steps(2);
     h.get_by_label("No key found so far. Load more goes on searching.");
