@@ -2726,6 +2726,15 @@ impl Shared {
         );
         let limit = self.connect_timeout(&cfg.id);
         let attempt = async {
+            // The driver may have been removed or installed again since the connection was
+            // opened: its old version must not start a process beside the new one.
+            let driver = self.drivers_hub.current(&cfg.driver).ok_or_else(|| {
+                let name = &driver.manifest().name;
+                DriverError::new(
+                    ErrorKind::Connection,
+                    format!("the {name} driver is not installed"),
+                )
+            })?;
             let secrets = self.connect_secrets(&cfg, driver.manifest(), secrets).await;
             let (cfg, tunnel) = self
                 .tunnel_for(&cfg, &secrets, driver.manifest(), &tunnel_slot)

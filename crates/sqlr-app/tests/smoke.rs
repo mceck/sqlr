@@ -4335,10 +4335,17 @@ fn a_url_waits_for_the_driver_it_needs() {
     h.get_by_label("Install from file…").click_accesskit();
     wait_for_label(&mut h, "Install anyway");
     h.get_by_label("Install anyway").click_accesskit();
-    step_until(&mut h, "the form to open on the driver", |h| {
+    // Unpacking a debug build takes long on a busy machine.
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let on_duckdb = |h: &Harness<'static, SqlrApp>| {
         let form = h.state().conn_dialog_form();
         form.is_some_and(|(driver, _, _)| driver == "duckdb")
-    });
+    };
+    while !on_duckdb(&h) {
+        assert!(Instant::now() < deadline, "the form never opened");
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
     h.run_steps(3);
     let (_, values, _) = h.state().conn_dialog_form().unwrap();
     assert_eq!(values["path"], "/data/shop.duckdb");

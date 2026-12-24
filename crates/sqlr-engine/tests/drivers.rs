@@ -125,6 +125,58 @@ fn manual_install_waits_for_confirmation() {
     assert!(engine.installed_drivers()[0].manual);
 }
 
+/// The statement's outcome on the connection [`connect_echo`] opened.
+fn run_echo(engine: &Engine) -> QueryStatus {
+    let q = engine.execute("e", "rows 1".into(), 100);
+    let settled = || {
+        let status = engine.result(q).unwrap().read().status.clone();
+        matches!(status, QueryStatus::Ready { .. } | QueryStatus::Failed(_)).then_some(status)
+    };
+    assert!(wait_until(TIMEOUT * 3, || settled().is_some()));
+    settled().unwrap()
+}
+
+/// Two processes of one driver would fight for a DuckDB file.
+#[test]
+fn a_connection_follows_its_driver_when_it_is_removed_and_installed_again() {
+    let data = tempfile::tempdir().unwrap();
+    let file = data.path().join("echo.tar.gz");
+    std::fs::write(&file, archive("0.2.0")).unwrap();
+    let engine = engine();
+    engine.configure_drivers(data.path(), 5);
+    let install = || {
+        engine.inspect_manual_install(file.clone());
+        assert!(wait_until(TIMEOUT, || matches!(
+            engine.manual_install(),
+            sqlr_engine::ManualState::Review(_)
+        )));
+        engine.confirm_manual_install();
+        assert!(wait_until(TIMEOUT * 3, || engine
+            .drivers()
+            .get("echo")
+            .is_some()));
+    };
+    install();
+    connect_echo(&engine);
+
+    engine.remove_driver("echo", None);
+    assert!(wait_until(TIMEOUT, || engine
+        .drivers()
+        .get("echo")
+        .is_none()));
+    // The first statement finds the process gone, the next one connects again.
+    run_echo(&engine);
+    let QueryStatus::Failed(e) = run_echo(&engine) else {
+        panic!("a removed driver ran a statement");
+    };
+    assert_eq!(e.message, "the Echo driver is not installed");
+
+    install();
+    assert!(matches!(run_echo(&engine), QueryStatus::Ready { .. }));
+    let running: Vec<bool> = engine.sidecar_states().iter().map(|s| s.running).collect();
+    assert_eq!(running, [true], "the statement ran on another process");
+}
+
 /// Runs `f` on another thread and fails, instead of hanging the suite, if it takes too long.
 fn within<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
     let (tx, rx) = std::sync::mpsc::channel();

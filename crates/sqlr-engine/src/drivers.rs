@@ -83,6 +83,11 @@ impl DriverHub {
         }
     }
 
+    /// The driver `id` as it is installed now.
+    pub(crate) fn current(&self, id: &str) -> Option<Arc<dyn sqlr_core::Driver>> {
+        self.drivers.get(id)
+    }
+
     fn bump(&self, shared: &Shared) {
         self.revision.fetch_add(1, Ordering::AcqRel);
         shared.repaint();
