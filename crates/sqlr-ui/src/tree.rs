@@ -421,6 +421,8 @@ pub enum TreeAction {
     OpenDemo,
     /// From the empty state: bring connections over from another client.
     ImportConnections,
+    /// Look for a table in every schema, those not loaded in the tree included.
+    SearchTables(String),
     /// Open the new-connection dialog with this folder prefilled.
     NewConnectionIn(String),
     /// The user typed the name of a new folder.
@@ -1013,6 +1015,9 @@ pub fn schema_tree(
             state.filter.clear();
             filter.request_focus();
         }
+        if filter.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+            state.filter.clear();
+        }
     });
     ui.add_space(Spacing::S);
 
@@ -1026,6 +1031,23 @@ pub fn schema_tree(
     let filter = state.filter.to_lowercase();
     let dragging = DragAndDrop::has_payload_of_type::<TreeDrag>(ui.ctx());
     let rows = flatten(source, state, &conns, &folders, &filter, dragging);
+    if !filter.trim().is_empty() {
+        let found = rows.iter().any(|r| matches!(r, Row::Node { .. }));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(Spacing::S, 0.0);
+            ui.spacing_mut().interact_size.y = 18.0;
+            if !found {
+                theme::hint(ui, "Not among the loaded objects.");
+            }
+            if row_link(ui, "Search every table")
+                .on_hover_text("Go to a table, in the schemas not opened here too")
+                .clicked()
+            {
+                actions.push(TreeAction::SearchTables(state.filter.trim().to_string()));
+            }
+        });
+        ui.add_space(Spacing::XS);
+    }
 
     // F2 renames the selected folder or node inline, when nothing else has the keyboard.
     let keymap = crate::keymap::ui_keymap(ui.ctx());
@@ -1138,7 +1160,8 @@ fn render_row(
                 ui.add_space(*depth as f32 * INDENT + ARROW_WIDTH);
                 icons::paint(ui, icons::WARNING, palette.error);
                 // The reason alone: there is little room, and the red says that it failed.
-                let text = crate::text::first_line(message, 200);
+                let text = crate::text::sentence(message);
+                let text = crate::text::first_line(&text, 200);
                 ui.add(
                     egui::Label::new(RichText::new(text).color(palette.error))
                         .selectable(false)

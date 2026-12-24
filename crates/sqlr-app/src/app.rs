@@ -1270,6 +1270,10 @@ impl SqlrApp {
     pub(crate) fn tree_action(&mut self, ctx: &egui::Context, action: TreeAction) {
         match action {
             TreeAction::Retry(id) => self.retry_connection(&id),
+            TreeAction::SearchTables(text) => {
+                self.open_palette(sqlr_ui::PaletteMode::Objects);
+                self.palette.state.query = text;
+            }
             TreeAction::InstallDriver(driver) => self.request_driver_install(&driver, None),
             TreeAction::NewEditorTab(id) => self.new_editor_tab_on(&id),
             TreeAction::CopyUrl(id) => self.copy_connection_url(ctx, &id),

@@ -15,9 +15,30 @@ pub fn first_line(text: &str, max_chars: usize) -> Cow<'_, str> {
     }
 }
 
+/// `text` with a capital first letter: servers often write their messages without one. A
+/// first word that is a name (`relation_1`, `SQLSTATE`) stays as it is.
+pub fn sentence(text: &str) -> Cow<'_, str> {
+    let first = text.split_whitespace().next().unwrap_or_default();
+    match text.chars().next() {
+        Some(c) if c.is_lowercase() && first.chars().all(char::is_alphabetic) => {
+            Cow::Owned(format!("{}{}", c.to_uppercase(), &text[c.len_utf8()..]))
+        }
+        _ => Cow::Borrowed(text),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_reads_as_a_sentence() {
+        assert_eq!(sentence("the server asks"), "The server asks");
+        assert_eq!(sentence("è chiuso"), "È chiuso");
+        for same in ["", "Nothing", "my_table is locked", "\"x\" is not there"] {
+            assert_eq!(sentence(same), same);
+        }
+    }
 
     #[test]
     fn first_line_skips_blank_lines_trims_and_cuts() {

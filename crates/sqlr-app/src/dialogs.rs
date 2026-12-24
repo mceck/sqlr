@@ -666,7 +666,7 @@ impl ConnDialog {
         let test = self.test_status(engine);
         // In the form, over the buttons: a server's message can take several lines.
         let failure = self.error.clone().or_else(|| match &test {
-            Some(TestStatus::Failed(message)) => Some(message.clone()),
+            Some(TestStatus::Failed(message)) => Some(sqlr_ui::sentence(message).into_owned()),
             _ => None,
         });
         let response = theme::Dialog::new("connection_dialog", icons::DATA_SOURCE, title)
@@ -1356,7 +1356,12 @@ impl SqlrApp {
                 d.body(|ui| {
                     if let Some(message) = &prompt.refused {
                         let error = theme::palette(ui.ctx()).error;
-                        ui.add(egui::Label::new(RichText::new(message).color(error)).wrap());
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(sqlr_ui::sentence(message)).color(error),
+                            )
+                            .wrap(),
+                        );
                         ui.add_space(Spacing::S);
                     }
                     for (key, label) in &prompt.fields {

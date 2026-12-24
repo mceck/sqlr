@@ -298,3 +298,4 @@ Ticked when fixed.
 - [x] "Connection refused (os error 61)" and the like did not name the server nor say what to check; the tree cut the reason off.
 - [x] A wrong value was named at the end of the form, not under its field; free properties were out of the form's columns.
 - [x] Export and import: driver ids in place of names, "TLS" for a mode that may go without it, boxes without a name, Select all beyond the search, "1 migration notes", a recognised format named for a file that was not.
+- [x] The explorer's filter was silent when nothing matched, did not tell that schemas not opened are left out, and Esc did not clear it.

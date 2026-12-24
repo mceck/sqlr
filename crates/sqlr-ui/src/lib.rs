@@ -101,7 +101,7 @@ pub use snippets::{
     DraftResult, SnippetAction, SnippetDraft, SnippetsState, snippet_dialog, snippets_panel,
     suggest_snippet_name,
 };
-pub use text::first_line;
+pub use text::{first_line, sentence};
 pub use text_menu::{
     TextMenuMode, text_edit, text_edit_menu, text_edit_read_only, text_edit_secret,
 };

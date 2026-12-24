@@ -625,6 +625,33 @@ fn filter_hides_non_matching() {
 }
 
 #[test]
+fn a_filter_without_a_match_says_so_and_looks_further() {
+    let mut h = harness(StubSource::new());
+    open_prod(&mut h);
+    h.get_by_role(egui::accesskit::Role::TextInput).focus();
+    h.run_steps(2);
+    h.event(egui::Event::Text("ord".into()));
+    h.run_steps(2);
+    assert!(h.query_by_label("Not among the loaded objects.").is_none());
+    h.event(egui::Event::Text("zz".into()));
+    h.run_steps(2);
+    h.get_by_label("Not among the loaded objects.");
+    h.get_by_label("Search every table").click();
+    h.run_steps(2);
+    assert!(
+        h.state()
+            .actions
+            .contains(&TreeAction::SearchTables("ordzz".into()))
+    );
+    h.get_by_role(egui::accesskit::Role::TextInput).focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert_eq!(h.state().state.filter, "");
+    h.get_by_label("users");
+}
+
+#[test]
 fn failed_children_offer_retry() {
     let mut source = StubSource::new();
     source.local_failed = true;
