@@ -80,7 +80,7 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [x] E11 View, materialized view, function, procedure, sequence, index, trigger, schema and database editors
 - [x] E12 New ▸ every kind: valid, invalid, name already taken
 - [x] E13 Rename, truncate, drop: confirmed, cancelled, failing because of dependents
-- [ ] E14 Drop of a database in use: Terminate session, Retry drop
+- [x] E14 Drop of a database in use: Terminate session, Retry drop
 - [ ] E15 DDL viewer: open, copy, reload, dropped object
 - [ ] E16 Generate SQL: every template on every kind; it runs as written
 
@@ -330,3 +330,5 @@ Ticked when fixed.
 - [ ] Redis: a New key draft is lost when the name is taken; Escape drops the focus of the console.
 - [ ] The Delete key does nothing on selected rows; on a document tab Explain, Format SQL, Commit and Rollback look enabled; a restored active tab is not scrolled into view.
 - [ ] No New sequence on MariaDB, no folder for MySQL events, no functions in completion; a dump replaces a file without asking.
+- [x] Any edit of a connection, even its color, asked for the password again; one typed in the form with "Save password" off was dropped.
+- [x] Drop of a database: PostgreSQL offered a Cascade it does not have; its sessions could only be ended one by one, each with a question; the old error stayed after they were gone; the editor of the dropped database stayed open.

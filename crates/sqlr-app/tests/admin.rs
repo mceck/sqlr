@@ -557,6 +557,15 @@ fn terminate_confirms_twice_for_own_session() {
     // The lock list shows who waits on whom.
     h.get_by_label("7 waits for 1");
 
+    // Cancel asks once for another session.
+    select_session(&mut h, "7");
+    h.get_by_label("Cancel query").click_accesskit();
+    wait_for_label(&mut h, "Cancel the running query of session 7?");
+    click_in_modal(&mut h, "Cancel the query");
+    step_until(&mut h, "the cancel", |_| {
+        driver.admin_calls().contains(&"cancel 7".to_string())
+    });
+
     // Another session: one confirmation.
     select_session(&mut h, "7");
     h.get_by_label("Terminate").click_accesskit();
@@ -587,15 +596,6 @@ fn terminate_confirms_twice_for_own_session() {
     click_in_modal(&mut h, "Terminate it anyway");
     step_until(&mut h, "the own terminate", |_| {
         driver.admin_calls().contains(&"terminate 1".to_string())
-    });
-
-    // Cancel asks once for another session.
-    select_session(&mut h, "7");
-    h.get_by_label("Cancel query").click_accesskit();
-    wait_for_label(&mut h, "Cancel the running query of session 7?");
-    click_in_modal(&mut h, "Cancel the query");
-    step_until(&mut h, "the cancel", |_| {
-        driver.admin_calls().contains(&"cancel 7".to_string())
     });
 }
 

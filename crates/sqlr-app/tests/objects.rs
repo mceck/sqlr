@@ -1229,6 +1229,13 @@ fn failed_database_drop(
                     ..Default::default()
                 },
                 sqlr_core::SessionInfo {
+                    id: "43".into(),
+                    database: Some("busy_db".into()),
+                    user: "second_user".into(),
+                    started_ms: Some(5678),
+                    ..Default::default()
+                },
+                sqlr_core::SessionInfo {
                     id: "99".into(),
                     database: Some("another_db".into()),
                     user: "unrelated_user".into(),
@@ -1292,6 +1299,62 @@ fn failed_database_drop_lists_only_its_sessions_and_confirms_termination() {
             .count(),
         2
     );
+}
+
+#[test]
+fn dropping_a_database_closes_its_editor() {
+    let mut support = editing(false);
+    support.drop.push(ObjectKind::Database);
+    support.create.push(ObjectKind::Database);
+    let (mut h, _driver, _dir) = harness(FakeScript {
+        editing: Some(support),
+        tree: vec![node(&NodePath::root(), "shop", NodeKind::Database)],
+        ..Default::default()
+    });
+    h.get_by_label("Expand fake-conn").click();
+    wait_for_label(&mut h, "shop");
+    context_menu(&mut h, "shop", None, "Open editor");
+    let open = |h: &Harness<'static, SqlrApp>| h.state().tab_titles().contains(&"shop".into());
+    step_until(&mut h, "the editor", open);
+    h.run_steps(5);
+    h.query_all_by_label("shop")
+        .next()
+        .unwrap()
+        .click_secondary();
+    h.run_steps(3);
+    h.get_by_label("Drop…").click();
+    click_in_modal(&mut h, "Drop");
+    step_until(&mut h, "the editor to close", |h| !open(h));
+}
+
+#[test]
+fn every_session_of_a_busy_database_is_terminated_after_one_question() {
+    let (mut h, driver, _dir) = failed_database_drop(false);
+    click_in_modal(&mut h, "Terminate all");
+    h.get_by_label("Terminate the 2 sessions connected to busy_db?");
+    click_in_modal(&mut h, "Terminate all");
+    let terminated = |driver: &FakeDriver| {
+        let calls = driver.admin_calls();
+        let ended = |c: &&String| c.starts_with("terminate");
+        calls.iter().filter(ended).cloned().collect::<Vec<_>>()
+    };
+    step_until(&mut h, "both terminations", |_| {
+        terminated(&driver) == ["terminate 42 started 1234", "terminate 43 started 5678"]
+    });
+    wait_for_label(&mut h, "Its sessions are closed. You can drop it now.");
+    h.get_by_label("Database no longer in use");
+    step_until(&mut h, "Retry drop to be enabled", |h| {
+        h.query_by_label("Retry drop")
+            .is_some_and(|b| !b.accesskit_node().is_disabled())
+    });
+}
+
+#[test]
+fn terminating_every_session_leaves_those_of_sqlr() {
+    let (h, _driver, _dir) = failed_database_drop(true);
+    h.get_by_label("Terminate session 1");
+    // One is left without them: its own button is enough.
+    assert!(h.query_by_label("Terminate all").is_none());
 }
 
 #[test]

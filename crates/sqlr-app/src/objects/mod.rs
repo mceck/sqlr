@@ -1125,6 +1125,7 @@ impl SqlrApp {
                 (Some(JobOutcome::DdlApplied(report)), ExplorerJob::DropDatabase(request)) => {
                     if report.ok() {
                         self.notify_as(ToastKind::Success, request.what);
+                        self.database_dropped(&request.conn, &request.database);
                     } else {
                         self.database_drop_failed(request, report.summary());
                     }
@@ -1232,12 +1233,24 @@ impl SqlrApp {
     /// Closes the tabs of an object the explorer dropped. One with pending edits stays:
     /// they are the user's to throw away.
     fn object_dropped(&mut self, conn: &str, object: &ObjectRef) {
+        self.close_dropped(conn, |open| open == object);
+    }
+
+    /// As [`SqlrApp::object_dropped`], with the tabs of what the database held.
+    fn database_dropped(&mut self, conn: &str, database: &str) {
+        self.close_dropped(conn, |open| {
+            open.database.as_deref() == Some(database)
+                || (open.kind == ObjectKind::Database && open.name == database)
+        });
+    }
+
+    fn close_dropped(&mut self, conn: &str, dropped: impl Fn(&ObjectRef) -> bool) {
         let keys: Vec<u64> = self
             .dock
             .iter_all_tabs_mut()
             .filter_map(|(_, tab)| {
                 let open = tab.object.as_deref();
-                let same = open.is_some_and(|o| o.conn == conn && o.object == *object);
+                let same = open.is_some_and(|o| o.conn == conn && dropped(&o.object));
                 (same && tab.unapplied() == 0).then_some(tab.key)
             })
             .collect();

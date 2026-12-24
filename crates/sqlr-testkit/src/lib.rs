@@ -1434,10 +1434,14 @@ impl Admin for FakeConnection {
     async fn sessions(&self) -> Result<Vec<SessionInfo>, DriverError> {
         self.record("sessions".into());
         let me = self.id.to_string();
+        let calls = self.shared.admin_calls.lock().clone();
+        let ended =
+            |s: &&SessionInfo| calls.contains(&action_call("terminate", &s.id, s.started_ms));
         Ok(self
             .admin_script()
             .sessions
             .iter()
+            .filter(|s| !ended(s))
             .map(|s| SessionInfo {
                 own: s.id == me,
                 ..s.clone()

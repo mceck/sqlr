@@ -1,6 +1,8 @@
 //! Recovery for an explorer database drop: inspect its server sessions, terminate a
 //! confirmed session, and retry the original drop. All server work uses engine Jobs.
 
+use std::collections::VecDeque;
+
 use sqlr_core::SessionInfo;
 use sqlr_engine::{
     AdminAction, AdminQuery, AdminSnapshot, ApplyOptions, Engine, JobId, JobOutcome, SessionKey,
@@ -30,7 +32,8 @@ impl DatabaseDrop {
 }
 
 struct Terminate {
-    session: SessionInfo,
+    /// One, or all those that are not sqlr's.
+    sessions: Vec<SessionInfo>,
     again: bool,
 }
 
@@ -40,6 +43,10 @@ pub(super) struct DatabaseDropDialog {
     sessions: Option<Vec<SessionInfo>>,
     snapshot: Option<JobId>,
     action: Option<JobId>,
+    /// The sessions to terminate after the one `action` is ending.
+    queue: VecDeque<SessionInfo>,
+    /// A session was terminated here: with none left, `error` is no longer true.
+    ended: bool,
     message: Option<String>,
     ask: Option<Terminate>,
 }
@@ -53,6 +60,8 @@ impl DatabaseDropDialog {
             sessions: None,
             snapshot,
             action: None,
+            queue: VecDeque::new(),
+            ended: false,
             message: None,
             ask: None,
         }
@@ -80,14 +89,33 @@ impl DatabaseDropDialog {
             }
         }
         if let Some(outcome) = take(engine, &mut self.action) {
-            self.message = match outcome {
-                JobOutcome::Done => None,
-                JobOutcome::Failed(e) => Some(e.message),
-                JobOutcome::Cancelled => Some("Termination cancelled".into()),
-                _ => None,
-            };
-            self.refresh(engine);
+            match outcome {
+                JobOutcome::Done => self.ended = true,
+                // One that ended by itself meanwhile is no reason to leave the others.
+                JobOutcome::Failed(e) => self.message = Some(e.message),
+                JobOutcome::Cancelled => {
+                    self.message = Some("Termination cancelled".into());
+                    self.queue.clear();
+                }
+                _ => {}
+            }
+            self.terminate_next(engine);
+            if self.action.is_none() {
+                self.refresh(engine);
+            }
         }
+    }
+
+    fn terminate_next(&mut self, engine: &Engine) {
+        self.action = self.queue.pop_front().map(|session| {
+            engine.admin_action(
+                &self.request.conn,
+                AdminAction::TerminateSession {
+                    id: session.id,
+                    started_ms: session.started_ms,
+                },
+            )
+        });
     }
 
     fn close(&self, engine: &Engine) {
@@ -101,27 +129,42 @@ impl DatabaseDropDialog {
         let Some(ask) = &self.ask else {
             return;
         };
-        let id = &ask.session.id;
-        let prompt = if ask.again {
-            format!("Session {id} belongs to sqlr. Terminate it anyway?")
-        } else {
-            format!("Terminate session {id}?")
+        let one = match ask.sessions.as_slice() {
+            [one] => Some(one),
+            _ => None,
+        };
+        let prompt = match one {
+            Some(s) if ask.again => {
+                format!("Session {} belongs to sqlr. Terminate it anyway?", s.id)
+            }
+            Some(s) => format!("Terminate session {}?", s.id),
+            None => format!(
+                "Terminate the {} sessions connected to {}?",
+                ask.sessions.len(),
+                self.request.database
+            ),
         };
         let blocked = actions_blocked(engine, &self.request.conn, false);
         let response = theme::Dialog::new(
             ("drop_database_terminate", ask.again),
             theme::icons::WARNING,
-            "Terminate session",
+            if one.is_some() {
+                "Terminate session"
+            } else {
+                "Terminate sessions"
+            },
         )
         .danger()
         .width(560.0)
         .show(ctx, |d| {
             d.body(|ui| {
                 ui.label(&prompt);
-                ui.label(format!(
-                    "User: {} · Database: {}",
-                    ask.session.user, self.request.database
-                ));
+                if let Some(session) = one {
+                    ui.label(format!(
+                        "User: {} · Database: {}",
+                        session.user, self.request.database
+                    ));
+                }
                 ui.add_space(Spacing::S);
                 ui.label("This interrupts active work and rolls back open transactions.");
             });
@@ -129,8 +172,10 @@ impl DatabaseDropDialog {
                 let yes = f.danger(
                     if ask.again {
                         "Terminate it anyway"
-                    } else {
+                    } else if one.is_some() {
                         "Terminate"
+                    } else {
+                        "Terminate all"
                     },
                     blocked,
                 );
@@ -146,17 +191,13 @@ impl DatabaseDropDialog {
             return;
         };
         if yes {
-            if ask.session.own && !ask.again {
+            if ask.sessions.iter().any(|s| s.own) && !ask.again {
                 ask.again = true;
                 self.ask = Some(ask);
             } else {
-                self.action = Some(engine.admin_action(
-                    &self.request.conn,
-                    AdminAction::TerminateSession {
-                        id: ask.session.id,
-                        started_ms: ask.session.started_ms,
-                    },
-                ));
+                self.message = None;
+                self.queue = ask.sessions.into();
+                self.terminate_next(engine);
             }
         }
     }
@@ -196,8 +237,11 @@ impl SqlrApp {
         } else {
             None
         });
+        let freed = dialog.ended && dialog.sessions.as_ref().is_some_and(|s| s.is_empty());
         let title = if dialog.sessions.as_ref().is_some_and(|s| !s.is_empty()) {
             "Database in use"
+        } else if freed {
+            "Database no longer in use"
         } else {
             "Could not drop database"
         };
@@ -209,7 +253,9 @@ impl SqlrApp {
             .width(740.0)
             .show(ctx, |d| {
                 d.body(|ui| {
-                    ui.colored_label(theme::palette(ui.ctx()).error, &dialog.error);
+                    if !freed {
+                        ui.colored_label(theme::palette(ui.ctx()).error, &dialog.error);
+                    }
                     if let Some(message) = &dialog.message {
                         ui.add_space(Spacing::S);
                         ui.colored_label(theme::palette(ui.ctx()).error, message);
@@ -220,7 +266,9 @@ impl SqlrApp {
                     } else if dialog.snapshot.is_some() {
                         ui.label("Loading server sessions…");
                     } else if let Some(sessions) = &dialog.sessions {
-                        if sessions.is_empty() {
+                        if freed {
+                            ui.label("Its sessions are closed. You can drop it now.");
+                        } else if sessions.is_empty() {
                             ui.label("No visible sessions are connected to this database. You can retry the drop.");
                         } else {
                             ui.label("These server sessions are connected to the database:");
@@ -256,7 +304,7 @@ impl SqlrApp {
                                                 button
                                             };
                                             if button.clicked() {
-                                                terminate = Some(session.clone());
+                                                terminate = Some(vec![session.clone()]);
                                             }
                                         });
                                         ui.end_row();
@@ -267,13 +315,20 @@ impl SqlrApp {
                 });
                 d.footer(|f| {
                     refresh = f.secondary("Refresh", !busy);
+                    // Those of sqlr are asked about one by one.
+                    let others = dialog.sessions.iter().flatten().filter(|s| !s.own);
+                    if others.clone().count() > 1
+                        && f.secondary("Terminate all", !busy && blocked.is_none())
+                    {
+                        terminate = Some(others.cloned().collect());
+                    }
                     retry = f.danger("Retry drop", retry_blocked);
                     f.cancel_as("Close");
                 });
             });
-        if let Some(session) = terminate {
+        if let Some(sessions) = terminate {
             dialog.ask = Some(Terminate {
-                session,
+                sessions,
                 again: false,
             });
         }

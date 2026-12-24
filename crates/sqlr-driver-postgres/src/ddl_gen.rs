@@ -587,7 +587,9 @@ impl PgDialect {
         Ok(match change {
             SchemaChange::Create(def) => self.create(def)?,
             SchemaChange::Drop { object, cascade } => {
-                let cascade = if *cascade { " CASCADE" } else { "" };
+                // `DROP DATABASE` and `DROP ROLE` have no `CASCADE`.
+                let alone = matches!(object.kind, ObjectKind::Database | ObjectKind::Role);
+                let cascade = if *cascade && !alone { " CASCADE" } else { "" };
                 vec![format!(
                     "DROP {} {}{cascade}",
                     object.kind.keyword(),
@@ -923,6 +925,20 @@ mod tests {
             PgDialect.ddl(&[refresh]).unwrap(),
             ["REFRESH MATERIALIZED VIEW \"s\".\"a\"\"b\""]
         );
+    }
+
+    #[test]
+    fn a_database_is_dropped_without_cascade() {
+        let drop = |cascade| SchemaChange::Drop {
+            object: ObjectRef {
+                kind: ObjectKind::Database,
+                ..ObjectRef::relation(ObjectKind::Table, &t("shop"))
+            },
+            cascade,
+        };
+        let plain = PgDialect.ddl(&[drop(false)]).unwrap();
+        assert!(plain[0].starts_with("DROP DATABASE "), "{plain:?}");
+        assert_eq!(PgDialect.ddl(&[drop(true)]).unwrap(), plain);
     }
 
     #[test]
