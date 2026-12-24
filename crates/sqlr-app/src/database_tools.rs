@@ -151,7 +151,7 @@ impl ToolDialog {
         } else if self.progress.rows > 0 {
             format!("{} log lines", self.progress.rows)
         } else {
-            "working…".into()
+            "Working…".into()
         };
         match self.fraction() {
             Some(fraction) => format!("{:.0}% · {done}", fraction * 100.0),
@@ -1942,7 +1942,7 @@ mod tests {
     #[test]
     fn progress_prefers_bytes_then_lines() {
         let mut state = ToolDialog::new("c", "conn", "app", DumpKind::Sqlite);
-        assert_eq!(state.progress_text(), "working…");
+        assert_eq!(state.progress_text(), "Working…");
         state.progress = JobProgress { bytes: 0, rows: 4 };
         assert_eq!(state.progress_text(), "4 log lines");
         state.progress = JobProgress {

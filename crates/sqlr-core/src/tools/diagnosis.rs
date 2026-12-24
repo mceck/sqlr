@@ -98,6 +98,7 @@ pub fn diagnose_tool_failure(driver: &str, job: ToolJob, log: &[String]) -> Opti
         sqlstate: sqlstate(line),
         statement: statement.to_ascii_uppercase(),
         after: &log[at + 1..],
+        before: at.checked_sub(1).map(|i| &log[i]),
     };
     let (hint, fix) = match driver {
         "postgres" => postgres(&failure, job),
@@ -120,6 +121,8 @@ struct Failure<'a> {
     statement: String,
     /// The log lines after the error line.
     after: &'a [String],
+    /// The line before the error line.
+    before: Option<&'a String>,
 }
 
 impl Failure<'_> {
@@ -137,6 +140,7 @@ fn postgres(f: &Failure<'_>, job: ToolJob) -> (Option<String>, Option<ToolFix>) 
         let detail = f
             .after
             .iter()
+            .chain(f.before)
             .find_map(|l| l.split_once("server version: ").map(|(_, v)| v.trim()));
         let hint = match detail.and_then(|d| d.split_once(';')) {
             Some((server, client)) => format!(
@@ -311,6 +315,7 @@ fn is_error_line(line: &str) -> bool {
     }
     let lower = line.to_ascii_lowercase();
     lower.starts_with("error:")
+        || lower.ends_with("aborting because of server version mismatch")
         || lower.starts_with("fatal:")
         || lower.contains(": error:")
         || lower.contains(": fatal:")
@@ -555,6 +560,19 @@ mod tests {
         assert!(hint.contains("(16.4)"), "{hint}");
         assert!(hint.contains("Advanced"), "{hint}");
         assert_eq!(d.fix, None);
+        // Clients up to 12 say it without "error:", the versions first.
+        let d = diagnose_tool_failure(
+            "postgres",
+            ToolJob::Dump,
+            &log(
+                "pg_dump: server version: 17.12 (Debian 17.12-1.pgdg13+1); pg_dump version: 9.6.24\n\
+                  pg_dump: aborting because of server version mismatch\n",
+            ),
+        )
+        .unwrap();
+        let hint = d.hint.unwrap();
+        assert!(hint.contains("PostgreSQL 17.12"), "{hint}");
+        assert!(hint.contains("(9.6.24)"), "{hint}");
     }
 
     #[test]
