@@ -569,7 +569,7 @@ impl UsersTab {
                 }
             }
             ui.add_space(Spacing::S);
-            let roles: Vec<String> = self.roles.iter().map(RoleDef::grantee).collect();
+            let roles = joinable(&self.roles, &self.support);
             if let Some(editor) = &mut self.editor {
                 ui.add_enabled_ui(!busy, |ui| role_form(ui, editor, &self.support, &roles));
             }
@@ -609,6 +609,15 @@ impl UsersTab {
     }
 }
 
+/// The grantee names a role can be a member of on this server.
+fn joinable(roles: &[RoleDef], support: &AdminSupport) -> Vec<String> {
+    roles
+        .iter()
+        .filter(|r| !support.members_of_roles_only || r.host.is_none())
+        .map(RoleDef::grantee)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -616,12 +625,13 @@ mod tests {
 
     use sqlr_core::{
         AdminSupport, CatalogNeed, CatalogRelation, ConnectionConfig, ConnectionProfile, Grant,
-        Node, NodeKind, NodePath, ObjectKind, ObjectRef, RelationKind, SchemaCatalog, Secrets,
+        Node, NodeKind, NodePath, ObjectKind, ObjectRef, RelationKind, RoleDef, SchemaCatalog,
+        Secrets,
     };
     use sqlr_engine::{DriverRegistry, Engine, LoadState, SessionStatus};
     use sqlr_testkit::{FakeAdmin, FakeDriver, FakeScript};
 
-    use super::UsersTab;
+    use super::{UsersTab, joinable};
 
     fn wait(what: &str, done: impl Fn() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -724,6 +734,24 @@ mod tests {
         tab.set_loaded(Vec::new());
         assert_eq!(tab.privilege_rows(&engine).len(), 5_000);
         assert_eq!(tab.rows_built, 2);
+    }
+
+    /// MariaDB refuses to grant a user to anyone: only its roles, which have no host.
+    #[test]
+    fn a_user_is_no_role_to_join_where_the_server_grants_only_roles() {
+        let role = |name: &str, host: Option<&str>| RoleDef {
+            name: name.into(),
+            host: host.map(String::from),
+            ..Default::default()
+        };
+        let roles = [role("app", Some("%")), role("readers", None)];
+        let mut support = AdminSupport {
+            hosts: true,
+            ..Default::default()
+        };
+        assert_eq!(joinable(&roles, &support), ["app@%", "readers"]);
+        support.members_of_roles_only = true;
+        assert_eq!(joinable(&roles, &support), ["readers"]);
     }
 
     /// A schema nothing has loaded yet is offered too: grants are made on any of them.

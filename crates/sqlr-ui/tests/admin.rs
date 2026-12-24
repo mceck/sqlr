@@ -394,10 +394,12 @@ fn host_less_mysql_roles_have_no_password_or_limit() {
     let h = role_form_harness(role, support.clone());
     assert!(h.query(By::new().role(Role::PasswordInput)).is_none());
     assert!(h.query_by_label("Connection limit").is_none());
-    // An account (with a host) has both.
+    assert!(h.query_by_label("Login").is_none(), "a role never logs in");
+    // An account (with a host) has all three.
     let h = role_form_harness(RoleEditorState::new_role(true), support);
     assert!(h.query(By::new().role(Role::PasswordInput)).is_some());
     h.get_by_label("Connection limit");
+    h.get_by_label("Login");
 }
 
 #[test]

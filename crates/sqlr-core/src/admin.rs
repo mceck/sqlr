@@ -275,6 +275,9 @@ pub struct AdminSupport {
     pub role_fields: Vec<RoleField>,
     /// Roles are `user@host` accounts (MySQL): the form asks for the host.
     pub hosts: bool,
+    /// Only a role without a host can be granted to others (MariaDB); MySQL and PostgreSQL
+    /// grant any account.
+    pub members_of_roles_only: bool,
 }
 
 impl AdminSupport {

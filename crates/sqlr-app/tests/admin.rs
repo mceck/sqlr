@@ -65,6 +65,7 @@ fn full_admin() -> FakeAdmin {
             privileges: vec![(ObjectKind::Table, vec!["SELECT".into(), "INSERT".into()])],
             role_fields: vec![RoleField::Login, RoleField::MemberOf, RoleField::Password],
             hosts: false,
+            members_of_roles_only: false,
         },
         roles: vec![
             RoleDef {

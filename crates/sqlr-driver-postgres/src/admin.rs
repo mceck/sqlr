@@ -59,6 +59,7 @@ fn support() -> AdminSupport {
             RoleField::Password,
         ],
         hosts: false,
+        members_of_roles_only: false,
     }
 }
 

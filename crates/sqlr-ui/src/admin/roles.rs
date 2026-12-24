@@ -101,7 +101,7 @@ pub fn role_form(
         ui.label(RichText::new(text).color(muted));
     };
     let new = state.is_new();
-    // A MariaDB role (no host) has no password and no connection limit.
+    // A MariaDB role (no host) has no login, password or connection limit.
     let account = !(support.hosts && state.after.host.is_none());
     egui::Grid::new("role_form")
         .num_columns(2)
@@ -173,7 +173,10 @@ pub fn role_form(
                     &mut state.after.replication,
                 ),
             ];
-            let shown: Vec<_> = flags.into_iter().filter(|(f, _, _)| has(*f)).collect();
+            let shown: Vec<_> = flags
+                .into_iter()
+                .filter(|(f, _, _)| has(*f) && (account || *f != RoleField::Login))
+                .collect();
             if !shown.is_empty() {
                 label(ui, "Attributes");
                 ui.horizontal_wrapped(|ui| {

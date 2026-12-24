@@ -90,7 +90,7 @@ fn narrowed(base: &str, conditions: &[(&str, Vec<String>)], order: &str) -> (Str
     (sql, params)
 }
 
-fn support() -> AdminSupport {
+fn support(mariadb: bool) -> AdminSupport {
     let list = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     AdminSupport {
         roles: true,
@@ -113,6 +113,7 @@ fn support() -> AdminSupport {
             RoleField::Password,
         ],
         hosts: true,
+        members_of_roles_only: mariadb,
     }
 }
 
@@ -719,7 +720,7 @@ async fn table_stats(
 #[async_trait::async_trait]
 impl Admin for MyConnection {
     fn supports(&self) -> AdminSupport {
-        support()
+        support(self.dialect.mariadb)
     }
 
     fn current_user(&self) -> Option<String> {
