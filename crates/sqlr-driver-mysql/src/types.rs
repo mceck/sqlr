@@ -3,7 +3,8 @@
 use mysql_async::consts::{ColumnFlags, ColumnType};
 use mysql_async::{Column, Value};
 use sqlr_core::{
-    Cell, ColumnKind, ColumnMeta, ColumnOrigin, DisplayHint, DriverError, ErrorKind, TableRef,
+    Cell, ColumnKind, ColumnMeta, ColumnOrigin, Dialect, DisplayHint, DriverError, ErrorKind,
+    LexState, TableRef, TokenKind, infer_origins,
 };
 
 /// The `binary` character set: the column holds bytes, not text.
@@ -146,6 +147,72 @@ fn origin(col: &Column) -> Option<ColumnOrigin> {
     })
 }
 
+/// `metas` without the origins MariaDB makes up. It reports a derived table (or a `WITH`
+/// name) as an original table called like its alias, so an edit of those rows would go to the
+/// real table of that name. In a statement that has one, an origin whose table has no alias of
+/// its own is replaced by what the statement proves, or by none. So is one without a database,
+/// which it reports for a derived table that is stored first: the table may be in another one.
+pub(crate) fn without_derived_origins(
+    metas: Vec<ColumnMeta>,
+    raw: &[Column],
+    sql: &str,
+    dialect: &dyn Dialect,
+) -> Vec<ColumnMeta> {
+    let has_derived = has_derived_table(sql, dialect);
+    let doubtful = |c: &Column| {
+        c.schema_str().is_empty() || (has_derived && c.table_str() == c.org_table_str())
+    };
+    if !raw.iter().any(doubtful) {
+        return metas;
+    }
+    let proven = infer_origins(sql, dialect, &metas);
+    let mut out = Vec::with_capacity(metas.len());
+    for (i, (meta, col)) in metas.into_iter().zip(raw).enumerate() {
+        if !doubtful(col) {
+            out.push(meta);
+            continue;
+        }
+        let mut origin = proven.as_ref().and_then(|p| p[i].origin.clone());
+        if let Some(o) = &mut origin
+            && o.table.schema.is_none()
+        {
+            // The database, when there is one, is the real one for a derived table too.
+            let schema = col.schema_str();
+            o.table.schema = (!schema.is_empty()).then(|| schema.into_owned());
+        }
+        out.push(meta.with_origin(origin));
+    }
+    out
+}
+
+/// Whether `sql` reads from a subquery or a `WITH` name. A subquery elsewhere (`IN (…)`, a
+/// comparison) names no table of the result.
+fn has_derived_table(sql: &str, dialect: &dyn Dialect) -> bool {
+    let mut lexed = Vec::new();
+    dialect.syntax().lex(sql, LexState::Normal, &mut lexed);
+    let mut tokens = Vec::with_capacity(lexed.len());
+    for token in &lexed {
+        let text = &sql[token.start..token.end];
+        if token.kind != TokenKind::Comment {
+            tokens.push(text);
+        } else if text.starts_with("/*!") || text.starts_with("/*M!") {
+            // The server runs what is inside.
+            return true;
+        }
+    }
+    let any = |text: &str, words: &[&str]| words.iter().any(|w| text.eq_ignore_ascii_case(w));
+    if tokens.first().is_some_and(|t| any(t, &["WITH"])) {
+        return true;
+    }
+    tokens.windows(3).any(|w| {
+        any(
+            w[0],
+            &["FROM", "JOIN", "STRAIGHT_JOIN", "LATERAL", ",", "("],
+        ) && w[1] == "("
+            && any(w[2], &["SELECT", "WITH", "VALUES", "("])
+    })
+}
+
 /// A decoded cell, borrowed from the row when it can be.
 pub(crate) enum Decoded<'a> {
     Cell(Cell<'a>),
@@ -268,6 +335,29 @@ mod tests {
         match decode(d, v) {
             Ok(x) => format!("{:?}", x.cell()),
             Err(e) => format!("error: {}", e.message),
+        }
+    }
+
+    #[test]
+    fn finds_what_mariadb_may_pass_for_a_table() {
+        let derived = |sql: &str| has_derived_table(sql, &crate::dialect::MyDialect::default());
+        for sql in [
+            "select * from (select 1) t",
+            "select * from a join\n(select 1) t",
+            "select * from a, (select 1) t",
+            "select * from ((select 1) union (select 2)) t",
+            "with t as (select 1) select * from t",
+            "select * from /*! (select 1) */ t",
+        ] {
+            assert!(derived(sql), "{sql}");
+        }
+        for sql in [
+            "select * from t where id in (select id from u)",
+            "select * from t where id = (select 1)",
+            "select '(select' from t -- from (select 1) x",
+            "select count(*) from t",
+        ] {
+            assert!(!derived(sql), "{sql}");
         }
     }
 

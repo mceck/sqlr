@@ -16,6 +16,7 @@ use sqlr_core::{
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::connect::Killer;
+use crate::dialect::MyDialect;
 use crate::errors::{map_error, statement_error};
 use crate::syntax::mysql_syntax;
 use crate::types::{self, Decode, Decoded};
@@ -145,9 +146,13 @@ pub(crate) async fn execute(
     killer: Arc<Killer>,
     notices: Notices,
     statement: Statement<'_>,
+    dialect: &MyDialect,
 ) -> Result<Execution, DriverError> {
     let mut guard = query.lock_owned().await;
     guard.finish(&killer).await;
+    let sql = match &statement {
+        Statement::Text(sql) | Statement::Prepared(sql, _) => *sql,
+    };
     let (columns, binary) = match statement {
         Statement::Text(sql) => {
             let result = guard
@@ -183,7 +188,11 @@ pub(crate) async fn execute(
         return Ok(Execution::Affected(affected));
     };
 
-    let (metas, decoders): (Vec<ColumnMeta>, Vec<Decode>) = raw.iter().map(types::column).unzip();
+    let (mut metas, decoders): (Vec<ColumnMeta>, Vec<Decode>) =
+        raw.iter().map(types::column).unzip();
+    if dialect.mariadb {
+        metas = types::without_derived_origins(metas, &raw, sql, dialect);
+    }
     guard.pending = Some(Pending {
         binary,
         rows_left: true,

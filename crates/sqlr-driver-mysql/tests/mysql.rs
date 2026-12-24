@@ -44,6 +44,7 @@ suite!(
     kill_query_cancels_within_2s,
     typed_values_matrix,
     origins_on_table_select,
+    a_derived_table_never_passes_for_a_table_of_its_name,
     describe_keys,
     ddl_of_objects,
     execute_with_binds_every_value_kind,
@@ -626,6 +627,68 @@ async fn origins_on_table_select(server: Server) {
     assert_eq!(cols[1].name, "label");
     assert_eq!(origin(2), None);
     collect(s).await;
+}
+
+/// MariaDB calls a derived table's alias the original table. An edit of those rows went to the
+/// real table of that name, and the app's own filter (`sqlr_q`) named one that never exists.
+async fn a_derived_table_never_passes_for_a_table_of_its_name(server: Server) {
+    let (_c, cfg, sec) = start(server).await;
+    let conn = connect(&cfg, &sec).await;
+    run(
+        &conn,
+        &[
+            "CREATE TABLE customers (id INT PRIMARY KEY, name VARCHAR(20))",
+            "CREATE TABLE archive (id INT PRIMARY KEY, name VARCHAR(20))",
+            "INSERT INTO archive VALUES (1, 'old')",
+        ],
+    )
+    .await;
+    // The table of the first column.
+    let source = async |sql: &str| {
+        let s = rows(&conn, sql).await;
+        let origin = s.columns()[0].origin.clone().map(|o| o.table);
+        collect(s).await;
+        origin.map(|t| t.name)
+    };
+    // A table of another database is never taken for one of this database.
+    let other =
+        "select help_category_id from (select * from mysql.help_category limit 1) customers";
+    let s = rows(&conn, other).await;
+    let origin = s.columns()[0].origin.clone().map(|o| o.table);
+    collect(s).await;
+    assert!(
+        origin
+            .as_ref()
+            .is_none_or(|t| t.schema.as_deref() == Some("mysql")),
+        "{origin:?}"
+    );
+    // What the app sends for a sorted and filtered result: its rows can be edited.
+    for sql in [
+        "SELECT * FROM (\nselect * from archive\n) sqlr_q WHERE id = 1 ORDER BY id",
+        "select * from (select * from archive) customers",
+    ] {
+        assert_eq!(source(sql).await.as_deref(), Some("archive"), "{sql}");
+    }
+    // Where the statement does not prove the table there is none, or the right one.
+    for sql in [
+        "select id from (select * from archive limit 1) customers",
+        "select customers.id from (select * from archive) customers, archive a",
+        "with customers as (select * from archive) select id from customers",
+        "with customers as (select * from archive) select id from customers c",
+    ] {
+        let found = source(sql).await;
+        assert!(
+            found.as_deref().is_none_or(|t| t == "archive"),
+            "{sql}: {found:?}"
+        );
+    }
+    // A real table keeps what the server says, next to a derived one too.
+    for sql in [
+        "select id from customers where id in (select id from archive)",
+        "select c.id from customers c join (select id from archive) x using (id)",
+    ] {
+        assert_eq!(source(sql).await.as_deref(), Some("customers"), "{sql}");
+    }
 }
 
 async fn describe_keys(server: Server) {

@@ -443,6 +443,7 @@ impl RelationalConn for MyConnection {
             self.killer.clone(),
             self.notices.clone(),
             Statement::Text(sql),
+            &self.dialect,
         )
         .await
     }
@@ -453,6 +454,7 @@ impl RelationalConn for MyConnection {
             self.killer.clone(),
             self.notices.clone(),
             Statement::Prepared(sql, params.iter().map(types::param).collect()),
+            &self.dialect,
         )
         .await
     }
