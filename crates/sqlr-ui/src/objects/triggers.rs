@@ -5,7 +5,8 @@ use sqlr_core::{EditingForms, SqlSyntax, TableRef, TriggerDef};
 
 use super::indexes::table_picker;
 use super::{
-    ObjectEditorContext, caption, choice, code_editor, expr_field, form_grid, master_detail,
+    ObjectEditorContext, caption, choice, code_editor, expr_field, focus_new_part, form_grid,
+    master_detail, part_name, take_new_part_focus,
 };
 use crate::theme::{Spacing, icons};
 
@@ -31,10 +32,10 @@ pub(super) fn triggers_tab(
 ) {
     ui.horizontal(|ui| {
         if icons::add_button(ui, "Add trigger").clicked() {
-            let name = (1..)
-                .map(|n| format!("trigger{n}"))
-                .find(|n| !triggers.iter().any(|t| &t.name == n))
-                .unwrap_or_default();
+            let name = part_name(&table.name, "trigger", |n| {
+                triggers.iter().any(|t| t.name == n)
+            });
+            focus_new_part(ui);
             triggers.push(new_trigger(table, name));
             *selected = Some(triggers.len() - 1);
         }
@@ -63,7 +64,9 @@ pub(super) fn trigger_form(
 ) {
     form_grid(ui, id, |ui| {
         caption(ui, "Name");
-        crate::text_menu::text_edit(ui, TextEdit::singleline(&mut t.name).desired_width(240.0));
+        let name =
+            crate::text_menu::text_edit(ui, TextEdit::singleline(&mut t.name).desired_width(240.0));
+        take_new_part_focus(ui, &name, &t.name);
         ui.end_row();
         caption(ui, "Timing");
         choice(

@@ -1,12 +1,10 @@
 //! The Columns sub-tab: a virtualized table of a table's columns (only visible rows are
 //! built, so a thousand columns stay cheap), with add, duplicate, delete and move.
 
-use egui::text::{CCursor, CCursorRange};
-use egui::text_edit::TextEditState;
 use egui::{ComboBox, RichText, TextEdit};
 use sqlr_core::{ColumnDef, ConstraintDef, Identity, ObjectEditing, SqlSyntax, TableDef};
 
-use super::{caption, expr_field, known_type, optional_text};
+use super::{caption, expr_field, focus_and_select, known_type, optional_text};
 use crate::theme::{self, Spacing, icons};
 
 /// Row height of the column table.
@@ -453,14 +451,7 @@ fn column_row(
         named(&response, format!("Name of column {}", i + 1));
         if ui.data(|d| d.get_temp::<usize>(name_focus_id())) == Some(i) {
             ui.data_mut(|d| d.remove::<usize>(name_focus_id()));
-            response.request_focus();
-            // Typing replaces the proposed name.
-            let mut state = TextEditState::load(ui.ctx(), response.id).unwrap_or_default();
-            state.cursor.set_char_range(Some(CCursorRange::two(
-                CCursor::new(0),
-                CCursor::new(c.name.chars().count()),
-            )));
-            state.store(ui.ctx(), response.id);
+            focus_and_select(ui, &response, &c.name);
         }
         if response.gained_focus() {
             *selected = Some(i);

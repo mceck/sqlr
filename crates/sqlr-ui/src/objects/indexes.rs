@@ -3,7 +3,10 @@
 use egui::{ComboBox, TextEdit};
 use sqlr_core::{EditingForms, IndexColumn, IndexDef, SqlSyntax, TableRef};
 
-use super::{ObjectEditorContext, caption, choice, expr_field, form_grid, master_detail, sql_view};
+use super::{
+    ObjectEditorContext, caption, choice, expr_field, focus_new_part, form_grid, master_detail,
+    part_name, sql_view, take_new_part_focus,
+};
 use crate::theme::{self, Spacing, icons};
 
 fn index_label(i: &IndexDef) -> String {
@@ -15,6 +18,7 @@ fn index_label(i: &IndexDef) -> String {
 pub(super) fn indexes_tab(
     ui: &mut egui::Ui,
     indexes: &mut Vec<IndexDef>,
+    table: &str,
     selected: &mut Option<usize>,
     columns: &[String],
     forms: &EditingForms,
@@ -22,10 +26,8 @@ pub(super) fn indexes_tab(
 ) {
     ui.horizontal(|ui| {
         if icons::add_button(ui, "Add index").clicked() {
-            let name = (1..)
-                .map(|n| format!("index{n}"))
-                .find(|n| !indexes.iter().any(|i| &i.name == n))
-                .unwrap_or_default();
+            let name = part_name(table, "idx", |n| indexes.iter().any(|i| i.name == n));
+            focus_new_part(ui);
             indexes.push(IndexDef {
                 name,
                 columns: columns
@@ -76,10 +78,11 @@ pub(super) fn index_form(
     }
     form_grid(ui, id, |ui| {
         caption(ui, "Name");
-        crate::text_menu::text_edit(
+        let name = crate::text_menu::text_edit(
             ui,
             TextEdit::singleline(&mut index.name).desired_width(240.0),
         );
+        take_new_part_focus(ui, &name, &index.name);
         ui.end_row();
         caption(ui, "Unique");
         ui.checkbox(&mut index.unique, "");

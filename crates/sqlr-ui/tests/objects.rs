@@ -270,7 +270,7 @@ fn the_forms_show_only_what_the_database_has() {
     // One event only: choosing another replaces it.
     h.get_by_label("UPDATE").click();
     h.run_steps(2);
-    h.get_by_label("trigger1 (BEFORE UPDATE)");
+    h.get_by_label("orders_trigger1 (BEFORE UPDATE)");
 }
 
 /// What the server would refuse is said before Apply.
@@ -350,7 +350,34 @@ fn an_empty_check_or_trigger_cannot_be_applied() {
     h.run_steps(3);
     h.get_by_label("Add trigger").click();
     h.run_steps(3);
-    h.get_by_label("Trigger \"trigger1\" has no action");
+    h.get_by_label("Trigger \"orders_trigger1\" has no action");
+    // From another page the problem leads to where it is.
+    h.get_by_label("Columns").click();
+    h.run_steps(3);
+    h.get_by_label("Trigger \"orders_trigger1\" has no action")
+        .click();
+    h.run_steps(3);
+    h.get_by_label("Delete trigger");
+}
+
+/// What is added is named, or given its condition, without reaching for the mouse.
+#[test]
+fn a_new_part_is_ready_to_be_typed() {
+    let mut h = harness(orders(&["id"]), editing(true));
+    h.get_by_label("Indexes").click();
+    h.run_steps(2);
+    h.get_by_label("Add index").click();
+    h.run_steps(4);
+    h.event(Event::Text("by_id".into()));
+    h.run_steps(2);
+    h.get_by_label("by_id (id)");
+    h.get_by_label("Constraints").click();
+    h.run_steps(2);
+    h.get_by_label("Add check").click();
+    h.run_steps(4);
+    h.event(Event::Text("id > 0".into()));
+    h.run_steps(2);
+    h.get_by_label("CHECK (id > 0)");
 }
 
 #[test]

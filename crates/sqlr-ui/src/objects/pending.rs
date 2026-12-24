@@ -50,28 +50,60 @@ pub fn sql_view(ui: &mut egui::Ui, id: &str, text: &str, syntax: &SqlSyntax, max
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.horizontal_top(|ui| {
-                        let numbers = (1..=text.lines().count().max(1))
-                            .map(|n| n.to_string())
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        ui.label(
-                            egui::RichText::new(numbers)
-                                .font(theme::monospace(ui.ctx()))
-                                .color(theme::palette(ui.ctx()).text_muted),
+                        let mut text = text;
+                        let font = theme::monospace(ui.ctx());
+                        let digits = text.lines().count().max(1).to_string().len();
+                        let gutter =
+                            digits as f32 * ui.fonts_mut(|f| f.glyph_width(&font, '0')).ceil();
+                        // A line that wraps takes several rows: only its first has the number.
+                        let wrap = ui.available_width()
+                            - gutter
+                            - Spacing::S
+                            - 2.0 * ui.spacing().item_spacing.x;
+                        let galley = layouter(ui, &text, wrap);
+                        let numbers = row_numbers(galley.rows.iter().map(|r| r.ends_with_newline));
+                        let numbers = egui::RichText::new(numbers)
+                            .font(font)
+                            .color(theme::palette(ui.ctx()).text_muted);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(gutter, galley.size().y),
+                            egui::Layout::top_down(egui::Align::Max),
+                            |ui| {
+                                ui.set_min_width(gutter);
+                                ui.add(egui::Label::new(numbers).extend().selectable(false));
+                            },
                         );
                         ui.add_space(Spacing::S);
-                        let mut text = text;
                         crate::text_menu::text_edit(
                             ui,
                             TextEdit::multiline(&mut text)
                                 .code_editor()
-                                .desired_width(f32::INFINITY)
+                                .desired_width(wrap)
+                                .margin(egui::Margin::ZERO)
                                 .frame(egui::Frame::NONE)
                                 .layouter(&mut layouter),
                         );
                     });
                 });
         });
+}
+
+/// The text of the gutter: a number on the first row of each line, nothing on the rows it
+/// wraps into. `ends` tells for each row whether a line break ends it.
+fn row_numbers(ends: impl Iterator<Item = bool>) -> String {
+    let mut out = String::new();
+    let (mut line, mut first) = (1, true);
+    for (row, end) in ends.enumerate() {
+        if row > 0 {
+            out.push('\n');
+        }
+        if first {
+            out.push_str(&line.to_string());
+            line += 1;
+        }
+        first = end;
+    }
+    out
 }
 
 /// An editable multi-line code field, highlighted with `syntax`.
@@ -121,5 +153,17 @@ pub(super) fn ddl_tab(ui: &mut egui::Ui, ctx: &ObjectEditorContext) {
         Some(Err(e)) => {
             ui.colored_label(theme::palette(ui.ctx()).error, *e);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wrapped_line_has_one_number() {
+        let rows = [true, false, false, true, true];
+        assert_eq!(row_numbers(rows.into_iter()), "1\n2\n\n\n3");
+        assert_eq!(row_numbers([false].into_iter()), "1");
     }
 }

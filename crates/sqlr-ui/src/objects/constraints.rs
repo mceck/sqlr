@@ -3,7 +3,10 @@
 
 use sqlr_core::{ConstraintDef, SqlSyntax, TableDef};
 
-use super::{caption, expr_field, form_grid, master_detail, optional_text, sql_view};
+use super::{
+    caption, expr_field, focus_new_part, form_grid, master_detail, optional_text, sql_view,
+    take_new_part_focus,
+};
 use crate::theme::{self, Spacing, icons};
 
 fn label(c: &ConstraintDef) -> String {
@@ -69,6 +72,7 @@ pub(super) fn constraints_tab(
         if icons::short_button(ui, true, icons::ADD, Some(p.success), "Check", "Add check")
             .clicked()
         {
+            focus_new_part(ui);
             added = Some(ConstraintDef::Check {
                 name: None,
                 expression: String::new(),
@@ -132,7 +136,9 @@ fn constraint_form(
                 ui.end_row();
                 caption(ui, "Check");
                 let mut expr = Some(expression.clone()).filter(|e| !e.is_empty());
-                if expr_field(ui, &mut expr, syntax, 360.0, "condition expression").changed() {
+                let field = expr_field(ui, &mut expr, syntax, 360.0, "condition expression");
+                take_new_part_focus(ui, &field, "");
+                if field.changed() {
                     *expression = expr.unwrap_or_default();
                 }
                 ui.end_row();

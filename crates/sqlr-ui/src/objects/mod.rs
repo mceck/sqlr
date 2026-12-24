@@ -131,6 +131,8 @@ impl ObjectEditorContext<'_> {
 pub struct Problem {
     pub text: String,
     pub error: bool,
+    /// The page where it is, for a problem in a part of the object.
+    pub page: Option<ObjectSubTab>,
 }
 
 impl Problem {
@@ -138,6 +140,7 @@ impl Problem {
         Self {
             text: text.into(),
             error: true,
+            page: None,
         }
     }
 
@@ -145,6 +148,7 @@ impl Problem {
         Self {
             text: text.into(),
             error: false,
+            page: None,
         }
     }
 }
@@ -470,71 +474,92 @@ pub(crate) fn known_type(type_name: &str, column_types: &[String]) -> bool {
 }
 
 fn table_problems(t: &TableDef, column_types: &[String], out: &mut Vec<Problem>) {
+    let mut on = |page: ObjectSubTab, problem: Problem| {
+        out.push(Problem {
+            page: Some(page),
+            ..problem
+        });
+    };
     if t.columns.is_empty() {
-        out.push(Problem::error("The table has no column"));
+        on(
+            ObjectSubTab::Columns,
+            Problem::error("The table has no column"),
+        );
     }
     let mut seen = std::collections::HashSet::new();
     for (i, c) in t.columns.iter().enumerate() {
+        let mut on = |problem| on(ObjectSubTab::Columns, problem);
         if c.name.trim().is_empty() {
-            out.push(Problem::error(format!("Column {} has no name", i + 1)));
+            on(Problem::error(format!("Column {} has no name", i + 1)));
         } else if !seen.insert(c.name.as_str()) {
-            out.push(Problem::error(format!(
+            on(Problem::error(format!(
                 "Column \"{}\" appears twice",
                 c.name
             )));
         }
         if c.type_name.trim().is_empty() && !column_types.iter().any(String::is_empty) {
-            out.push(Problem::error(format!("Column \"{}\" has no type", c.name)));
+            on(Problem::error(format!("Column \"{}\" has no type", c.name)));
         } else if !known_type(&c.type_name, column_types) {
-            out.push(Problem::warning(format!(
+            on(Problem::warning(format!(
                 "Unknown type \"{}\" for column \"{}\"",
                 c.type_name, c.name
             )));
         }
     }
     for c in &t.constraints {
-        match c {
+        let problem = match c {
             sqlr_core::ConstraintDef::Check { expression, .. } if expression.trim().is_empty() => {
-                out.push(Problem::error("A check has no condition"));
+                "A check has no condition"
             }
             sqlr_core::ConstraintDef::Unique { columns, .. } if columns.is_empty() => {
-                out.push(Problem::error("A unique constraint has no column"));
+                "A unique constraint has no column"
             }
-            _ => {}
-        }
-        if let sqlr_core::ConstraintDef::ForeignKey {
-            columns,
-            target,
-            target_columns,
-            ..
-        } = c
-        {
-            if target.name.is_empty() {
-                out.push(Problem::error("A foreign key has no target table"));
-            } else if columns.is_empty() || columns.iter().any(|c| c.is_empty()) {
-                out.push(Problem::error("A foreign key has an empty column"));
-            } else if target_columns.iter().any(|c| c.is_empty()) {
-                out.push(Problem::error("A foreign key has an empty target column"));
+            sqlr_core::ConstraintDef::ForeignKey {
+                columns,
+                target,
+                target_columns,
+                ..
+            } => {
+                if target.name.is_empty() {
+                    "A foreign key has no target table"
+                } else if columns.is_empty() || columns.iter().any(|c| c.is_empty()) {
+                    "A foreign key has an empty column"
+                } else if target_columns.iter().any(|c| c.is_empty()) {
+                    "A foreign key has an empty target column"
+                } else {
+                    continue;
+                }
             }
-        }
+            _ => continue,
+        };
+        let page = if c.is_foreign_key() {
+            ObjectSubTab::ForeignKeys
+        } else {
+            ObjectSubTab::Constraints
+        };
+        on(page, Problem::error(problem));
     }
     for i in &t.indexes {
         if i.name.trim().is_empty() {
-            out.push(Problem::error("An index has no name"));
+            on(
+                ObjectSubTab::Indexes,
+                Problem::error("An index has no name"),
+            );
         }
         if i.columns.is_empty() && i.definition.is_none() {
-            out.push(Problem::error(format!(
-                "Index \"{}\" has no column",
-                i.name
-            )));
+            on(
+                ObjectSubTab::Indexes,
+                Problem::error(format!("Index \"{}\" has no column", i.name)),
+            );
         }
     }
-    for trigger in &t.triggers {
-        trigger_problems(trigger, out);
+    for problem in t.triggers.iter().flat_map(trigger_problems) {
+        on(ObjectSubTab::Triggers, problem);
     }
 }
 
-fn trigger_problems(t: &sqlr_core::TriggerDef, out: &mut Vec<Problem>) {
+fn trigger_problems(t: &sqlr_core::TriggerDef) -> Vec<Problem> {
+    let mut out = Vec::new();
     if t.events.is_empty() {
         out.push(Problem::error(format!(
             "Trigger \"{}\" has no event",
@@ -547,6 +572,7 @@ fn trigger_problems(t: &sqlr_core::TriggerDef, out: &mut Vec<Problem>) {
             t.name
         )));
     }
+    out
 }
 
 /// The name field of `def`.
@@ -743,6 +769,45 @@ pub(crate) fn master_detail(
     });
 }
 
+/// A name for a new part of `table`, not used by the ones it has: a schema holds the parts of
+/// every table, so it starts with the table's name.
+pub(crate) fn part_name(table: &str, word: &str, taken: impl Fn(&str) -> bool) -> String {
+    let base = match table.trim() {
+        "" => word.to_string(),
+        table => format!("{table}_{word}"),
+    };
+    (1..)
+        .map(|n| format!("{base}{n}"))
+        .find(|name| !taken(name))
+        .unwrap_or_default()
+}
+
+/// Gives the keyboard to the first field of the part just added, once it is drawn.
+pub(crate) fn focus_new_part(ui: &egui::Ui) {
+    ui.data_mut(|d| d.insert_temp(egui::Id::new("object_new_part"), true));
+}
+
+/// Takes the keyboard into `response`, the field showing `text`, when its part was just
+/// added; what is typed replaces the proposed text.
+pub(crate) fn take_new_part_focus(ui: &egui::Ui, response: &egui::Response, text: &str) {
+    let id = egui::Id::new("object_new_part");
+    if ui.data_mut(|d| d.remove_temp::<bool>(id)).is_some() {
+        focus_and_select(ui, response, text);
+    }
+}
+
+/// Focuses the field showing `text` with all of it selected.
+pub(crate) fn focus_and_select(ui: &egui::Ui, response: &egui::Response, text: &str) {
+    use egui::text::{CCursor, CCursorRange};
+    response.request_focus();
+    let mut state = egui::text_edit::TextEditState::load(ui.ctx(), response.id).unwrap_or_default();
+    state.cursor.set_char_range(Some(CCursorRange::two(
+        CCursor::new(0),
+        CCursor::new(text.chars().count()),
+    )));
+    state.store(ui.ctx(), response.id);
+}
+
 /// A two-column form grid.
 pub(crate) fn form_grid(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
     egui::Grid::new(("object_form", id))
@@ -788,6 +853,7 @@ fn object_editor_body(
     let blank =
         state.is_new() && matches!(&state.after, ObjectDef::Table(t) if t.columns.is_empty());
 
+    let mut go_to = None;
     // Name line.
     ui.add_space(Spacing::S);
     ui.horizontal(|ui| {
@@ -816,7 +882,7 @@ fn object_editor_body(
         if blank {
             caption(ui, "Add the first column");
         } else {
-            problem_note(ui, &problems);
+            go_to = problem_note(ui, &problems, state.tab);
         }
     });
 
@@ -904,6 +970,9 @@ fn object_editor_body(
         theme::error_message(ui, text, 4);
     }
 
+    if let Some(page) = go_to {
+        state.tab = page;
+    }
     // Sub-tabs.
     let mut tabs = state.sub_tabs();
     tabs.retain(|tab| state.has_content(*tab, editing));
@@ -970,11 +1039,15 @@ fn object_editor_body(
     action
 }
 
-/// The first problem on one line, errors before warnings, and all of them on hover.
-fn problem_note(ui: &mut egui::Ui, problems: &[Problem]) {
-    let Some(first) = problems.iter().find(|p| p.error).or(problems.first()) else {
-        return;
-    };
+/// The first problem on one line, errors before warnings, and all of them on hover. Returns
+/// its page when it is not the `shown` one and the user clicks the problem.
+fn problem_note(
+    ui: &mut egui::Ui,
+    problems: &[Problem],
+    shown: ObjectSubTab,
+) -> Option<ObjectSubTab> {
+    let first = problems.iter().find(|p| p.error).or(problems.first())?;
+    let page = first.page.filter(|page| *page != shown);
     let p = theme::palette(ui.ctx());
     let color = if first.error { p.error } else { p.warning };
     icons::paint(ui, icons::WARNING, color);
@@ -983,7 +1056,17 @@ fn problem_note(ui: &mut egui::Ui, problems: &[Problem]) {
         0 => first.text.clone(),
         n => format!("{} (and {n} more)", first.text),
     };
-    let response = ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
+    let mut label = egui::Label::new(RichText::new(text).color(color)).truncate();
+    if page.is_some() {
+        label = label.sense(egui::Sense::click());
+    }
+    let mut response = ui.add(label);
+    if let Some(page) = page {
+        response = response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(format!("Go to {}", page.label()));
+    }
+    let clicked = response.clicked();
     if more > 0 {
         response.on_hover_ui(|ui| {
             for problem in problems.iter().take(12) {
@@ -994,6 +1077,7 @@ fn problem_note(ui: &mut egui::Ui, problems: &[Problem]) {
             }
         });
     }
+    page.filter(|_| clicked)
 }
 
 /// Why the fields of an existing object of `kind` are off, and what to do instead.
@@ -1049,6 +1133,7 @@ fn content(
             indexes::indexes_tab(
                 ui,
                 &mut t.indexes,
+                &t.table.name,
                 index,
                 &columns,
                 &editing.forms,

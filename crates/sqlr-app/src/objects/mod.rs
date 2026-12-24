@@ -1175,11 +1175,18 @@ impl SqlrApp {
             .object_tab(key)
             .map(|t| t.conn.clone())
             .map_or_else(SqlSyntax::ansi, |c| self.syntax_of(&c));
+        // What keeps the editor's own Apply off.
+        let blocked = self.object_tab(key).and_then(|tab| {
+            let state = tab.state.as_mut()?;
+            let problems = state.problems(&tab.editing.column_types);
+            problems.into_iter().find(|p| p.error).map(|p| p.text)
+        });
         let Some((_, statements)) = &self.objects.preview else {
             return;
         };
         let mut apply = false;
         let text = statements.as_ref().ok().map(|s| script(s));
+        let blocked = blocked.as_deref();
         let response = theme::Dialog::new("preview_ddl", theme::icons::SQL, "Pending DDL")
             .subtitle("The statements Apply runs")
             .width(680.0)
@@ -1196,7 +1203,7 @@ impl SqlrApp {
                         if f.secondary("Copy", true) {
                             f.left().ctx().copy_text(text.clone());
                         }
-                        apply = f.primary("Apply", None);
+                        apply = f.primary("Apply", blocked);
                     }
                     f.cancel_as("Close");
                 });
