@@ -767,3 +767,71 @@ async fn descriptions_distinguish_generated_rowids_from_manual_primary_keys() {
             .automatic
     );
 }
+
+/// A table of 1,000 numbered rows, with a result open on it after its first 10 rows.
+async fn paused_result(
+    dir: &tempfile::TempDir,
+    setup: &str,
+) -> (Arc<dyn Connection>, Box<dyn RowStream>) {
+    let conn = open(&dir.path().join("test.db")).await;
+    if !setup.is_empty() {
+        conn.relational().unwrap().execute(setup).await.unwrap();
+    }
+    affected(&conn, "CREATE TABLE n (i INTEGER)").await;
+    affected(
+        &conn,
+        "INSERT INTO n WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < 1000) SELECT i FROM c",
+    )
+    .await;
+    let mut stream = rows(&conn, "SELECT i FROM n").await;
+    assert_eq!(stream.next_chunk(10).await.unwrap().unwrap().len(), 10);
+    (conn, stream)
+}
+
+#[tokio::test]
+async fn a_result_nobody_reads_does_not_lock_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_conn, _stream) = paused_result(&dir, "").await;
+
+    let other = open(&dir.path().join("test.db")).await;
+    let started = Instant::now();
+    affected(&other, "INSERT INTO n VALUES (0)").await;
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn a_paused_result_goes_on_where_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_conn, mut stream) = paused_result(&dir, "").await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+
+    let rest = values(&mut stream).await;
+    assert_eq!(rest.len(), 990);
+    assert_eq!(rest[0], vec![Value::Int(11)]);
+    assert_eq!(rest[989], vec![Value::Int(1000)]);
+}
+
+#[tokio::test]
+async fn a_paused_result_never_mixes_rows_from_before_and_after_a_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_conn, mut stream) = paused_result(&dir, "").await;
+    let other = open(&dir.path().join("test.db")).await;
+    affected(&other, "DELETE FROM n WHERE i < 6").await;
+
+    let error = stream.next_chunk(10).await.unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Cancelled);
+    assert!(error.message.contains("changed"), "{}", error.message);
+}
+
+#[tokio::test]
+async fn a_paused_result_in_a_transaction_keeps_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let (conn, stream) = paused_result(&dir, "").await;
+    drop(stream);
+    affected(&conn, "BEGIN").await;
+    affected(&conn, "DELETE FROM n WHERE i = 1").await;
+    let mut stream = rows(&conn, "SELECT i FROM n").await;
+    stream.next_chunk(10).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(values(&mut stream).await.len(), 989);
+}

@@ -4,8 +4,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::time::Duration;
 
 use rusqlite::Rows;
+use rusqlite::fallible_streaming_iterator::FallibleStreamingIterator;
 use rusqlite::types::ValueRef;
 use sqlr_core::{
     ChunkBuilder, ColumnMeta, DriverError, ErrorKind, Execution, ResultChunk, RowStream, Value,
@@ -130,7 +132,7 @@ pub(crate) fn run(
     }
 
     let columns = column_metas(declared(&stmt));
-    let mut rows = stmt.raw_query();
+    let replayable = stmt.readonly();
     drop(running_guard);
     if reply
         .send(Ok(Started::Rows {
@@ -143,44 +145,155 @@ pub(crate) fn run(
     }
 
     let mut exhausted = false;
-    loop {
-        let Ok(command) = rx.recv() else {
-            return DONE;
-        };
-        match command {
-            Command::Fetch {
-                stream: s,
-                max_rows,
-                reply,
-            } if s == stream => {
-                let result = if exhausted {
-                    Ok(None)
-                } else {
+    let mut read = 0;
+    let mut paused: Option<Place> = None;
+    'paused: loop {
+        let mut rows = stmt.raw_query();
+        loop {
+            // A statement between two rows holds a lock that stops every other connection
+            // from writing to the file, so a result nobody reads lets go of it.
+            let command = if replayable && !exhausted && read > 0 && paused.is_none() {
+                match rx.recv_timeout(IDLE) {
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if let Some(place) = Place::of(conn, &rows, read) {
+                            paused = Some(place);
+                            continue 'paused;
+                        }
+                        rx.recv().ok()
+                    }
+                    command => command.ok(),
+                }
+            } else {
+                rx.recv().ok()
+            };
+            let Some(command) = command else {
+                return DONE;
+            };
+            match command {
+                Command::Fetch {
+                    stream: s,
+                    max_rows,
+                    reply,
+                } if s == stream => {
                     let _running = Running::start(running);
-                    fetch(&mut rows, &columns, max_rows.max(1), &mut exhausted)
-                };
-                let _ = reply.send(result);
-            }
-            Command::Fetch {
-                stream: s, reply, ..
-            } => {
-                let _ = reply.send(if cut.contains(&s) {
-                    Err(cut_error())
-                } else {
-                    Ok(None)
-                });
-            }
-            Command::Close { stream: s } if s == stream => return DONE,
-            Command::Close { .. } => {}
-            Command::Run(job) => job(conn),
-            command @ Command::Execute { .. } => {
-                return Ended {
-                    next: Some(command),
-                    cut: !exhausted,
-                };
+                    if let Some(place) = paused.take()
+                        && let Err(e) = place.find_again(conn, &mut rows)
+                    {
+                        let _ = reply.send(Err(e));
+                        return Ended {
+                            next: None,
+                            cut: true,
+                        };
+                    }
+                    let result = if exhausted {
+                        Ok(None)
+                    } else {
+                        fetch(&mut rows, &columns, max_rows.max(1), &mut exhausted)
+                    };
+                    if let Ok(Some(chunk)) = &result {
+                        read += chunk.len();
+                    }
+                    let _ = reply.send(result);
+                }
+                Command::Fetch {
+                    stream: s, reply, ..
+                } => {
+                    let _ = reply.send(if cut.contains(&s) {
+                        Err(cut_error())
+                    } else {
+                        Ok(None)
+                    });
+                }
+                Command::Close { stream: s } if s == stream => return DONE,
+                Command::Close { .. } => {}
+                Command::Run(job) => job(conn),
+                command @ Command::Execute { .. } => {
+                    return Ended {
+                        next: Some(command),
+                        cut: !exhausted,
+                    };
+                }
             }
         }
     }
+}
+
+/// How long a result waits for its next fetch before it lets go of the file.
+const IDLE: Duration = Duration::from_millis(250);
+
+/// Where a paused result stopped, to go on from the same row.
+struct Place {
+    read: usize,
+    last: Vec<rusqlite::types::Value>,
+    version: (i64, i64, u64),
+}
+
+impl Place {
+    /// `None` when letting go frees nothing (a transaction holds the lock anyway, and with
+    /// a write-ahead log readers block no one) or the place cannot be told.
+    fn of(conn: &rusqlite::Connection, rows: &Rows<'_>, read: usize) -> Option<Self> {
+        let journal: String = conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .ok()?;
+        if !conn.is_autocommit() || journal.eq_ignore_ascii_case("wal") {
+            return None;
+        }
+        let row = rows.get()?;
+        let last = (0..row.as_ref().column_count())
+            .map(|i| row.get(i))
+            .collect::<Result<_, _>>()
+            .ok()?;
+        Some(Self {
+            read,
+            last,
+            version: Self::version(conn).ok()?,
+        })
+    }
+
+    /// Changes whenever this or another connection writes to the file.
+    fn version(conn: &rusqlite::Connection) -> rusqlite::Result<(i64, i64, u64)> {
+        let pragma = |sql| conn.query_row(sql, [], |r| r.get(0));
+        Ok((
+            pragma("PRAGMA data_version")?,
+            pragma("PRAGMA schema_version")?,
+            conn.total_changes(),
+        ))
+    }
+
+    /// Steps the restarted statement past the rows already read.
+    fn find_again(
+        &self,
+        conn: &rusqlite::Connection,
+        rows: &mut Rows<'_>,
+    ) -> Result<(), DriverError> {
+        for _ in 0..self.read {
+            if rows.next().map_err(map_error)?.is_none() {
+                return Err(changed_error());
+            }
+        }
+        // Read after the first step, which holds the file: nothing changes from here on. The
+        // last row tells an unchanged file from a statement that answers differently each
+        // time.
+        let here = rows.get().is_some_and(|row| {
+            (0..self.last.len()).all(|i| {
+                row.get(i)
+                    .is_ok_and(|v: rusqlite::types::Value| v == self.last[i])
+            })
+        });
+        if here && Self::version(conn).map_err(map_error)? == self.version {
+            Ok(())
+        } else {
+            Err(changed_error())
+        }
+    }
+}
+
+/// The error of a paused result whose rows are no longer the ones it was reading.
+fn changed_error() -> DriverError {
+    DriverError::new(
+        ErrorKind::Cancelled,
+        "the data changed while the result was waiting; run the query again to read the rest",
+    )
 }
 
 fn fetch(
