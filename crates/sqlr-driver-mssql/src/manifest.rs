@@ -154,7 +154,7 @@ pub(crate) fn manifest() -> DriverManifest {
             ),
             field(
                 "trust_server_certificate",
-                "Trust server certificate",
+                "Trust certificate",
                 FieldType::Bool,
                 Some("false"),
                 false,

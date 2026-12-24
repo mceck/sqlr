@@ -9,6 +9,7 @@ license.workspace = true
 sqlr-core = { path = "../sqlr-core" }
 async-trait.workspace = true
 futures-util.workspace = true
+parking_lot.workspace = true
 tiberius.workspace = true
 rustls.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "sync", "time", "macros"] }

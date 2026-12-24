@@ -3367,12 +3367,7 @@ impl Shared {
             }
         }
         if outcome.is_ok() {
-            notes.extend(
-                rel.take_notices()
-                    .await
-                    .into_iter()
-                    .map(|n| RunMessage::new(MessageLevel::Notice, n)),
-            );
+            notes.extend(notices(rel.take_notices().await));
         }
         match outcome {
             Ok(Execution::Affected(n)) => {
@@ -3411,6 +3406,7 @@ impl Shared {
                 );
             }
             Ok(Execution::Rows(stream)) => {
+                let stream = sqlr_core::stream_with_origins(stream, sql, dialect);
                 if let Some(result) = self.result(q) {
                     result.write().rows = RowBuffer::new(stream.columns());
                 }
@@ -3693,9 +3689,13 @@ impl Shared {
                 }
             };
             let more = matches!(end, PageEnd::More);
-            if !more {
-                close_if_owned(slot, q).await;
-            }
+            let said = if more {
+                let stream = slot.as_mut().filter(|(owner, _)| *owner == q);
+                stream.map(|(_, s)| s.take_notices()).unwrap_or_default()
+            } else {
+                close_if_owned(slot, q).await
+            };
+            notes.extend(notices(said));
             let status = match end {
                 PageEnd::More if all => QueryStatus::Running,
                 PageEnd::More => QueryStatus::Ready { more: true },
@@ -4357,12 +4357,20 @@ pub(crate) fn log_query_settled(
     }
 }
 
-/// Closes and drops the slot's stream if it belongs to `q`.
-async fn close_if_owned(slot: &mut StreamSlot, q: QueryId) {
+/// Closes and drops the slot's stream if it belongs to `q`: what the server said last.
+async fn close_if_owned(slot: &mut StreamSlot, q: QueryId) -> Vec<String> {
     if slot.as_ref().is_some_and(|(owner, _)| *owner == q)
         && let Some((_, mut stream)) = slot.take()
     {
         // Close errors are not actionable: the stream is dropped either way.
         let _ = stream.close().await;
+        return stream.take_notices();
     }
+    Vec::new()
+}
+
+/// What the server said, as messages of a run.
+fn notices(said: Vec<String>) -> impl Iterator<Item = RunMessage> {
+    said.into_iter()
+        .map(|text| RunMessage::new(MessageLevel::Notice, text))
 }

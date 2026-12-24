@@ -245,6 +245,31 @@ fn unknown_database_fails_only_the_query() {
     );
 }
 
+/// SQL Server and Oracle do not say which table a result was read from: the statement does.
+#[test]
+fn a_result_without_origins_gets_them_from_its_statement() {
+    let (engine, _fake) = connected(FakeScript {
+        rows: 3,
+        ..Default::default()
+    });
+    let origin = |sql: &str| {
+        let q = engine.execute("c", sql.into(), 10);
+        assert!(wait_until(TIMEOUT, || status(&engine, q) != QueryStatus::Running));
+        let result = engine.result(q).unwrap();
+        let result = result.read();
+        assert!(result.rows.row_count() > 0, "{sql}");
+        result.rows.columns()[0]
+            .origin
+            .clone()
+            .map(|o| o.table.name)
+    };
+    assert_eq!(
+        origin("SELECT * FROM sales.orders").as_deref(),
+        Some("orders")
+    );
+    assert_eq!(origin("SELECT * FROM a, b"), None);
+}
+
 #[test]
 fn a_refused_statement_does_not_cut_the_previous_result_short() {
     let (engine, _fake) = connected(FakeScript {

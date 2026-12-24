@@ -38,6 +38,7 @@ pub mod library;
 pub mod manifest;
 pub mod mongo_shell;
 pub mod node;
+pub mod origins;
 pub mod panic_scope;
 pub mod plan;
 pub mod profile;
@@ -88,6 +89,7 @@ pub use library::*;
 pub use manifest::*;
 pub use mongo_shell::*;
 pub use node::*;
+pub use origins::*;
 pub use plan::{
     ExplainParser, ExplainSpec, PlanInsights, PlanIssue, PlanIssueLevel, PlanNode, PlanRole,
     PlanTree, explain_check, parse_mysql_json, parse_mysql_tree, parse_pg_json, parse_sqlite_rows,

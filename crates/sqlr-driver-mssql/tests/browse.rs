@@ -251,8 +251,8 @@ async fn values_of_every_type_decode_to_cells() {
     .await;
     let row = &r[0];
     assert_eq!(row[0], Value::Bool(true));
-    assert_eq!(row[9], Value::Float(1.25));
-    assert_eq!(row[10], Value::Float(0.5));
+    assert_eq!(text(&row[9]), "1.2500");
+    assert_eq!(text(&row[10]), "0.5000");
     assert_eq!(row[1], Value::Int(2));
     assert_eq!(row[2], Value::Int(3));
     assert_eq!(row[3], Value::Int(4));
@@ -375,7 +375,7 @@ async fn bound_parameters_round_trip_and_the_connection_reports_itself() {
     );
     let info = conn.ping().await.unwrap();
     assert_eq!(info.product, "SQL Server");
-    assert!(info.version.contains("SQL Server"));
+    assert!(info.version.starts_with("2025 (17."), "{}", info.version);
     assert_eq!(conn.database_name(), Some("master"));
     // Cancel kills a long wait from a side connection.
     let handle = conn.cancel_handle();

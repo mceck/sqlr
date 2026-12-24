@@ -34,6 +34,9 @@ const SYSTEM_SCHEMAS: &[&str] = &[
 ];
 
 impl Dialect for OracleDialect {
+    fn unquoted_ident(&self, ident: &str) -> String {
+        ident.to_uppercase()
+    }
     fn quote_ident(&self, ident: &str) -> String {
         format!("\"{}\"", ident.replace('"', "\"\""))
     }

@@ -9,10 +9,13 @@ use sqlr_core::{
 };
 use tiberius::{ColumnData, QueryItem, ToSql};
 use tokio::sync::{Mutex, mpsc, oneshot};
+use tracing::instrument::WithSubscriber;
 
 use crate::browse::MsClient;
 use crate::dialect::MsDialect;
+use crate::errors::locate;
 use crate::map_error;
+use crate::messages::Messages;
 use crate::syntax::tsql_syntax;
 use crate::types;
 
@@ -20,9 +23,12 @@ pub(crate) async fn execute(
     client: Arc<Mutex<MsClient>>,
     sql: &str,
     params: &[Value],
+    messages: &Messages,
 ) -> Result<Execution, DriverError> {
     let syntax = tsql_syntax();
-    let sql = statement_text(sql);
+    let given = sql;
+    let sql = statement_text(given);
+    let failed = |e| locate(e, given);
     let class = MsDialect
         .statement_class(&sql)
         .unwrap_or_else(|| syntax.classify(&sql));
@@ -41,10 +47,10 @@ pub(crate) async fn execute(
             .await
             .simple_query(sql.as_ref())
             .await
-            .map_err(map_error)?
+            .map_err(failed)?
             .into_results()
             .await
-            .map_err(map_error)?;
+            .map_err(failed)?;
         return Ok(Execution::Affected(0));
     }
     if !returns_rows(&sql) {
@@ -55,30 +61,45 @@ pub(crate) async fn execute(
             .await
             .execute(sql.as_ref(), &refs)
             .await
-            .map_err(map_error)?;
+            .map_err(failed)?;
         return Ok(Execution::Affected(result.total()));
     }
 
     let (send, receive) = mpsc::channel(1);
     let (initial, metadata) = oneshot::channel();
-    let sql = sql.into_owned();
+    let (sql, given) = (sql.into_owned(), given.to_string());
     let params = params.to_vec();
+    let rows_messages = messages.clone();
+    let messages = messages.clone();
     // The task owns the client guard; its borrowing QueryStream never leaves it. A
     // request is required for every chunk, so an idle viewer exerts backpressure.
-    tokio::spawn(async move {
+    let collector = messages.collector();
+    let serve = async move {
         let mut client = client.lock_owned().await;
-        let cleanup = serve_rows(&mut client, &sql, &params, initial, receive).await;
+        let text = Text {
+            sql: &sql,
+            given: &given,
+        };
+        let cleanup = serve_rows(&mut client, text, &params, &messages, initial, receive).await;
         if let Some(reply) = cleanup.close {
             let _ = reply.send(cleanup.result);
         }
-    });
+    };
+    tokio::spawn(serve.with_subscriber(collector));
     let Some(columns) = metadata.await.map_err(|_| stopped())?? else {
         return Ok(Execution::Affected(0));
     };
     Ok(Execution::Rows(Box::new(MsRows {
         columns,
         requests: Some(send),
+        messages: rows_messages,
     })))
+}
+
+/// The statement sent, and as the caller gave it, which error positions count from.
+struct Text<'a> {
+    sql: &'a str,
+    given: &'a str,
 }
 
 type PageReply = oneshot::Sender<Result<Option<ResultChunk>, DriverError>>;
@@ -93,8 +114,9 @@ struct Cleanup {
 
 async fn serve_rows(
     client: &mut MsClient,
-    sql: &str,
+    text: Text<'_>,
     params: &[Value],
+    messages: &Messages,
     mut initial: oneshot::Sender<Result<Option<Arc<[ColumnMeta]>>, DriverError>>,
     mut requests: mpsc::Receiver<Request>,
 ) -> Cleanup {
@@ -106,10 +128,10 @@ async fn serve_rows(
             close: None,
         };
     }
-    let mut stream = match client.query(sql, &refs).await {
+    let mut stream = match client.query(text.sql, &refs).await {
         Ok(stream) => stream,
         Err(e) => {
-            let _ = initial.send(Err(map_error(e)));
+            let _ = initial.send(Err(locate(e, text.given)));
             return Cleanup {
                 result: Ok(()),
                 close: None,
@@ -139,7 +161,7 @@ async fn serve_rows(
                 };
             }
             Err(e) => {
-                let _ = initial.send(Err(map_error(e)));
+                let _ = initial.send(Err(locate(e, text.given)));
                 return Cleanup {
                     result: Ok(()),
                     close: None,
@@ -154,6 +176,18 @@ async fn serve_rows(
             close: None,
         };
     }
+    let failed = |e| locate(e, text.given);
+    // A statement can return several results (a procedure, `SELECT 1 SELECT 2`), and only
+    // the first one has a place: the others are counted, not lost in silence.
+    let mut others = 0;
+    let report = |others: usize| {
+        if others > 0 {
+            messages.push(format!(
+                "Only the first result is shown: the statement returned {others} more. Run its \
+                 SELECT statements one by one to see them."
+            ));
+        }
+    };
     while let Some(request) = requests.recv().await {
         match request {
             Request::Close(reply) => {
@@ -161,10 +195,13 @@ async fn serve_rows(
                 // query cancellation still uses the connection's existing cancel handle.
                 // Tiberius Attention cannot reliably resynchronise a partial RPC response.
                 let result = async {
-                    while stream.try_next().await.map_err(map_error)?.is_some() {}
+                    while let Some(item) = stream.try_next().await.map_err(failed)? {
+                        others += usize::from(matches!(item, QueryItem::Metadata(_)));
+                    }
                     Ok(())
                 }
                 .await;
+                report(others);
                 return Cleanup {
                     result,
                     close: Some(reply),
@@ -175,14 +212,12 @@ async fn serve_rows(
                 let mut exhausted = false;
                 let page = async {
                     while builder.len() < max.max(1) {
-                        match stream.try_next().await.map_err(map_error)? {
+                        match stream.try_next().await.map_err(failed)? {
                             Some(QueryItem::Row(row)) if row.result_index() == 0 => {
                                 let values: Vec<_> = row
                                     .cells()
                                     .zip(columns.iter())
-                                    .map(|((_, data), meta)| {
-                                        types::fit(types::decode(data), meta.kind)
-                                    })
+                                    .map(|((_, data), meta)| types::decode_column(data, meta))
                                     .collect();
                                 let cells: Vec<Cell<'_>> =
                                     values.iter().map(Value::as_cell).collect();
@@ -190,7 +225,8 @@ async fn serve_rows(
                                     DriverError::new(ErrorKind::Protocol, e.to_string())
                                 })?;
                             }
-                            Some(_) => {}
+                            Some(QueryItem::Metadata(_)) => others += 1,
+                            Some(QueryItem::Row(_)) => {}
                             None => {
                                 exhausted = true;
                                 break;
@@ -207,8 +243,11 @@ async fn serve_rows(
                     _ = reply.closed() => return Cleanup {result:Ok(()),close:None},
                     result = page => result,
                 };
-                let failed = result.is_err();
-                if reply.send(result).is_err() || failed {
+                if exhausted {
+                    report(others);
+                }
+                let stop = result.is_err();
+                if reply.send(result).is_err() || stop {
                     return Cleanup {
                         result: Ok(()),
                         close: None,
@@ -377,6 +416,7 @@ fn returns_rows(sql: &str) -> bool {
 struct MsRows {
     columns: Arc<[ColumnMeta]>,
     requests: Option<mpsc::Sender<Request>>,
+    messages: Messages,
 }
 
 #[async_trait::async_trait]
@@ -407,6 +447,9 @@ impl RowStream for MsRows {
             }
         }
         Ok(())
+    }
+    fn take_notices(&mut self) -> Vec<String> {
+        self.messages.take()
     }
 }
 

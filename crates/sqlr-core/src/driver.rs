@@ -220,12 +220,20 @@ pub trait RowStream: Send {
     async fn next_chunk(&mut self, max_rows: usize) -> Result<Option<ResultChunk>, DriverError>;
     /// Releases server resources (cursor, transaction). Idempotent.
     async fn close(&mut self) -> Result<(), DriverError>;
+    /// What the server said since the last call, while the rows were read.
+    fn take_notices(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// How a database writes SQL: quoting, placeholders, transaction statements and syntax.
 pub trait Dialect: Send + Sync {
     /// `ident` quoted as one identifier, with embedded quotes doubled.
     fn quote_ident(&self, ident: &str) -> String;
+    /// `ident`, written without quotes, as the server keeps it (Oracle: in upper case).
+    fn unquoted_ident(&self, ident: &str) -> String {
+        ident.to_string()
+    }
     /// `SELECT * FROM <object>` (+ ` LIMIT n`) for nodes whose kind opens data; `None` otherwise.
     fn select_all(&self, node: &Node, limit: Option<usize>) -> Option<String>;
     /// The lexical rules of the dialect; ANSI by default.

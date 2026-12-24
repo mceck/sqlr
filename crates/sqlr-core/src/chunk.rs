@@ -477,6 +477,13 @@ impl ResultChunk {
         &self.columns
     }
 
+    /// The same rows under `columns`, which describe the same values.
+    pub(crate) fn with_columns(mut self, columns: Arc<[ColumnMeta]>) -> Self {
+        debug_assert_eq!(self.columns.len(), columns.len());
+        self.columns = columns;
+        self
+    }
+
     /// Number of rows.
     pub fn len(&self) -> usize {
         self.len

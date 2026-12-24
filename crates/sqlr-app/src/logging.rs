@@ -51,6 +51,12 @@ impl Logging {
     }
 }
 
+/// The app's records from `level` up. The SQL Server client logs every error the server
+/// answers as an error of its own, values included: the driver reports those.
+fn records_from(level: &str) -> EnvFilter {
+    EnvFilter::new(format!("{level},rmcp=warn,tiberius=off"))
+}
+
 /// Installs the global subscriber. A second call keeps the first subscriber.
 pub fn init(
     log_dir: Option<&Path>,
@@ -59,15 +65,14 @@ pub fn init(
 ) -> Logging {
     let (initial, env_controlled) = match EnvFilter::try_from_default_env() {
         Ok(filter) => (filter, true),
-        Err(_) => (EnvFilter::new("info,rmcp=warn"), false),
+        Err(_) => (records_from("info"), false),
     };
     let current = Arc::new(Mutex::new(LogLevel::Info));
     let (filter, reload_handle) = reload::Layer::new(initial);
     let set_current = current.clone();
     let control = LogLevelControl::new(current, env_controlled, move |level| {
-        let filter = EnvFilter::new(format!("{},rmcp=warn", level.as_str()));
         reload_handle
-            .reload(filter)
+            .reload(records_from(level.as_str()))
             .map_err(crate::diagnostics::DiagnosticsError::Reload)?;
         *set_current.lock() = level;
         Ok(())
@@ -538,6 +543,20 @@ mod tests {
         assert_eq!(incident.fields["driver"], "hana");
         assert_eq!(incident.target.as_deref(), Some("sqlr_app::test"));
         diagnostics.clean_exit();
+    }
+
+    #[test]
+    fn the_sql_server_client_makes_no_incidents() {
+        let layer = tracing_subscriber::fmt::layer().with_test_writer();
+        let subscriber = tracing_subscriber::registry()
+            .with(records_from("debug"))
+            .with(layer);
+        tracing::subscriber::with_default(subscriber, || {
+            assert!(
+                !tracing::enabled!(target: "tiberius::tds::stream::token", tracing::Level::ERROR)
+            );
+            assert!(tracing::enabled!(target: "sqlr_app", tracing::Level::DEBUG));
+        });
     }
 
     #[test]

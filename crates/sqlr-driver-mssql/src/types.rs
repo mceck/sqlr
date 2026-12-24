@@ -20,9 +20,8 @@ pub(crate) fn column_meta(column: &Column) -> ColumnMeta {
         ColumnType::Float8 | ColumnType::Floatn => {
             ("float", ColumnKind::Float, DisplayHint::Number)
         }
-        // TDS delivers money as a float.
-        ColumnType::Money => ("money", ColumnKind::Float, DisplayHint::Number),
-        ColumnType::Money4 => ("smallmoney", ColumnKind::Float, DisplayHint::Number),
+        ColumnType::Money => ("money", ColumnKind::Text, DisplayHint::Decimal),
+        ColumnType::Money4 => ("smallmoney", ColumnKind::Text, DisplayHint::Decimal),
         ColumnType::Decimaln => ("decimal", ColumnKind::Text, DisplayHint::Decimal),
         ColumnType::Numericn => ("numeric", ColumnKind::Text, DisplayHint::Decimal),
         ColumnType::Guid => ("uniqueidentifier", ColumnKind::Text, DisplayHint::Uuid),
@@ -75,9 +74,18 @@ pub(crate) fn decode(data: &ColumnData<'_>) -> Value {
     }
 }
 
+/// The value of a column of this type. The client delivers `money` as a float: its four
+/// decimals give the exact amount back up to about 900 billion.
+pub(crate) fn decode_column(data: &ColumnData<'_>, meta: &ColumnMeta) -> Value {
+    match (decode(data), meta.type_name.as_str()) {
+        (Value::Float(v), "money" | "smallmoney") => Value::Text(format!("{v:.4}")),
+        (value, _) => fit(value, meta.kind),
+    }
+}
+
 /// A value in the column kind its metadata promised: a `sql_variant` column is text, but
 /// carries whatever type each row holds.
-pub(crate) fn fit(value: Value, kind: ColumnKind) -> Value {
+fn fit(value: Value, kind: ColumnKind) -> Value {
     if kind != ColumnKind::Text {
         return value;
     }
@@ -100,6 +108,53 @@ pub(crate) fn encode(value: &Value) -> ColumnData<'static> {
         Value::Text(v) => ColumnData::String(Some(Cow::Owned(v.clone()))),
         Value::Bytes(v) => ColumnData::Binary(Some(Cow::Owned(v.clone()))),
     }
+}
+
+/// `sql` with the placeholders of `NULL` parameters written as `NULL`. A bound one needs a
+/// type, and no type converts to all the others: text does not convert to binary.
+pub(crate) fn with_null_params<'a>(sql: &'a str, params: &[Value]) -> Cow<'a, str> {
+    if !params.contains(&Value::Null) {
+        return Cow::Borrowed(sql);
+    }
+    let mut out = String::with_capacity(sql.len());
+    let mut rest = sql;
+    while let Some(c) = rest.chars().next() {
+        let taken = match c {
+            '\'' | '"' => quoted_len(rest, c),
+            '[' => quoted_len(rest, ']'),
+            '@' => {
+                let len = 1 + rest[1..]
+                    .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '@' | '$' | '#')))
+                    .unwrap_or(rest.len() - 1);
+                let index = rest[1..len]
+                    .strip_prefix('P')
+                    .and_then(|n| n.parse::<usize>().ok());
+                if index.and_then(|i| params.get(i.checked_sub(1)?)) == Some(&Value::Null) {
+                    out.push_str("NULL");
+                    rest = &rest[len..];
+                    continue;
+                }
+                len
+            }
+            c => c.len_utf8(),
+        };
+        out.push_str(&rest[..taken]);
+        rest = &rest[taken..];
+    }
+    Cow::Owned(out)
+}
+
+/// The length of the quoted text `s` begins with; a doubled `close` is part of it.
+fn quoted_len(s: &str, close: char) -> usize {
+    let mut at = 1;
+    while let Some(i) = s[at..].find(close) {
+        at += i + 1;
+        if !s[at..].starts_with(close) {
+            return at;
+        }
+        at += 1;
+    }
+    s.len()
 }
 
 /// `numeric` with its exact scale: `12.340` keeps its trailing zero.
@@ -235,10 +290,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_null_parameter_is_written_in_the_statement() {
+        let params = [Value::Null, Value::Int(1)];
+        let written = |sql| with_null_params(sql, &params).into_owned();
+        assert_eq!(
+            written("UPDATE [a@P1] SET [v]]@P1] = @P1 WHERE id = @P2"),
+            "UPDATE [a@P1] SET [v]]@P1] = NULL WHERE id = @P2"
+        );
+        assert_eq!(
+            written("SELECT 'it''s @P1', @P10, @P1"),
+            "SELECT 'it''s @P1', @P10, NULL"
+        );
+    }
+
+    #[test]
     fn numeric_keeps_scale_and_sign() {
         assert_eq!(numeric_text(Numeric::new_with_scale(12340, 3)), "12.340");
         assert_eq!(numeric_text(Numeric::new_with_scale(-5, 2)), "-0.05");
         assert_eq!(numeric_text(Numeric::new_with_scale(7, 0)), "7");
+    }
+
+    #[test]
+    fn money_is_an_exact_amount() {
+        let meta = ColumnMeta::new("m", "money", ColumnKind::Text, DisplayHint::Decimal);
+        let text = |v| decode_column(&ColumnData::F64(Some(v)), &meta);
+        assert_eq!(text(1200.5), Value::Text("1200.5000".into()));
+        assert_eq!(text(-214_748.364_8), Value::Text("-214748.3648".into()));
+        assert_eq!(decode_column(&ColumnData::F64(None), &meta), Value::Null);
     }
 
     #[test]

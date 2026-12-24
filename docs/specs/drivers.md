@@ -42,7 +42,7 @@ Driver errors carry a kind, a message, an optional character position in the sta
 - **catalog(schema)**: every relation of a schema with its columns, for autocomplete and the Palette.
 - **explain(sql, analyze)**: an Explain plan, built from the Dialect's explain rules (see [Data and schema tools](data-and-schema-tools.md)).
 - **the DDL of a Node**, the **object a Node stands for**, **introspection** (object definitions, roles, whole-schema snapshots for Schema compare) and **administration** (see [Explorer and objects](explorer-and-objects.md)).
-- **server notices** since the last call (PostgreSQL `NOTICE`s, MySQL warnings), shown in the Messages pane.
+- **server notices** since the last call (PostgreSQL `NOTICE`s, MySQL warnings, SQL Server `PRINT`), shown in the Messages pane; those that arrive while rows are read come from the row stream.
 - **an origin check**: before result edits apply, the driver confirms that cached column origins still name the same table (PostgreSQL resolves origins by table oid and drops its cache when a table was renamed or dropped).
 - **its Dialect**.
 
@@ -219,11 +219,14 @@ Every Bundled driver is registered at startup. Installed Sidecar drivers are reg
 
 #### SQL Server
 
-- Native TDS driver over rustls. Connection form: host (`localhost`), port (1433), database (`master`), user (`sa`), password, application name (`sqlr`); TLS group: encryption (`required` (default), `on` when possible, `off` (login only), `not_supported`), trust server certificate (off). URL schemes `sqlserver` and `mssql`.
+- Native TDS driver over rustls. Connection form: host (`localhost`), port (1433), database (`master`), user (`sa`), password, application name (`sqlr`); TLS group: encryption (`required` (default), `on` when possible, `off` (login only), `not_supported`), trust certificate (off). URL schemes `sqlserver` and `mssql`. A certificate that is not trusted says so and points to that field.
 - Streaming is demand-driven and bounded: at most one page is in flight. A partial row stream owns the query connection, so explorer and describe work uses a second connection opened on first use.
 - Cancel opens a side connection and runs `KILL <spid>` for the session's `@@SPID`; it fails as `Unsupported` while the session id is unknown. `KILL` ends the whole server session, so the cancelled statement fails as a lost connection; the engine reports it Cancelled and the Session reconnects on its next statement.
 - I/O and protocol errors of the TDS client (a reset, a broken pipe, the end of the stream), server error 596 (the session is being killed) and 6005 (shutdown in progress) are `Connection` errors.
-- Tree: schema → `tables`, `views`, `functions`, `procedures`, `sequences`; tables have `columns`, `indexes`, `triggers`. Only the connection's own database is browsed.
+- Server errors read as the message followed by its number, the procedure and the line (`Invalid object name 'nope'. (Msg 208, line 3)`). The place in the statement comes from the quoted name the message gives, or from the line. A row's values in a message (a duplicate key) go in the error's detail.
+- What `PRINT`, low severity `RAISERROR` and informational messages say reaches the Messages pane, at most 1,000 per statement. Only the first result of a statement with several is shown, and a message says how many were left out.
+- `money` and `smallmoney` are exact decimal text up to about 900 billion, the most the client delivers without rounding. A `NULL` parameter is written as `NULL` in the statement, because no typed one converts to every column type.
+- Tree: schema → `tables`, `views`, `functions`, `procedures`, `sequences`; tables have `columns`, `indexes`, `triggers`. Only the connection's own database is browsed. An empty schema is listed; the schemas of the fixed roles are not.
 - A whole schema is read for Schema compare in six queries. Showplans come back as a rowset only for a batch of their own, so explain runs its statements as separate batches.
 - Object editing: create, drop and rename schemas (create and drop only), tables, views and indexes; alter tables and views; transactional DDL; no comments; no column reordering. DDL generation covers tables, views, indexes and schemas.
 

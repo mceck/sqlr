@@ -11,9 +11,11 @@ use tiberius::{AuthMethod, Config, EncryptionLevel};
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, MutexGuard, OnceCell};
 use tokio_util::compat::TokioAsyncWriteCompatExt;
+use tracing::instrument::WithSubscriber;
 
 use crate::browse::MsClient;
 use crate::dialect::MsDialect;
+use crate::messages::Messages;
 use crate::{browse, catalog, describe, execute, introspect, manifest, map_error};
 
 pub struct SqlServerDriver {
@@ -39,6 +41,7 @@ pub struct MsConnection {
     database: String,
     /// `@@SPID`, the session `KILL` stops.
     spid: Option<i32>,
+    messages: Messages,
 }
 
 impl MsConnection {
@@ -151,6 +154,7 @@ impl Driver for SqlServerDriver {
             dialect: MsDialect,
             database,
             spid,
+            messages: Messages::default(),
         }))
     }
 }
@@ -168,16 +172,9 @@ impl Connection for MsConnection {
             .await
             .map_err(map_error)?
             .ok_or_else(|| DriverError::new(ErrorKind::Protocol, "no version row"))?;
-        let version = row
-            .get::<&str, _>(0)
-            .unwrap_or_default()
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .to_string();
         Ok(ServerInfo {
             product: "SQL Server".into(),
-            version,
+            version: short_version(row.get::<&str, _>(0).unwrap_or_default()),
         })
     }
 
@@ -207,11 +204,18 @@ impl Connection for MsConnection {
 #[async_trait::async_trait]
 impl RelationalConn for MsConnection {
     async fn execute(&self, sql: &str) -> Result<Execution, DriverError> {
-        execute::execute(self.client.clone(), sql, &[]).await
+        self.execute_with(sql, &[]).await
     }
 
     async fn execute_with(&self, sql: &str, params: &[Value]) -> Result<Execution, DriverError> {
-        execute::execute(self.client.clone(), sql, params).await
+        let sql = crate::types::with_null_params(sql, params);
+        execute::execute(self.client.clone(), &sql, params, &self.messages)
+            .with_subscriber(self.messages.collector())
+            .await
+    }
+
+    async fn take_notices(&self) -> Vec<String> {
+        self.messages.take()
     }
 
     async fn describe(&self, table: &TableRef) -> Result<TableInfo, DriverError> {
@@ -302,6 +306,19 @@ impl Introspect for MsConnection {
     }
 }
 
+/// The release and build of `@@VERSION`, whose first line reads
+/// `Microsoft SQL Server 2025 (RTM-CU11) (KB5129223) - 17.0.5065.9 (X64)`.
+fn short_version(text: &str) -> String {
+    let line = text.lines().next().unwrap_or_default().trim();
+    let line = line.strip_prefix("Microsoft SQL ").unwrap_or(line);
+    let line = line.strip_prefix("Server ").unwrap_or(line);
+    let Some((release, build)) = line.split_once(" - ") else {
+        return line.to_string();
+    };
+    let first = |s: &str| s.split(" (").next().unwrap_or(s).trim().to_string();
+    format!("{} ({})", first(release), first(build))
+}
+
 struct MsCancel {
     config: Config,
     dial_host: String,
@@ -325,5 +342,25 @@ impl CancelHandle for MsCancel {
             .await
             .map_err(map_error)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_version;
+
+    #[test]
+    fn the_version_is_short_enough_to_read() {
+        assert_eq!(
+            short_version(
+                "Microsoft SQL Server 2025 (RTM-CU11) (KB5129223) - 17.0.5065.9 (X64) \n\tDec  1"
+            ),
+            "2025 (17.0.5065.9)"
+        );
+        assert_eq!(
+            short_version("Microsoft SQL Azure (RTM) - 12.0.2000.8"),
+            "Azure (12.0.2000.8)"
+        );
+        assert_eq!(short_version("something else"), "something else");
     }
 }

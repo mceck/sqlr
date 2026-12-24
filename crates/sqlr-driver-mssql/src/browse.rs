@@ -87,12 +87,13 @@ pub(crate) async fn browse(
     }
 }
 
+/// The user's schemas, empty ones too. The fixed database roles own one each, from id 16384.
 async fn schemas(client: &mut MsClient, path: &NodePath) -> Result<Vec<Node>, DriverError> {
     let rows = client
         .query(
             "SELECT s.name FROM sys.schemas s \
              WHERE s.name NOT IN ('sys', 'INFORMATION_SCHEMA', 'guest') \
-               AND (s.name = 'dbo' OR EXISTS (SELECT 1 FROM sys.objects o \
+               AND (s.schema_id < 16384 OR EXISTS (SELECT 1 FROM sys.objects o \
                     WHERE o.schema_id = s.schema_id AND o.is_ms_shipped = 0)) \
              ORDER BY CASE s.name WHEN 'dbo' THEN 0 ELSE 1 END, s.name",
             &[],

@@ -45,8 +45,17 @@ pub struct TableInfo {
 
 impl TableInfo {
     /// The column called `name`.
+    ///
+    /// A server that ignores case names a result column as the statement wrote it, so a name
+    /// that differs only by case counts when a single column has it.
     pub fn column(&self, name: &str) -> Option<&TableColumn> {
-        self.columns.iter().find(|c| c.name == name)
+        self.columns.iter().find(|c| c.name == name).or_else(|| {
+            let mut alike = self
+                .columns
+                .iter()
+                .filter(|c| c.name.eq_ignore_ascii_case(name));
+            alike.next().filter(|_| alike.next().is_none())
+        })
     }
 
     /// The columns a new row must give a value to: `NOT NULL`, with no default and nothing
@@ -110,6 +119,17 @@ mod tests {
     fn row_key_prefers_primary_key() {
         let t = info(&["id"], &[&["code"]]);
         assert_eq!(t.row_key(), Some(&["id".to_string()][..]));
+    }
+
+    #[test]
+    fn a_column_is_found_whatever_its_case_unless_two_differ_only_by_it() {
+        let mut t = info(&["id"], &[]);
+        assert_eq!(t.column("ID").map(|c| c.name.as_str()), Some("id"));
+        let mut other = t.columns[0].clone();
+        other.name = "Id".into();
+        t.columns.push(other);
+        assert_eq!(t.column("ID").map(|c| c.name.as_str()), None);
+        assert_eq!(t.column("Id").map(|c| c.name.as_str()), Some("Id"));
     }
 
     #[test]

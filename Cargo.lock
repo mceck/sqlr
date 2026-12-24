@@ -7570,6 +7570,7 @@ version = "0.1.7"
 dependencies = [
  "async-trait",
  "futures-util",
+ "parking_lot",
  "rustls",
  "sqlr-core",
  "sqlr-driver-tests",

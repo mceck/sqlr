@@ -165,15 +165,20 @@ impl EditBuffer {
         // A self-join reports the same table for both aliases, so two result columns can
         // share one origin column. The row key could then come from the other alias, and
         // an edit would write the wrong row: refuse rather than guess.
-        let mut seen: Vec<(TableRef, String)> = Vec::new();
+        let real = |o: &sqlr_core::ColumnOrigin| {
+            let column = info.column(&o.column);
+            column.map_or_else(|| o.column.clone(), |c| c.name.clone())
+        };
+        let mut seen: Vec<String> = Vec::new();
         for o in origins.iter().flatten() {
-            if seen.iter().any(|(t, c)| *t == o.table && *c == o.column) {
+            let column = real(o);
+            if seen.contains(&column) {
                 return Err(EditError::RepeatedColumn {
                     table: o.table.name.clone(),
                     column: o.column.clone(),
                 });
             }
-            seen.push((o.table.clone(), o.column.clone()));
+            seen.push(column);
         }
         let table = &info.table.name;
         let Some(key) = info.row_key() else {
@@ -186,7 +191,7 @@ impl EditBuffer {
             .map(|name| {
                 origins
                     .iter()
-                    .position(|o| o.is_some_and(|o| &o.column == name))
+                    .position(|o| o.is_some_and(|o| real(o) == *name))
             })
             .collect::<Option<Vec<usize>>>()
             .ok_or_else(|| EditError::KeyNotInResult {
@@ -218,7 +223,7 @@ impl EditBuffer {
                 !origins
                     .iter()
                     .flatten()
-                    .any(|origin| origin.column == t.name)
+                    .any(|origin| real(origin) == t.name)
             })
             .map(|t| t.name.clone())
             .collect();
@@ -693,6 +698,16 @@ mod tests {
             matches!(err, EditError::RepeatedColumn { .. }),
             "an alias could be written through the other alias's key: {err:?}"
         );
+    }
+
+    #[test]
+    fn a_result_that_names_its_columns_in_another_case_can_be_edited() {
+        let columns = [
+            col("ID", ColumnKind::Int, Some("ID")),
+            col("NOTE", ColumnKind::Text, Some("NOTE")),
+        ];
+        let edits = EditBuffer::for_table(&columns, &info(&["id"])).unwrap();
+        assert_eq!(edits.writable, [true, true]);
     }
 
     #[test]

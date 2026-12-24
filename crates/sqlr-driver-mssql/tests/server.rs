@@ -482,3 +482,56 @@ async fn browsing_does_not_wait_for_an_open_result_stream() {
     .unwrap();
     rows.close().await.unwrap();
 }
+
+/// `PRINT`, warnings and the results nobody sees are told beside the result, and an error
+/// says where it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_s_messages_and_error_places_reach_the_caller() {
+    sqlr_testkit::skip_container_tests!();
+    let (_lock, conn) = server().await;
+    let rel = conn.relational().unwrap();
+
+    rel.execute("PRINT 'hello'; PRINT N'Zoë'").await.unwrap();
+    assert_eq!(rel.take_notices().await, ["hello", "Zoë"]);
+    assert!(rel.take_notices().await.is_empty());
+
+    let run = rel
+        .execute("PRINT 'before'; SELECT 1 AS a; PRINT 'after'; SELECT 2 AS b")
+        .await
+        .unwrap();
+    let Execution::Rows(mut rows) = run else {
+        panic!("a result");
+    };
+    while rows.next_chunk(10).await.unwrap().is_some() {}
+    let said = rows.take_notices();
+    assert_eq!(said[..2], ["before", "after"], "{said:?}");
+    assert!(said[2].contains("returned 1 more"), "{said:?}");
+
+    let error = |sql: &'static str| async move {
+        match rel.execute(sql).await {
+            Err(e) => e,
+            Ok(Execution::Rows(mut rows)) => rows.next_chunk(10).await.expect_err("an error"),
+            Ok(_) => panic!("{sql} worked"),
+        }
+    };
+    let e = error("SELECT *\nFROM sqlr_nope").await;
+    assert_eq!(e.position, Some(14), "{e:?}");
+    assert!(e.message.ends_with("(Msg 208, line 1)"), "{e:?}");
+    let e = error("SELEC 1").await;
+    assert_eq!(e.position, Some(0), "{e:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_schema_is_listed_and_the_role_schemas_are_not() {
+    sqlr_testkit::skip_container_tests!();
+    let (_lock, conn) = server().await;
+    conn.relational()
+        .unwrap()
+        .execute("CREATE SCHEMA shop")
+        .await
+        .unwrap();
+    let schemas = conn.browse(&sqlr_core::NodePath::default()).await.unwrap();
+    let names: Vec<_> = schemas.iter().map(|n| n.name.as_str()).collect();
+    assert!(names.contains(&"shop"), "{names:?}");
+    assert!(!names.contains(&"db_owner"), "{names:?}");
+}
