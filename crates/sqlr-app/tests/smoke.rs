@@ -1187,7 +1187,7 @@ fn production_confirms_destructive() {
     press(&mut h, Modifiers::COMMAND, Key::Enter);
     wait_for_label(
         &mut h,
-        "This will DELETE without WHERE on fake-conn (production profile).",
+        "Check this before it runs on fake-conn (production profile): DELETE without WHERE.",
     );
     h.get_by_label("Cancel").click();
     h.run_steps(5);

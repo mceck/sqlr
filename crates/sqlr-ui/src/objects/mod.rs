@@ -784,6 +784,10 @@ fn object_editor_body(
     let blocking = problems.iter().any(|p| p.error);
     let p = theme::palette(ui.ctx());
 
+    // Nothing is wrong yet with a table whose first column is still to be added.
+    let blank =
+        state.is_new() && matches!(&state.after, ObjectDef::Table(t) if t.columns.is_empty());
+
     // Name line.
     ui.add_space(Spacing::S);
     ui.horizontal(|ui| {
@@ -808,6 +812,12 @@ fn object_editor_body(
         if state.is_new() {
             ui.label(RichText::new("new").color(p.success));
         }
+        // Beside the name, where it can come and go without moving what is being edited.
+        if blank {
+            caption(ui, "Add the first column");
+        } else {
+            problem_note(ui, &problems);
+        }
     });
 
     // Toolbar.
@@ -826,7 +836,8 @@ fn object_editor_body(
                 "Apply the pending changes",
                 sqlr_core::ActionId::Apply,
             ));
-        let apply = match ctx.apply_blocked {
+        let wrong = problems.iter().find(|p| p.error).filter(|_| !blank);
+        let apply = match ctx.apply_blocked.or(wrong.map(|p| p.text.as_str())) {
             Some(reason) => apply.on_disabled_hover_text(reason),
             None => apply,
         };
@@ -874,12 +885,13 @@ fn object_editor_body(
             action = Some(ObjectEditorAction::OpenData);
         }
         ui.separator();
-        let text = match pending {
-            0 => "No pending changes".to_string(),
-            1 => "1 pending change".to_string(),
-            n => format!("{n} pending changes"),
+        // What was applied stops being news once there is something new to apply.
+        let (text, color) = match (pending, ctx.message) {
+            (0, Some((text, false))) => (text.to_string(), p.success),
+            (0, _) => ("No pending changes".to_string(), p.text_muted),
+            (1, _) => ("1 pending change".to_string(), p.warning),
+            (n, _) => (format!("{n} pending changes"), p.warning),
         };
-        let color = if pending > 0 { p.warning } else { p.text_muted };
         ui.label(RichText::new(text).color(color));
         if let Some(busy) = ctx.busy {
             ui.spinner();
@@ -887,25 +899,9 @@ fn object_editor_body(
         }
     });
 
-    // What was applied stops being news once there is something new to apply.
-    if let Some((text, error)) = ctx.message.filter(|(_, error)| *error || pending == 0) {
-        let color = if error { p.error } else { p.success };
-        ui.label(RichText::new(text).color(color));
-    }
-    // Nothing is wrong yet with a table whose first column is still to be added.
-    let blank =
-        state.is_new() && matches!(&state.after, ObjectDef::Table(t) if t.columns.is_empty());
-    for problem in problems.iter().filter(|_| !blank).take(3) {
-        let color = if problem.error { p.error } else { p.warning };
-        ui.horizontal(|ui| {
-            icons::paint(ui, icons::WARNING, color);
-            ui.label(RichText::new(&problem.text).color(color));
-        });
-    }
-    if blank {
-        caption(ui, "Add the first column");
-    } else if problems.len() > 3 {
-        caption(ui, &format!("…and {} more", problems.len() - 3));
+    if let Some((text, true)) = ctx.message {
+        ui.add_space(Spacing::XS);
+        theme::error_message(ui, text, 4);
     }
 
     // Sub-tabs.
@@ -972,6 +968,32 @@ fn object_editor_body(
         }
     }
     action
+}
+
+/// The first problem on one line, errors before warnings, and all of them on hover.
+fn problem_note(ui: &mut egui::Ui, problems: &[Problem]) {
+    let Some(first) = problems.iter().find(|p| p.error).or(problems.first()) else {
+        return;
+    };
+    let p = theme::palette(ui.ctx());
+    let color = if first.error { p.error } else { p.warning };
+    icons::paint(ui, icons::WARNING, color);
+    let more = problems.len() - 1;
+    let text = match more {
+        0 => first.text.clone(),
+        n => format!("{} (and {n} more)", first.text),
+    };
+    let response = ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
+    if more > 0 {
+        response.on_hover_ui(|ui| {
+            for problem in problems.iter().take(12) {
+                ui.label(&problem.text);
+            }
+            if problems.len() > 12 {
+                caption(ui, &format!("…and {} more", problems.len() - 12));
+            }
+        });
+    }
 }
 
 /// Why the fields of an existing object of `kind` are off, and what to do instead.

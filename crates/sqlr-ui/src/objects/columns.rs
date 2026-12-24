@@ -13,32 +13,63 @@ use crate::theme::{self, Spacing, icons};
 pub(crate) const ROW: f32 = 26.0;
 
 const W_NUM: f32 = 28.0;
-const W_NAME: f32 = 150.0;
-const W_TYPE: f32 = 140.0;
 const W_PK: f32 = 52.0;
 const W_NULL: f32 = 44.0;
-/// The type field and its picker button.
-const W_TYPE_CELL: f32 = W_TYPE + 20.0 + Spacing::S;
-const W_EXPR: f32 = 170.0;
-const W_IDENTITY: f32 = 130.0;
-const W_COMMENT: f32 = 180.0;
+const W_IDENTITY: f32 = 120.0;
+/// The button beside the type field and the gap before it.
+const W_TYPE_PICKER: f32 = 20.0 + Spacing::S;
 
-/// Width of one row: every cell plus the gaps between them.
-fn row_width(comments: bool) -> f32 {
-    let mut cells = vec![
-        W_NUM,
-        W_NAME,
-        W_TYPE_CELL,
-        W_PK,
-        W_NULL,
-        W_EXPR,
-        W_EXPR,
-        W_IDENTITY,
-    ];
-    if comments {
-        cells.push(W_COMMENT);
+/// The widths of the cells that hold text: they shrink a little to fit a small window and
+/// share the room a wide one leaves.
+#[derive(Clone, Copy)]
+struct Widths {
+    name: f32,
+    /// The type field alone.
+    kind: f32,
+    /// The default and the generated expression.
+    expr: f32,
+    /// `None` where columns have no comment.
+    comment: Option<f32>,
+}
+
+impl Widths {
+    fn new(available: f32, comments: bool) -> Self {
+        let narrowest = Self {
+            name: 112.0,
+            kind: 140.0,
+            expr: 124.0,
+            comment: comments.then_some(110.0),
+        };
+        let text = narrowest.name
+            + narrowest.kind
+            + 2.0 * narrowest.expr
+            + narrowest.comment.unwrap_or(0.0);
+        let scale = 1.0 + (available - narrowest.row()).max(0.0) / text;
+        Self {
+            name: narrowest.name * scale,
+            kind: narrowest.kind * scale,
+            expr: narrowest.expr * scale,
+            comment: narrowest.comment.map(|w| w * scale),
+        }
     }
-    cells.iter().sum::<f32>() + Spacing::S * (cells.len() - 1) as f32
+
+    /// One row: every cell plus the gaps between them.
+    fn row(&self) -> f32 {
+        let gaps = if self.comment.is_some() { 8.0 } else { 7.0 };
+        let fixed = W_NUM + W_TYPE_PICKER + W_PK + W_NULL + W_IDENTITY + gaps * Spacing::S;
+        fixed + self.name + self.kind + 2.0 * self.expr + self.comment.unwrap_or(0.0)
+    }
+}
+
+/// Names a control of a row for the accessibility tree, and brings it in sight when the
+/// keyboard gets to it.
+fn named(response: &egui::Response, name: String) {
+    response
+        .ctx
+        .accesskit_node_builder(response.id, |node| node.set_label(name));
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
 }
 
 fn identity_label(identity: Option<Identity>) -> &'static str {
@@ -149,7 +180,8 @@ pub(super) fn columns_tab(
 
     // Header band: it follows the rows' horizontal scroll (the offset of the previous frame).
     let visible = ui.available_width();
-    let width = visible.max(row_width(editing.comments));
+    let widths = Widths::new(visible, editing.comments);
+    let width = widths.row();
     let offset_id = egui::Id::new("object_columns_x");
     let x = ui.data(|d| d.get_temp::<f32>(offset_id)).unwrap_or(0.0);
     egui::ScrollArea::horizontal()
@@ -175,15 +207,15 @@ pub(super) fn columns_tab(
                             });
                         };
                         head(ui, "#", W_NUM);
-                        head(ui, "Name", W_NAME);
-                        head(ui, "Type", W_TYPE_CELL);
+                        head(ui, "Name", widths.name);
+                        head(ui, "Type", widths.kind + W_TYPE_PICKER);
                         head(ui, "PK", W_PK);
                         head(ui, "Null", W_NULL);
-                        head(ui, "Default", W_EXPR);
-                        head(ui, "Generated", W_EXPR);
+                        head(ui, "Default", widths.expr);
+                        head(ui, "Generated", widths.expr);
                         head(ui, "Identity", W_IDENTITY);
-                        if editing.comments {
-                            head(ui, "Comment", W_COMMENT);
+                        if let Some(width) = widths.comment {
+                            head(ui, "Comment", width);
                         }
                     });
                 });
@@ -222,6 +254,7 @@ pub(super) fn columns_tab(
                         &mut pk,
                         selected,
                         duplicate,
+                        &widths,
                         editing,
                         syntax,
                     );
@@ -343,6 +376,16 @@ fn rename_references(table: &mut TableDef, old: &str, new: &str) {
     }
 }
 
+/// Shows the whole `text` of a field on hover when the field cuts it.
+fn on_hover_if_cut(ui: &egui::Ui, response: egui::Response, text: &str) {
+    let font = theme::monospace(ui.ctx());
+    let galley =
+        ui.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font, egui::Color32::PLACEHOLDER));
+    if galley.size().x > response.rect.width() - 2.0 * Spacing::S {
+        response.on_hover_text(text);
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "one grid row; each argument is distinct state"
@@ -354,6 +397,7 @@ fn column_row(
     pk: &mut bool,
     selected: &mut Option<usize>,
     duplicate: bool,
+    widths: &Widths,
     editing: &ObjectEditing,
     syntax: &SqlSyntax,
 ) {
@@ -361,9 +405,16 @@ fn column_row(
     // The row's background sits under its fields: selection, then hover, then a hairline.
     let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), ROW));
     let is_selected = *selected == Some(i);
+    let hovered = ui.rect_contains_pointer(rect);
+    // What an empty field is for, on the row in use: on every row it would be noise.
+    let hint = |text: &'static str| if is_selected || hovered { text } else { "" };
+    let label = match c.name.trim() {
+        "" => format!("column {}", i + 1),
+        name => name.to_string(),
+    };
     let fill = if is_selected {
         p.accent_soft
-    } else if ui.rect_contains_pointer(rect) {
+    } else if hovered {
         p.bg_subtle
     } else {
         egui::Color32::TRANSPARENT
@@ -390,15 +441,16 @@ fn column_row(
             *selected = Some(i);
         }
     });
-    cell(ui, W_NAME, ROW, |ui| {
+    cell(ui, widths.name, ROW, |ui| {
         let bad_name = c.name.trim().is_empty() || duplicate;
         let mut name = TextEdit::singleline(&mut c.name)
-            .desired_width(W_NAME)
+            .desired_width(widths.name)
             .hint_text("name");
         if bad_name {
             name = name.text_color(p.error);
         }
         let response = crate::text_menu::text_edit(ui, name);
+        named(&response, format!("Name of column {}", i + 1));
         if ui.data(|d| d.get_temp::<usize>(name_focus_id())) == Some(i) {
             ui.data_mut(|d| d.remove::<usize>(name_focus_id()));
             response.request_focus();
@@ -421,23 +473,26 @@ fn column_row(
             });
         }
     });
-    cell(ui, W_TYPE_CELL, ROW, |ui| {
+    cell(ui, widths.kind + W_TYPE_PICKER, ROW, |ui| {
         let known = known_type(&c.type_name, &editing.column_types);
         let mut type_edit = TextEdit::singleline(&mut c.type_name)
-            .desired_width(W_TYPE)
+            .desired_width(widths.kind)
             .font(theme::monospace(ui.ctx()));
         if !known {
             type_edit = type_edit.text_color(p.warning);
         }
         let response = crate::text_menu::text_edit(ui, type_edit);
+        named(&response, format!("Type of {label}"));
         if response.gained_focus() {
             *selected = Some(i);
         }
         if !known {
             response.on_hover_text("Not a type this database suggests");
+        } else if !response.has_focus() {
+            on_hover_if_cut(ui, response, &c.type_name);
         }
         let caret = icons::text(ui, icons::CARET_DOWN, 12.0).color(p.text_muted);
-        ui.menu_button(caret, |ui| {
+        let picker = ui.menu_button(caret, |ui| {
             egui::ScrollArea::vertical()
                 .max_height(300.0)
                 .show(ui, |ui| {
@@ -449,23 +504,37 @@ fn column_row(
                     }
                 });
         });
+        named(&picker.response, format!("Choose the type of {label}"));
     });
     cell(ui, W_PK, ROW, |ui| {
-        if ui.checkbox(pk, "").on_hover_text("Primary key").changed() && *pk {
+        let response = ui.checkbox(pk, "").on_hover_text("Primary key");
+        named(&response, format!("{label} is in the primary key"));
+        if response.changed() && *pk {
             c.nullable = false;
         }
     });
     cell(ui, W_NULL, ROW, |ui| {
-        ui.checkbox(&mut c.nullable, "").on_hover_text("Nullable");
+        let response = ui.checkbox(&mut c.nullable, "").on_hover_text("Nullable");
+        named(&response, format!("{label} can be NULL"));
     });
-    cell(ui, W_EXPR, ROW, |ui| {
-        expr_field(ui, &mut c.default, syntax, W_EXPR, "default expression");
-    });
-    cell(ui, W_EXPR, ROW, |ui| {
-        expr_field(ui, &mut c.generated, syntax, W_EXPR, "generated expression");
-    });
+    for (value, text, name) in [
+        (&mut c.default, "default expression", "Default"),
+        (
+            &mut c.generated,
+            "generated expression",
+            "Generated expression",
+        ),
+    ] {
+        cell(ui, widths.expr, ROW, |ui| {
+            let response = expr_field(ui, value, syntax, widths.expr, hint(text));
+            named(&response, format!("{name} of {label}"));
+            if let Some(value) = value.as_ref().filter(|_| !response.has_focus()) {
+                on_hover_if_cut(ui, response, value);
+            }
+        });
+    }
     cell(ui, W_IDENTITY, ROW, |ui| {
-        ComboBox::from_id_salt(("column_identity", i))
+        let response = ComboBox::from_id_salt(("column_identity", i))
             .width(W_IDENTITY - 22.0)
             .selected_text(identity_label(c.identity))
             .show_ui(ui, |ui| {
@@ -477,11 +546,17 @@ fn column_row(
                 ] {
                     ui.selectable_value(&mut c.identity, identity, identity_label(identity));
                 }
-            });
+            })
+            .response;
+        named(&response, format!("Identity of {label}"));
     });
-    if editing.comments {
-        cell(ui, W_COMMENT, ROW, |ui| {
-            optional_text(ui, &mut c.comment, W_COMMENT, "comment");
+    if let Some(width) = widths.comment {
+        cell(ui, width, ROW, |ui| {
+            let response = optional_text(ui, &mut c.comment, width, hint("comment"));
+            named(&response, format!("Comment of {label}"));
+            if let Some(comment) = c.comment.as_ref().filter(|_| !response.has_focus()) {
+                on_hover_if_cut(ui, response, comment);
+            }
         });
     }
 }

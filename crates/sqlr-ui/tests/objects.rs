@@ -164,11 +164,71 @@ fn a_problem_line_does_not_take_the_focus() {
     h.key_press(Key::Backspace);
     h.run_steps(3);
     h.get_by_label("Column 2 has no name");
+    let row = h.get(field("id")).rect();
     for letter in ["a", "b"] {
         h.event(Event::Text(letter.into()));
         h.run_steps(3);
     }
     h.get(field("ab"));
+    // It comes and goes beside the name: the rows stay where they are.
+    assert!(h.query_by_label("Column 2 has no name").is_none());
+    assert_eq!(h.get(field("id")).rect(), row);
+}
+
+/// Every control of a column's row says what it is and which column it belongs to.
+#[test]
+fn the_controls_of_a_column_have_names() {
+    let mut h = harness(orders(&["id", "total"]), editing(true));
+    for name in [
+        "Name of column 2",
+        "Type of total",
+        "Default of total",
+        "Generated expression of total",
+        "Comment of total",
+        "Choose the type of total",
+        "total is in the primary key",
+        "total can be NULL",
+    ] {
+        h.get_by_label(name);
+    }
+    // The hints of the empty fields show on the row in use only.
+    h.get(field("total")).click();
+    h.run_steps(3);
+    h.get_by_label("total can be NULL").click();
+    h.run_steps(3);
+    assert_eq!(pending(&mut h), 1);
+}
+
+/// The keyboard never types out of sight.
+#[test]
+fn tab_brings_the_next_field_of_a_row_in_sight() {
+    let mut h = harness(orders(&["id", "total"]), editing(true));
+    h.set_size(vec2(700.0, 800.0));
+    h.run_steps(3);
+    h.get_by_label("Generated expression of total")
+        .click_accesskit();
+    h.get_by_label("Generated expression of total").focus();
+    h.run_steps(3);
+    for _ in 0..2 {
+        h.key_press(Key::Tab);
+        h.run_steps(20);
+    }
+    let comment = h.get_by_label("Comment of total");
+    assert!(comment.accesskit_node().is_focused());
+    assert!(comment.rect().right() <= 700.0, "{:?}", comment.rect());
+}
+
+/// A wide window gives its room to the columns instead of leaving it empty.
+#[test]
+fn the_columns_grow_with_the_window() {
+    let mut h = harness(orders(&["id", "total"]), editing(true));
+    let narrow = h.get_by_label("Type of total").rect().width();
+    h.set_size(vec2(2000.0, 800.0));
+    h.run_steps(3);
+    let wide = h.get_by_label("Type of total").rect().width();
+    assert!(wide > narrow + 40.0, "{narrow} then {wide}");
+    let end = h.get_by_label("Comment of total").rect().right();
+    assert!((1900.0..=2000.0).contains(&end), "{end}");
 }
 
 /// The forms offer what the database has, not every option some database has.

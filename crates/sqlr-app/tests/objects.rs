@@ -325,7 +325,9 @@ fn create_table_dialog_flow() {
         ]
     );
     // The tab now edits the created table.
-    wait_for_label(&mut h, "No pending changes");
+    step_until(&mut h, "the table to be created", |h| {
+        h.query_by_label_contains(" applied").is_some()
+    });
     h.get(field("column2"));
 }
 
@@ -478,9 +480,10 @@ fn pending_ddl_follows_the_applied_definition() {
     h.run_steps(3);
     assert!(h.query_all(text_containing("ADD COLUMN")).next().is_some());
     h.get_by_label("Apply").click();
-    // The toolbar and the DDL sub-tab both say it.
+    // The toolbar says what was applied, the DDL sub-tab that nothing is left.
     step_until(&mut h, "the reload", |h| {
-        h.query_all_by_label("No pending changes").count() == 2
+        h.query_by_label_contains(" applied").is_some()
+            && h.query_by_label("No pending changes").is_some()
     });
     assert!(
         h.query_all(text_containing("ADD COLUMN")).next().is_none(),
@@ -850,7 +853,7 @@ fn cmd_s_applies_the_schema_change_list_on_the_other_pages() {
         driver.executed().iter().any(|s| s.contains("ADD COLUMN"))
     });
     step_until(&mut h, "the reload", |h| {
-        h.query_by_label("No pending changes").is_some()
+        h.query_by_label_contains(" applied").is_some()
     });
 }
 
@@ -933,7 +936,7 @@ fn manual_mode_editor_applies_after_reading_its_data() {
         driver.executed().iter().any(|s| s.contains("ADD COLUMN"))
     });
     step_until(&mut h, "the reload", |h| {
-        h.query_by_label("No pending changes").is_some()
+        h.query_by_label_contains(" applied").is_some()
     });
 }
 

@@ -123,10 +123,11 @@ pub(crate) fn confirmation_for(
                     reasons.push(reason);
                 }
             }
-            let reasons = reasons.join(" and ");
+            // A reason is a command ("DROP TABLE") or a sentence, by the driver.
             let prompt = format!(
-                "This will {reasons} on {conn_name} ({} profile).",
-                profile.name.to_lowercase()
+                "Check this before it runs on {conn_name} ({} profile): {}.",
+                profile.name.to_lowercase(),
+                reasons.join("; ")
             );
             let listed: Vec<&str> = destructive.iter().map(|(i, _)| statements[*i]).collect();
             return Some((prompt, lines(&listed)));
@@ -354,7 +355,10 @@ mod tests {
         let syntax = SqlSyntax::ansi();
         let (prompt, listed) =
             confirmation(&production(), "db", &syntax, &["select 1", "drop table t"]).unwrap();
-        assert_eq!(prompt, "This will DROP TABLE on db (production profile).");
+        assert_eq!(
+            prompt,
+            "Check this before it runs on db (production profile): DROP TABLE."
+        );
         assert_eq!(listed, ["drop table t"]);
         // Every kind of statement is named, once.
         let (prompt, _) = confirmation(
@@ -366,7 +370,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             prompt,
-            "This will DELETE without WHERE and DROP TABLE on db (production profile)."
+            "Check this before it runs on db (production profile): DELETE without WHERE; DROP TABLE."
         );
         let (prompt, listed) = confirmation(
             &production(),

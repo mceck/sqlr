@@ -253,7 +253,7 @@ fn production_confirms_flushdb_as_destructive() {
     run_line(&mut h, "FLUSHDB");
     wait_for_label(
         &mut h,
-        "This will FLUSHDB on redis-conn db0 (production profile).",
+        "Check this before it runs on redis-conn db0 (production profile): FLUSHDB.",
     );
     h.get_by_label("Cancel").click();
     h.run_steps(5);

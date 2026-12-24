@@ -408,7 +408,7 @@ fn revoking_and_dropping_ask_first() {
     h.get_by_label("Apply").click();
     wait_for_label(
         &mut h,
-        "This will REVOKE on fake-conn (development profile).",
+        "Check this before it runs on fake-conn (development profile): REVOKE.",
     );
     click_in_modal(&mut h, "Cancel");
     assert!(driver.executed().is_empty());

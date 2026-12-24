@@ -299,3 +299,5 @@ Ticked when fixed.
 - [x] A wrong value was named at the end of the form, not under its field; free properties were out of the form's columns.
 - [x] Export and import: driver ids in place of names, "TLS" for a mode that may go without it, boxes without a name, Select all beyond the search, "1 migration notes", a recognised format named for a file that was not.
 - [x] The explorer's filter was silent when nothing matched, did not tell that schemas not opened are left out, and Esc did not clear it.
+- [x] Table editor, Columns: a message pushed the whole table down while typing; every row repeated "default expression" and "generated expression"; long types were cut with no way to read them; Tab reached a field out of sight; the controls had no accessible name; a wide window stayed half empty.
+- [x] "This will ALTER … DROP on …" and "This will dropIndex drops an index on …" were not sentences.
