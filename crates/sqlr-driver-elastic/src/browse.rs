@@ -110,7 +110,10 @@ impl crate::EsConnection {
                             path,
                             name,
                             NodeKind::Table,
-                            Some(format!("{n} backing indices")),
+                            Some(match n {
+                                1 => "1 backing index".to_string(),
+                                n => format!("{n} backing indices"),
+                            }),
                         ))
                     })
                     .collect();

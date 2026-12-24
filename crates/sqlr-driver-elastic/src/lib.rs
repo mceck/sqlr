@@ -174,7 +174,10 @@ impl DocumentConn for EsConnection {
 
     async fn run(&self, _database: Option<&str>, text: &str) -> Result<DocExecution, DriverError> {
         let req = query::parse_one(text)?;
-        self.run_request(req).await
+        let asked = req.clone();
+        self.run_request(req)
+            .await
+            .map_err(|e| query::locate(e, text, &asked))
     }
 
     fn split(&self, text: &str) -> Vec<Range<usize>> {

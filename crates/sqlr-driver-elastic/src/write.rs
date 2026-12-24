@@ -159,7 +159,93 @@ fn source(doc: &DocValue) -> Result<Json, DriverError> {
     Ok(doc_to_json(&DocValue::Document(kept)))
 }
 
+fn doc_path(target: &DocTarget, id: &DocValue) -> Result<String, DriverError> {
+    Ok(format!(
+        "/{}/_doc/{}",
+        segment(&target.collection),
+        segment(&id_text(id)?)
+    ))
+}
+
+/// Puts back the numbers of `old` that `new` holds as text: an `unsigned_long` above
+/// `i64::MAX` is read as its digits (see `json_to_doc`).
+fn keep_numbers(new: &mut Json, old: &Json) {
+    match (new, old) {
+        (Json::Object(new), Json::Object(old)) => {
+            for (key, value) in new {
+                if let Some(old) = old.get(key) {
+                    keep_numbers(value, old);
+                }
+            }
+        }
+        (Json::Array(new), Json::Array(old)) => {
+            for (i, value) in new.iter_mut().enumerate() {
+                // An element may have moved: its digits are looked for in the whole array.
+                let same = old.iter().find(|o| is_digits_of(value, o));
+                if let Some(old) = same.or_else(|| old.get(i)) {
+                    keep_numbers(value, old);
+                }
+            }
+        }
+        (new, old) if is_digits_of(new, old) => *new = old.clone(),
+        _ => {}
+    }
+}
+
+fn is_digits_of(text: &Json, number: &Json) -> bool {
+    matches!((text, number), (Json::String(s), Json::Number(n)) if *s == n.to_string())
+}
+
 impl crate::EsConnection {
+    /// The stored document at `base`, with its routing when it was indexed under one.
+    async fn read(
+        &self,
+        target: &DocTarget,
+        id: &DocValue,
+        base: &str,
+    ) -> Result<Option<(Option<String>, Json)>, DriverError> {
+        let resp = self.client.send("GET", base, Body::None, None).await?;
+        if resp.status != 404 {
+            return Ok(Some((None, resp.into_result()?)));
+        }
+        let Some(routing) = self.routing(target, id).await? else {
+            return Ok(None);
+        };
+        let path = format!("{base}?routing={}", segment(&routing));
+        let resp = self.client.send("GET", &path, Body::None, None).await?;
+        if resp.status == 404 {
+            return Ok(None);
+        }
+        Ok(Some((Some(routing), resp.into_result()?)))
+    }
+
+    /// The routing the document `id` was indexed under: without it, a request by id looks
+    /// in the wrong shard. `None` when there is no such document, or more than one.
+    async fn routing(
+        &self,
+        target: &DocTarget,
+        id: &DocValue,
+    ) -> Result<Option<String>, DriverError> {
+        let query = json!({
+            "query": { "ids": { "values": [id_text(id)?] } },
+            "_source": false,
+            "size": 2,
+        });
+        let path = format!("/{}/_search", segment(&target.collection));
+        let resp = self
+            .client
+            .send("POST", &path, Body::Json(query), None)
+            .await?;
+        if resp.status == 404 {
+            return Ok(None);
+        }
+        let found = resp.into_result()?;
+        Ok(match found["hits"]["hits"].as_array().map(Vec::as_slice) {
+            Some([one]) => one["_routing"].as_str().map(String::from),
+            _ => None,
+        })
+    }
+
     /// Replaces document `id` of `target`, only when it exists; the number replaced.
     pub(crate) async fn replace(
         &self,
@@ -167,24 +253,27 @@ impl crate::EsConnection {
         id: &DocValue,
         doc: &DocValue,
     ) -> Result<u64, DriverError> {
-        let path = format!(
-            "/{}/_doc/{}",
-            segment(&target.collection),
-            segment(&id_text(id)?)
-        );
-        let exists = self.client.send("HEAD", &path, Body::None, None).await?;
-        if exists.status == 404 {
+        let base = doc_path(target, id)?;
+        let Some((routing, old)) = self.read(target, id, &base).await? else {
             return Ok(0);
+        };
+        if !old["_source"].is_object() {
+            return Err(DriverError::new(
+                ErrorKind::Unsupported,
+                "This index does not keep the source of its documents, so they cannot be edited",
+            ));
         }
-        exists.into_result()?;
-        let resp = self
-            .client
-            .ok(
-                "PUT",
-                &format!("{path}?refresh=wait_for"),
-                Body::Json(source(doc)?),
-            )
-            .await?;
+        let mut new = source(doc)?;
+        keep_numbers(&mut new, &old["_source"]);
+        // The version just read: a backing index of a data stream takes no write without it.
+        let mut path = format!(
+            "{base}?refresh=wait_for&if_seq_no={}&if_primary_term={}",
+            old["_seq_no"], old["_primary_term"]
+        );
+        if let Some(routing) = routing {
+            path.push_str(&format!("&routing={}", segment(&routing)));
+        }
+        let resp = self.client.ok("PUT", &path, Body::Json(new)).await?;
         Ok(u64::from(matches!(
             resp["result"].as_str(),
             Some("updated" | "created" | "noop")
@@ -226,12 +315,15 @@ impl crate::EsConnection {
         target: &DocTarget,
         id: &DocValue,
     ) -> Result<u64, DriverError> {
-        let path = format!(
-            "/{}/_doc/{}?refresh=wait_for",
-            segment(&target.collection),
-            segment(&id_text(id)?)
-        );
-        let resp = self.client.send("DELETE", &path, Body::None, None).await?;
+        let mut path = format!("{}?refresh=wait_for", doc_path(target, id)?);
+        let mut resp = self.client.send("DELETE", &path, Body::None, None).await?;
+        if resp.status == 404 {
+            let Some(routing) = self.routing(target, id).await? else {
+                return Ok(0);
+            };
+            path.push_str(&format!("&routing={}", segment(&routing)));
+            resp = self.client.send("DELETE", &path, Body::None, None).await?;
+        }
         if resp.status == 404 {
             return Ok(0);
         }

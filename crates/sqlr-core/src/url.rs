@@ -385,6 +385,7 @@ impl ConnectionUrl {
     /// Writes the URL's parts into the form `values` of `manifest`'s fields: `host`, `port`,
     /// `database`, `user`, `path`, and each parameter whose name matches a field key
     /// (ignoring case, `_` and `-`). A choice takes the option matching the value the same way.
+    /// The scheme sets a `scheme` field, and `rediss` turns TLS on.
     pub fn apply(&self, manifest: &DriverManifest, values: &mut BTreeMap<String, String>) {
         let mut set = |key: &str, value: &str| {
             let Some(field) = manifest
@@ -408,11 +409,18 @@ impl ConnectionUrl {
             };
             values.insert(field.key.clone(), value);
         };
+        // The scheme alone may ask for TLS: `rediss://`, or `https://` to Elasticsearch.
+        if self.scheme == "rediss" {
+            set("tls", "required");
+        }
+        set("scheme", &self.scheme);
         if let Some(host) = &self.host {
             set("host", host);
         }
         if let Some(port) = self.port {
             set("port", &port.to_string());
+        } else if self.scheme == "https" {
+            set("port", "443");
         }
         if let Some(database) = &self.database {
             set("database", database);
@@ -714,6 +722,36 @@ mod tests {
         list.iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn a_secure_scheme_fills_the_fields_that_ask_for_tls() {
+        let choice = |key: &str, options: &[&str]| {
+            let options = options.iter().map(|o| ((*o).into(), (*o).into()));
+            field(key, FieldType::Choice(options.collect()))
+        };
+        let mut m = secret_manifest(&[]);
+        m.fields = vec![
+            choice("scheme", &["http", "https"]),
+            choice("tls", &["disabled", "required"]),
+            field("port", FieldType::Port),
+        ];
+        let applied = |url: &str| {
+            let mut values = BTreeMap::new();
+            parse_connection_url(url).unwrap().apply(&m, &mut values);
+            values.into_iter().collect::<Vec<_>>()
+        };
+        let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
+        assert_eq!(applied("rediss://h"), [pair("tls", "required")]);
+        assert_eq!(applied("redis://h"), []);
+        assert_eq!(
+            applied("https://h"),
+            [pair("port", "443"), pair("scheme", "https")]
+        );
+        assert_eq!(
+            applied("http://h:9200/"),
+            [pair("port", "9200"), pair("scheme", "http")]
+        );
     }
 
     #[test]

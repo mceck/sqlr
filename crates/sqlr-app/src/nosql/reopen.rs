@@ -127,6 +127,27 @@ mod tests {
     }
 
     #[test]
+    fn a_new_editor_tab_is_of_the_kind_its_connection_runs() {
+        let (mut app, _dir) = app();
+        app.new_editor_tab_on("m");
+        let tab = app.active_tab().unwrap();
+        assert!(tab.doc.is_some() && tab.database.is_none());
+        assert_eq!(tab.title, "Query (m-conn)");
+        // From a document tab, on the database of that tab.
+        app.new_doc_query("m", "app");
+        app.new_editor_tab();
+        let tab = app.active_tab().unwrap();
+        assert!(tab.doc.is_some());
+        assert_eq!(tab.database.as_deref(), Some("app"));
+        // The console of a Redis connection, with what was being typed in it.
+        app.open_redis_console("r", "GET user:1");
+        app.new_editor_tab_on("r");
+        let tab = app.active_tab().unwrap();
+        let redis = tab.redis.as_ref().expect("a Redis browser");
+        assert_eq!(redis.console_input(), "GET user:1");
+    }
+
+    #[test]
     fn a_sql_history_entry_still_reopens_in_a_sql_tab() {
         let (mut app, _dir) = app();
         app.open_history_entry(&entry("pg", "select 1"));

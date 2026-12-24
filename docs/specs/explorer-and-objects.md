@@ -77,7 +77,7 @@ Details per Driver are in [Drivers](drivers.md).
 
 **Connection menu**, in groups:
 
-- **New editor tab** (shortcut from the Keymap; a Connection that runs no SQL answers with a toast pointing to its databases or collections), **Connect** or **Disconnect**, **Refresh** (connected), **New ▸ Database / Schema** (connected, not read-only, and only the kinds the Driver creates);
+- **New editor tab** (shortcut from the Keymap; on a document Connection it is a tab of requests or shell statements, on Redis the console of the browser), **Connect** or **Disconnect**, **Refresh** (connected), **New ▸ Database / Schema** (connected, not read-only, and only the kinds the Driver creates);
 - **Edit**, **Duplicate** (the Connection and its stored secrets under a new name), **Copy connection URL** (never with a password; "<name> has no connection URL" when the Driver has none), **Move to folder ▸**;
 - **Dump database…** and **Restore database…** on the Connection's configured database (SQLite: `main`) when the Driver declares `dump`; the administration panels the Driver supports: **Users and roles**, **Sessions and locks**, **Server properties**;
 - **Agent access ▸ None / Read / Write**, with the current level checked (see [Agents and terminal](agents-and-terminal.md)). Changing it to None closes the Connection's Agent sessions;

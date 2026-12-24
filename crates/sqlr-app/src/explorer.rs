@@ -71,14 +71,12 @@ impl SqlrApp {
         }
     }
 
-    /// A new editor tab bound to `conn` (an info toast for connections that run no SQL).
+    /// A new editor tab bound to `conn`: of the kind the connection runs.
     pub(crate) fn new_editor_tab_on(&mut self, conn: &str) {
         if self.is_nosql(conn) {
             let name = self.connection(conn).map_or(conn, |c| c.name.as_str());
-            let text = format!(
-                "{name} does not run SQL: open its databases or collections from the explorer"
-            );
-            self.notify_as(ToastKind::Info, text);
+            let title = format!("Query ({name})");
+            self.open_text(Some(title), Some(conn.to_string()), "");
             return;
         }
         self.new_tab(None, Some(conn.to_string()), "");

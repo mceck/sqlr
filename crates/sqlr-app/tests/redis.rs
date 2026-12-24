@@ -395,7 +395,7 @@ fn a_console_runs_on_its_own_tabs_database_and_the_prompt_names_it() {
 }
 
 #[test]
-fn cmd_n_on_a_redis_tab_explains_instead_of_opening_an_unbound_tab() {
+fn cmd_n_on_a_redis_tab_shows_its_console() {
     let dir = tempfile::tempdir().unwrap();
     let (mut h, _driver) = app(dir.path(), None);
     h.get_by_label("Expand redis-conn").click();
@@ -409,13 +409,7 @@ fn cmd_n_on_a_redis_tab_explains_instead_of_opening_an_unbound_tab() {
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::N);
     h.run_steps(3);
     assert_eq!(h.state().tab_titles(), before, "no unbound tab");
-    let toasts = h.state().toast_texts();
-    assert!(
-        toasts
-            .iter()
-            .any(|t| t.contains("redis-conn") && t.contains("explorer")),
-        "{toasts:?}"
-    );
+    h.get_by_label("Console input");
 }
 
 #[test]

@@ -124,10 +124,13 @@ impl RedisTab {
         }
     }
 
-    /// Shows the console with `line` in its input, not run.
+    /// Shows the console with `line` in its input, not run; an empty one leaves what is
+    /// typed there.
     pub(crate) fn console_with(&mut self, line: &str) {
         self.mode = Mode::Console;
-        self.console.input = line.to_string();
+        if !line.is_empty() {
+            self.console.input = line.to_string();
+        }
     }
 
     /// The key the value view shows.

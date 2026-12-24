@@ -638,3 +638,110 @@ async fn es_versions_and_auth() {
         assert!(root.iter().any(|n| n.name == "Indices"));
     }
 }
+
+/// An edit leaves what was not touched as it was, wherever the document is kept.
+#[tokio::test]
+async fn edits_keep_big_numbers_and_reach_data_streams_and_routed_documents() {
+    let server = start8(&[]).await;
+    let conn = connect(&server, &[]).await;
+    run(
+        &conn,
+        "PUT big\n{\"mappings\": {\"properties\": {\"n\": {\"type\": \"unsigned_long\"}, \"list\": {\"type\": \"unsigned_long\"}}}}",
+    )
+    .await;
+    run(
+        &conn,
+        "PUT big/_doc/1?refresh=true\n{\"n\": 18446744073709551615, \"list\": [18446744073709551614], \"text\": \"18446744073709551613\", \"name\": \"a\"}",
+    )
+    .await;
+    let target = |index: &str| DocTarget {
+        database: None,
+        collection: index.into(),
+    };
+    let set = |doc: &DocValue, key: &str, to: &str| {
+        let DocValue::Document(fields) = doc else {
+            panic!("{doc:?}");
+        };
+        DocValue::Document(
+            fields
+                .iter()
+                .map(|(k, v)| {
+                    let v = if k == key {
+                        DocValue::String(to.into())
+                    } else {
+                        v.clone()
+                    };
+                    (k.clone(), v)
+                })
+                .collect(),
+        )
+    };
+    let id = |doc: &DocValue| doc.get("_id").unwrap().clone();
+
+    let found = hits(run(&conn, "GET big/_search").await, 10, None).await.0;
+    let doc = set(&found[0], "name", "b");
+    let n = d(&conn).replace_doc(&target("big"), &id(&doc), &doc).await;
+    assert_eq!(n.unwrap(), 1);
+    let kept = run(
+        &conn,
+        "GET big/_search?size=0\n{\"aggs\": {\"n\": {\"scripted_metric\": {\"map_script\": \"state.t = params._source.n instanceof Number && params._source.list[0] instanceof Number && params._source.text instanceof String && params._source.name == 'b'\", \"combine_script\": \"state.t\", \"reduce_script\": \"states\"}}}}",
+    )
+    .await;
+    let kept = value(kept).to_plain_json();
+    assert_eq!(kept["aggregations"]["n"]["value"][0], true, "{kept}");
+
+    run(
+        &conn,
+        "PUT _index_template/streams\n{\"index_patterns\": [\"stream-*\"], \"data_stream\": {}}",
+    )
+    .await;
+    run(
+        &conn,
+        "POST stream-a/_doc?refresh=true\n{\"@timestamp\": \"2024-01-01T00:00:00Z\", \"name\": \"a\"}",
+    )
+    .await;
+    let found = hits(run(&conn, "GET stream-a/_search").await, 10, None)
+        .await
+        .0;
+    let doc = set(&found[0], "name", "b");
+    let backing = target(get_str(&doc, "_index"));
+    let n = d(&conn).replace_doc(&backing, &id(&doc), &doc).await;
+    assert_eq!(n.unwrap(), 1);
+    let found = hits(run(&conn, "GET stream-a/_search").await, 10, None)
+        .await
+        .0;
+    assert_eq!(get_str(&found[0], "name"), "b");
+
+    run(
+        &conn,
+        "PUT routed\n{\"settings\": {\"number_of_shards\": 5}}",
+    )
+    .await;
+    for (id, routing) in [("1", "x"), ("2", "y"), ("3", "z")] {
+        let text =
+            format!("PUT routed/_doc/{id}?refresh=true&routing={routing}\n{{\"name\": \"a\"}}");
+        run(&conn, &text).await;
+    }
+    for doc in hits(run(&conn, "GET routed/_search").await, 10, None)
+        .await
+        .0
+    {
+        let doc = set(&doc, "name", "b");
+        let n = d(&conn)
+            .replace_doc(&target("routed"), &id(&doc), &doc)
+            .await;
+        assert_eq!(n.unwrap(), 1, "{doc:?}");
+    }
+    let found = hits(run(&conn, "GET routed/_search").await, 10, None)
+        .await
+        .0;
+    assert_eq!(found.len(), 3, "none was written twice");
+    for doc in &found {
+        assert_eq!(get_str(doc, "name"), "b");
+        let n = d(&conn).delete_doc(&target("routed"), &id(doc)).await;
+        assert_eq!(n.unwrap(), 1, "{doc:?}");
+    }
+    let gone = DocValue::String("9".into());
+    let n = d(&conn).delete_doc(&target("routed"), &gone).await;
+    assert_eq!(n.unwrap(), 0);
+}

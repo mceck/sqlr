@@ -341,6 +341,44 @@ pub(crate) fn parse_one(text: &str) -> Result<EsRequest, DriverError> {
     }
 }
 
+/// Gives the error of an ES|QL or SQL statement its place in `text`, from the `line 1:30: `
+/// of the message, which counts from the first word after `ESQL` or `SQL`.
+pub(crate) fn locate(mut e: DriverError, text: &str, req: &EsRequest) -> DriverError {
+    let (EsRequest::Esql(query) | EsRequest::Sql(query)) = req else {
+        return e;
+    };
+    let marks: Vec<_> = e.message.match_indices("line ").collect();
+    let found = marks.iter().find_map(|&(at, word)| {
+        let rest = &e.message[at + word.len()..];
+        let (place, _) = rest.split_once(": ")?;
+        let (line, column) = place.split_once(':')?;
+        let (line, column) = (line.parse::<usize>().ok()?, column.parse::<usize>().ok()?);
+        Some((at, at + word.len() + place.len() + 2, line, column))
+    });
+    let Some((from, to, line, column)) = found.filter(|f| f.2 > 0 && f.3 > 0) else {
+        return e;
+    };
+    let lines: Vec<&str> = query.split('\n').collect();
+    let (Some(start), Some(on)) = (text.rfind(query.as_str()), lines.get(line - 1)) else {
+        return e;
+    };
+    if column > on.chars().count() + 1 {
+        return e;
+    }
+    let before = text[..start].chars().count()
+        + lines[..line - 1]
+            .iter()
+            .map(|l| l.chars().count() + 1)
+            .sum::<usize>();
+    e.position = Some(before + column - 1);
+    // The place is shown by itself: a single problem does not need it in words too.
+    if e.message.matches("\nline ").count() < 2 {
+        e.message.replace_range(from..to, "");
+        e.message = e.message.replacen("Found 1 problem\n", "", 1);
+    }
+    e
+}
+
 use sqlr_core::es_request::validate_path as check_path;
 
 /// Uses the same core classification as Document sidecar clients.
@@ -544,6 +582,47 @@ mod tests {
         );
         assert_eq!(json_to_doc(&json!(7)), DocValue::Int32(7));
         assert_eq!(json_to_doc(&json!(-7)), DocValue::Int32(-7));
+    }
+
+    #[test]
+    fn a_tabular_error_points_into_the_statement() {
+        let at = |text: &str, message: &str| {
+            let e = DriverError::new(ErrorKind::Syntax, message);
+            let e = locate(e, text, &parse_one(text).unwrap());
+            let shown = e.position.map(|p| text.chars().skip(p).collect::<String>());
+            (e.message, shown.unwrap_or_default())
+        };
+        assert_eq!(
+            at(
+                "SQL SELECT name FROM uxshop",
+                "verification_exception: Found 1 problem\nline 1:18: Unknown index [uxshop]"
+            ),
+            (
+                "verification_exception: Unknown index [uxshop]".into(),
+                "uxshop".into()
+            )
+        );
+        // On another line, after characters of more than one byte.
+        assert_eq!(
+            at(
+                "ESQL FROM è\n| WHERE x == \"è\" AND nope",
+                "parsing_exception: line 2:22: mismatched input 'nope'"
+            ),
+            (
+                "parsing_exception: mismatched input 'nope'".into(),
+                "nope".into()
+            )
+        );
+        // Several problems keep their text; the first one gives the position.
+        let two = "verification_exception: Found 2 problems\nline 1:8: Unknown column [a]\nline 1:11: Unknown column [b]";
+        assert_eq!(
+            at("SQL SELECT a, b FROM x", two),
+            (two.into(), "a, b FROM x".into())
+        );
+        // Out of the statement, or without a line: as it came.
+        assert_eq!(at("SQL SELECT 1", "x: line 9:9: y").1, "");
+        assert_eq!(at("SQL SELECT 1", "x: the line is busy").1, "");
+        assert_eq!(at("GET x/_search", "x: line 1:1: y").1, "");
     }
 
     #[test]

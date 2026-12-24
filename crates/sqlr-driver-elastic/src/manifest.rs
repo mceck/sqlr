@@ -79,7 +79,7 @@ pub(crate) fn manifest() -> DriverManifest {
             ),
             field(
                 "tls_skip_verify",
-                "Skip certificate verification",
+                "Skip verification",
                 FieldType::Bool,
                 Some("false"),
                 false,
@@ -103,7 +103,8 @@ pub(crate) fn manifest() -> DriverManifest {
             ),
         ],
         dialect: "elasticsearch".into(),
-        url_schemes: vec!["elasticsearch".into()],
+        // Its documentation and its cloud give the plain address.
+        url_schemes: vec!["elasticsearch".into(), "http".into(), "https".into()],
         default_port: Some(9200),
         editing: None,
     }

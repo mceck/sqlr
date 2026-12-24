@@ -171,10 +171,13 @@ fn edit_target(language: QueryLanguage, text: &str, database: Option<&str>) -> O
             _ => None,
         },
         QueryLanguage::EsConsole => match parse_es_console(text).ok()?.first()? {
-            (_, EsRequest::Http { method, path, .. })
+            (_, EsRequest::Http { method, path, body })
                 if matches!(method.as_str(), "GET" | "POST") =>
             {
-                let path = path.split('?').next().unwrap_or("");
+                let (path, params) = path.split_once('?').unwrap_or((path, ""));
+                if asks_for_part(params, body.as_ref()) {
+                    return None;
+                }
                 let mut segs = path.trim_start_matches('/').split('/');
                 let index = segs
                     .next()
@@ -188,6 +191,23 @@ fn edit_target(language: QueryLanguage, text: &str, database: Option<&str>) -> O
         },
         _ => None,
     }
+}
+
+/// Whether an Elasticsearch search asks for part of each document: written back, it would
+/// lose the rest.
+fn asks_for_part(params: &str, body: Option<&serde_json::Value>) -> bool {
+    let whole = |v: &serde_json::Value| matches!(v.as_bool(), Some(true)) || v == "true";
+    let param = |p: &str| {
+        let (key, value) = p.split_once('=').unwrap_or((p, ""));
+        match key {
+            "_source" => !matches!(value, "" | "true"),
+            "stored_fields" => true,
+            _ => key.starts_with("_source_"),
+        }
+    };
+    body.is_some_and(|b| {
+        b.get("_source").is_some_and(|v| !whole(v)) || b.get("stored_fields").is_some()
+    }) || params.split('&').any(param)
 }
 
 /// Whether an Elasticsearch index expression names more than one index.
@@ -1079,7 +1099,7 @@ impl Shared {
 fn not_editable(language: QueryLanguage) -> String {
     match language {
         QueryLanguage::EsConsole => {
-            "Only the hits of a search on an index can be edited".to_string()
+            "Only whole documents found by a search on an index can be edited".to_string()
         }
         _ => "Only the documents of a find() without a projection can be edited".to_string(),
     }
@@ -1276,6 +1296,18 @@ mod tests {
         assert_eq!(es("GET _search"), None);
         assert_eq!(es("GET logs/_count"), None);
         assert_eq!(es("DELETE logs/_doc/1"), None);
+        // Part of a document written back would lose the rest of it.
+        for part in [
+            "GET logs/_search\n{\"_source\": [\"a\"]}",
+            "GET logs/_search\n{\"_source\": false, \"fields\": [\"a\"]}",
+            "GET logs/_search\n{\"stored_fields\": [\"a\"]}",
+            "GET logs/_search?_source_includes=a",
+            "GET logs/_search?q=x&_source=a",
+        ] {
+            assert_eq!(es(part), None, "{part}");
+        }
+        assert!(es("GET logs/_search\n{\"_source\": true}").is_some());
+        assert!(es("GET logs/_search?_source=true").is_some());
     }
 
     #[test]

@@ -76,14 +76,21 @@ impl SqlrApp {
             .and_then(|t| t.conn.clone())
             .or_else(|| self.tree.selected.as_ref().map(|(c, _)| c.clone()))
             .filter(|c| self.connection(c).is_some());
-        if let Some(c) = conn.as_deref()
-            && (self.is_key_value(c) || self.is_document(c))
-        {
-            let name = self.connection(c).map_or(c, |cfg| cfg.name.as_str());
-            let text = format!(
-                "{name} does not run SQL: open its databases or collections from the explorer"
-            );
-            self.notify_as(ToastKind::Info, text);
+        if let Some(c) = conn.as_deref().filter(|c| self.is_nosql(c)) {
+            // The console of the browser at hand.
+            if let Some(redis) = self.active_tab().and_then(|t| t.redis.as_mut()) {
+                redis.console_with("");
+                return;
+            }
+            // On the database at hand, as "New query" in the explorer.
+            let database = self
+                .active_tab()
+                .filter(|t| t.doc.is_some())
+                .and_then(|t| t.database.clone());
+            match database {
+                Some(db) => self.new_doc_query(c, &db),
+                None => self.new_editor_tab_on(c),
+            }
             return;
         }
         self.new_tab(None, conn, "");
