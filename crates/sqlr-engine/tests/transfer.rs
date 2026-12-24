@@ -5,7 +5,9 @@ use crate::support;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use sqlr_core::{ConnectionConfig, CsvOptions, Secrets, TableRef, TextFormat, Value};
+use sqlr_core::{
+    ConnectionConfig, CsvOptions, Secrets, TableColumn, TableInfo, TableRef, TextFormat, Value,
+};
 use sqlr_driver_sqlite::SqliteDriver;
 use sqlr_engine::{
     DriverRegistry, Engine, ExportSource, ImportOptions, JobId, JobKind, JobOutcome, QueryId,
@@ -599,6 +601,83 @@ fn import_rejects_constraint_violations_per_row() {
     assert_eq!(
         rows(&engine, "db", "SELECT id FROM p ORDER BY id"),
         vec![vec![Value::Int(1)], vec![Value::Int(2)]]
+    );
+}
+
+#[test]
+fn bad_rows_without_savepoints_are_skipped_until_the_server_refuses_one() {
+    // DuckDB: a value that does not convert never reaches the server, but a refused row
+    // cannot be undone alone.
+    let import = |fail_matching: Option<String>| {
+        let (engine, fake) = fake_engine(FakeScript {
+            no_savepoints: true,
+            fail_matching,
+            tables: vec![TableInfo {
+                table: table("p"),
+                columns: vec![TableColumn {
+                    automatic: false,
+                    name: "id".into(),
+                    type_name: "INTEGER".into(),
+                    nullable: false,
+                    default: None,
+                    generated: false,
+                }],
+                primary_key: vec!["id".into()],
+                unique_keys: vec![],
+            }],
+            ..Default::default()
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("in.csv");
+        std::fs::write(&path, "id\nabc\n2\n").unwrap();
+        let job = engine.import(
+            &SessionKey::meta("c"),
+            path,
+            TextFormat::Csv(CsvOptions::default()),
+            table("p"),
+            vec![(0, Some("id".into()))],
+            ImportOptions {
+                skip_bad_rows: true,
+                truncate_first: false,
+                ..options()
+            },
+        );
+        let outcome = finished(&engine, job);
+        let run = fake.executed();
+        assert!(!run.iter().any(|s| s.contains("SAVEPOINT")), "{run:?}");
+        outcome
+    };
+    let JobOutcome::Imported {
+        written, rejected, ..
+    } = import(None)
+    else {
+        panic!("expected an import report");
+    };
+    assert_eq!((written, rejected.len()), (1, 1));
+    let JobOutcome::Failed(e) = import(Some("INSERT".into())) else {
+        panic!("a refused row stops the import");
+    };
+    assert!(e.message.starts_with("Line 3: "), "{}", e.message);
+    assert!(e.message.ends_with("nothing was imported"), "{}", e.message);
+    assert!(e.message.contains("without savepoints"), "{}", e.message);
+}
+
+/// DuckDB has no object editing: a transfer still creates its new table there.
+#[test]
+fn a_driver_without_object_editing_creates_plain_tables() {
+    let (engine, _fake) = fake_engine(FakeScript {
+        quote_idents: true,
+        ..Default::default()
+    });
+    let columns = [("id", "INTEGER"), ("odd \"name", "VARCHAR")]
+        .map(|(name, ty)| (name.to_string(), ty.to_string()));
+    let (mut def, _) = sqlr_core::new_table_def(&table("copy"), "fake", "fake", &columns);
+    def.columns[0].nullable = false;
+    assert_eq!(
+        engine
+            .create_ddl("c", &sqlr_core::ObjectDef::Table(def))
+            .unwrap(),
+        "CREATE TABLE \"main\".\"copy\" (\n  \"id\" INTEGER NOT NULL,\n  \"odd \"\"name\" VARCHAR\n)"
     );
 }
 

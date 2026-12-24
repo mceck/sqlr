@@ -1,9 +1,12 @@
+use crate::dialect::DuckdbDialect;
 use duckdb::{
     Statement,
     core::{LogicalTypeHandle, LogicalTypeId},
     types::{TimeUnit, ValueRef},
 };
-use sqlr_driver_sdk::{ColumnKind, ColumnMeta, DisplayHint, DriverError, ErrorKind, Value};
+use sqlr_driver_sdk::{
+    ColumnKind, ColumnMeta, Dialect, DisplayHint, DriverError, ErrorKind, Value,
+};
 use std::sync::Arc;
 
 pub(crate) fn bind(value: &Value) -> duckdb::types::Value {
@@ -36,6 +39,7 @@ pub(crate) fn columns(stmt: &Statement<'_>) -> Arc<[ColumnMeta]> {
             use LogicalTypeId::*;
             let (kind, hint) = match id {
                 Boolean => (ColumnKind::Bool, DisplayHint::Plain),
+                Varchar if is_json(&ty) => (ColumnKind::Text, DisplayHint::Json),
                 Tinyint | Smallint | Integer | Bigint | UTinyint | USmallint | UInteger => {
                     (ColumnKind::Int, DisplayHint::Number)
                 }
@@ -61,6 +65,13 @@ pub(crate) fn columns(stmt: &Statement<'_>) -> Arc<[ColumnMeta]> {
                 match id {
                     Boolean => "BOOLEAN".into(),
                     SqlNull => "NULL".into(),
+                    // Arrow alone knows how long an array is.
+                    Array => match field.data_type() {
+                        duckdb::arrow::datatypes::DataType::FixedSizeList(_, n) => {
+                            format!("{}[{n}]", type_name(&ty.child(0)))
+                        }
+                        _ => type_name(&ty),
+                    },
                     _ => type_name(&ty),
                 },
                 kind,
@@ -70,19 +81,58 @@ pub(crate) fn columns(stmt: &Statement<'_>) -> Arc<[ColumnMeta]> {
         .collect::<Vec<_>>()
         .into()
 }
+/// The type as DuckDB declares it, the types inside it included. The values of an enum are
+/// not known here.
 fn type_name(ty: &LogicalTypeHandle) -> String {
-    if ty.id() == LogicalTypeId::Decimal {
-        format!("DECIMAL({},{})", ty.decimal_width(), ty.decimal_scale())
+    use LogicalTypeId::*;
+    if is_json(ty) {
+        return "JSON".into();
+    }
+    let members = || {
+        (0..ty.num_children())
+            .map(|i| {
+                format!(
+                    "{} {}",
+                    member_name(&ty.child_name(i)),
+                    type_name(&ty.child(i))
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match ty.id() {
+        Decimal => format!("DECIMAL({},{})", ty.decimal_width(), ty.decimal_scale()),
+        List | Array => format!("{}[]", type_name(&ty.child(0))),
+        Map => format!(
+            "MAP({}, {})",
+            type_name(&ty.child(0)),
+            type_name(&ty.child(1))
+        ),
+        Struct => format!("STRUCT({})", members()),
+        Union => format!("UNION({})", members()),
+        TimeTZ => "TIMETZ".into(),
+        TimeNs => "TIME_NS".into(),
+        TimestampTZ => "TIMESTAMPTZ".into(),
+        TimestampS => "TIMESTAMP_S".into(),
+        TimestampMs => "TIMESTAMP_MS".into(),
+        TimestampNs => "TIMESTAMP_NS".into(),
+        id => format!("{id:?}").to_ascii_uppercase(),
+    }
+}
+
+fn is_json(ty: &LogicalTypeHandle) -> bool {
+    ty.id() == LogicalTypeId::Varchar && ty.get_alias().as_deref() == Some("JSON")
+}
+
+/// A struct's or union's member, quoted unless it is a plain word.
+fn member_name(name: &str) -> String {
+    let plain = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && !name.is_empty();
+    if plain {
+        name.to_string()
     } else {
-        match ty.id() {
-            LogicalTypeId::TimeTZ => "TIMETZ".into(),
-            LogicalTypeId::TimeNs => "TIME_NS".into(),
-            LogicalTypeId::TimestampTZ => "TIMESTAMPTZ".into(),
-            LogicalTypeId::TimestampS => "TIMESTAMP_S".into(),
-            LogicalTypeId::TimestampMs => "TIMESTAMP_MS".into(),
-            LogicalTypeId::TimestampNs => "TIMESTAMP_NS".into(),
-            _ => format!("{:?}", ty.id()).to_ascii_uppercase(),
-        }
+        DuckdbDialect.quote_ident(name)
     }
 }
 pub(crate) fn decode(value: ValueRef<'_>, column: &ColumnMeta) -> Result<Value, DriverError> {
@@ -167,7 +217,7 @@ pub(crate) fn decode(value: ValueRef<'_>, column: &ColumnMeta) -> Result<Value, 
             months,
             days,
             nanos,
-        } => Value::Text(format!("{months} months {days} days {nanos} nanoseconds")),
+        } => Value::Text(interval(months, days, nanos)),
         Enum(values, index) => {
             let owned: duckdb::types::Value = Enum(values, index).into();
             if let duckdb::types::Value::Enum(v) = owned {
@@ -316,10 +366,120 @@ fn time(nanos: i128) -> String {
     text
 }
 
+/// An interval as DuckDB writes and reads it: `1 year 2 months 3 days 04:05:06`.
+fn interval(months: i32, days: i32, nanos: i64) -> String {
+    let mut parts = Vec::new();
+    for (count, unit) in [(months / 12, "year"), (months % 12, "month"), (days, "day")] {
+        match count {
+            0 => {}
+            1 | -1 => parts.push(format!("{count} {unit}")),
+            _ => parts.push(format!("{count} {unit}s")),
+        }
+    }
+    if nanos != 0 || parts.is_empty() {
+        let sign = if nanos < 0 { "-" } else { "" };
+        parts.push(format!("{sign}{}", time(i128::from(nanos).abs())));
+    }
+    parts.join(" ")
+}
+
 fn display(array: &dyn duckdb::arrow::array::Array, index: usize) -> Result<Value, DriverError> {
-    duckdb::arrow::util::display::array_value_to_string(array, index)
-        .map(Value::Text)
-        .map_err(|error| DriverError::new(ErrorKind::Protocol, error.to_string()))
+    let mut text = String::new();
+    write_nested(&mut text, array, index)?;
+    Ok(Value::Text(text))
+}
+
+/// Writes a nested value as DuckDB does (`[1, NULL]`, `{'a': x}`, `{k=1}`), so the text can
+/// be cast back to its type.
+fn write_nested(
+    out: &mut String,
+    array: &dyn duckdb::arrow::array::Array,
+    index: usize,
+) -> Result<(), DriverError> {
+    use duckdb::arrow::{array::*, datatypes::DataType};
+
+    if array.is_null(index) {
+        out.push_str("NULL");
+        return Ok(());
+    }
+    let list = |out: &mut String, items: ArrayRef| {
+        out.push('[');
+        for i in 0..items.len() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            write_nested(out, &items, i)?;
+        }
+        out.push(']');
+        Ok(())
+    };
+    match array.data_type() {
+        DataType::List(_) => list(out, array_as::<ListArray>(array)?.value(index)),
+        DataType::LargeList(_) => list(out, array_as::<LargeListArray>(array)?.value(index)),
+        DataType::FixedSizeList(_, _) => {
+            list(out, array_as::<FixedSizeListArray>(array)?.value(index))
+        }
+        DataType::Struct(fields) => {
+            let array = array_as::<StructArray>(array)?;
+            out.push('{');
+            for (i, field) in fields.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                quote_nested(out, field.name());
+                out.push_str(": ");
+                write_nested(out, array.column(i), index)?;
+            }
+            out.push('}');
+            Ok(())
+        }
+        DataType::Map(_, _) => {
+            let entries = array_as::<MapArray>(array)?.value(index);
+            out.push('{');
+            for i in 0..entries.len() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                write_nested(out, entries.column(0), i)?;
+                out.push('=');
+                write_nested(out, entries.column(1), i)?;
+            }
+            out.push('}');
+            Ok(())
+        }
+        kind => {
+            let text = duckdb::arrow::util::display::array_value_to_string(array, index)
+                .map_err(|error| DriverError::new(ErrorKind::Protocol, error.to_string()))?;
+            let string = matches!(
+                kind,
+                DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
+            );
+            let special = |c| "[]{}(),:='\"\\".contains(c);
+            if string
+                && (text.is_empty()
+                    || text.trim() != text
+                    || text.eq_ignore_ascii_case("NULL")
+                    || text.contains(special))
+            {
+                quote_nested(out, &text);
+            } else {
+                out.push_str(&text);
+            }
+            Ok(())
+        }
+    }
+}
+
+/// A string in quotes inside a nested value.
+fn quote_nested(out: &mut String, text: &str) {
+    out.push('\'');
+    for c in text.chars() {
+        if matches!(c, '\'' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('\'');
 }
 
 fn fixed<const N: usize>(bytes: &[u8]) -> Result<[u8; N], DriverError> {

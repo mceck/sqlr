@@ -331,7 +331,11 @@ impl Engine {
 
     /// The script that creates `def` (no I/O).
     pub fn create_ddl(&self, conn: &str, def: &ObjectDef) -> Result<String, DriverError> {
-        self.with_ddl_gen(conn, |g| g.create_ddl(def))
+        let conn = self.meta_conn(conn)?;
+        let rel = conn
+            .relational()
+            .ok_or_else(|| unsupported("this connection does not run SQL"))?;
+        crate::transfer::create_ddl(rel.dialect(), def)
     }
 
     /// A "Generate SQL" template for `def` in the connected session's dialect (no I/O).

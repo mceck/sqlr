@@ -18,12 +18,6 @@ pub(super) fn create_table_statements(
     table: &TableRef,
     columns: &[(String, String, Option<String>)],
 ) -> Result<(Vec<String>, Vec<String>), DriverError> {
-    let generator = dialect.ddl_gen().ok_or_else(|| {
-        DriverError::new(
-            ErrorKind::Unsupported,
-            "this connection cannot create tables",
-        )
-    })?;
     let typed: Vec<(String, String)> = columns
         .iter()
         .map(|(name, ty, _)| (name.clone(), ty.clone()))
@@ -34,8 +28,35 @@ pub(super) fn create_table_statements(
             column.type_name = forced.clone();
         }
     }
-    let script = generator.create_ddl(&ObjectDef::Table(def))?;
+    let script = create_ddl(dialect, &ObjectDef::Table(def))?;
     Ok((split_statements(dialect, &script), warnings))
+}
+
+/// The script that creates `def`. A dialect without object editing (DuckDB, over the sidecar
+/// protocol) still creates plain tables: the columns with their types.
+pub(crate) fn create_ddl(dialect: &dyn Dialect, def: &ObjectDef) -> Result<String, DriverError> {
+    match (dialect.ddl_gen(), def) {
+        (Some(generator), _) => generator.create_ddl(def),
+        (None, ObjectDef::Table(def)) => {
+            let columns: Vec<String> = def
+                .columns
+                .iter()
+                .map(|c| {
+                    let null = if c.nullable { "" } else { " NOT NULL" };
+                    format!("  {} {}{null}", dialect.quote_ident(&c.name), c.type_name)
+                })
+                .collect();
+            Ok(format!(
+                "CREATE TABLE {} (\n{}\n)",
+                dialect.qualified(&def.table),
+                columns.join(",\n")
+            ))
+        }
+        (None, _) => Err(DriverError::new(
+            ErrorKind::Unsupported,
+            "object editing is not supported",
+        )),
+    }
 }
 
 /// The statements of a script, without their terminating `;`.

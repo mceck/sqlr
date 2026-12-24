@@ -116,13 +116,19 @@ pub(crate) fn run(
         .iter()
         .find(|token| token.kind != sqlr_driver_sdk::TokenKind::Comment)
         .is_some_and(|token| sql[token.start..token.end].eq_ignore_ascii_case("CALL"));
-    let status_statement = matches!(
-        class,
-        sqlr_driver_sdk::StatementClass::Write
-            | sqlr_driver_sdk::StatementClass::Ddl
-            | sqlr_driver_sdk::StatementClass::Destructive(_)
-            | sqlr_driver_sdk::StatementClass::Transaction(_)
-    );
+    // What a COPY to a file or into a table reports is its count of rows.
+    let copy = tokens
+        .iter()
+        .find(|token| token.kind != sqlr_driver_sdk::TokenKind::Comment)
+        .is_some_and(|token| sql[token.start..token.end].eq_ignore_ascii_case("COPY"));
+    let status_statement = copy
+        || matches!(
+            class,
+            sqlr_driver_sdk::StatementClass::Write
+                | sqlr_driver_sdk::StatementClass::Ddl
+                | sqlr_driver_sdk::StatementClass::Destructive(_)
+                | sqlr_driver_sdk::StatementClass::Transaction(_)
+        );
     // Native statements with no user result expose a single Count or Success column.
     // Inspect executed metadata before routing so FROM, SUMMARIZE, PIVOT and CALL
     // retain their result sets even when the safety classifier considers them writes.

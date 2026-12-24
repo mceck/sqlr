@@ -97,6 +97,9 @@ pub struct DialectSpec {
     /// A transaction can have savepoints.
     #[serde(default = "yes")]
     pub has_savepoints: bool,
+    /// An unordered read returns an updated row in another place.
+    #[serde(default)]
+    pub updates_move_rows: bool,
 }
 
 fn yes() -> bool {
@@ -231,6 +234,7 @@ impl DialectSpec {
             ddl_commits_transaction: dialect.ddl_commits_transaction(),
             error_aborts_transaction: dialect.error_aborts_transaction(),
             has_savepoints: dialect.has_savepoints(),
+            updates_move_rows: dialect.updates_move_rows(),
         }
     }
 }
@@ -341,5 +345,9 @@ impl Dialect for SidecarDialect {
 
     fn has_savepoints(&self) -> bool {
         self.spec.has_savepoints
+    }
+
+    fn updates_move_rows(&self) -> bool {
+        self.spec.updates_move_rows
     }
 }

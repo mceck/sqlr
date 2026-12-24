@@ -2213,6 +2213,7 @@ fn node_row(
             let table = !redis && node.kind == NodeKind::Table;
             let imports = table && source.loads_rows(conn);
             let rows = table && !source.document(conn);
+            let tools = source.database_tools(conn);
             if exports || table {
                 icons::menu_button(ui, icons::EXPORT, "Import/Export", |ui| {
                     if exports && icons::menu_item(ui, icons::EXPORT, "Export data…").clicked() {
@@ -2231,6 +2232,7 @@ fn node_row(
                     }
                     if imports
                         && rows
+                        && tools.schema
                         && icons::menu_item(ui, icons::IMPORT, "Generate data…").clicked()
                     {
                         actions.push(TreeAction::GenerateData {
@@ -2248,7 +2250,6 @@ fn node_row(
                     }
                 });
             }
-            let tools = source.database_tools(conn);
             if tools.schema
                 && matches!(node.kind, NodeKind::Schema | NodeKind::Database)
                 && icons::menu_item(ui, icons::TABLE, "ER diagram").clicked()

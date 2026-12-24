@@ -175,6 +175,8 @@ When the target is an existing table, the target columns and their types come fr
 
 A table source gives its declared types, with their length and precision. A query gives the types of its result, which on SQL Server and MySQL have no length: those become the unbounded text, binary or decimal-as-text type, never the server's default of one character or no decimals.
 
+A Driver without object editing (DuckDB) gets a plain `CREATE TABLE`: the columns with their types.
+
 For a new table, the source column types are mapped to the target Driver's own types, with these losses reported as warnings next to the generated DDL:
 
 - PostgreSQL to MySQL: a time-zone timestamp becomes `datetime(6)` with its values stored as UTC and the zone dropped; an interval becomes `varchar(64)`; an enum becomes `varchar(255)`; an array becomes `json`.
@@ -220,6 +222,8 @@ The transfer takes its turn on the target Session as any other Operation does.
 #### Rejected rows
 
 With Skip bad rows on, a rejected row is written to the chosen CSV file with a header and one line per rejection holding the line number, the reason and the source values, quoted for a spreadsheet. The transfer stops once 1,000 rows have been rejected, with a summary saying so. The first 100 rejections are also listed in the dialog while the transfer runs.
+
+On a database without savepoints (DuckDB) only the rows whose values do not convert are skipped. A row the server refuses cannot be undone alone: it stops the load, and the message says why.
 
 Document targets with Skip bad rows enabled insert each document once, reporting individual failures. A bulk request may have applied part of its batch before an error, so an unsuccessful bulk request is reported without replaying it.
 

@@ -375,6 +375,8 @@ Variables (`const x = 1`), functions, arrow functions, unknown `db.` methods (`d
 - The sidecar process serves every connection of the driver. Sessions of one Connection share one native database, each with its own transaction; an in-memory database lives as long as its Connection. One background thread owns each native connection and its live result cursor.
 - Capabilities: `transactions`, `server_cancel`, `editable_results`, `schemas`. DuckDB has no savepoints. Bound parameters, chunked results, schema, table and view browsing, table descriptions and autocomplete catalogs are supported.
 - Decimals and wider fixed-size integers beyond sqlr's numeric storage are kept as text. `BIT` values display their bit digits; `BIGNUM` values expose DuckDB's opaque storage as binary. Time-zone offsets and supported timestamp fractions are preserved. `TIME_NS` result columns are temporal text with up to nine fractional digits, preserving nanosecond precision, NULLs and chunked fetching, including DML `RETURNING` results.
+- DuckDB lets one process at a time write a file. A file another program holds fails with "another program has the file open: `<program>`" and the hint to close it there or open it read-only in both.
+- Nested values and intervals are shown as DuckDB writes them (`[1, NULL]`, `{'a': x}`, `{k=1}`, `1 year 2 days 04:05:06`), so an edited cell can be read back. `COPY` reports its rows as affected.
 - An error shows its position in the editor, taken from the "LINE 1: … ^" drawing DuckDB adds to its messages.
 - The JSON and Parquet extensions are built in. Extension autoloading is off and nothing is installed at startup; other extensions need an explicit `INSTALL` and `LOAD` and follow DuckDB's extension policies.
 

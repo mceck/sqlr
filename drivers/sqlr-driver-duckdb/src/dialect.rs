@@ -29,6 +29,9 @@ impl Dialect for DuckdbDialect {
     fn has_savepoints(&self) -> bool {
         false
     }
+    fn updates_move_rows(&self) -> bool {
+        true
+    }
     fn error_aborts_transaction(&self) -> bool {
         true
     }

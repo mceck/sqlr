@@ -101,12 +101,10 @@ async fn sessions_share_one_database_and_results_stream_in_chunks() {
     assert_eq!(table.kind, NodeKind::Table);
 
     // The dialect travels as data and still names the relation by schema and table.
-    let select = explorer
-        .relational()
-        .unwrap()
-        .dialect()
-        .select_all(table, Some(3))
-        .unwrap();
+    let dialect = explorer.relational().unwrap().dialect();
+    assert!(!dialect.has_savepoints());
+    assert!(dialect.updates_move_rows());
+    let select = dialect.select_all(table, Some(3)).unwrap();
     assert_eq!(select, "SELECT * FROM \"main\".\"odd \"\"name\" LIMIT 3");
 
     let Execution::Rows(mut rows) = sql

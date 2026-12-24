@@ -167,6 +167,22 @@ pub(crate) fn map_error(error: duckdb::Error) -> DriverError {
     DriverError::new(kind_of(&message), message)
 }
 
+/// Why the database did not open. DuckDB lets one process at a time write a file: that one
+/// is told in plain words, with the program that holds it.
+pub(crate) fn open_error(message: &str) -> DriverError {
+    let holder = message
+        .split_once("Conflicting lock is held in ")
+        .map(|(_, rest)| rest.split(". See also").next().unwrap_or(rest));
+    match holder {
+        Some(holder) => DriverError::new(
+            ErrorKind::Connection,
+            format!("another program has the file open: {holder}"),
+        )
+        .with_hint("Close it there, or open the file read-only in both."),
+        None => DriverError::new(ErrorKind::Connection, message),
+    }
+}
+
 /// [`map_error`] for an error of the statement `sql`: the "LINE 2: …" drawing with its caret
 /// becomes a position in `sql`.
 pub(crate) fn map_error_in(error: duckdb::Error, sql: &str) -> DriverError {
@@ -232,6 +248,20 @@ fn kind_of(message: &str) -> ErrorKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_locked_file_names_the_program_that_holds_it() {
+        let error = open_error(
+            "IO Error: Could not set lock on file \"/data/a.duckdb\": Conflicting lock is held \
+             in /usr/local/bin/duckdb (PID 42) by user ada. See also \
+             https://duckdb.org/docs/current/connect/concurrency",
+        );
+        assert_eq!(
+            error.message,
+            "another program has the file open: /usr/local/bin/duckdb (PID 42) by user ada"
+        );
+        assert!(error.hint.is_some());
+    }
 
     #[test]
     fn an_invalidated_database_is_a_lost_connection() {

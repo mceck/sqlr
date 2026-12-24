@@ -20,6 +20,8 @@ mod write_docs;
 mod write_table;
 mod xlsx;
 
+pub(crate) use write_table::create_ddl;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -1120,7 +1122,7 @@ impl Load<'_> {
                 let failure = match params {
                     Err(reason) => Some(reason.to_string()),
                     Ok(params) => {
-                        let protected = options.skip_bad_rows;
+                        let protected = options.skip_bad_rows && dialect.has_savepoints();
                         if protected && let Err(e) = session.run(&savepoint).await {
                             session.rollback().await;
                             return cancelled_or(job, e);
@@ -1166,6 +1168,19 @@ impl Load<'_> {
                                         session.rollback().await;
                                         return JobOutcome::Failed(e);
                                     }
+                                } else if options.skip_bad_rows {
+                                    // The failed row may have ended the transaction, and
+                                    // nothing undoes it alone.
+                                    session.rollback().await;
+                                    return JobOutcome::Failed(DriverError::new(
+                                        e.kind,
+                                        format!(
+                                            "Line {line}: {}; without savepoints this database \
+                                             cannot skip a row it refuses{}",
+                                            e.message.trim_end_matches('.'),
+                                            kept_note(committed)
+                                        ),
+                                    ));
                                 }
                                 Some(e.message)
                             }

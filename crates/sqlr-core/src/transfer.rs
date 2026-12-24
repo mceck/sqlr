@@ -453,7 +453,9 @@ pub fn map_type(from_dialect: &str, type_name: &str, to_dialect: &str) -> (Strin
                 | "decimal"
                 | "numeric"
         );
-    if from_dialect == to_dialect && !sizeless {
+    // …and DuckDB's enums without their values.
+    let nameless = from_dialect == "duckdb" && type_name.eq_ignore_ascii_case("enum");
+    if from_dialect == to_dialect && !sizeless && !nameless {
         return (type_name.to_string(), None);
     }
     let mut class = classify_type(from_dialect, type_name);
@@ -986,6 +988,9 @@ mod tests {
 
     #[test]
     fn map_type_table() {
+        // The values of a DuckDB query's enum column are not known.
+        assert_eq!(map("duckdb", "ENUM", "duckdb"), "varchar");
+        assert_eq!(map("duckdb", "ENUM('a')", "duckdb"), "ENUM('a')");
         // PostgreSQL to MySQL.
         assert_eq!(map("postgres", "integer", "mysql"), "int");
         assert_eq!(map("postgres", "bigint", "mysql"), "bigint");

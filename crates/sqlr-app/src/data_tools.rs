@@ -83,7 +83,7 @@ impl SqlrApp {
                 .explorer_node(&conn, path)
                 .filter(|n| n.kind == NodeKind::Table && !self.is_key_value(&conn))
                 .ok_or(select)?;
-            if tool == DataTool::Generate && self.is_document(&conn) {
+            if tool == DataTool::Generate && !database_tools(&self.engine, &cfg.driver).schema {
                 return Err("Not available for this database");
             }
             let name = node.name.clone();

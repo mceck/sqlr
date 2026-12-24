@@ -210,7 +210,7 @@ async fn cancellation_interrupts_and_connection_recovers() {
 async fn nested_values_uuid_and_infinite_timestamps_remain_readable() {
     let conn = connect(":memory:", false).await;
     let result=rows(&*conn,"SELECT [1, NULL, 3], {'a': 42, 'b': 'text'}, UUID '550e8400-e29b-41d4-a716-446655440000', TIMESTAMP 'infinity', TIMESTAMP '-infinity'").await;
-    assert_eq!(result[0][0], Value::Text("[1, , 3]".into()));
+    assert_eq!(result[0][0], Value::Text("[1, NULL, 3]".into()));
     assert!(
         matches!(&result[0][1], Value::Text(text) if text.contains("a") && text.contains("42") && text.contains("text"))
     );
@@ -602,4 +602,127 @@ async fn edited_cells_fit_every_type() {
             "{ty}"
         );
     }
+}
+
+/// An edited cell starts from the text shown, so that text must be the value again.
+#[tokio::test]
+async fn shown_values_read_back_as_the_same_value() {
+    let conn = connect(":memory:", false).await;
+    for (value, ty, shown) in [
+        ("[1, 2, NULL]", "INTEGER[]", "[1, 2, NULL]"),
+        ("[1, 2, 3]", "INTEGER[3]", "[1, 2, 3]"),
+        (
+            "['a, b', 'it''s', '', 'NULL', ' x', 'plain text', 'back\\slash', NULL]",
+            "VARCHAR[]",
+            r"['a, b', 'it\'s', '', 'NULL', ' x', plain text, 'back\\slash', NULL]",
+        ),
+        (
+            "{'a': 1, 'b': 'x', 'c d': NULL}",
+            "STRUCT(a INTEGER, b VARCHAR, \"c d\" INTEGER)",
+            "{'a': 1, 'b': x, 'c d': NULL}",
+        ),
+        (
+            "MAP {'k': 1, 'l': 2}",
+            "MAP(VARCHAR, INTEGER)",
+            "{k=1, l=2}",
+        ),
+        (
+            "[{'k': 'z', 'v': [1, 2]}]",
+            "STRUCT(k VARCHAR, v INTEGER[])[]",
+            "[{'k': z, 'v': [1, 2]}]",
+        ),
+        (
+            "INTERVAL '1 year 2 months 3 days 04:05:06.5'",
+            "INTERVAL",
+            "1 year 2 months 3 days 04:05:06.5",
+        ),
+        ("INTERVAL '-90 minutes'", "INTERVAL", "-01:30:00"),
+        ("INTERVAL '0 days'", "INTERVAL", "00:00:00"),
+    ] {
+        let read = rows(&*conn, &format!("SELECT ({value})::{ty}")).await;
+        assert_eq!(read, vec![vec![Value::Text(shown.into())]], "{value}");
+        let again = conn
+            .relational()
+            .unwrap()
+            .execute_with(
+                &format!("SELECT ?::{ty} = ({value})::{ty}"),
+                &[Value::Text(shown.into())],
+            )
+            .await;
+        let Ok(Execution::Rows(mut stream)) = again else {
+            panic!("{shown} is not a {ty}: {:?}", again.err());
+        };
+        let chunk = stream.next_chunk(1).await.unwrap().unwrap();
+        // A list with a NULL is never equal to another: NULL or true.
+        assert_ne!(
+            Value::from_cell(chunk.cell(0, 0)),
+            Value::Bool(false),
+            "{shown}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn copying_to_a_file_reports_the_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let conn = connect(":memory:", false).await;
+    let sql = format!(
+        "COPY (SELECT * FROM range(7)) TO '{}'",
+        dir.path().join("a.csv").display()
+    );
+    assert!(matches!(
+        conn.relational().unwrap().execute(&sql).await,
+        Ok(Execution::Affected(7))
+    ));
+}
+
+#[tokio::test]
+async fn a_file_that_does_not_open_is_a_failed_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, read_only) in [
+        (dir.path().join("nope/a.duckdb"), false),
+        (dir.path().join("missing.duckdb"), true),
+    ] {
+        let error = DuckdbDriver::new()
+            .connect(
+                &config(&path.display().to_string(), read_only),
+                &Secrets::default(),
+            )
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.kind, sqlr_driver_sdk::ErrorKind::Connection);
+        assert!(error.message.contains("a.duckdb") || error.message.contains("missing.duckdb"));
+    }
+}
+
+/// A column's type is written as DuckDB declares it: a transfer creates its new table with it.
+#[tokio::test]
+async fn columns_carry_their_whole_type() {
+    let conn = connect(":memory:", false).await;
+    let types = [
+        "INTEGER[]",
+        "INTEGER[3]",
+        "STRUCT(a INTEGER, \"c d\" VARCHAR[])[]",
+        "MAP(VARCHAR, DECIMAL(5,2))",
+        "JSON",
+    ];
+    let columns: Vec<String> = types
+        .iter()
+        .enumerate()
+        .map(|(i, ty)| format!("NULL::{ty} AS c{i}"))
+        .collect();
+    let Execution::Rows(stream) = conn
+        .relational()
+        .unwrap()
+        .execute(&format!("SELECT {}", columns.join(", ")))
+        .await
+        .unwrap()
+    else {
+        panic!("a select returns rows");
+    };
+    let described = stream.columns();
+    let named: Vec<&str> = described.iter().map(|c| c.type_name.as_str()).collect();
+    assert_eq!(named, types);
+    assert_eq!(described[4].hint, sqlr_driver_sdk::DisplayHint::Json);
 }

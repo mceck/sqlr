@@ -640,6 +640,26 @@ fn a_connection_that_loads_no_rows_offers_no_import() {
     assert!(h.query_by_label("Generate data…").is_none());
 }
 
+/// Generated rows are made from the table's definition: a driver that reads none (DuckDB)
+/// imports files only.
+#[test]
+fn generated_rows_need_the_tables_definition() {
+    for database_tools in [false, true] {
+        let mut h = harness(StubSource {
+            database_tools,
+            ..StubSource::new()
+        });
+        open_prod(&mut h);
+        h.run_steps(100);
+        h.get_by_label("orders").click_secondary();
+        h.run_steps(2);
+        h.get_by_label("Import/Export ⏵").hover();
+        h.run_steps(30);
+        h.get_by_label("Import data…");
+        assert_eq!(h.query_by_label("Generate data…").is_some(), database_tools);
+    }
+}
+
 #[test]
 fn filter_hides_non_matching() {
     let mut h = harness(StubSource::new());

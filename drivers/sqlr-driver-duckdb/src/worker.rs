@@ -48,7 +48,8 @@ impl Worker {
                     .access_mode(AccessMode::ReadOnly)
                     .map_err(map_error)?;
             }
-            duckdb::Connection::open_with_flags(path, config).map_err(map_error)
+            duckdb::Connection::open_with_flags(path, config)
+                .map_err(|e| crate::open_error(&e.to_string()))
         })
         .await
     }
