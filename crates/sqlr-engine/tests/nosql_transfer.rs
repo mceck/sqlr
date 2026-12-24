@@ -611,6 +611,73 @@ fn fake_doc_engine(docs: Vec<DocValue>) -> (Engine, std::sync::Arc<sqlr_testkit:
     (engine, fake)
 }
 
+/// Transfers `docs` to a file in `format` and back into an empty collection.
+fn through_a_file(
+    docs: Vec<DocValue>,
+    format: TextFormat,
+    mapping: Vec<sqlr_core::ColumnMapping>,
+) -> Vec<DocValue> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("docs.json");
+    let file = Endpoint::File { path, format };
+    let (engine, _) = fake_doc_engine(docs);
+    let out = engine.transfer(TransferSpec {
+        source: collection(None, "people"),
+        target: file.clone(),
+        mapping: Vec::new(),
+        options: ImportOptions::default(),
+    });
+    assert!(matches!(job(&engine, out), JobOutcome::Exported { .. }));
+    let (engine, fake) = fake_doc_engine(Vec::new());
+    let back = engine.transfer(TransferSpec {
+        source: file,
+        target: collection(None, "people"),
+        mapping,
+        options: ImportOptions::default(),
+    });
+    match job(&engine, back) {
+        JobOutcome::Imported { .. } => fake.docs(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn documents_come_back_whole_from_a_json_file() {
+    let doc = |fields: Vec<(&str, DocValue)>| {
+        DocValue::Document(fields.into_iter().map(|(k, v)| (k.into(), v)).collect())
+    };
+    let docs = vec![
+        doc(vec![
+            ("_id", DocValue::ObjectId([7; 12])),
+            ("when", DocValue::DateTime(1_700_000_000_000)),
+            ("price", DocValue::Decimal128("1.50".into())),
+            ("tags", DocValue::Array(vec![DocValue::Int32(1)])),
+            ("at", doc(vec![("zip", DocValue::String("01".into()))])),
+            ("text", DocValue::String("{\"a\": 1}".into())),
+        ]),
+        // A field a document lacks stays absent rather than null.
+        doc(vec![("_id", DocValue::Int32(2))]),
+    ];
+    for format in [TextFormat::Json, TextFormat::JsonLines] {
+        assert_eq!(through_a_file(docs.clone(), format, Vec::new()), docs);
+    }
+    // A mapping renames and skips fields.
+    let mapping = ["_id", "on", "", "tags", "at", "text"]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| sqlr_core::ColumnMapping::new(i, (!n.is_empty()).then(|| n.to_string())))
+        .collect();
+    let mapped = through_a_file(docs, TextFormat::JsonLines, mapping);
+    assert_eq!(
+        mapped[0].get("on"),
+        Some(&DocValue::DateTime(1_700_000_000_000))
+    );
+    assert_eq!(
+        (mapped[0].get("when"), mapped[0].get("price")),
+        (None, None)
+    );
+}
+
 fn collection(query: Option<&str>, name: &str) -> Endpoint {
     Endpoint::Collection {
         conn: "d".into(),

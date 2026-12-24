@@ -50,7 +50,12 @@ impl CompareDialog {
         database: Option<String>,
         schema: Option<String>,
     ) -> Self {
-        let first = conn
+        let known = conn.filter(|id| conns.iter().any(|c| c.id == *id));
+        let (database, schema) = match known {
+            Some(_) => (database, schema),
+            None => (None, None),
+        };
+        let first = known
             .map(str::to_string)
             .or_else(|| conns.first().map(|c| c.id.clone()))
             .unwrap_or_default();
@@ -490,7 +495,10 @@ impl SqlrApp {
     ) {
         let conns = self.wizard_connections();
         if conns.is_empty() {
-            self.notify_as(sqlr_ui::ToastKind::Info, "Add a connection first");
+            self.notify_as(
+                sqlr_ui::ToastKind::Info,
+                "Add a connection to a relational database first",
+            );
             return;
         }
         self.compare_dialog = Some(CompareDialog::new(&conns, conn, database, schema));

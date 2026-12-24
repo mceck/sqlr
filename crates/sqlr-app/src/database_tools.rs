@@ -724,7 +724,7 @@ impl DumpDialog {
                     ui.add(
                         TextEdit::singleline(&mut self.options.extra_args)
                             .desired_width(420.0)
-                            .hint_text("e.g. --no-tablespaces"),
+                            .hint_text("optional"),
                     )
                     .on_hover_text("Arguments are shown in the log: do not put passwords here.");
                 });
@@ -1271,7 +1271,7 @@ impl RestoreDialog {
                     ui.add(
                         TextEdit::singleline(&mut self.options.extra_args)
                             .desired_width(420.0)
-                            .hint_text("e.g. --no-tablespaces"),
+                            .hint_text("optional"),
                     )
                     .on_hover_text("Arguments are shown in the log: do not put passwords here.");
                 });

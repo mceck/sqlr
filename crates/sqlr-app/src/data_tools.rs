@@ -80,6 +80,9 @@ impl SqlrApp {
                 .explorer_node(&conn, path)
                 .filter(|n| n.kind == NodeKind::Table && !self.is_key_value(&conn))
                 .ok_or(select)?;
+            if tool == DataTool::Generate && self.is_document(&conn) {
+                return Err("Not available for this database");
+            }
             let name = node.name.clone();
             let action = match tool {
                 DataTool::Import => TreeAction::ImportData { conn, node },

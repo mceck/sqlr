@@ -683,8 +683,8 @@ pub(crate) struct ImportDialog {
     save_job: Option<JobId>,
     saved: Option<Result<String, SaveRejectsError>>,
     error: Option<String>,
-    /// The message just came: bring it into view, the button is far below it.
-    reveal_error: bool,
+    /// An outcome, error or question just came: bring it into view, the button is far from it.
+    reveal: bool,
     /// The complete rejected-rows file the engine wrote for this run (values included),
     /// copied when the user saves it.
     rejected_path: Option<PathBuf>,
@@ -724,7 +724,7 @@ impl ImportDialog {
             save_job: None,
             saved: None,
             error: None,
-            reveal_error: false,
+            reveal: false,
             rejected_path: None,
         }
     }
@@ -889,7 +889,7 @@ impl ImportDialog {
                         }
                         if let Some(e) = &self.error {
                             let shown = ui.colored_label(theme::palette(ui.ctx()).error, e);
-                            if std::mem::take(&mut self.reveal_error) {
+                            if std::mem::take(&mut self.reveal) {
                                 shown.scroll_to_me(None);
                             }
                         }
@@ -912,7 +912,11 @@ impl ImportDialog {
                                 result_grid(ui, &mut preview.grid, &preview.rows, false);
                             });
                             ui.separator();
-                            mapping_ui(ui, &preview.columns, &mut self.mapping, &targets);
+                            let field = match self.collection {
+                                Some(_) => "Field",
+                                None => "Table column",
+                            };
+                            mapping_ui(ui, &preview.columns, &mut self.mapping, &targets, field);
                             let mapped: Vec<&str> =
                                 self.mapping.iter().flatten().map(String::as_str).collect();
                             missing_values_ui(ui, engine, &self.conn, &self.target, &mapped);
@@ -955,7 +959,7 @@ impl ImportDialog {
     }
 
     /// The outcome of the last run, or the question before a risky one, under the options.
-    fn run_status(&self, ui: &mut egui::Ui) {
+    fn run_status(&mut self, ui: &mut egui::Ui) {
         let palette = theme::palette(ui.ctx());
         if self.run.is_some() {
             return;
@@ -964,11 +968,14 @@ impl ImportDialog {
             ui.add_space(Spacing::M);
             theme::hairline(ui);
             ui.add_space(Spacing::M);
-            ui.label(format!(
+            let shown = ui.label(format!(
                 "Read {}, wrote {written}, rejected {}",
                 sqlr_core::counted(read, "row"),
                 rejected.len()
             ));
+            if std::mem::take(&mut self.reveal) {
+                shown.scroll_to_me(Some(egui::Align::TOP));
+            }
             for (line, reason) in rejected.iter().take(LISTED_REJECTED) {
                 ui.label(RichText::new(format!("line {line}: {reason}")).color(palette.error));
             }
@@ -991,7 +998,10 @@ impl ImportDialog {
         }
         if let Some(prompt) = &self.confirming {
             ui.add_space(Spacing::M);
-            ui.colored_label(palette.warning, prompt);
+            let shown = ui.colored_label(palette.warning, prompt);
+            if std::mem::take(&mut self.reveal) {
+                shown.scroll_to_me(None);
+            }
         }
     }
 
@@ -1044,7 +1054,10 @@ impl ImportDialog {
         let blocked = self.run_blocked(&self.targets(engine));
         if f.primary("Run import", blocked) {
             match self.run_prompt() {
-                Some(prompt) => self.confirming = Some(prompt),
+                Some(prompt) => {
+                    self.confirming = Some(prompt);
+                    self.reveal = true;
+                }
                 None => self.start(engine),
             }
         }
@@ -1179,7 +1192,7 @@ impl ImportDialog {
             && let Some(outcome) = engine.job(job).and_then(|j| j.outcome)
         {
             self.run = None;
-            self.reveal_error = true;
+            self.reveal = true;
             engine.forget_job(job);
             match outcome {
                 JobOutcome::Imported {
@@ -1251,6 +1264,7 @@ fn mapping_ui(
     sources: &[String],
     mapping: &mut [Option<String>],
     targets: &Targets,
+    target_title: &str,
 ) {
     let targets = match targets {
         Targets::Ready(targets) => targets,
@@ -1283,7 +1297,7 @@ fn mapping_ui(
         .spacing([Spacing::L, Spacing::S])
         .show(ui, |ui| {
             ui.label(RichText::new("File column").strong());
-            ui.label(RichText::new("Table column").strong());
+            ui.label(RichText::new(target_title).strong());
             ui.end_row();
             for (i, source) in sources.iter().enumerate() {
                 ui.label(source);

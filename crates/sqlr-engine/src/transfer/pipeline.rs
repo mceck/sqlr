@@ -56,8 +56,8 @@ fn sequence_after(start: i64, step: i64, last: i64) -> Option<i64> {
     i64::try_from(i128::from(start) + steps * i128::from(step)).ok()
 }
 
-/// Documents in batches, or why reading stopped.
-pub(crate) type DocBatch = Result<Vec<DocValue>, TransferFileError>;
+/// Numbered documents in batches, or why reading stopped.
+pub(crate) type DocBatch = Result<Vec<(u64, DocValue)>, TransferFileError>;
 
 /// Every row of `stream`, kept in temporary storage rather than in memory.
 async fn read_whole(
@@ -99,7 +99,11 @@ pub(crate) enum Records {
         /// Values are text to type (a delimited file).
         typed_text: bool,
     },
-    Docs(mpsc::Receiver<DocBatch>),
+    Docs {
+        reader: mpsc::Receiver<DocBatch>,
+        /// The fields a mapping counts by (a file's); empty for a collection.
+        fields: Vec<String>,
+    },
 }
 
 /// A transfer for the runtime.
@@ -297,15 +301,22 @@ impl Shared {
         if job.is_cancelled() {
             return JobOutcome::Cancelled;
         }
-        // Documents stay documents only between collections, or into a JSON file.
-        let docs_wanted = match &target {
-            Endpoint::Collection { .. } => matches!(source, Endpoint::Collection { .. }),
-            Endpoint::File { format, .. } => {
-                matches!(source, Endpoint::Collection { .. })
-                    && matches!(format, TextFormat::Json | TextFormat::JsonLines)
-            }
-            _ => false,
+        // Documents stay documents only between collections and JSON files.
+        let holds_docs = |e: &Endpoint| {
+            matches!(
+                e,
+                Endpoint::Collection { .. }
+                    | Endpoint::File {
+                        format: TextFormat::Json | TextFormat::JsonLines,
+                        ..
+                    }
+            )
         };
+        let docs_wanted = holds_docs(&source)
+            && holds_docs(&target)
+            && [&source, &target]
+                .iter()
+                .any(|e| matches!(e, Endpoint::Collection { .. }));
         let records = match self
             .open_source(job, &source, target.conn(), docs_wanted, &options)
             .await
@@ -413,7 +424,7 @@ impl Shared {
         let batch = options.batch.clamp(1, 10_000);
         match source {
             Endpoint::File { path, format } => self
-                .file_rows(path, format, options)
+                .file_rows(path, format, options, docs_wanted)
                 .await
                 .map_err(JobOutcome::Failed),
             Endpoint::Collection {
@@ -796,22 +807,28 @@ impl Shared {
         path: &std::path::Path,
         format: &TextFormat,
         options: &ImportOptions,
+        docs: bool,
     ) -> Result<Records, DriverError> {
         let names = match super::preview(path, format, options.encoding.clone()).await {
             JobOutcome::Preview { columns, .. } => columns,
             JobOutcome::Failed(e) => return Err(e),
             _ => Vec::new(),
         };
-        let reader = super::spawn_reader(
-            path.to_path_buf(),
-            format.clone(),
-            options.batch.clamp(1, 10_000),
-            options.encoding.clone(),
-        );
+        let batch = options.batch.clamp(1, 10_000);
+        let (path, format, encoding) =
+            (path.to_path_buf(), format.clone(), options.encoding.clone());
+        if docs {
+            return Ok(Records::Docs {
+                reader: super::spawn_doc_reader(path, format, batch, encoding),
+                fields: names,
+            });
+        }
+        let typed_text = matches!(format, TextFormat::Csv(_) | TextFormat::Tsv);
+        let reader = super::spawn_reader(path, format, batch, encoding);
         Ok(Records::Rows {
             columns: text_columns(&names),
             reader,
-            typed_text: matches!(format, TextFormat::Csv(_) | TextFormat::Tsv),
+            typed_text,
         })
     }
 
@@ -828,7 +845,7 @@ impl Shared {
         };
         let mut written = 0u64;
         let failure = match records {
-            Records::Docs(mut reader) => {
+            Records::Docs { mut reader, .. } => {
                 let json = format == TextFormat::Json;
                 if json {
                     out.pending.push('[');
@@ -846,7 +863,7 @@ impl Shared {
                             break;
                         }
                     };
-                    for doc in docs {
+                    for (_, doc) in docs {
                         if json {
                             out.pending
                                 .push_str(if written > 0 { ",\n  " } else { "\n  " });

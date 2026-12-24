@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use sqlr_core::{
-    ConnectionConfig, DatabaseTools, DriverManifest, Node, NodeKind, NodePath, ObjectEditing,
-    ObjectKind,
+    ConnectionConfig, DatabaseTools, DriverManifest, Family, Node, NodeKind, NodePath,
+    ObjectEditing, ObjectKind,
 };
 use sqlr_engine::{Engine, LoadState, SessionStatus};
 use sqlr_ui::{Children, ConnBadge, NodeMenu, SchemaSource, TreeConn, TreeState};
@@ -62,12 +62,17 @@ pub(crate) fn database_tools(engine: &Engine, driver: &str) -> DatabaseTools {
         .map(|m| DatabaseTools {
             dump: m.capabilities.dump,
             restore: m.capabilities.dump,
-            schema: m.capabilities.dump && m.family == sqlr_core::Family::Relational,
+            schema: m.capabilities.dump && m.family == Family::Relational,
         })
         .unwrap_or_default()
 }
 
 impl<'a> TreeSnapshot<'a> {
+    fn family(&self, conn: &str) -> Option<Family> {
+        let cfg = self.conns.iter().find(|c| c.id == conn)?;
+        Some(self.engine.manifest(&cfg.driver)?.family)
+    }
+
     /// `tints` holds the profile color of each connection that has one; `editing` the
     /// object editing support of each connection's driver.
     pub fn build(
@@ -244,11 +249,11 @@ impl SchemaSource for TreeSnapshot<'_> {
     }
 
     fn key_value(&self, conn: &str) -> bool {
-        self.conns
-            .iter()
-            .find(|c| c.id == conn)
-            .and_then(|c| self.engine.manifest(&c.driver))
-            .is_some_and(|m| m.family == sqlr_core::Family::KeyValue)
+        self.family(conn) == Some(Family::KeyValue)
+    }
+
+    fn document(&self, conn: &str) -> bool {
+        self.family(conn) == Some(Family::Document)
     }
 
     fn database_tools(&self, conn: &str) -> DatabaseTools {

@@ -348,6 +348,9 @@ impl QueryTab {
     }
 
     pub fn is_running(&self, engine: &Engine) -> bool {
+        if let Some(doc) = &self.doc {
+            return doc.is_running(engine);
+        }
         match &self.run {
             None => false,
             Some(TabRun::Single { q, .. }) => engine
@@ -359,6 +362,9 @@ impl QueryTab {
 
     /// Interrupts the run: the running script statement, or the query.
     pub fn stop(&self, engine: &Engine) {
+        if let Some(doc) = &self.doc {
+            return doc.stop(engine);
+        }
         match &self.run {
             None => {}
             Some(TabRun::Single { q, .. }) => engine.cancel(*q),

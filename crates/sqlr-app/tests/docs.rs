@@ -286,6 +286,41 @@ fn enter_on_a_row_edits_its_document_and_the_json_view_steps() {
 }
 
 #[test]
+fn a_collection_offers_only_the_transfers_it_supports() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _) = app(dir.path());
+    expand_to_users(&mut h);
+    h.run_steps(100);
+    h.get_by_label("users").click_secondary();
+    h.run_steps(2);
+    h.get_by_label("Import/Export ⏵").hover();
+    h.run_steps(30);
+    wait_for_label(&mut h, "Export data…");
+    h.get_by_label("Import data…");
+    assert!(h.query_by_label("Generate data…").is_none());
+    assert!(h.query_by_label("Transfer data…").is_none());
+}
+
+#[test]
+fn stop_in_the_toolbar_stops_a_document_statement() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = app_with(
+        dir.path(),
+        FakeDocScript {
+            until_cancelled: true,
+            ..script()
+        },
+    );
+    expand_to_users(&mut h);
+    double_click(&mut h, "users");
+    step_until(&mut h, "the statement to run", |_| driver.runs().len() == 1);
+    wait_for_label(&mut h, "Running…");
+    // The toolbar's Stop, as in a SQL tab.
+    h.get_by_label("Stop").click();
+    wait_for_label(&mut h, "Cancelled before the first document");
+}
+
+#[test]
 fn create_and_drop_mongo_index() {
     let dir = tempfile::tempdir().unwrap();
     let (mut h, driver) = app(dir.path());

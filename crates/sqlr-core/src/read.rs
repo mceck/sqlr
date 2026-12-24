@@ -9,6 +9,7 @@ use std::io::{BufRead, Read as _};
 use serde::Deserialize;
 use serde::de::{DeserializeSeed, MapAccess, SeqAccess, Visitor};
 
+use crate::doc::DocValue;
 use crate::encode::{CsvOptions, TextFormat};
 use crate::value::Value;
 
@@ -56,6 +57,14 @@ pub enum ReadError {
         /// The parser's complaint.
         source: serde_json::Error,
     },
+    /// An object holds a malformed Extended JSON value.
+    #[error("Line {line}: {source}")]
+    Document {
+        /// The line (in a JSON array, the object's position).
+        line: u64,
+        /// What is wrong with the value.
+        source: crate::doc::DocParseError,
+    },
     /// The input is not a JSON array of objects.
     #[error("Expected a JSON array of objects: {0}")]
     JsonArray(serde_json::Error),
@@ -88,8 +97,16 @@ pub fn read_rows<R: BufRead>(
     match format {
         TextFormat::Csv(o) => read_delimited(o, reader, on_row),
         TextFormat::Tsv => read_delimited(&CsvOptions::tsv(), reader, on_row),
-        TextFormat::JsonLines => read_json_lines(reader, on_row),
-        TextFormat::Json => read_json_array(reader, on_row),
+        TextFormat::JsonLines => {
+            let mut rows = ObjectRows::new(on_row);
+            read_json_lines(reader, |line, object| rows.push(line, object))?;
+            Ok(rows.names)
+        }
+        TextFormat::Json => {
+            let mut rows = ObjectRows::new(on_row);
+            read_json_array(reader, |line, object| rows.push(line, object))?;
+            Ok(rows.names)
+        }
         TextFormat::SqlInsert { .. } | TextFormat::Markdown => Err(ReadError::WriteOnlyFormat),
     }
 }
@@ -437,11 +454,43 @@ impl<F: FnMut(&[String], u64, Vec<Value>) -> bool> ObjectRows<F> {
     }
 }
 
+/// Reads every object of a JSON array or JSON Lines file as a document, its Extended JSON
+/// types and nested values kept: `on_doc(line, document)`, numbered as [`read_rows`] does,
+/// returns `false` to stop early.
+pub fn read_docs<R: BufRead>(
+    format: &TextFormat,
+    reader: R,
+    mut on_doc: impl FnMut(u64, DocValue) -> bool,
+) -> Result<(), ReadError> {
+    let reader = skip_bom(reader)?;
+    let mut failure = None;
+    let on_object = |line: u64, object: OrderedObject| {
+        let fields = object
+            .0
+            .into_iter()
+            .map(|(key, value)| Ok((key, DocValue::from_ejson(&value)?)))
+            .collect::<Result<Vec<_>, _>>();
+        match fields {
+            Ok(fields) => on_doc(line, DocValue::Document(fields)),
+            Err(source) => {
+                failure = Some(ReadError::Document { line, source });
+                false
+            }
+        }
+    };
+    match format {
+        TextFormat::JsonLines => read_json_lines(reader, on_object)?,
+        TextFormat::Json => read_json_array(reader, on_object)?,
+        _ => return Err(ReadError::WriteOnlyFormat),
+    }
+    failure.map_or(Ok(()), Err)
+}
+
+/// Hands over the object of each line until `on_object` wants no more.
 fn read_json_lines<R: BufRead>(
     mut reader: R,
-    on_row: impl FnMut(&[String], u64, Vec<Value>) -> bool,
-) -> Result<Vec<String>, ReadError> {
-    let mut rows = ObjectRows::new(on_row);
+    mut on_object: impl FnMut(u64, OrderedObject) -> bool,
+) -> Result<(), ReadError> {
     let mut text = String::new();
     let mut line = 0u64;
     loop {
@@ -455,20 +504,20 @@ fn read_json_lines<R: BufRead>(
         }
         let object = serde_json::from_str::<OrderedObject>(&text)
             .map_err(|source| ReadError::JsonLine { line, source })?;
-        if !rows.push(line, object) {
+        if !on_object(line, object) {
             break;
         }
     }
-    Ok(rows.names)
+    Ok(())
 }
 
-/// Streams the elements of a JSON array to [`ObjectRows`], flagging when it stopped early.
+/// Streams the elements of a JSON array to `on_object`, flagging when it stopped early.
 struct ArraySeed<'a, F> {
-    rows: &'a mut ObjectRows<F>,
+    on_object: F,
     stopped: &'a std::cell::Cell<bool>,
 }
 
-impl<'de, F: FnMut(&[String], u64, Vec<Value>) -> bool> DeserializeSeed<'de> for ArraySeed<'_, F> {
+impl<'de, F: FnMut(u64, OrderedObject) -> bool> DeserializeSeed<'de> for ArraySeed<'_, F> {
     type Value = ();
 
     fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
@@ -476,18 +525,18 @@ impl<'de, F: FnMut(&[String], u64, Vec<Value>) -> bool> DeserializeSeed<'de> for
     }
 }
 
-impl<'de, F: FnMut(&[String], u64, Vec<Value>) -> bool> Visitor<'de> for ArraySeed<'_, F> {
+impl<'de, F: FnMut(u64, OrderedObject) -> bool> Visitor<'de> for ArraySeed<'_, F> {
     type Value = ();
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("a JSON array of objects")
     }
 
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+    fn visit_seq<A: SeqAccess<'de>>(mut self, mut seq: A) -> Result<(), A::Error> {
         let mut n = 0;
         while let Some(object) = seq.next_element::<OrderedObject>()? {
             n += 1;
-            if !self.rows.push(n, object) {
+            if !(self.on_object)(n, object) {
                 self.stopped.set(true);
                 return Ok(());
             }
@@ -498,23 +547,21 @@ impl<'de, F: FnMut(&[String], u64, Vec<Value>) -> bool> Visitor<'de> for ArraySe
 
 fn read_json_array<R: BufRead>(
     reader: R,
-    on_row: impl FnMut(&[String], u64, Vec<Value>) -> bool,
-) -> Result<Vec<String>, ReadError> {
-    let mut rows = ObjectRows::new(on_row);
+    on_object: impl FnMut(u64, OrderedObject) -> bool,
+) -> Result<(), ReadError> {
     let mut de = serde_json::Deserializer::from_reader(reader);
     let stopped = std::cell::Cell::new(false);
     let outcome = ArraySeed {
-        rows: &mut rows,
+        on_object,
         stopped: &stopped,
     }
     .deserialize(&mut de);
     match outcome {
         // Stopping early leaves the array unfinished, which serde reports as an error.
-        _ if stopped.get() => {}
-        Ok(()) => de.end().map_err(ReadError::JsonArray)?,
-        Err(e) => return Err(ReadError::JsonArray(e)),
+        _ if stopped.get() => Ok(()),
+        Ok(()) => de.end().map_err(ReadError::JsonArray),
+        Err(e) => Err(ReadError::JsonArray(e)),
     }
-    Ok(rows.names)
 }
 
 #[cfg(test)]

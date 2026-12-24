@@ -25,6 +25,8 @@ pub struct FakeDocScript {
     pub partial_insert_before_error: Option<usize>,
     /// When set, `run` returns this value instead of documents.
     pub value: Option<DocValue>,
+    /// `run` answers only once it is cancelled, with [`ErrorKind::Cancelled`].
+    pub until_cancelled: bool,
     /// The collection names that are views (`is_view`).
     pub views: Vec<String>,
 }
@@ -34,6 +36,7 @@ struct Shared {
     script: FakeDocScript,
     runs: Mutex<Vec<(Option<String>, String)>>,
     read_only: AtomicBool,
+    cancelled: tokio::sync::Notify,
 }
 
 pub struct FakeDocDriver {
@@ -63,6 +66,7 @@ impl FakeDocDriver {
                 script,
                 runs: Mutex::new(Vec::new()),
                 read_only: AtomicBool::new(false),
+                cancelled: tokio::sync::Notify::new(),
             }),
         })
     }
@@ -109,11 +113,12 @@ struct FakeDocConnection {
     shared: Arc<Shared>,
 }
 
-struct NoCancel;
+struct Cancel(Arc<Shared>);
 
 #[async_trait::async_trait]
-impl CancelHandle for NoCancel {
+impl CancelHandle for Cancel {
     async fn cancel(&self) -> Result<(), DriverError> {
+        self.0.cancelled.notify_one();
         Ok(())
     }
 }
@@ -143,7 +148,7 @@ impl Connection for FakeDocConnection {
     }
 
     fn cancel_handle(&self) -> Arc<dyn CancelHandle> {
-        Arc::new(NoCancel)
+        Arc::new(Cancel(self.shared.clone()))
     }
 
     fn document(&self) -> Option<&dyn DocumentConn> {
@@ -205,6 +210,10 @@ impl DocumentConn for FakeDocConnection {
             .push((database.map(String::from), text.to_string()));
         if self.classify(text).modifies() {
             self.check_write()?;
+        }
+        if self.shared.script.until_cancelled {
+            self.shared.cancelled.notified().await;
+            return Err(DriverError::new(ErrorKind::Cancelled, "cancelled"));
         }
         if let Some(e) = &self.shared.script.run_error {
             return Err(e.clone());

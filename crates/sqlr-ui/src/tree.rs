@@ -128,6 +128,11 @@ pub trait SchemaSource {
     fn key_value(&self, _conn: &str) -> bool {
         false
     }
+    /// Whether the connection holds documents, as its driver's manifest says: a collection
+    /// exports and imports, but no rows are generated for it or transferred from it.
+    fn document(&self, _conn: &str) -> bool {
+        false
+    }
     /// Whether the connection's databases dump and restore with native tools.
     fn database_tools(&self, _conn: &str) -> DatabaseTools {
         DatabaseTools::default()
@@ -2196,6 +2201,7 @@ fn node_row(
                 node.kind.opens_data()
             };
             let imports = !redis && node.kind == NodeKind::Table;
+            let rows = imports && !source.document(conn);
             if exports || imports {
                 icons::menu_button(ui, icons::EXPORT, "Import/Export", |ui| {
                     if exports && icons::menu_item(ui, icons::EXPORT, "Export data…").clicked() {
@@ -2212,16 +2218,14 @@ fn node_row(
                         });
                         ui.close();
                     }
-                    if imports && icons::menu_item(ui, icons::IMPORT, "Generate data…").clicked()
-                    {
+                    if rows && icons::menu_item(ui, icons::IMPORT, "Generate data…").clicked() {
                         actions.push(TreeAction::GenerateData {
                             conn: conn.to_string(),
                             node: node.clone(),
                         });
                         ui.close();
                     }
-                    if imports && icons::menu_item(ui, icons::EXPORT, "Transfer data…").clicked()
-                    {
+                    if rows && icons::menu_item(ui, icons::EXPORT, "Transfer data…").clicked() {
                         actions.push(TreeAction::TransferData {
                             conn: conn.to_string(),
                             node: node.clone(),
@@ -2566,7 +2570,9 @@ fn object_menu(
             ui,
         );
     }
-    if menu.truncate || menu.drop {
+    let others =
+        !menu.new.is_empty() || !menu.generate.is_empty() || menu.rename || menu.refresh_view;
+    if others && (menu.truncate || menu.drop) {
         menu::separator(ui);
     }
     if menu.truncate && menu::danger_item(ui, icons::TRUNCATE, "Truncate…").clicked() {

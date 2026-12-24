@@ -1695,10 +1695,11 @@ impl TransferWizard {
 }
 
 impl SqlrApp {
-    /// The connections the wizard offers: every saved one.
+    /// The connections with tables, which the wizard and the schema compare work on.
     pub(crate) fn wizard_connections(&self) -> Vec<ConnChoice> {
         self.connections
             .iter()
+            .filter(|c| !self.is_document(&c.id) && !self.is_key_value(&c.id))
             .map(|c| ConnChoice {
                 id: c.id.clone(),
                 name: c.name.clone(),
@@ -1716,7 +1717,10 @@ impl SqlrApp {
     pub(crate) fn open_transfer_wizard(&mut self, table: Option<(&str, &Node)>) {
         let conns = self.wizard_connections();
         if conns.is_empty() {
-            self.notify_as(sqlr_ui::ToastKind::Info, "Add a connection first");
+            self.notify_as(
+                sqlr_ui::ToastKind::Info,
+                "Add a connection to a relational database first",
+            );
             return;
         }
         // One that runs in the background is shown again.

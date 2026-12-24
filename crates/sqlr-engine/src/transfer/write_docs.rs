@@ -1,5 +1,5 @@
 //! A collection or index as a transfer target: rows become flat documents (one field per
-//! mapped column), documents are inserted as they are.
+//! mapped column), documents of a collection or JSON file are inserted whole.
 //!
 //! Documents go in batches of the import's batch size, one `insertMany` (MongoDB) or
 //! `_bulk` request (Elasticsearch) each, through the driver's own statement path. There is
@@ -7,6 +7,7 @@
 //! how many. With "skip bad rows", documents are inserted one at a time from the start: a
 //! batch that failed after a prefix cannot be retried without duplicating that prefix.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use sqlr_core::{
@@ -102,6 +103,22 @@ impl Batches<'_> {
     }
 }
 
+/// `doc` with its fields under the names given to them; `None` leaves a field out.
+fn renamed(doc: DocValue, names: &HashMap<&str, Option<&str>>) -> DocValue {
+    match doc {
+        DocValue::Document(fields) if !names.is_empty() => DocValue::Document(
+            fields
+                .into_iter()
+                .filter_map(|(key, value)| match names.get(key.as_str()) {
+                    Some(target) => target.map(|t| (t.to_string(), value)),
+                    None => Some((key, value)),
+                })
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 impl Shared {
     #[expect(
         clippy::too_many_arguments,
@@ -160,13 +177,18 @@ impl Shared {
         let mut pending: Vec<(u64, DocValue)> = Vec::new();
         let outcome: Result<(), DriverError> = async {
             match records {
-                Records::Docs(mut reader) => {
+                Records::Docs { mut reader, fields } => {
+                    // Fields met after the ones the mapping knows keep their names.
+                    let names: HashMap<&str, Option<&str>> = mapping
+                        .iter()
+                        .filter_map(|m| Some((fields.get(m.source)?.as_str(), m.target.as_deref())))
+                        .collect();
                     while let Some(docs) = reader.recv().await {
                         let docs =
                             docs.map_err(|e| DriverError::new(ErrorKind::Other, e.to_string()))?;
-                        for d in docs {
+                        for (line, d) in docs {
                             read += 1;
-                            pending.push((read, d));
+                            pending.push((line, renamed(d, &names)));
                             if pending.len() >= batch {
                                 out.insert(std::mem::take(&mut pending)).await?;
                                 job.progress(JobProgress {

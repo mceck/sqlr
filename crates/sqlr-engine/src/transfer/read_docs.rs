@@ -53,7 +53,10 @@ impl Shared {
         if docs {
             let (tx, rx) = mpsc::channel(2);
             tokio::spawn(send_docs(stream, tx));
-            return Ok(Records::Docs(rx));
+            return Ok(Records::Docs {
+                reader: rx,
+                fields: Vec::new(),
+            });
         }
         let mut stream = stream;
         let first = match stream.next_chunk(EXPORT_CHUNK).await {
@@ -78,9 +81,14 @@ impl Shared {
 }
 
 async fn send_docs(mut stream: Box<dyn DocStream>, tx: mpsc::Sender<super::pipeline::DocBatch>) {
+    let mut number = 0;
+    let mut numbered = |doc| {
+        number += 1;
+        (number, doc)
+    };
     loop {
         let batch = match stream.next_chunk(EXPORT_CHUNK).await {
-            Ok(Some(chunk)) => Ok(chunk.docs().collect()),
+            Ok(Some(chunk)) => Ok(chunk.docs().map(&mut numbered).collect()),
             Ok(None) => break,
             Err(e) => Err(e.into()),
         };

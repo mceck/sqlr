@@ -1307,6 +1307,35 @@ pub(crate) fn spawn_reader(
     size: usize,
     encoding: Option<String>,
 ) -> mpsc::Receiver<RowBatch> {
+    spawn_batches(path, size, encoding, move |file, push| {
+        read_rows(&format, file, |_, line, row| push(line, row)).map(drop)
+    })
+}
+
+/// As [`spawn_reader`], for the documents of a JSON file.
+pub(crate) fn spawn_doc_reader(
+    path: PathBuf,
+    format: TextFormat,
+    size: usize,
+    encoding: Option<String>,
+) -> mpsc::Receiver<pipeline::DocBatch> {
+    spawn_batches(path, size, encoding, move |file, push| {
+        sqlr_core::read_docs(&format, file, push)
+    })
+}
+
+type TextFile = Box<dyn std::io::BufRead + Send>;
+
+/// Runs `read` over the file at `path`: every numbered record it pushes is sent in batches
+/// of `size`; pushing answers `false` once nobody listens.
+fn spawn_batches<T: Send + 'static>(
+    path: PathBuf,
+    size: usize,
+    encoding: Option<String>,
+    read: impl FnOnce(TextFile, &mut dyn FnMut(u64, T) -> bool) -> Result<(), sqlr_core::ReadError>
+    + Send
+    + 'static,
+) -> mpsc::Receiver<Result<Vec<(u64, T)>, TransferFileError>> {
     let (tx, rx) = mpsc::channel(2);
     tokio::task::spawn_blocking(move || {
         let file = match encoding::open_text(&path, encoding.as_deref()) {
@@ -1320,8 +1349,8 @@ pub(crate) fn spawn_reader(
             }
         };
         let mut batch = Vec::with_capacity(size);
-        let outcome = read_rows(&format, file, |_, line, row| {
-            batch.push((line, row));
+        let outcome = read(Box::new(file), &mut |line, record| {
+            batch.push((line, record));
             batch.len() < size || tx.blocking_send(Ok(std::mem::take(&mut batch))).is_ok()
         });
         if !batch.is_empty() {

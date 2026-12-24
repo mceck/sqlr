@@ -163,7 +163,7 @@ When the Connection lists databases above its schemas (PostgreSQL with **Show al
 - A Parquet file.
 - A document collection.
 
-A transfer whose table or query source sits on the same Connection as its target reads every row into temporary storage first and then writes: one connection cannot read a statement and write at the same time, and a query that reads the target sees it as it was. The wizard refuses the source table itself as the target, and a new table's name that is taken. Opened for a table with only one Connection saved, it proposes a new table named after the source with `_copy`. Its steps share one height, so Next stays in place. For a document collection the source and target may be collections, or a collection to a JSON or JSON Lines file, and the target stores one document per row.
+A transfer whose table or query source sits on the same Connection as its target reads every row into temporary storage first and then writes: one connection cannot read a statement and write at the same time, and a query that reads the target sees it as it was. The wizard refuses the source table itself as the target, and a new table's name that is taken. Opened for a table with only one Connection saved, it proposes a new table named after the source with `_copy`. Its steps share one height, so Next stays in place. The wizard and Compare list the Connections to relational databases only. A document collection is moved with Export and Import instead (the engine also runs a transfer between two collections).
 
 #### Column mapping
 
@@ -240,7 +240,7 @@ Workbook exports keep integers outside the exact double range (absolute value gr
 
 #### Import preset
 
-Import is offered from a table or view in the Explorer and from a document collection. It reads CSV, TSV, JSON array or JSON Lines, shows the first rows and the columns it found, and lets the user map each file column to a table column (proposed by name as soon as both are known; a table that cannot be described says why), with the same batch, commit, skip-bad-rows, truncate and rejected-file options as the wizard. The batch range is 1 to 100,000 and the default is 500, with the engine writing at most 10,000 rows per batch.
+Import is offered from a table or view in the Explorer and from a document collection. Into a collection, a JSON file brings its documents in whole: Extended JSON types (`$oid`, `$date`, `$numberDecimal`, …) and nested values are kept, a field a document lacks stays absent, and the mapping renames or skips top-level fields; CSV and TSV rows become flat documents. It reads CSV, TSV, JSON array or JSON Lines, shows the first rows and the columns it found, and lets the user map each file column to a table column (proposed by name as soon as both are known; a table that cannot be described says why), with the same batch, commit, skip-bad-rows, truncate and rejected-file options as the wizard. The batch range is 1 to 100,000 and the default is 500, with the engine writing at most 10,000 rows per batch.
 
 #### The transfer wizard
 

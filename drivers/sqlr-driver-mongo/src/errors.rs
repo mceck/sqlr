@@ -24,12 +24,7 @@ pub(crate) fn kind_for_code(code: i32) -> ErrorKind {
 pub(crate) fn map_error(e: Error) -> DriverError {
     match &*e.kind {
         MongoKind::Authentication { message, .. } => {
-            let message = if message.contains("Authentication failed") {
-                message.clone()
-            } else {
-                format!("Authentication failed: {message}")
-            };
-            DriverError::new(ErrorKind::Auth, message)
+            DriverError::new(ErrorKind::Auth, auth_message(message))
         }
         MongoKind::Command(c) => {
             let kind = kind_for_code(c.code);
@@ -71,9 +66,30 @@ pub(crate) fn map_error(e: Error) -> DriverError {
     }
 }
 
+/// The server only says that the login failed: which fields to look at is ours to say.
+fn auth_message(message: &str) -> String {
+    if message.contains("Authentication failed") {
+        "Authentication failed: check the user, the password and the authentication database".into()
+    } else {
+        format!("Authentication failed: {message}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_login_names_the_fields_to_check() {
+        assert_eq!(
+            auth_message("SCRAM failure: Authentication failed."),
+            "Authentication failed: check the user, the password and the authentication database"
+        );
+        assert_eq!(
+            auth_message("no mechanism"),
+            "Authentication failed: no mechanism"
+        );
+    }
 
     #[test]
     fn codes_map_to_kinds() {

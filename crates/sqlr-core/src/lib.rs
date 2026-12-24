@@ -99,7 +99,7 @@ pub use plan::{
     PlanTree, explain_check, parse_mysql_json, parse_mysql_tree, parse_pg_json, parse_sqlite_rows,
 };
 pub use profile::*;
-pub use read::{ReadError, read_rows};
+pub use read::{ReadError, read_docs, read_rows};
 pub use rows::*;
 pub use schema::*;
 pub use schema_change::*;

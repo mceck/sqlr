@@ -334,6 +334,13 @@ impl DocTab {
                     .is_some_and(|r| r.read().status == QueryStatus::Running)
             })
     }
+
+    /// Interrupts the last run: its running statement and the ones after it.
+    pub(crate) fn stop(&self, engine: &Engine) {
+        for q in self.results.iter().rev() {
+            engine.cancel_docs(*q);
+        }
+    }
 }
 
 /// Why a document cannot be edited.
