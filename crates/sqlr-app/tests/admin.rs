@@ -267,8 +267,7 @@ fn wait_for_label(h: &mut Harness<'static, SqlrApp>, label: &str) {
     step_until(h, label, |h| h.query_by_label(label).is_some());
 }
 
-/// Selects a session by id through AccessKit: a pointer click would use coordinates from
-/// before the "Done" message shifted the table down.
+/// Selects a session by id.
 fn select_session(h: &mut Harness<'static, SqlrApp>, id: &str) {
     wait_for_label(h, id);
     h.get_by_label(id).click_accesskit();
@@ -565,10 +564,12 @@ fn terminate_confirms_twice_for_own_session() {
     step_until(&mut h, "the terminate", |_| {
         driver.admin_calls().contains(&"terminate 7".to_string())
     });
-    // Let the "Done" message appear before selecting another row: it shifts the table,
-    // so a click at the old row position would miss.
-    wait_for_label(&mut h, "Done");
+    // The outcome appears without moving the rows: a click meant for one session must not
+    // land on another.
+    let before = h.get_by_label("1").rect();
+    wait_for_label(&mut h, "Terminated session 7");
     h.run_steps(2);
+    assert_eq!(h.get_by_label("1").rect(), before);
 
     // The app's own session: asked twice, and "Close" stops it.
     select_session(&mut h, "1");

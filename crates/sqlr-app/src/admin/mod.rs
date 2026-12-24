@@ -281,8 +281,7 @@ impl SqlrApp {
             }
             AdminCommand::DropRole(role) => match self.engine.drop_role_ddl(&conn, &role) {
                 Ok(statements) => {
-                    let current = self.engine.admin_current_user(&conn).as_deref()
-                        == Some(role.name.as_str());
+                    let current = self.engine.admin_current_user(&conn) == Some(role.grantee());
                     self.admin.ask = Some(Ask {
                         key,
                         conn,
@@ -419,6 +418,11 @@ impl SqlrApp {
                     Some(AdminTab::Sessions(t)) => t.started_ms(id),
                     _ => None,
                 };
+                let doing = match &action {
+                    SessionsAction::Cancel(id) => format!("Cancelled the query of session {id}"),
+                    SessionsAction::Terminate(id) => format!("Terminated session {id}"),
+                    SessionsAction::Refresh => return,
+                };
                 let action = match action {
                     SessionsAction::Cancel(id) => AdminAction::CancelSession {
                         started_ms: started(&id),
@@ -434,6 +438,7 @@ impl SqlrApp {
                 if let Some(AdminTab::Sessions(t)) =
                     tab_mut(&mut self.dock, ask.key).and_then(|t| t.admin.as_deref_mut())
                 {
+                    t.doing = doing;
                     if let Some(old) = t.action.replace(id) {
                         // The previous action stops before it is forgotten (a no-op once
                         // it ended).

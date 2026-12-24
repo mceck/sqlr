@@ -98,6 +98,29 @@ pub(crate) fn heading(ui: &mut egui::Ui, width: f32, text: &str) -> egui::Respon
     cell(ui, width, RichText::new(text).strong().color(muted))
 }
 
+/// The headings of a table that scrolls under them: they follow it sideways ([`follow`]).
+pub(crate) fn headings(ui: &mut egui::Ui, table: &str, add: impl FnOnce(&mut egui::Ui)) {
+    let id = ui.id().with(("headings", table));
+    let offset = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+    egui::ScrollArea::horizontal()
+        .id_salt(("headings", table))
+        .auto_shrink([false, true])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .scroll_source(egui::scroll_area::ScrollSource::NONE)
+        .horizontal_scroll_offset(offset)
+        .show(ui, |ui| row(ui, None, add));
+}
+
+/// Remembers how far `table` is scrolled sideways, for its [`headings`].
+pub(crate) fn follow(ui: &egui::Ui, table: &str, state: &egui::scroll_area::State) {
+    let id = ui.id().with(("headings", table));
+    let before = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+    if before != state.offset.x {
+        ui.data_mut(|d| d.insert_temp(id, state.offset.x));
+        ui.ctx().request_repaint();
+    }
+}
+
 /// A muted caption.
 pub(crate) fn caption(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.label(RichText::new(text).color(theme::palette(ui.ctx()).text_muted))

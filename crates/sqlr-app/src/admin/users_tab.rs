@@ -487,7 +487,11 @@ impl UsersTab {
                     None => {}
                 }
             });
-        egui::CentralPanel::no_frame().show(ui, |ui| {
+        let page = egui::Frame::new().inner_margin(egui::Margin {
+            left: Spacing::M as i8,
+            ..Default::default()
+        });
+        egui::CentralPanel::no_frame().frame(page).show(ui, |ui| {
             ui.add_space(Spacing::S);
             let Some(editor) = &self.editor else {
                 if let Some((text, error)) = &self.message {
@@ -589,18 +593,18 @@ impl UsersTab {
                 if self.grants_job.is_some() {
                     ui.spinner();
                 }
+                if self.support.hosts {
+                    // MySQL and MariaDB: the grid has no row for the server-wide level.
+                    let muted = theme::palette(ui.ctx()).text_muted;
+                    let text = "Global privileges (ON *.*) are not listed here";
+                    ui.label(RichText::new(text).small().color(muted))
+                        .on_hover_text("Grant or revoke them with GRANT … ON *.* in a query tab");
+                }
             });
             let rows = self.privilege_rows(engine);
             ui.add_enabled_ui(!busy, |ui| {
                 privilege_grid(ui, &mut self.grid, &rows, &self.support);
             });
-            if self.support.hosts {
-                // MySQL and MariaDB: the grid has no row for the server-wide level.
-                let muted = theme::palette(ui.ctx()).text_muted;
-                let text = "Global privileges (ON *.*) are not listed here";
-                ui.label(RichText::new(text).small().color(muted))
-                    .on_hover_text("Grant or revoke them with GRANT … ON *.* in a query tab");
-            }
         });
         command
     }

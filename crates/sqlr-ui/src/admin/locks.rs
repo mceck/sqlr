@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use egui::RichText;
 use sqlr_core::LockInfo;
 
-use super::{ROW, caption, cell, heading, row};
+use super::{ROW, caption, cell, follow, heading, headings, row};
 use crate::theme::{self, Spacing};
 
 /// The blocking chains as `(depth, session)` rows: roots are sessions that block others
@@ -104,8 +104,7 @@ pub fn locks_view(ui: &mut egui::Ui, locks: &[LockInfo]) -> Option<String> {
             &format!("{n} {}", if n == 1 { "lock" } else { "locks" }),
         );
     });
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = Spacing::S;
+    headings(ui, "locks_list", |ui| {
         heading(ui, W_SESSION, "Session");
         heading(ui, W_MODE, "Mode");
         heading(ui, W_OBJECT, "Object");
@@ -113,7 +112,7 @@ pub fn locks_view(ui: &mut egui::Ui, locks: &[LockInfo]) -> Option<String> {
         heading(ui, W_BLOCKED, "Waits for");
     });
     ui.spacing_mut().item_spacing.y = 0.0;
-    egui::ScrollArea::both()
+    let list = egui::ScrollArea::both()
         .id_salt("locks_list")
         .auto_shrink([false, false])
         .show_rows(ui, ROW, locks.len(), |ui, range| {
@@ -134,5 +133,6 @@ pub fn locks_view(ui: &mut egui::Ui, locks: &[LockInfo]) -> Option<String> {
                 });
             }
         });
+    follow(ui, "locks_list", &list.state);
     clicked
 }

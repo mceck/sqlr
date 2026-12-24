@@ -2,7 +2,7 @@
 //! engine for a sessions and a locks snapshot every interval: the timer is the tab's frame
 //! clock, the reads are engine jobs. A hidden or closed tab is not drawn, so it stops.
 
-use egui::{Id, RichText};
+use egui::Id;
 use sqlr_core::{AdminSupport, LockInfo, SessionInfo};
 use sqlr_engine::{AdminQuery, AdminSnapshot, Engine, JobId, JobOutcome};
 use sqlr_ui::theme::{self, Spacing};
@@ -22,8 +22,10 @@ pub struct SessionsTab {
     pub action: Option<JobId>,
     /// When the last refresh started, on the frame clock.
     last: Option<f64>,
-    /// `(text, is_error)`.
-    message: Option<(String, bool)>,
+    /// What `action` does, once done: "Terminated session 7".
+    pub doing: String,
+    /// The message shown is about a read that failed; the next good one clears it.
+    read_failed: bool,
 }
 
 impl SessionsTab {
@@ -38,7 +40,8 @@ impl SessionsTab {
             locks_job: None,
             action: None,
             last: None,
-            message: None,
+            doing: String::new(),
+            read_failed: false,
         }
     }
 
@@ -89,22 +92,32 @@ impl SessionsTab {
     fn poll(&mut self, engine: &Engine, now: f64) {
         if let Some(outcome) = take(engine, &mut self.sessions_job) {
             match outcome {
-                JobOutcome::Admin(AdminSnapshot::Sessions(s)) => self.sessions = s,
-                JobOutcome::Failed(e) => self.message = Some((e.message, true)),
+                JobOutcome::Admin(AdminSnapshot::Sessions(s)) => {
+                    self.sessions = s;
+                    if std::mem::take(&mut self.read_failed) {
+                        self.state.message = None;
+                    }
+                }
+                JobOutcome::Failed(e) => {
+                    self.read_failed = true;
+                    self.state.message = Some((e.message, true));
+                }
                 _ => {}
             }
         }
         if let Some(outcome) = take(engine, &mut self.locks_job) {
             match outcome {
                 JobOutcome::Admin(AdminSnapshot::Locks(l)) => self.locks = l,
-                JobOutcome::Failed(e) => self.message = Some((e.message, true)),
+                JobOutcome::Failed(e) => self.state.message = Some((e.message, true)),
                 _ => {}
             }
         }
         if let Some(outcome) = take(engine, &mut self.action) {
             match outcome {
-                JobOutcome::Done => self.message = Some(("Done".into(), false)),
-                JobOutcome::Failed(e) => self.message = Some((e.message, true)),
+                JobOutcome::Done => {
+                    self.state.message = Some((std::mem::take(&mut self.doing), false));
+                }
+                JobOutcome::Failed(e) => self.state.message = Some((e.message, true)),
                 _ => {}
             }
             // What the action changed shows at once.
@@ -132,7 +145,6 @@ impl SessionsTab {
                 .request_repaint_after(std::time::Duration::from_secs_f64(wait));
         }
         let mut command = None;
-        let p = theme::palette(ui.ctx());
         if self.support.locks {
             egui::Panel::bottom(Id::new(("locks", key)))
                 .resizable(true)
@@ -147,10 +159,6 @@ impl SessionsTab {
         }
         egui::CentralPanel::no_frame().show(ui, |ui| {
             ui.add_space(Spacing::S);
-            if let Some((text, error)) = &self.message {
-                let color = if *error { p.error } else { p.success };
-                ui.label(RichText::new(text).color(color));
-            }
             if !self.support.sessions {
                 theme::hint(ui, "This connection does not list sessions");
                 return;

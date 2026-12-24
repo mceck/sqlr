@@ -226,7 +226,7 @@ fn own_session_marked() {
     assert_eq!(h.query_all_by_label("this connection").count(), 1);
     // Nothing selected: no action.
     assert!(h.get_by_label("Terminate").accesskit_node().is_disabled());
-    h.get_by_label("11").click();
+    h.get_by_label("me").click();
     h.run_steps(2);
     assert_eq!(h.state().state.selected.as_deref(), Some("11"));
     h.get_by_label("Terminate").click();

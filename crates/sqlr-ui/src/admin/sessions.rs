@@ -6,10 +6,10 @@
 use std::collections::BTreeSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use egui::{ComboBox, DragValue, RichText};
+use egui::{ComboBox, DragValue, RichText, Sense};
 use sqlr_core::SessionInfo;
 
-use super::{ROW, caption, cell, heading, row};
+use super::{ROW, caption, cell, follow, heading, headings, row};
 use crate::first_line;
 use crate::theme::{self, Spacing, icons};
 
@@ -28,6 +28,9 @@ pub struct SessionsState {
     pub interval_s: u32,
     /// Why Cancel query and Terminate are off (a read-only session); set by the caller.
     pub actions_blocked: Option<String>,
+    /// What the last action or read said, next to the number of sessions: `(text, is_error)`. The table
+    /// below must not move, or a click made for one session would land on another.
+    pub message: Option<(String, bool)>,
 }
 
 impl Default for SessionsState {
@@ -40,6 +43,7 @@ impl Default for SessionsState {
             paused: false,
             interval_s: 2,
             actions_blocked: None,
+            message: None,
         }
     }
 }
@@ -185,6 +189,9 @@ pub fn sessions_table(
         {
             action = Some(SessionsAction::Terminate(id.clone()));
         }
+    });
+    // A line of its own, always there: a message must not move the rows.
+    row(ui, None, |ui| {
         let count = if visible.len() == sessions.len() {
             sqlr_core::counted(sessions.len(), "session")
         } else {
@@ -195,11 +202,15 @@ pub fn sessions_table(
             )
         };
         caption(ui, &count);
+        if let Some((text, error)) = &state.message {
+            let color = if *error { p.error } else { p.success };
+            ui.add(egui::Label::new(RichText::new(text).color(color)).truncate())
+                .on_hover_text(text);
+        }
     });
     ui.add_space(Spacing::S);
 
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = Spacing::S;
+    headings(ui, "sessions_table", |ui| {
         heading(ui, W_ID, "Id");
         heading(ui, W_OWN, "");
         heading(ui, W_USER, "User");
@@ -212,20 +223,31 @@ pub fn sessions_table(
     });
     let now = now_ms();
     ui.spacing_mut().item_spacing.y = 0.0;
-    egui::ScrollArea::both()
+    let table = egui::ScrollArea::both()
         .id_salt("sessions_table")
         .auto_shrink([false, false])
         .show_rows(ui, ROW, visible.len(), |ui, range| {
             for s in &visible[range] {
                 let is_selected = selected.as_deref() == Some(s.id.as_str());
+                // The whole row selects, not only its id.
+                let place = egui::Rect::from_min_size(
+                    ui.cursor().min,
+                    egui::vec2(ui.available_width(), ROW),
+                );
+                let hit = ui.interact(place, ui.id().with(("session", &s.id)), Sense::click());
+                if hit.clicked() {
+                    state.selected = Some(s.id.clone());
+                }
                 let fill = if is_selected {
                     Some(p.selection)
-                } else if s.own {
-                    Some(p.accent_soft)
+                } else if hit.hovered() {
+                    Some(p.hover)
                 } else {
                     None
                 };
                 row(ui, fill, |ui| {
+                    // A click on a text belongs to the row.
+                    ui.style_mut().interaction.selectable_labels = false;
                     let id = ui.allocate_ui_with_layout(
                         egui::vec2(W_ID, ROW),
                         egui::Layout::left_to_right(egui::Align::Center),
@@ -255,13 +277,11 @@ pub fn sessions_table(
                         .unwrap_or_default();
                     cell(ui, W_TIME, running);
                     let query = first_line(s.query.as_deref().unwrap_or(""), usize::MAX);
-                    let q = cell(ui, W_QUERY, RichText::new(query).monospace());
-                    if q.clicked() {
-                        state.selected = Some(s.id.clone());
-                    }
+                    cell(ui, W_QUERY, RichText::new(query).monospace());
                 });
             }
         });
+    follow(ui, "sessions_table", &table.state);
     action
 }
 

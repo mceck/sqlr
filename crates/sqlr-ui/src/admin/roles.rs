@@ -274,7 +274,7 @@ pub fn role_list(
             for r in &shown[range] {
                 let grantee = r.grantee();
                 let mut text = grantee.clone();
-                if current_user == Some(r.name.as_str()) {
+                if current_user == Some(grantee.as_str()) {
                     text.push_str(" (you)");
                 }
                 let mut flags = Vec::new();

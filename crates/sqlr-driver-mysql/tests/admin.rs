@@ -161,7 +161,7 @@ async fn roles_list_and_create_alter_drop(server: Server) {
     let support = admin.supports();
     assert!(support.roles && support.grants && support.sessions && support.locks);
     assert!(support.hosts, "accounts are user@host");
-    assert_eq!(admin.current_user().as_deref(), Some("root"));
+    assert_eq!(admin.current_user().as_deref(), Some("root@%"));
 
     let roles = admin.roles().await.unwrap();
     assert!(

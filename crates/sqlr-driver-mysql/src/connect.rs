@@ -260,6 +260,8 @@ pub struct MyConnection {
     pub(crate) dialect: MyDialect,
     /// Reused to open connections to the other databases of the same server.
     pub(crate) opts: Opts,
+    /// The account the server took the login for: `user@host`.
+    pub(crate) account: Option<String>,
     database: Option<String>,
     show_all_databases: bool,
     /// Open connections to other databases, by database name.
@@ -282,10 +284,11 @@ impl MyConnection {
             .await
             .map_err(map_error)?;
         let mariadb = version.is_some_and(|v| v.to_ascii_lowercase().contains("mariadb"));
-        let sql_mode: Option<String> = meta
-            .query_first("SELECT @@SESSION.sql_mode")
+        let (sql_mode, account): (Option<String>, Option<String>) = meta
+            .query_first("SELECT @@SESSION.sql_mode, CURRENT_USER()")
             .await
-            .map_err(map_error)?;
+            .map_err(map_error)?
+            .unwrap_or_default();
         let no_backslash_escapes =
             sql_mode.is_some_and(|m| m.to_ascii_uppercase().contains("NO_BACKSLASH_ESCAPES"));
         let query = open(&opts).await?;
@@ -309,6 +312,7 @@ impl MyConnection {
                 no_backslash_escapes,
             },
             opts,
+            account,
             database,
             show_all_databases,
             databases: Mutex::new(HashMap::new()),

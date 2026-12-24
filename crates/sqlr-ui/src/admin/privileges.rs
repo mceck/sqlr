@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashMap};
 use egui::{Align2, ComboBox, Sense, TextEdit, WidgetInfo, WidgetType, vec2};
 use sqlr_core::{AdminSupport, Grant, ObjectKind, ObjectRef};
 
-use super::{ROW, caption, cell, heading, pending_text, row};
+use super::{ROW, caption, cell, follow, heading, headings, pending_text, row};
 use crate::grid::change_tint;
 use crate::theme::{self, Spacing, icons};
 use crate::tree::kind_label;
@@ -283,15 +283,14 @@ pub fn privilege_grid(
         area = area.vertical_scroll_offset(at as f32 * ROW);
     }
     // Header.
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = Spacing::S;
+    headings(ui, "privilege_grid", |ui| {
         heading(ui, W_LABEL, if state.by_role { "Role" } else { "Object" });
         for p in &columns {
             heading(ui, W_CELL, p);
         }
     });
     ui.spacing_mut().item_spacing.y = 0.0;
-    area.show_rows(ui, ROW, shown.len(), |ui, range| {
+    let grid = area.show_rows(ui, ROW, shown.len(), |ui, range| {
         for r in &shown[range] {
             let allowed = support.privileges_of(r.object.kind);
             row(ui, None, |ui| {
@@ -305,6 +304,7 @@ pub fn privilege_grid(
             });
         }
     });
+    follow(ui, "privilege_grid", &grid.state);
     changed
 }
 

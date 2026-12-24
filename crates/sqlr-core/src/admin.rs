@@ -298,7 +298,8 @@ pub trait Admin: Send + Sync {
     fn supports(&self) -> AdminSupport {
         AdminSupport::default()
     }
-    /// The user this connection logged in as; dropping it asks twice.
+    /// The user this connection logged in as, as [`RoleDef::grantee`] names it; dropping it
+    /// asks twice.
     fn current_user(&self) -> Option<String> {
         None
     }

@@ -705,7 +705,7 @@ impl Admin for MyConnection {
     }
 
     fn current_user(&self) -> Option<String> {
-        self.opts.user().map(String::from)
+        self.account.clone()
     }
 
     fn session_ids(&self) -> Vec<String> {
