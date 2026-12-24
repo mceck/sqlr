@@ -233,12 +233,7 @@ impl AgentHost for AppHostClient {
     async fn approve(&self, request: ApprovalRequest) -> ToolResult<()> {
         let (tx, rx) = oneshot::channel();
         self.request(move |app| {
-            app.pending_approvals.push_back(PendingApproval {
-                request,
-                reply: Some(tx),
-                deadline: Instant::now() + Duration::from_secs(60),
-            });
-            app.approval_focus_pending = true;
+            app.queue_approval(request, tx);
             Ok(())
         })
         .await?;
@@ -1215,24 +1210,20 @@ impl SqlrApp {
     #[doc(hidden)]
     pub fn queue_approval_for_tests(&mut self) -> tokio::sync::oneshot::Receiver<ToolResult<()>> {
         let (tx, rx) = tokio::sync::oneshot::channel();
-        self.pending_approvals.push_back(PendingApproval {
-            request: ApprovalRequest {
-                session_id: "test-session".into(),
-                client_name: "test-agent".into(),
-                client_version: "1.0".into(),
-                risk: Risk::Destructive,
-                connection: Some("Production".into()),
-                profile: Some("Production".into()),
-                database: Some("app".into()),
-                exposure: Some("write".into()),
-                statement: Some("drop table users".into()),
-                target: None,
-                consequences: None,
-            },
-            reply: Some(tx),
-            deadline: Instant::now() + Duration::from_secs(60),
-        });
-        self.approval_focus_pending = true;
+        let request = ApprovalRequest {
+            session_id: "test-session".into(),
+            client_name: "test-agent".into(),
+            client_version: "1.0".into(),
+            risk: Risk::Destructive,
+            connection: Some("Production".into()),
+            profile: Some("Production".into()),
+            database: Some("app".into()),
+            exposure: Some("write".into()),
+            statement: Some("drop table users".into()),
+            target: None,
+            consequences: None,
+        };
+        self.queue_approval(request, tx);
         rx
     }
 
@@ -1310,6 +1301,17 @@ impl SqlrApp {
         snapshot.text_between((0, 0), (snapshot.rows - 1, snapshot.cols - 1))
     }
 
+    /// Queues a request for the Approval dialog, starting its timeout.
+    fn queue_approval(&mut self, request: ApprovalRequest, reply: oneshot::Sender<ToolResult<()>>) {
+        self.pending_approvals.push_back(PendingApproval {
+            request,
+            reply: Some(reply),
+            deadline: Instant::now() + Duration::from_secs(60),
+        });
+        self.approval_focus_pending = true;
+        self.approval_alert.request_arrived();
+    }
+
     pub(crate) fn agents_tick(&mut self, ctx: &egui::Context) {
         self.ui_ctx = Some(ctx.clone());
         while let Ok(task) = self.host_jobs.try_recv() {
@@ -1344,6 +1346,7 @@ impl SqlrApp {
                 pending.answer(Err(ToolError::denied()));
             }
         }
+        self.approval_alert_tick(ctx);
         match self.mcp.poll_rotation() {
             Some(Ok(())) => self.notify("MCP token rotated; active agents were disconnected"),
             Some(Err(error)) => self.notify(format!("Could not rotate the token: {error}")),

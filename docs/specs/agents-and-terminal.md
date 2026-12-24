@@ -322,6 +322,8 @@ When the profile requests confirmation for writes or for destructive statements,
 
 Approvals time out after 60 seconds and return `denied` with reason `timeout`. Denying returns `denied`. A client disconnect, an application quit or a server stop denies the request immediately. The dialog opens with Deny focused, Enter keeps the safe denial, and Escape or the close action denies; allowing takes a deliberate click. Each request is decided on its own.
 
+A request that arrives while the main window is not focused brings sqlr to the front, restoring a minimized window and, on macOS, an app hidden with ⌘H. The Dock icon bounces, or the taskbar entry asks for attention, as well, because the system may refuse to hand over the focus. On macOS the window still goes above the others when that happens. The signal stops when no request is left. Each request does this once, on arrival, so the person can leave with the request open. For one second after the window comes forward, what is typed is ignored: the keys were meant for another app, and Enter, Space or Escape would deny the request unseen.
+
 A script run that needs confirmation shows the statement or the full script being authorised. Multiple requests are queued and shown one at a time, each with its own timeout. Configuration deletes and Snippet deletes always require an Approval, independently of query confirmations. Secret writes proceed without one, and secret writes and removals are logged by field name only.
 
 ### Errors
@@ -498,6 +500,7 @@ The MCP surface excludes the terminal entirely: no tool reads, writes, starts or
 
 - Centered and modal, titled "Agent request", with the client and MCP session, the target Connection, profile, database and exposure, the risk label and the exact statement in a scrollable monospace block. Configuration deletes replace the statement with the target and consequences.
 - Deny is focused when the request appears, Escape and close deny, Allow is visually primary but not preselected, and the countdown keeps the layout steady.
+- A request that arrives in the background brings the window to the front and signals in the Dock or taskbar.
 - No remember option is offered.
 
 **Status bar**
@@ -588,6 +591,7 @@ Each terminal tab owns a terminal panel and session. Its session owns the PTY ma
 - **Connection values and secrets are write-only.** Agents can complete a Connection but never read what they wrote or what was already there, which keeps hosts, users, options and passwords out of the model's context while still allowing setup automation.
 - **Safety flags are tighten-only, including profile moves, setting resets and transport-security driver fields.** An Agent must not be able to remove its own guardrails through an indirect route such as assigning a looser profile or resetting a stricter value.
 - **Approvals reuse the person's confirmation rules.** The profile already decides when a statement needs confirmation; routing an Agent request through the same dialog keeps one safety model and leaves no bypass. The dialog denies by default and times out because an Agent can wait indefinitely.
+- **An Approval takes the focus instead of sending a system notification.** The person works in the Agent's window when the request arrives and has 60 seconds to answer, so a request that stays behind other windows is lost. Raising the window needs no notification permission and shows the statement at once. Allow takes a click and early typing is ignored, so taking the focus cannot approve anything by accident.
 - **A small flat tool surface generated from one registry.** Flat names are unambiguous because the server is dedicated to sqlr. The catalogue comes from the registry, and the skills are tested against it, so a new tool fails the build until a skill covers it.
 - **Skills instead of a guide tool.** A guide reachable only through the server teaches nothing before the Agent is connected, and a reference listing arguments repeats the tool schemas. Hand-written skills teach workflows, travel with any agent through `npx skills`, and are embedded from the same files so the app and the repository agree. The initialize instructions keep the essential rules for an Agent without skills.
 - **Agent installations at user level, written by sqlr.** Installing into each agent's user configuration makes sqlr reachable from every folder, the Integrated terminal included, with one entry per agent. A project `.mcp.json` in the terminal would duplicate it and ask for a project trust prompt. sqlr rewrites the files on rotation and port change, because both happen inside the app.

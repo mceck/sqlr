@@ -8,6 +8,7 @@ mod agents;
 pub use actions::dispatch_actions;
 mod admin;
 mod app;
+mod approval_alert;
 mod catalog_picker;
 mod catalog_source;
 pub mod cli;

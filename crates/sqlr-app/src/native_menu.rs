@@ -21,6 +21,7 @@ use objc2::{AllocAnyThread, MainThreadMarker};
 use objc2_app_kit::{
     NSAboutPanelOptionApplicationIcon, NSAboutPanelOptionApplicationName,
     NSAboutPanelOptionApplicationVersion, NSAboutPanelOptionCredits, NSApplication, NSImage,
+    NSRequestUserAttentionType,
 };
 use objc2_foundation::{NSAttributedString, NSData, NSDictionary, NSString};
 
@@ -445,6 +446,42 @@ pub fn main_window_is_key() -> bool {
             .keyWindow()
             .zip(app.mainWindow())
             .is_some_and(|(key, main)| Retained::as_ptr(&key) == Retained::as_ptr(&main))
+}
+
+/// Bounces the Dock icon until sqlr is active; the id cancels it. Does nothing while active.
+pub fn request_attention() -> Option<isize> {
+    let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
+    Some(app.requestUserAttention(NSRequestUserAttentionType::CriticalRequest))
+}
+
+/// Stops the bounce of [`request_attention`].
+pub fn cancel_attention(request: Option<isize>) {
+    if let (Some(request), Some(mtm)) = (request, MainThreadMarker::new()) {
+        NSApplication::sharedApplication(mtm).cancelUserAttentionRequest(request);
+    }
+}
+
+/// Puts the main window above the other apps' windows, showing sqlr again when it was hidden
+/// with ⌘H, and makes sqlr the active app when macOS lets it.
+pub fn bring_to_front() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    app.unhide(None);
+    #[allow(
+        deprecated,
+        reason = "its replacement, `activate`, only works when the active app yields to sqlr"
+    )]
+    app.activateIgnoringOtherApps(true);
+    // macOS refuses the activation while the person uses another app, and an inactive app has
+    // no main window to ask for.
+    if let Some(window) = app.windows().iter().find(|w| w.canBecomeMainWindow()) {
+        if window.isMiniaturized() {
+            window.deminiaturize(None);
+        }
+        window.orderFrontRegardless();
+    }
 }
 
 /// Centres the window's traffic lights in a custom title bar `height` points tall, as VS Code

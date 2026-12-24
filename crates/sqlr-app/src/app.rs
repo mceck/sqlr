@@ -295,6 +295,8 @@ pub struct SqlrApp {
     pub(crate) pending_approvals: std::collections::VecDeque<crate::agents::PendingApproval>,
     /// Focus the Deny button when the next approval draws.
     pub(crate) approval_focus_pending: bool,
+    /// Brings the window forward when a request arrives while it is in the background.
+    pub(crate) approval_alert: crate::approval_alert::ApprovalAlert,
     /// Connection writes waiting for the store's answer, by connection id.
     pub(crate) pending_connection_writes:
         HashMap<String, Vec<crate::agents::PendingConnectionWrite>>,
@@ -444,6 +446,7 @@ impl SqlrApp {
             host_tx,
             pending_approvals: Default::default(),
             approval_focus_pending: false,
+            approval_alert: Default::default(),
             pending_connection_writes: HashMap::new(),
             terminal: Default::default(),
             terminal_workspace: Default::default(),

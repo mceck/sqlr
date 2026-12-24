@@ -313,6 +313,127 @@ fn the_approval_dialog_shows_the_statement_and_escape_denies() {
     assert_eq!(result.unwrap_err().code, "denied");
 }
 
+/// One hidden-window tick of `app`, as eframe runs it while the window is in the background;
+/// answers the commands sent to the window.
+fn background_tick(
+    app: &mut SqlrApp,
+    ctx: &egui::Context,
+    focused: bool,
+    minimized: bool,
+) -> Vec<egui::ViewportCommand> {
+    let mut input = egui::RawInput {
+        focused,
+        ..Default::default()
+    };
+    let window = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+    window.focused = Some(focused);
+    window.minimized = Some(minimized);
+    let mut output = ctx.run_logic(&input, |ctx| app.logic(ctx));
+    output
+        .viewport_commands
+        .remove(&egui::ViewportId::ROOT)
+        .unwrap_or_default()
+        .into_iter()
+        .collect()
+}
+
+const ATTENTION: egui::ViewportCommand =
+    egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Critical);
+const NO_ATTENTION: egui::ViewportCommand =
+    egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Reset);
+
+#[test]
+fn a_request_brings_a_background_window_to_the_front_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app(dir.path());
+    let ctx = egui::Context::default();
+    assert_eq!(background_tick(&mut app, &ctx, false, false), []);
+
+    let _first = app.queue_approval_for_tests();
+    assert_eq!(
+        background_tick(&mut app, &ctx, false, false),
+        [ATTENTION, egui::ViewportCommand::Focus]
+    );
+    // The person may leave again with the request open: the window does not chase them.
+    assert_eq!(background_tick(&mut app, &ctx, false, false), []);
+
+    // Another request does, and a minimized window is restored first.
+    let _second = app.queue_approval_for_tests();
+    assert_eq!(
+        background_tick(&mut app, &ctx, false, true),
+        [
+            egui::ViewportCommand::Minimized(false),
+            ATTENTION,
+            egui::ViewportCommand::Focus
+        ]
+    );
+}
+
+#[test]
+fn a_request_leaves_a_focused_window_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app(dir.path());
+    let ctx = egui::Context::default();
+    let _reply = app.queue_approval_for_tests();
+    assert_eq!(background_tick(&mut app, &ctx, true, false), []);
+    // Leaving later does not count as a new request.
+    assert_eq!(background_tick(&mut app, &ctx, false, false), []);
+}
+
+#[test]
+fn the_attention_signal_stops_when_no_request_is_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app(dir.path());
+    let ctx = egui::Context::default();
+    let mut reply = app.queue_approval_for_tests();
+    background_tick(&mut app, &ctx, false, false);
+    app.expire_approvals_for_tests();
+    assert_eq!(
+        background_tick(&mut app, &ctx, false, false),
+        [NO_ATTENTION]
+    );
+    assert_eq!(reply.try_recv().unwrap().unwrap_err().code, "timeout");
+    assert_eq!(background_tick(&mut app, &ctx, false, false), []);
+}
+
+#[test]
+fn keys_typed_for_another_app_do_not_answer_a_window_that_just_came_forward() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app(dir.path());
+    let ctx = egui::Context::default();
+    let typed = || egui::RawInput {
+        events: vec![
+            egui::Event::Text("a".into()),
+            egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            },
+            egui::Event::PointerMoved(egui::Pos2::ZERO),
+        ],
+        ..Default::default()
+    };
+    // A request that found the window focused filters nothing.
+    let _first = app.queue_approval_for_tests();
+    background_tick(&mut app, &ctx, true, false);
+    let mut raw = typed();
+    app.filter_raw_input(&mut raw);
+    assert_eq!(raw.events.len(), 3);
+
+    let _second = app.queue_approval_for_tests();
+    background_tick(&mut app, &ctx, false, false);
+    let mut raw = typed();
+    app.filter_raw_input(&mut raw);
+    assert_eq!(raw.events, [egui::Event::PointerMoved(egui::Pos2::ZERO)]);
+
+    app.end_approval_key_guard_for_tests();
+    let mut raw = typed();
+    app.filter_raw_input(&mut raw);
+    assert_eq!(raw.events.len(), 3);
+}
+
 // ----- the MCP tools against the real app host -----
 
 use sqlr_core::{Node, NodeKind, NodePath};
