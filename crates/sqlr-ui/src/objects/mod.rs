@@ -330,6 +330,15 @@ impl ObjectEditorState {
         }
     }
 
+    /// The object was renamed elsewhere: the other edits stay.
+    pub fn renamed(&mut self, to: &str) {
+        self.problems = None;
+        *name_mut(&mut self.after) = to.to_string();
+        if let Some(before) = &mut self.before {
+            *name_mut(before) = to.to_string();
+        }
+    }
+
     /// The object as now loaded (after Refresh or an apply): no edit is pending.
     pub fn reload(&mut self, def: ObjectDef) {
         self.problems = None;

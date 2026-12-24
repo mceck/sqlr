@@ -31,14 +31,23 @@ use create::CreateDialog;
 pub(crate) enum AfterApply {
     /// The object tab with this key follows it.
     Tab(u64),
-    /// The status bar says this once it succeeded.
-    Explorer(String),
+    /// A rename in the explorer: open tabs and the selection follow it.
+    Renamed(Box<Renamed>),
     /// A database drop retains its target so a failure can show its server sessions.
     DropDatabase { database: String, what: String },
     /// The users and roles tab with this key follows it.
     Admin(u64),
     /// The object tab with this key follows it as a change of the object's grants.
     Grants(u64),
+}
+
+/// An object renamed in the explorer.
+#[derive(Clone, Debug)]
+pub(crate) struct Renamed {
+    conn: String,
+    object: ObjectRef,
+    node: Node,
+    to: String,
 }
 
 /// An explorer action waiting for its job.
@@ -53,11 +62,9 @@ enum ExplorerJob {
     CopyDdl {
         conn: String,
     },
-    Applied {
-        what: String,
-        /// The drop or truncate that was confirmed: a failure asks again.
-        asked: Option<Box<DestructiveDialog>>,
-    },
+    /// The drop or truncate that was confirmed: a failure asks again.
+    Destroyed(Box<DestructiveDialog>),
+    Renamed(Box<Renamed>),
     DropDatabase(DatabaseDrop),
 }
 
@@ -75,6 +82,7 @@ struct ConfirmDdl {
 #[derive(Clone)]
 struct DestructiveDialog {
     conn: String,
+    object: ObjectRef,
     /// The dialog's title ("Drop table orders").
     heading: String,
     /// The question in its body.
@@ -490,6 +498,7 @@ impl SqlrApp {
             .map(|c| (c, false));
         self.objects.destructive = Some(DestructiveDialog {
             conn: conn.to_string(),
+            object: object.clone(),
             heading: dialog.heading,
             title: dialog.title,
             statements: plain,
@@ -515,8 +524,14 @@ impl SqlrApp {
         match self.engine.preview_ddl(conn, &[change]) {
             Ok(statements) => {
                 let options = self.explorer_options(conn, &object, node);
-                let done = format!("Renamed {} to {to}", node.name);
-                self.request_ddl(conn, statements, options, AfterApply::Explorer(done));
+                let renamed = Renamed {
+                    conn: conn.to_string(),
+                    object,
+                    node: node.clone(),
+                    to: to.to_string(),
+                };
+                let then = AfterApply::Renamed(Box::new(renamed));
+                self.request_ddl(conn, statements, options, then);
             }
             Err(e) => self.notify(e.message),
         }
@@ -587,13 +602,11 @@ impl SqlrApp {
                     tab.start_apply(engine, statements, options);
                 }
             }
-            AfterApply::Explorer(what) => {
+            AfterApply::Renamed(renamed) => {
                 let id = self
                     .engine
                     .apply_ddl(&SessionKey::meta(conn), statements, options);
-                self.objects
-                    .jobs
-                    .push((id, ExplorerJob::Applied { what, asked: None }));
+                self.objects.jobs.push((id, ExplorerJob::Renamed(renamed)));
             }
             AfterApply::DropDatabase { database, what } => {
                 let request = DatabaseDrop {
@@ -1033,15 +1046,28 @@ impl SqlrApp {
                         Err(e) => self.notify(e.message),
                     }
                 }
-                (Some(JobOutcome::DdlApplied(report)), ExplorerJob::Applied { what, asked }) => {
+                (Some(JobOutcome::DdlApplied(report)), ExplorerJob::Destroyed(dialog)) => {
                     if report.ok() {
-                        self.notify_as(ToastKind::Success, what);
+                        self.notify_as(ToastKind::Success, dialog.done.clone());
+                        if dialog.verb == "Drop" {
+                            self.object_dropped(&dialog.conn, &dialog.object);
+                        }
                     } else {
-                        self.ask_again(asked, report.summary());
+                        self.ask_again(dialog, report.summary());
                     }
                 }
-                (Some(JobOutcome::Failed(e)), ExplorerJob::Applied { asked, .. }) => {
-                    self.ask_again(asked, e.message);
+                (Some(JobOutcome::Failed(e)), ExplorerJob::Destroyed(dialog)) => {
+                    self.ask_again(dialog, e.message);
+                }
+                (Some(JobOutcome::DdlApplied(report)), ExplorerJob::Renamed(renamed)) => {
+                    if report.ok() {
+                        let Renamed { node, to, .. } = &*renamed;
+                        let done = format!("Renamed {} to {to}", node.name);
+                        self.notify_as(ToastKind::Success, done);
+                        self.object_renamed(&renamed);
+                    } else {
+                        self.notify(report.summary());
+                    }
                 }
                 (Some(JobOutcome::DdlApplied(report)), ExplorerJob::DropDatabase(request)) => {
                     if report.ok() {
@@ -1103,13 +1129,67 @@ impl SqlrApp {
 
     /// Shows a failed drop or truncate in its own question again, where Cascade can be
     /// chosen; anything else says why it failed.
-    fn ask_again(&mut self, asked: Option<Box<DestructiveDialog>>, why: String) {
-        match asked {
-            Some(mut dialog) if self.objects.destructive.is_none() => {
-                dialog.error = Some(why);
-                self.objects.destructive = Some(*dialog);
+    fn ask_again(&mut self, mut dialog: Box<DestructiveDialog>, why: String) {
+        if self.objects.destructive.is_some() {
+            self.notify(why);
+            return;
+        }
+        dialog.error = Some(why);
+        self.objects.destructive = Some(*dialog);
+    }
+
+    /// Open tabs of an object the explorer renamed follow it, and so does the selection.
+    fn object_renamed(&mut self, renamed: &Renamed) {
+        let Renamed {
+            conn,
+            object,
+            node,
+            to,
+        } = renamed;
+        let engine = &self.engine;
+        for (_, tab) in self.dock.iter_all_tabs_mut() {
+            if let Some(open) = tab.object.as_deref_mut()
+                && open.conn == *conn
+                && open.object == *object
+            {
+                open.renamed(engine, to);
+                tab.title = open.title();
             }
-            _ => self.notify(why),
+            if let Some(restored) = tab.restored.as_deref_mut()
+                && let ClosedTab::Object {
+                    conn: of,
+                    object: closed,
+                    ..
+                } = &mut restored.tab
+                && of == conn
+                && closed == object
+            {
+                closed.name.clone_from(to);
+                tab.title.clone_from(to);
+            }
+        }
+        let selected = (conn.clone(), node.path.clone());
+        if node.path.last() == Some(node.name.as_str())
+            && self.tree.selected.as_ref() == Some(&selected)
+        {
+            self.tree.selected = Some((conn.clone(), parent(&node.path).child(to)));
+        }
+    }
+
+    /// Closes the tabs of an object the explorer dropped. One with pending edits stays:
+    /// they are the user's to throw away.
+    fn object_dropped(&mut self, conn: &str, object: &ObjectRef) {
+        let keys: Vec<u64> = self
+            .dock
+            .iter_all_tabs_mut()
+            .filter_map(|(_, tab)| {
+                let open = tab.object.as_deref();
+                let same = open.is_some_and(|o| o.conn == conn && o.object == *object);
+                (same && tab.unapplied() == 0).then_some(tab.key)
+            })
+            .collect();
+        for key in keys {
+            self.request_close_tab(key);
         }
     }
 
@@ -1176,11 +1256,9 @@ impl SqlrApp {
             }
             let session = SessionKey::meta(&dialog.conn);
             let id = self.engine.apply_ddl(&session, statements, options);
-            let what = dialog.done.clone();
-            let asked = Some(Box::new(dialog));
             self.objects
                 .jobs
-                .push((id, ExplorerJob::Applied { what, asked }));
+                .push((id, ExplorerJob::Destroyed(Box::new(dialog))));
         }
     }
 

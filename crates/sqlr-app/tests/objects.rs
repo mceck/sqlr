@@ -408,6 +408,39 @@ fn rename_in_the_explorer_applies() {
     );
 }
 
+/// A tab left on the old name would only say that the object is not found.
+#[test]
+fn an_open_editor_follows_a_rename_and_closes_with_a_drop() {
+    let (mut h, _driver, _dir) = harness(FakeScript::default());
+    open_orders_editor(&mut h);
+    h.get_by_label("Add column").click();
+    h.run_steps(2);
+    wait_for_label(&mut h, "1 pending change");
+    context_menu(&mut h, "orders", None, "Rename");
+    h.run_steps(3);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text("purchases".into()));
+    h.run_steps(1);
+    h.key_press(egui::Key::Enter);
+    step_until(&mut h, "the renamed tab", |h| {
+        h.state().tab_titles() == ["Query 1", "purchases"]
+    });
+    // The edits stay, and the rename is not one of them.
+    h.run_steps(20);
+    h.get_by_label("1 pending change");
+
+    // A drop leaves a tab with edits alone and closes one without.
+    h.get_by_label("Revert").click();
+    h.run_steps(5);
+    wait_for_label(&mut h, "No pending changes");
+    context_menu(&mut h, "purchases", None, "Drop…");
+    wait_for_label(&mut h, "Drop table purchases?");
+    h.get_by_label("Drop").click();
+    step_until(&mut h, "the tab to close", |h| {
+        h.state().tab_titles() == ["Query 1"]
+    });
+}
+
 /// Renders an object editor in both themes to `docs/media/screenshots/` (needs a GPU
 /// adapter): `cargo test -p sqlr-app --test objects screenshots -- --ignored`.
 #[test]
@@ -516,13 +549,18 @@ fn pending_ddl_follows_the_applied_definition() {
 fn a_failed_refresh_is_shown() {
     let (mut h, _, _dir) = harness(FakeScript::default());
     open_orders_editor(&mut h);
-    // The table goes away behind the editor.
+    // The table goes away behind the editor, which stays open for its pending edit.
+    h.get_by_label("Add column").click();
+    h.run_steps(2);
+    wait_for_label(&mut h, "1 pending change");
     context_menu(&mut h, "orders", None, "Drop…");
     wait_for_label(&mut h, "Drop table orders?");
     h.get_by_label("Drop").click();
     wait_for_label(&mut h, "Dropped table orders");
     let refresh = editor_refresh(&h);
     click_at(&mut h, refresh);
+    wait_for_label(&mut h, "Discard the pending changes of orders?");
+    h.get_by_label("Discard").click();
     step_until(&mut h, "the failure", |h| {
         h.query_by_label("Reloading the definition failed: orders not found")
             .is_some()

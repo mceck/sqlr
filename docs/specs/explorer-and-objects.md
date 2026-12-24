@@ -225,8 +225,8 @@ Roles are created in the administration panel ("Roles are created in the adminis
 
 ### Explorer object actions
 
-- **Rename** edits the name inline (F2). Confirming applies the Dialect's rename statement after the profile's confirmation and reports "Renamed <old> to <new>".
-- **Drop…** and **Truncate…** always ask first, in a dialog that shows the statements: "Drop <kind> <name>?" or "Delete every row of <name>?". When the Dialect writes a different statement with `CASCADE`, the dialog offers a checkbox ("Cascade: also drop the objects that depend on it" / "Cascade: also empty the tables that reference it"). It takes the place of the profile's confirmation. When the server refuses, the question comes back with the reason and what the server adds to it, such as the objects that depend on this one, so that Cascade can be chosen. The result is reported as "Dropped <kind> <name>" or "Truncated <name>".
+- **Rename** edits the name inline (F2). Confirming applies the Dialect's rename statement after the profile's confirmation and reports "Renamed <old> to <new>". The object's open editor follows the new name and keeps its other edits, and the row stays selected.
+- **Drop…** and **Truncate…** always ask first, in a dialog that shows the statements: "Drop <kind> <name>?" or "Delete every row of <name>?". When the Dialect writes a different statement with `CASCADE`, the dialog offers a checkbox ("Cascade: also drop the objects that depend on it" / "Cascade: also empty the tables that reference it"). It takes the place of the profile's confirmation. When the server refuses, the question comes back with the reason and what the server adds to it, such as the objects that depend on this one, so that Cascade can be chosen. The result is reported as "Dropped <kind> <name>" or "Truncated <name>". A drop closes the object's open editor, unless it holds pending edits.
 - Explorer actions run as DDL applies on the explorer session, with the Driver's transactional DDL setting and the object's database, and reload the Node's parent.
 
 #### Recovering a failed database drop

@@ -464,6 +464,18 @@ impl ObjectTab {
         self.data_stale = true;
     }
 
+    /// The explorer renamed the object: the tab follows it, with its edits.
+    pub fn renamed(&mut self, engine: &Engine, to: &str) {
+        self.object.name = to.to_string();
+        if let Some(state) = &mut self.state {
+            state.renamed(to);
+            self.keep_edits = state.pending() > 0;
+        }
+        self.load_error = None;
+        self.load = Some(engine.load_object(&self.conn, self.object.clone()));
+        self.data_stale = true;
+    }
+
     /// The reference of the definition as loaded (`before`), else the tab's.
     fn loaded_ref(&self) -> ObjectRef {
         self.state
@@ -661,15 +673,15 @@ impl ObjectTab {
                 && matches!(kind, ObjectKind::Table | ObjectKind::MaterializedView);
         }
         if self.state.is_none() {
-            ui.add_space(Spacing::M);
             match &self.load_error {
                 Some(e) => {
-                    ui.colored_label(theme::palette(ui.ctx()).error, e);
-                    if ui.button("Retry").clicked() {
+                    let title = format!("Could not open {}", self.object.name);
+                    if sqlr_ui::empty_state(ui, &title, e, Some("Retry")) {
                         return Some(ObjectEditorAction::Refresh);
                     }
                 }
                 None => {
+                    ui.add_space(Spacing::M);
                     ui.horizontal(|ui| {
                         ui.spinner();
                         ui.label(RichText::new("Loading…"));
