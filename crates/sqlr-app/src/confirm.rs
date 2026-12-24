@@ -153,6 +153,14 @@ pub(crate) fn confirmation_for(
     None
 }
 
+/// Where a run goes: the connection, and the database the tab chose on it.
+fn place(conn_name: &str, database: Option<&str>) -> String {
+    match database.filter(|d| !d.is_empty()) {
+        Some(database) => format!("{conn_name} · {database}"),
+        None => conn_name.to_string(),
+    }
+}
+
 /// A prompt above muted monospace lines (the statements a confirmation is about).
 pub(crate) fn prompt_lines(ui: &mut egui::Ui, prompt: &str, lines: &[String]) {
     ui.label(prompt);
@@ -268,7 +276,9 @@ impl SqlrApp {
     ) -> Option<PendingRun> {
         let cfg = self.connection(conn)?.clone();
         let profile = self.profile_for(&cfg);
-        let syntax = self.tab(tab)?.editor.syntax().clone();
+        let tab_state = self.tab(tab)?;
+        let syntax = tab_state.editor.syntax().clone();
+        let name = place(&cfg.name, tab_state.database.as_deref());
         let sql: Vec<&str> = match kind {
             PendingKind::Single(t) => vec![t.sql.as_str()],
             PendingKind::Script(ts) => ts.iter().map(|t| t.sql.as_str()).collect(),
@@ -286,9 +296,8 @@ impl SqlrApp {
             .dialects
             .get(conn)
             .is_some_and(|d| d.ddl_commits_transaction());
-        let ending = transaction_confirmation(mode, &cfg.name, &syntax, ddl_commits, &sql);
-        let (prompt, statements) = match (ending, confirmation(&profile, &cfg.name, &syntax, &sql))
-        {
+        let ending = transaction_confirmation(mode, &name, &syntax, ddl_commits, &sql);
+        let (prompt, statements) = match (ending, confirmation(&profile, &name, &syntax, &sql)) {
             (Some((p, mut lines)), Some((p2, lines2))) => {
                 lines.extend(lines2);
                 (format!("{p}\n\n{p2}"), lines)
@@ -314,7 +323,15 @@ impl SqlrApp {
         let name = self
             .connection(&pending.conn)
             .map_or_else(|| pending.conn.clone(), |c| c.name.clone());
-        let title = format!("Run on {name}");
+        let database = match pending.kind {
+            PendingKind::Single(_) | PendingKind::Script(_) => self
+                .dock
+                .iter_all_tabs()
+                .find(|(_, t)| t.key == pending.tab)
+                .and_then(|(_, t)| t.database.as_deref()),
+            PendingKind::Redis(_) | PendingKind::Doc(_) => None,
+        };
+        let title = format!("Run on {}", place(&name, database));
         let answer = confirm_modal(
             ctx,
             ConfirmSpec::new(Id::new("confirm_run"), theme::icons::RUN, &title, "Run").width(560.0),
@@ -363,14 +380,14 @@ mod tests {
         // Every kind of statement is named, once.
         let (prompt, _) = confirmation(
             &production(),
-            "db",
+            &place("db", Some("copy")),
             &syntax,
             &["delete from a", "drop table t", "drop table u"],
         )
         .unwrap();
         assert_eq!(
             prompt,
-            "Check this before it runs on db (production profile): DELETE without WHERE; DROP TABLE."
+            "Check this before it runs on db · copy (production profile): DELETE without WHERE; DROP TABLE."
         );
         let (prompt, listed) = confirmation(
             &production(),
