@@ -55,6 +55,8 @@ enum ExplorerJob {
     },
     Applied {
         what: String,
+        /// The drop or truncate that was confirmed: a failure asks again.
+        asked: Option<Box<DestructiveDialog>>,
     },
     DropDatabase(DatabaseDrop),
 }
@@ -70,6 +72,7 @@ struct ConfirmDdl {
 }
 
 /// Drop or truncate: always asked first, with the statements shown.
+#[derive(Clone)]
 struct DestructiveDialog {
     conn: String,
     /// The dialog's title ("Drop table orders").
@@ -85,6 +88,8 @@ struct DestructiveDialog {
     /// The confirming button's label.
     verb: &'static str,
     drop_database: Option<String>,
+    /// Why the last try failed: the question comes back with it.
+    error: Option<String>,
 }
 
 /// The texts of a drop or truncate confirmation.
@@ -495,6 +500,7 @@ impl SqlrApp {
             verb: dialog.verb,
             drop_database: (dialog.verb == "Drop" && object.kind == ObjectKind::Database)
                 .then(|| object.name.clone()),
+            error: None,
         });
     }
 
@@ -585,7 +591,9 @@ impl SqlrApp {
                 let id = self
                     .engine
                     .apply_ddl(&SessionKey::meta(conn), statements, options);
-                self.objects.jobs.push((id, ExplorerJob::Applied { what }));
+                self.objects
+                    .jobs
+                    .push((id, ExplorerJob::Applied { what, asked: None }));
             }
             AfterApply::DropDatabase { database, what } => {
                 let request = DatabaseDrop {
@@ -1025,12 +1033,15 @@ impl SqlrApp {
                         Err(e) => self.notify(e.message),
                     }
                 }
-                (Some(JobOutcome::DdlApplied(report)), ExplorerJob::Applied { what }) => {
+                (Some(JobOutcome::DdlApplied(report)), ExplorerJob::Applied { what, asked }) => {
                     if report.ok() {
                         self.notify_as(ToastKind::Success, what);
                     } else {
-                        self.notify(report.summary());
+                        self.ask_again(asked, report.summary());
                     }
+                }
+                (Some(JobOutcome::Failed(e)), ExplorerJob::Applied { asked, .. }) => {
+                    self.ask_again(asked, e.message);
                 }
                 (Some(JobOutcome::DdlApplied(report)), ExplorerJob::DropDatabase(request)) => {
                     if report.ok() {
@@ -1090,6 +1101,18 @@ impl SqlrApp {
         self.push_object_tab(&dialog.conn, tab);
     }
 
+    /// Shows a failed drop or truncate in its own question again, where Cascade can be
+    /// chosen; anything else says why it failed.
+    fn ask_again(&mut self, asked: Option<Box<DestructiveDialog>>, why: String) {
+        match asked {
+            Some(mut dialog) if self.objects.destructive.is_none() => {
+                dialog.error = Some(why);
+                self.objects.destructive = Some(*dialog);
+            }
+            _ => self.notify(why),
+        }
+    }
+
     fn destructive_ui(&mut self, ctx: &egui::Context) {
         let Some(dialog) = &mut self.objects.destructive else {
             return;
@@ -1109,6 +1132,15 @@ impl SqlrApp {
             ctx,
             ConfirmSpec::new(Id::new("destructive_object"), icon, &heading, verb).width(560.0),
             |ui| {
+                if let Some(why) = &dialog.error {
+                    egui::ScrollArea::vertical()
+                        .id_salt("destructive_error")
+                        .max_height(140.0)
+                        .show(ui, |ui| {
+                            ui.colored_label(theme::palette(ui.ctx()).error, why);
+                        });
+                    ui.add_space(Spacing::S);
+                }
                 ui.label(&dialog.title);
                 ui.add_space(Spacing::S);
                 if let Some((_, on)) = &mut dialog.cascade {
@@ -1129,18 +1161,26 @@ impl SqlrApp {
             return;
         };
         if run {
-            let statements = match dialog.cascade {
-                Some((cascade, true)) => cascade,
-                _ => dialog.statements,
+            let statements = match &dialog.cascade {
+                Some((cascade, true)) => cascade.clone(),
+                _ => dialog.statements.clone(),
             };
-            let then = match dialog.drop_database {
-                Some(database) => AfterApply::DropDatabase {
+            let options = dialog.options.clone();
+            if let Some(database) = dialog.drop_database {
+                let then = AfterApply::DropDatabase {
                     database,
                     what: dialog.done,
-                },
-                None => AfterApply::Explorer(dialog.done),
-            };
-            self.start_ddl(&dialog.conn, statements, dialog.options, then);
+                };
+                self.start_ddl(&dialog.conn, statements, options, then);
+                return;
+            }
+            let session = SessionKey::meta(&dialog.conn);
+            let id = self.engine.apply_ddl(&session, statements, options);
+            let what = dialog.done.clone();
+            let asked = Some(Box::new(dialog));
+            self.objects
+                .jobs
+                .push((id, ExplorerJob::Applied { what, asked }));
         }
     }
 

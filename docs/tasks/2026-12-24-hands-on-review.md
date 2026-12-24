@@ -311,3 +311,4 @@ Ticked when fixed.
 - [x] Partitions page: the list of tables to attach was always empty (nothing asked for the tables); the example of the bounds was a range's whatever the partitioning.
 - [x] A view's query and a routine's body had a small fixed box with half a page empty under it, and a long one could not be scrolled; the fields of Properties were out of line; most fields of the object forms had no accessible name; "written as is" captions.
 - [x] Applying a change to a table whose Data page (or an Open data tab) had more rows to load waited for ever: the app's own open cursor kept the table locked. The same with a DDL typed in another tab, and with a clean Manual transaction. "Applying…" had no way out.
+- [x] A refused Drop said "other objects depend on it" without naming them, closed the question and left the user to start again to choose Cascade. Failed single statements said "Statement 1 of 1 failed".

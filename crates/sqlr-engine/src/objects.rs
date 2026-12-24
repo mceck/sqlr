@@ -73,7 +73,8 @@ impl DdlReport {
             .count()
     }
 
-    /// One or two sentences for the user.
+    /// One or two sentences for the user, then what the server adds (the objects that
+    /// depend on a dropped one) and its suggestion, each on a line.
     pub fn summary(&self) -> String {
         let n = self.statements.len();
         let Some((at, e)) = self
@@ -97,8 +98,15 @@ impl DdlReport {
                 n => format!("{n} statements applied"),
             };
         };
-        let mut out = format!("Statement {} of {n} failed: {}.", at + 1, e.message);
-        if self.rolled_back {
+        let said = e.message.trim_end_matches('.');
+        let mut out = if n == 1 {
+            sentence(said)
+        } else {
+            format!("Statement {} of {n} failed: {said}.", at + 1)
+        };
+        if self.rolled_back && n == 1 {
+            out.push_str(" Nothing was changed.");
+        } else if self.rolled_back {
             out.push_str(" The transaction was rolled back.");
         }
         if !self.transactional {
@@ -117,8 +125,21 @@ impl DdlReport {
                 ));
             }
         }
+        if let Some(detail) = &e.detail {
+            out.push_str(&format!("\n{detail}"));
+        }
+        if let Some(hint) = &e.hint {
+            out.push_str(&format!("\nHint: {hint}"));
+        }
         out
     }
+}
+
+/// `text` as a sentence of its own.
+fn sentence(text: &str) -> String {
+    let mut chars = text.chars();
+    let first = chars.next().map(|c| c.to_uppercase().to_string());
+    format!("{}{}.", first.unwrap_or_default(), chars.as_str())
 }
 
 /// How [`Engine::apply_ddl`] runs its statements.
@@ -716,5 +737,13 @@ mod tests {
             "Statement 2 of 3 failed: bad. The transaction was rolled back."
         );
         assert_eq!(failed.applied(), 0);
+        // A single statement needs no count, and the server's own details follow.
+        let e = DriverError::new(ErrorKind::Other, "cannot drop table t")
+            .with_detail("view v depends on table t")
+            .with_hint("Use DROP ... CASCADE");
+        assert_eq!(
+            report(vec![DdlStepOutcome::Failed(e)], true).summary(),
+            "Cannot drop table t. Nothing was changed.\nview v depends on table t\nHint: Use DROP ... CASCADE"
+        );
     }
 }

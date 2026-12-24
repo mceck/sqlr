@@ -277,10 +277,8 @@ fn apply_failure_keeps_pending() {
     wait_for_label(&mut h, "1 pending change");
     h.get_by_label("Apply").click();
     step_until(&mut h, "the failure", |h| {
-        h.query_by_label_contains("Statement 1 of 1 failed")
-            .is_some()
+        h.query_by_label_contains("Nothing was changed.").is_some()
     });
-    h.get_by_label_contains("The transaction was rolled back.");
     h.get_by_label("1 pending change");
     assert_eq!(
         driver.executed(),
@@ -329,6 +327,29 @@ fn create_table_dialog_flow() {
         h.query_by_label_contains(" applied").is_some()
     });
     h.get(field("column2"));
+}
+
+/// What refuses a drop is usually an object that depends on it: Cascade is one click away.
+#[test]
+fn a_failed_drop_asks_again_with_the_reason() {
+    let (mut h, driver, _dir) = harness(FakeScript {
+        fail_matching: Some("DROP TABLE".into()),
+        ..Default::default()
+    });
+    expand_to_orders(&mut h);
+    context_menu(&mut h, "orders", None, "Drop…");
+    wait_for_label(&mut h, "Drop table orders?");
+    h.get_by_label("Drop").click();
+    step_until(&mut h, "the reason", |h| {
+        h.query_by_label_contains("Nothing was changed.").is_some()
+    });
+    h.get_by_label("Drop table orders?");
+    h.get_by_label("Drop").click();
+    let drops = || {
+        let ran = driver.executed();
+        ran.iter().filter(|s| s.starts_with("DROP TABLE")).count()
+    };
+    step_until(&mut h, "the second try", |_| drops() == 2);
 }
 
 #[test]
