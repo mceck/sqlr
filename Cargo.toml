@@ -2,7 +2,7 @@
 members = ["crates/*", "drivers/sqlr-driver-duckdb", "drivers/sqlr-driver-hana", "drivers/sqlr-driver-mongo"]
 # `cargo run` and `cargo build` without -p act on the app; the sidecar drivers are extra binaries.
 default-members = ["crates/sqlr-app"]
-exclude = ["fuzz", "templates", "tools"]
+exclude = ["fuzz", "templates", "tools", "vendor"]
 resolver = "3"
 
 [workspace.package]
@@ -125,3 +125,7 @@ panic = "unwind"
 # bundled C++ sources as well as its Rust bindings.
 [profile.release.package.libduckdb-sys]
 opt-level = "s"
+
+# oracle-rs 0.1.7 with fixes that are not released: see vendor/oracle-rs/SQLR.md.
+[patch.crates-io]
+oracle-rs = { path = "vendor/oracle-rs" }
