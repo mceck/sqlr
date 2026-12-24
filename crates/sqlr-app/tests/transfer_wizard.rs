@@ -471,13 +471,13 @@ fn a_connection_test_answers_for_the_form_it_tried() {
     };
     url(&mut h, format!("sqlite:{}", missing.display()));
     h.get_by_label("Test connection").click_accesskit();
-    wait_for_label_containing(&mut h, "unable to open");
-    let message = h.get_by_label_contains("unable to open").rect();
+    wait_for_label_containing(&mut h, "nable to open");
+    let message = h.get_by_label_contains("nable to open").rect();
     let cancel = h.get_by_label("Cancel").rect();
     assert!(!message.intersects(cancel), "{message:?} {cancel:?}");
     url(
         &mut h,
         format!("sqlite:{}", dir.path().join("a.db").display()),
     );
-    assert!(h.query_by_label_contains("unable to open").is_none());
+    assert!(h.query_by_label_contains("nable to open").is_none());
 }
