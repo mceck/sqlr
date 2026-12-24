@@ -44,7 +44,7 @@ pub enum RegistryError {
     ReleaseUnavailable { version: String, reason: String },
     #[error("{id} has no build for {platform}")]
     NoBuildForPlatform { id: String, platform: String },
-    #[error("unsafe driver archive: {0}")]
+    #[error("not a usable driver archive: {0}")]
     UnsafeArchive(String),
     #[error("the driver does not start: {0}")]
     Probe(DriverError),

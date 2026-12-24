@@ -206,7 +206,8 @@ impl SqlrApp {
                     "Install driver from file",
                 )
                 .subtitle("Review the file before sqlr runs it")
-                .width(560.0)
+                // Room for the checksum on one line.
+                .width(640.0)
                 .danger()
                 .show(ctx, |d| {
                     d.body(|ui| {
@@ -223,7 +224,10 @@ impl SqlrApp {
                         ui.add_space(Spacing::M);
                         ui.label(format!("File: {}", inspection.file.display()));
                         ui.label(format!("Driver: {} {}", inspection.id, inspection.version));
-                        ui.label(format!("Size: {} bytes", inspection.size));
+                        ui.label(format!(
+                            "Size: {}",
+                            crate::database_tools::human_bytes(inspection.size)
+                        ));
                         ui.horizontal(|ui| {
                             ui.label("SHA-256:");
                             ui.monospace(&inspection.sha256);

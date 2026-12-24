@@ -22,6 +22,8 @@ enum Mode {
 pub struct DatabasesDialog {
     mode: Mode,
     filter: String,
+    /// The search field takes the keyboard when the dialog opens.
+    focus_search: bool,
 }
 
 /// What the dialog's user did.
@@ -50,6 +52,7 @@ impl DatabasesDialog {
         Self {
             mode: Mode::Catalog,
             filter: String::new(),
+            focus_search: true,
         }
     }
 
@@ -57,6 +60,7 @@ impl DatabasesDialog {
         Self {
             mode: Mode::Matrix,
             filter: String::new(),
+            focus_search: true,
         }
     }
 
@@ -85,20 +89,26 @@ impl DatabasesDialog {
             .width(width)
             .show(ctx, |d| {
                 d.body(|ui| {
+                    let mut enter = false;
                     ui.horizontal(|ui| {
                         icons::paint(ui, icons::SEARCH, theme::palette(ui.ctx()).text_muted);
-                        sqlr_ui::text_edit(
+                        let search = sqlr_ui::text_edit(
                             ui,
                             egui::TextEdit::singleline(&mut self.filter)
                                 .hint_text("Search databases")
                                 .desired_width(f32::INFINITY),
                         );
+                        if std::mem::take(&mut self.focus_search) {
+                            search.request_focus();
+                        }
+                        enter =
+                            search.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     });
                     ui.add_space(Spacing::S);
                     theme::scroll_body(ui, "databases_list", 0.0, list_height, |ui| {
                         match self.mode {
                             Mode::Catalog => {
-                                if let Some(id) = catalog_list(ui, &self.filter, drivers) {
+                                if let Some(id) = catalog_list(ui, &self.filter, drivers, enter) {
                                     event = Some(Event::Picked(id));
                                 }
                             }
@@ -119,11 +129,12 @@ impl DatabasesDialog {
     }
 }
 
-/// The grouped, filtered list; returns the id picked.
+/// The grouped, filtered list; returns the id picked. `enter` picks the first entry.
 fn catalog_list(
     ui: &mut egui::Ui,
     filter: &str,
     drivers: &HashSet<String>,
+    enter: bool,
 ) -> Option<&'static str> {
     let palette = theme::palette(ui.ctx());
     let mut picked = None;
@@ -153,7 +164,8 @@ fn catalog_list(
         for db in entries {
             let usable = db.driver().is_some_and(|d| drivers.contains(d));
             let installable = !usable && matches!(db.status, KnownStatus::Installable { .. });
-            if catalog_row(ui, db, usable, installable) {
+            let first = enter && picked.is_none() && (usable || installable);
+            if catalog_row(ui, db, usable, installable) || first {
                 picked = Some(db.id);
             }
         }
@@ -203,7 +215,7 @@ fn catalog_row(ui: &mut egui::Ui, db: &KnownDatabase, usable: bool, installable:
     let note = if usable || db.driver().is_none() {
         db.notes
     } else if installable {
-        "Driver required · choose a file"
+        "Needs its driver · download it or choose a file"
     } else {
         "Not included · get the full sqlr build"
     };

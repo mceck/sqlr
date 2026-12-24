@@ -104,11 +104,16 @@ impl SqlrApp {
             .iter()
             .find(|(id, _)| *id == driver)
             .map(|(_, state)| state);
-        if self.engine.drivers().get(&driver).is_some() {
+        if let Some(installed) = self.engine.drivers().get(&driver) {
             self.drivers_ui.pending = None;
             self.engine.clear_driver_job(&driver);
-            self.notify_as(ToastKind::Success, format!("Installed the {driver} driver"));
+            self.notify_as(
+                ToastKind::Success,
+                format!("Installed the {} driver", installed.manifest().name),
+            );
             if let Some(known) = known {
+                // Back to the connection the driver was needed for.
+                self.drivers_ui.manager = None;
                 self.open_known_connection(known);
             }
             return;

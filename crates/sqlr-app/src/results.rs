@@ -256,6 +256,7 @@ impl SqlrApp {
     /// Answers every native file dialog with `path` instead of opening it (tests).
     #[doc(hidden)]
     pub fn set_file_dialog_answer(&mut self, path: Option<std::path::PathBuf>) {
+        self.drivers_ui.file_answer = path.clone().map(Some);
         self.file_answer = path;
     }
 

@@ -898,6 +898,16 @@ impl ConnDialog {
         if let (Some(target), Some(url)) = (target, url) {
             self.switch_driver(Some(from), target);
             self.form.enter_url(url, target);
+        } else if target.is_none()
+            && let Some(db) = sqlr_core::known_databases().iter().find(|db| {
+                matches!(db.status, sqlr_core::KnownStatus::Installable { .. })
+                    && db.driver() == scheme.split('+').next()
+            })
+        {
+            self.form.url_error = Some(format!(
+                "{} needs its driver: choose it in the driver list, under More databases…",
+                db.name
+            ));
         }
     }
 
@@ -946,6 +956,14 @@ impl ConnDialog {
                         if row.clicked() && !selected {
                             self.switch_driver(current, m);
                         }
+                    }
+                    ui.separator();
+                    // The databases whose driver is not installed yet.
+                    if ui
+                        .selectable_label(false, entry("More databases…", p.text_muted))
+                        .clicked()
+                    {
+                        self.open_catalog = true;
                     }
                 });
             mark(ui, combo.response.rect, &self.driver);
@@ -1643,6 +1661,23 @@ mod tests {
         let mysql = sqlr_driver_mysql::MysqlDriver::new();
         let manifests = [postgres.manifest().clone(), mysql.manifest().clone()];
         let url = "mysql://bob:secret@db.example:3307/shop";
+
+        // A database whose driver is not installed: the form says where to get it.
+        let mut dialog = ConnDialog::create(&manifests[0]);
+        dialog
+            .form
+            .enter_url("mongodb+srv://db.example".into(), &manifests[0]);
+        dialog.follow_url_scheme("mongodb+srv", &manifests[0], &manifests);
+        assert_eq!(dialog.driver, "postgres");
+        assert!(
+            dialog
+                .form
+                .url_error
+                .as_ref()
+                .is_some_and(|e| e.starts_with("MongoDB needs its driver")),
+            "{:?}",
+            dialog.form.url_error
+        );
 
         let mut dialog = ConnDialog::create(&manifests[0]);
         dialog.form.name = "Shop".into();

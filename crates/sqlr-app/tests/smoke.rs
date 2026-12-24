@@ -3691,6 +3691,60 @@ fn an_available_driver_downloads_only_when_asked() {
     });
 }
 
+/// A driver installed for a connection leads back to that connection, not to the Drivers
+/// window.
+#[test]
+fn a_driver_installed_for_a_connection_opens_its_form() {
+    let dir = tempfile::tempdir().unwrap();
+    let (deps, _driver) = deps_with(dir.path(), FakeScript::default());
+    deps.engine.configure_drivers(&dir.path().join("data"), 5);
+    let drivers = deps.engine.drivers().clone();
+    let app = SqlrApp::new(deps, &egui::Context::default());
+    let mut h = Harness::builder()
+        .with_size((1400.0, 900.0))
+        .with_step_dt(0.01)
+        .build_ui_state(|ui, app: &mut SqlrApp| app.ui(ui), app);
+    h.run_steps(2);
+    h.get_by_label("MongoDB").click();
+    wait_for_label(&mut h, "Download and install");
+    drivers.register_shared(Arc::new(MongoLike(
+        sqlr_testkit::FakeDocDriver::new(Default::default()),
+        {
+            let fake = sqlr_testkit::FakeDocDriver::new(Default::default());
+            let mut manifest = sqlr_core::Driver::manifest(&*fake).clone();
+            manifest.id = "mongodb".into();
+            manifest.name = "MongoDB".into();
+            manifest
+        },
+    )));
+    wait_for_label(&mut h, "Test connection");
+    h.run_steps(3);
+    assert!(h.query_by_label("Search drivers").is_none());
+    assert!(
+        h.state()
+            .toast_texts()
+            .contains(&"Installed the MongoDB driver".to_string())
+    );
+}
+
+/// The document fake under the id of the MongoDB driver.
+struct MongoLike(Arc<sqlr_testkit::FakeDocDriver>, sqlr_core::DriverManifest);
+
+#[async_trait::async_trait]
+impl sqlr_core::Driver for MongoLike {
+    fn manifest(&self) -> &sqlr_core::DriverManifest {
+        &self.1
+    }
+
+    async fn connect(
+        &self,
+        cfg: &sqlr_core::ConnectionConfig,
+        secrets: &Secrets,
+    ) -> Result<Arc<dyn sqlr_core::Connection>, sqlr_core::DriverError> {
+        self.0.connect(cfg, secrets).await
+    }
+}
+
 #[test]
 fn missing_driver_offers_install() {
     let dir = tempfile::tempdir().unwrap();
