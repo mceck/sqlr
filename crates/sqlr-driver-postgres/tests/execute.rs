@@ -769,6 +769,43 @@ async fn notices_are_collected() {
 }
 
 #[tokio::test]
+async fn copy_through_the_client_is_refused_and_the_session_stays() {
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    let (_c, conn) = connect().await;
+    let rel = conn.relational().unwrap();
+    affected(&conn, "CREATE TEMP TABLE kept (a int)").await;
+    for (sql, instead) in [
+        ("COPY kept TO STDOUT", "Export"),
+        (
+            "copy kept (a) from /* x */ stdin with (format csv)",
+            "Import",
+        ),
+        ("COPY (SELECT 1 AS stdin) TO STDOUT;", "Export"),
+    ] {
+        let Err(e) = rel.execute(sql).await else {
+            panic!("{sql}");
+        };
+        assert_eq!(e.kind, ErrorKind::Unsupported);
+        assert!(e.message.contains(instead), "{}", e.message);
+    }
+    // The temporary table is still there: the session was not lost.
+    affected(&conn, "INSERT INTO kept VALUES (1)").await;
+}
+
+#[tokio::test]
+async fn notifications_are_told_like_notices() {
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    let (_c, conn) = connect().await;
+    affected(&conn, "LISTEN ux_news").await;
+    affected(&conn, "NOTIFY ux_news, 'hello'").await;
+    affected(&conn, "NOTIFY ux_news").await;
+    assert_eq!(
+        conn.relational().unwrap().take_notices().await,
+        ["NOTIFY ux_news: hello", "NOTIFY ux_news"]
+    );
+}
+
+#[tokio::test]
 async fn quote_ident_round_trips_per_dialect() {
     sqlr_testkit::skip_container_tests!("POSTGRES");
     let (_c, conn) = connect().await;

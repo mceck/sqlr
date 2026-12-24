@@ -65,6 +65,9 @@ pub(crate) async fn execute(
     values: &[Value],
 ) -> Result<Execution, DriverError> {
     let sql = sql.trim_end_matches(|c: char| c.is_whitespace() || c == ';');
+    if let Some(message) = copies_through_client(sql) {
+        return Err(DriverError::new(ErrorKind::Unsupported, message));
+    }
     let bound: Vec<Param<'_>> = values.iter().map(Param).collect();
     let params: Vec<&(dyn ToSql + Sync)> = bound.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
     let mut guard = query.lock_owned().await;
@@ -561,6 +564,41 @@ fn query_keyword(sql: &str) -> &str {
             ""
         };
     }
+}
+
+/// Why `sql` cannot run when it is a `COPY` that sends its rows through the client: such a
+/// statement leaves the session waiting for data nobody sends, and no other could follow.
+fn copies_through_client(sql: &str) -> Option<&'static str> {
+    if !query_keyword(sql).eq_ignore_ascii_case("COPY") {
+        return None;
+    }
+    let mut tokens = Vec::new();
+    pg_syntax().lex(sql, LexState::Normal, &mut tokens);
+    let mut depth = 0;
+    let mut before = "";
+    for t in tokens.iter().filter(|t| t.kind != TokenKind::Comment) {
+        let text = &sql[t.start..t.end];
+        match text {
+            "(" => depth += 1,
+            ")" => depth -= 1,
+            _ if depth > 0 => {}
+            _ if before.eq_ignore_ascii_case("FROM") && text.eq_ignore_ascii_case("STDIN") => {
+                return Some(
+                    "sqlr cannot send rows to COPY … FROM STDIN. Use Import on the table, or \
+                     COPY from a file on the server.",
+                );
+            }
+            _ if before.eq_ignore_ascii_case("TO") && text.eq_ignore_ascii_case("STDOUT") => {
+                return Some(
+                    "sqlr cannot read the rows of COPY … TO STDOUT. Run the query and use \
+                     Export, or COPY to a file on the server.",
+                );
+            }
+            _ => {}
+        }
+        before = text;
+    }
+    None
 }
 
 fn is_cursor_query(sql: &str) -> bool {

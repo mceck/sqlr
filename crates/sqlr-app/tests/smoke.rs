@@ -1179,6 +1179,22 @@ fn is_disabled(h: &Harness<'static, SqlrApp>, label: &str) -> bool {
 }
 
 #[test]
+fn a_read_only_session_refuses_without_asking_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = harness_with_profile(&dir, "production");
+    open_orders(&mut h);
+    h.get_by_label("Read-only").click();
+    h.run_steps(5);
+    replace_text(&mut h, "delete from t");
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    // Asking "run it?" and then refusing would be a question for nothing.
+    wait_for_label(&mut h, "The session is read-only");
+    assert!(h.query_by_label_contains("This will").is_none());
+    h.get_by_label_contains("Turn read-only off");
+    assert!(!driver.executed().iter().any(|s| s.contains("delete")));
+}
+
+#[test]
 fn production_confirms_destructive() {
     let dir = tempfile::tempdir().unwrap();
     let (mut h, driver) = harness_with_profile(&dir, "production");

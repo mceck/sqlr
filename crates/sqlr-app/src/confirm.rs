@@ -288,16 +288,25 @@ impl SqlrApp {
             PendingKind::Doc(_) => return None,
         };
         let session = self.engine.session(conn, Some(tab));
-        let mode = self
+        let (mode, read_only) = self
             .engine
             .transaction(&session)
-            .map_or(profile.commit_mode, |tx| tx.mode);
-        let ddl_commits = self
-            .dialects
-            .get(conn)
-            .is_some_and(|d| d.ddl_commits_transaction());
+            .map_or((profile.commit_mode, profile.read_only), |tx| {
+                (tx.mode, tx.read_only)
+            });
+        // A read-only session refuses every write: there is nothing to ask about it.
+        let ddl_commits = !read_only
+            && self
+                .dialects
+                .get(conn)
+                .is_some_and(|d| d.ddl_commits_transaction());
         let ending = transaction_confirmation(mode, &name, &syntax, ddl_commits, &sql);
-        let (prompt, statements) = match (ending, confirmation(&profile, &name, &syntax, &sql)) {
+        let writes = if read_only {
+            None
+        } else {
+            confirmation(&profile, &name, &syntax, &sql)
+        };
+        let (prompt, statements) = match (ending, writes) {
             (Some((p, mut lines)), Some((p2, lines2))) => {
                 lines.extend(lines2);
                 (format!("{p}\n\n{p2}"), lines)

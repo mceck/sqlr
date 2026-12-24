@@ -3229,7 +3229,8 @@ impl Shared {
             }
         };
         if read_only && (script_class.modifies() || syntax.begins_read_write(sql)) {
-            let e = DriverError::new(ErrorKind::Permission, READ_ONLY);
+            let e = DriverError::new(ErrorKind::Permission, READ_ONLY)
+                .with_hint("Turn read-only off for this session to run it.");
             self.finish(q, QueryStatus::Failed(e));
             return false;
         }

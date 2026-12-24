@@ -279,18 +279,27 @@ async fn open(
     tokio::spawn(async move {
         loop {
             match std::future::poll_fn(|cx| connection.poll_message(cx)).await {
-                Some(Ok(AsyncMessage::Notice(notice))) => {
+                Some(Ok(message)) => {
+                    let text = match message {
+                        AsyncMessage::Notice(n) => format!("{}: {}", n.severity(), n.message()),
+                        // A channel the user listens on.
+                        AsyncMessage::Notification(n) if n.payload().is_empty() => {
+                            format!("NOTIFY {}", n.channel())
+                        }
+                        AsyncMessage::Notification(n) => {
+                            format!("NOTIFY {}: {}", n.channel(), n.payload())
+                        }
+                        _ => continue,
+                    };
                     if let Some(sink) = &notices {
                         let mut sink = sink.lock();
                         if sink.kept.len() < MAX_NOTICES {
-                            sink.kept
-                                .push(format!("{}: {}", notice.severity(), notice.message()));
+                            sink.kept.push(text);
                         } else {
                             sink.dropped += 1;
                         }
                     }
                 }
-                Some(Ok(_)) => {}
                 Some(Err(e)) => {
                     tracing::warn!("postgres connection ended: {e}");
                     break;

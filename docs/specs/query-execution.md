@@ -160,7 +160,7 @@ stateDiagram-v2
 A Session is read-only when its profile says so, when the `safety.read_only` Safety flag is on at any Setting level, when the user switches it on from the status bar, or when an Agent with Read access uses it.
 
 - The server enforces it where it can: PostgreSQL `SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY`, MySQL and MariaDB `SET SESSION TRANSACTION READ ONLY`, SQLite `PRAGMA query_only`, and each document and key-value Driver's own switch. It is applied when the Session connects, again after a reconnect, and on every other-database connection of the Session.
-- The client refuses, before the Driver, every statement whose script-wide class modifies (write, DDL, destructive or other). Statements the classifier cannot place count as modifying.
+- The client refuses, before the Driver, every statement whose script-wide class modifies (write, DDL, destructive or other). Statements the classifier cannot place count as modifying. The app does not ask to confirm a write the Session is going to refuse, and the error says that read-only can be turned off.
 - It also refuses a `BEGIN READ WRITE` or `START TRANSACTION READ WRITE`, which would override the server's read-only default for its transaction.
 - Switching it on a live Session runs in the Session's order; the switch takes effect once the server accepted it, and a refusal becomes a notice with the flag unchanged.
 - Results of a read-only Session are not editable.
