@@ -4,8 +4,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{By, NodeT, Queryable};
 use sqlr_app::{AppDeps, SqlrApp};
 use sqlr_core::{ConnectionConfig, Secrets};
 use sqlr_driver_sqlite::SqliteDriver;
@@ -227,6 +228,33 @@ fn compare_wizard_opens_script_tab() {
     // The dialog does not stay over the script it opened.
     h.run_steps(3);
     assert!(h.query_by_label("Open migration script").is_none());
+}
+
+/// One connection is enough: two of its schemas can be compared, and the selected one is
+/// the source.
+#[test]
+fn compare_from_the_menu_starts_from_the_selected_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(dir.path());
+    h.get_by_label("Expand db-b").click();
+    wait_for_label(&mut h, "Expand main");
+    h.get_by_label("main").click();
+    h.run_steps(3);
+    h.get_by_label("Tools").click();
+    h.run_steps(3);
+    h.get_by_label("Compare schemas…").click();
+    wait_for_label(&mut h, "Compare");
+    let shown = |h: &Harness<'static, SqlrApp>, value: &str| {
+        h.query_all(By::new().role(Role::ComboBox))
+            .any(|n| n.accesskit_node().value().as_deref() == Some(value))
+    };
+    assert!(shown(&h, "db-b") && shown(&h, "db-a"));
+    assert_eq!(
+        h.query_all(By::new().role(Role::TextInput).value("main"))
+            .count(),
+        2,
+        "both schemas are filled in"
+    );
 }
 
 #[test]

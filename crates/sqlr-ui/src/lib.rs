@@ -46,7 +46,8 @@ pub use admin::{
 };
 pub use chrome::{
     ChipAction, ChipItem, ChipState, Crumb, ToastKind, Toasts, breadcrumb,
-    breadcrumb_with_response, connection_chip, empty_state, status_segment, tool_button,
+    breadcrumb_with_response, connection_chip, empty_state, open_connection_chip, status_segment,
+    tool_button,
 };
 pub use console::{ConsoleState, RespLine, RespLineKind, console, resp_lines};
 pub use datagen::{LookupTable, datagen_table, generator_label};

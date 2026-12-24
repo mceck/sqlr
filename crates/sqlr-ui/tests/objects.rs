@@ -136,6 +136,20 @@ fn column_edit_produces_alter_change() {
 }
 
 #[test]
+fn a_new_column_is_ready_to_be_named() {
+    let mut h = harness(orders(&["id", "total"]), editing(true));
+    h.get_by_label("Add column").click();
+    h.run_steps(4);
+    h.event(Event::Text("status".into()));
+    h.run_steps(2);
+    let changes = h.state_mut().state.changes().to_vec();
+    assert!(
+        matches!(&changes[..], [SchemaChange::AddColumn { column, .. }] if column.name == "status"),
+        "{changes:?}"
+    );
+}
+
+#[test]
 fn add_fk_with_picker() {
     let mut h = harness(orders(&["id", "customer"]), editing(true));
     h.get_by_label("Foreign keys").click();

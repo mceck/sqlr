@@ -18,7 +18,7 @@ const MENUS_ESTIMATE: f32 = 220.0;
 const TX_ESTIMATE: f32 = 300.0;
 /// The chip's narrowest and widest sizes in the toolbar.
 const CHIP_MIN: f32 = 96.0;
-const CHIP_MAX: f32 = 220.0;
+const CHIP_MAX: f32 = 340.0;
 
 /// One row of the in-window menus: a label, the shortcut hint of its action from the keymap
 /// and the command it runs. The same [`AppCommand`] dispatcher serves the native menu, so the
@@ -106,7 +106,7 @@ impl SqlrApp {
             );
             command_item(ui, self, "Close tab", C::CloseTab);
             ui.separator();
-            command_item(ui, self, "New connection", C::NewConnection);
+            command_item(ui, self, "New connection…", C::NewConnection);
             command_item(ui, self, "Connection profiles…", C::Profiles);
             ui.separator();
             command_item(ui, self, "Import connections…", C::ImportConnections);
@@ -114,7 +114,6 @@ impl SqlrApp {
             ui.separator();
             command_item(ui, self, "Settings…", C::Settings);
             ui.separator();
-            command_item(ui, self, "Operations", C::ShowOperations);
             command_item(ui, self, "Quit", C::Quit);
         });
         menu::bar_menu(ui, "Edit", |ui| {
@@ -178,6 +177,7 @@ impl SqlrApp {
                 self.toggle_soft_wrap(ui.ctx());
             }
             ui.separator();
+            command_item(ui, self, "Operations", C::ShowOperations);
         });
         menu::bar_menu(ui, "Query", |ui| {
             command_item(ui, self, "Run statement", C::Run);
@@ -256,11 +256,13 @@ impl SqlrApp {
 
     fn chip_action(&mut self, action: ChipAction, active: Option<u64>, current: Option<String>) {
         match action {
-            ChipAction::Select(id) => {
-                if let Some(key) = active {
-                    self.set_tab_conn(key, Some(id));
+            ChipAction::Select(id) => match active {
+                Some(key) => self.set_tab_conn(key, Some(id)),
+                None => {
+                    self.tree.selected = Some((id, sqlr_core::NodePath::root()));
+                    self.tree.selected_folder = None;
                 }
-            }
+            },
             ChipAction::New => self.open_new_connection(),
             ChipAction::Edit => {
                 if let Some(id) = current {
@@ -438,7 +440,14 @@ impl SqlrApp {
             }
 
             // The tab's connection, tinted with its own color (profile color as fallback).
-            let chip = current
+            // Without a tab it names the connection selected in the explorer: the one a new
+            // tab takes.
+            let chosen = if active.is_some() {
+                current
+            } else {
+                self.tree.selected.as_ref().map(|(id, _)| id.clone())
+            };
+            let chip = chosen
                 .as_ref()
                 .and_then(|id| self.connection(id))
                 .map(|c| self.chip_item(c));
@@ -446,7 +455,7 @@ impl SqlrApp {
             // own tabs.
             let nosql_tab = self.active_is_nosql_tab();
             let action = ui
-                .add_enabled_ui(active.is_some(), |ui| {
+                .add_enabled_ui(active.is_some() || chosen.is_some(), |ui| {
                     ui.scope(|ui| {
                         ui.set_max_width(chip_width);
                         // The list is built only while the popup is open.
@@ -462,7 +471,7 @@ impl SqlrApp {
                 })
                 .inner;
             if let Some(action) = action {
-                self.chip_action(action, active, current);
+                self.chip_action(action, active, chosen);
             }
 
             if session {

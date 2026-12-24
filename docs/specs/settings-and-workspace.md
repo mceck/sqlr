@@ -57,7 +57,7 @@ A tab's context menu closes it, closes the tabs to its left or right or all the 
 
 The toolbar starts with the sqlr logo and the classic menus (File, Edit, View, Query, Tools, Help). On macOS the same menus live in the system menu bar instead, and the in-window menus fold into a single Menu button, then disappear as the window narrows.
 
-Next is the connection chip, between 96 and 220 pixels wide, tinted with the Connection's color. It shows the Connection name and state, and opens a menu to switch Connection, connect, edit, reconnect or disconnect.
+Next is the connection chip, at least 96 pixels wide and up to 340 for a long name, tinted with the Connection's color. It shows the Connection of the active tab, or without a tab the one selected in the Explorer, with its state, and opens a menu to switch Connection, connect, edit, reconnect or disconnect.
 
 The run controls are Run, Run script and Stop. Stop is shown while something runs and is also reachable with Escape. Transaction controls (commit, rollback, commit mode) sit next to them while a transaction is open, or under a More tools menu when space is short.
 

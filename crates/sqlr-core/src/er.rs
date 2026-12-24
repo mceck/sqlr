@@ -319,6 +319,41 @@ pub fn layout(model: &ErModel, measure: &dyn Fn(&ErTable) -> (f32, f32)) -> ErLa
     ErLayout { positions, sizes }
 }
 
+/// The line of a foreign key between two boxes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ErRoute {
+    /// From the referencing box to the referenced one: out, up or down, and in.
+    pub points: [(f32, f32); 4],
+    /// Which way the line leaves the referencing box: 1 to the right, -1 to the left.
+    pub from_side: f32,
+    /// Which way the referenced box faces the line, like `from_side`.
+    pub to_side: f32,
+}
+
+/// Routes a foreign key between the boxes `a` (referencing) and `b` (referenced), each
+/// `(x, y, width, height)`, joining them at the heights `ya` and `yb`: normally those of
+/// the two columns. The vertical part runs in the free space beside the box on the right,
+/// so it does not pass behind a table that sits between the two.
+pub fn route(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32), ya: f32, yb: f32) -> ErRoute {
+    let (a_right, b_right) = (a.0 + a.2, b.0 + b.2);
+    let (x1, x2, mid, from_side, to_side) = if a_right <= b.0 {
+        let gap = ((b.0 - a_right) / 2.0).min(LAYER_GAP / 2.0);
+        (a_right, b.0, b.0 - gap, 1.0, -1.0)
+    } else if b_right <= a.0 {
+        let gap = ((a.0 - b_right) / 2.0).min(LAYER_GAP / 2.0);
+        (a.0, b_right, a.0 - gap, -1.0, 1.0)
+    } else {
+        // One above the other: the line goes around their right side.
+        let mid = a_right.max(b_right) + LAYER_GAP / 4.0;
+        (a_right, b_right, mid, 1.0, 1.0)
+    };
+    ErRoute {
+        points: [(x1, ya), (mid, ya), (mid, yb), (x2, yb)],
+        from_side,
+        to_side,
+    }
+}
+
 /// Colors of the SVG export, as `#rrggbb`.
 #[derive(Clone, Debug)]
 pub struct ErColors {
@@ -390,36 +425,47 @@ pub fn to_svg(model: &ErModel, layout: &ErLayout, colors: &ErColors) -> String {
             continue;
         };
         let (sa, sb) = (layout.sizes[e.from], layout.sizes[e.to]);
-        let (x1, y1, x2, y2);
         if e.from == e.to {
             // A self reference loops out of the right edge.
-            x1 = a.0 + sa.0;
-            y1 = a.1 + HEADER / 2.0;
+            let x1 = a.0 + sa.0;
+            let y1 = a.1 + HEADER / 2.0;
             svg.push_str(&format!(
                 "<path d=\"M {x1} {y1} h 20 v 24 h -20\" fill=\"none\" stroke=\"{}\"/>\n",
                 colors.edge
             ));
             continue;
         }
-        if a.0 <= b.0 {
-            (x1, x2) = (a.0 + sa.0, b.0);
-        } else {
-            (x1, x2) = (a.0, b.0 + sb.0);
-        }
-        y1 = a.1 + sa.1 / 2.0;
-        y2 = b.1 + sb.1 / 2.0;
-        let mid = (x1 + x2) / 2.0;
+        // The line joins the two columns.
+        let row = |table: usize, column: Option<&String>, top: f32, height: f32| {
+            let at = column.and_then(|c| {
+                let columns = &model.tables.get(table)?.columns;
+                columns.iter().position(|k| k.name == *c)
+            });
+            at.map_or(top + height / 2.0, |k| {
+                top + (HEADER + LINE * (k as f32 + 0.5)).min(height)
+            })
+        };
+        let ends = e.columns.first();
+        let route = route(
+            (a.0, a.1, sa.0, sa.1),
+            (b.0, b.1, sb.0, sb.1),
+            row(e.from, ends.map(|c| &c.0), a.1, sa.1),
+            row(e.to, ends.map(|c| &c.1), b.1, sb.1),
+        );
+        let [(x1, y1), (mid, _), (_, y2), (x2, _)] = route.points;
         svg.push_str(&format!(
             "<path d=\"M {x1} {y1} H {mid} V {y2} H {x2}\" fill=\"none\" stroke=\"{}\"/>\n",
             colors.edge
         ));
         // The crow's foot sits at the referencing table unless the key is unique.
         if !e.unique {
-            let dir = if x2 > x1 { 1.0 } else { -1.0 };
+            let dir = route.from_side;
             svg.push_str(&format!(
-                "<path d=\"M {x1} {y1} l {} -6 M {x1} {y1} l {} 6\" stroke=\"{}\"/>\n",
-                dir * 10.0,
-                dir * 10.0,
+                "<path d=\"M {} {y1} L {x1} {} M {} {y1} L {x1} {}\" stroke=\"{}\"/>\n",
+                x1 + dir * 10.0,
+                y1 - 6.0,
+                x1 + dir * 10.0,
+                y1 + 6.0,
                 colors.edge
             ));
         }
@@ -600,6 +646,47 @@ mod tests {
         // The self reference is drawn as a loop.
         let svg = to_svg(&model, &l, &ErColors::default());
         assert!(svg.contains("h 20 v 24 h -20"), "{svg}");
+    }
+
+    #[test]
+    fn a_line_joins_the_columns_and_passes_beside_the_table_between() {
+        // c references a (column c1 → c0), b sits between them.
+        let model = ErModel {
+            tables: ["a", "b", "c"].map(|n| table(n, 3)).to_vec(),
+            edges: vec![edge(2, 0), edge(2, 1), edge(1, 0)],
+        };
+        let l = layout(&model, &measure);
+        let rect = |i: usize| {
+            (
+                l.positions[i].0,
+                l.positions[i].1,
+                l.sizes[i].0,
+                l.sizes[i].1,
+            )
+        };
+        let r = route(rect(2), rect(0), 50.0, 30.0);
+        let mid = r.points[1].0;
+        let b = rect(1);
+        assert!(mid > b.0 + b.2 && mid < rect(2).0, "{r:?} against {b:?}");
+        assert_eq!((r.points[0].1, r.points[3].1), (50.0, 30.0));
+        // Boxes one above the other: the line goes around, not through them.
+        let r = route(
+            (0.0, 0.0, 100.0, 50.0),
+            (0.0, 90.0, 140.0, 50.0),
+            20.0,
+            100.0,
+        );
+        assert!(r.points[1].0 > 140.0, "{r:?}");
+        assert_eq!((r.from_side, r.to_side), (1.0, 1.0));
+        // In the picture, the line starts at the row of c1 and ends at the row of c0.
+        let svg = to_svg(&model, &l, &ErColors::default());
+        let start = l.positions[2].1 + 26.0 + 18.0 * 1.5;
+        let end = l.positions[0].1 + 26.0 + 18.0 * 0.5;
+        assert!(
+            svg.contains(&format!("{} {start} H ", l.positions[2].0))
+                && svg.contains(&format!("V {end} H")),
+            "{svg}"
+        );
     }
 
     #[test]

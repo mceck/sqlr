@@ -3,7 +3,7 @@
 //! hundreds of tables stays smooth.
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
-use sqlr_core::{ErEdge, ErLayout, ErModel, ErTable};
+use sqlr_core::{ErEdge, ErLayout, ErModel, ErTable, er_route};
 
 use crate::theme::{self, Spacing};
 
@@ -48,6 +48,14 @@ fn visible_columns(t: &ErTable, mode: ColumnsShown) -> Vec<usize> {
             .collect(),
         ColumnsShown::All => (0..t.columns.len().min(COLLAPSE_AFTER)).collect(),
     }
+}
+
+/// The height of `column`'s row in its box, or `None` when the box does not list it.
+fn column_y(t: &ErTable, mode: ColumnsShown, column: &str) -> Option<f32> {
+    let row = visible_columns(t, mode)
+        .iter()
+        .position(|&i| t.columns[i].name == column)?;
+    Some(HEADER + LINE * (row as f32 + 0.5) + 3.0)
 }
 
 /// Pan, zoom and selection of one diagram.
@@ -227,7 +235,18 @@ pub fn er_canvas(
             continue;
         }
         view.painted_edges += 1;
-        paint_edge(&painter, e, a, b, &to_screen, zoom, stroke);
+        let ends = e.columns.first();
+        let row = |table: usize, r: Rect, column: Option<&String>| {
+            model
+                .tables
+                .get(table)
+                .zip(column)
+                .and_then(|(t, c)| column_y(t, view.columns, c))
+                .map_or(r.center().y, |y| (r.min.y + y).min(r.max.y))
+        };
+        let ya = row(e.from, a, ends.map(|c| &c.0));
+        let yb = row(e.to, b, ends.map(|c| &c.1));
+        paint_edge(&painter, e, (a, ya), (b, yb), &to_screen, zoom, stroke);
     }
     view.painted = 0;
     let detail = zoom >= 0.45;
@@ -318,8 +337,8 @@ pub fn er_canvas(
 fn paint_edge(
     painter: &egui::Painter,
     e: &ErEdge,
-    a: Rect,
-    b: Rect,
+    (a, ya): (Rect, f32),
+    (b, yb): (Rect, f32),
     to_screen: &dyn Fn(f32, f32) -> Pos2,
     zoom: f32,
     stroke: Stroke,
@@ -333,23 +352,13 @@ fn paint_edge(
         painter.line_segment([start + out + down, start + down], stroke);
         return;
     }
-    let (x1, x2) = if a.min.x <= b.min.x {
-        (a.max.x, b.min.x)
-    } else {
-        (a.min.x, b.max.x)
-    };
-    let (y1, y2) = (a.center().y, b.center().y);
-    let mid = (x1 + x2) / 2.0;
-    let pts = [
-        to_screen(x1, y1),
-        to_screen(mid, y1),
-        to_screen(mid, y2),
-        to_screen(x2, y2),
-    ];
+    let sides = |r: Rect| (r.min.x, r.min.y, r.width(), r.height());
+    let route = er_route(sides(a), sides(b), ya, yb);
+    let pts = route.points.map(|(x, y)| to_screen(x, y));
     for w in pts.windows(2) {
         painter.line_segment([w[0], w[1]], stroke);
     }
-    let dir = if x2 > x1 { 1.0 } else { -1.0 };
+    let dir = route.from_side;
     // The referencing side: a crow's foot (many) whose prongs open onto the table, or a
     // single bar when the key is unique (one).
     let edge = pts[0];
@@ -367,7 +376,7 @@ fn paint_edge(
     }
     // The referenced side: one row, a bar across the line.
     let end = pts[3];
-    let bar = end - vec2(dir * 6.0 * zoom, 0.0);
+    let bar = end + vec2(route.to_side * 6.0 * zoom, 0.0);
     painter.line_segment(
         [bar + vec2(0.0, -6.0 * zoom), bar + vec2(0.0, 6.0 * zoom)],
         stroke,

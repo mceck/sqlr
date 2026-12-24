@@ -329,6 +329,28 @@ fn toggle_comment_does_nothing_in_a_redis_console() {
 }
 
 #[test]
+fn find_bar_counts_the_matches_and_closes_with_its_button() {
+    let mut h = harness("x abc y abc");
+    click_pos(&mut h, p(0, 0), Modifiers::NONE);
+    key(&mut h, Modifiers::COMMAND, Key::F);
+    h.get_by_role_and_label(Role::TextInput, "Find")
+        .type_text("abc");
+    h.run_steps(2);
+    h.get_by_label("2 matches");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    h.get_by_label("1 of 2");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    h.get_by_label("2 of 2");
+    h.get_by_role_and_label(Role::TextInput, "Find")
+        .type_text("zz");
+    h.run_steps(2);
+    h.get_by_label("No results");
+    h.get_by_label("Close find").click();
+    h.run_steps(2);
+    assert!(h.query_by_label("Match case").is_none());
+}
+
+#[test]
 fn find_bar_next_and_replace_all() {
     let mut h = harness("x abc y abc");
     click_pos(&mut h, p(0, 0), Modifiers::NONE);
@@ -381,18 +403,19 @@ fn marker_maps_char_offset_after_emoji() {
 
 #[test]
 fn markers_shift_and_drop() {
-    let mut h = harness("select frm");
+    let mut h = harness("a\nselect frm");
     h.state_mut().0.set_markers(vec![Marker {
-        at: 7,
+        at: 9,
         message: "boom".into(),
     }]);
     h.run_steps(2);
     click_pos(&mut h, p(0, 0), Modifiers::NONE);
     type_text(&mut h, "x");
-    assert_eq!(h.state().0.markers()[0].at, 8);
-    assert_eq!(h.state().0.last_marker_spans(), vec![8..11]);
-    click_pos(&mut h, p(0, 9), Modifiers::NONE);
-    type_text(&mut h, "y");
+    assert_eq!(h.state().0.markers()[0].at, 10);
+    assert_eq!(h.state().0.last_marker_spans(), vec![10..13]);
+    // Any change of the failing line makes the message stale: here it is commented out.
+    click_pos(&mut h, p(1, 0), Modifiers::NONE);
+    type_text(&mut h, "--");
     assert!(h.state().0.markers().is_empty());
 }
 

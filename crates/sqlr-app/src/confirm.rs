@@ -148,10 +148,11 @@ pub(crate) struct ConfirmSpec<'a> {
     pub icon: &'a str,
     /// Names the action and its object ("Delete connection", "Run on Northwind").
     pub title: &'a str,
-    /// The destructive button, in the error color.
+    /// The confirming button, in the error color unless [`ConfirmSpec::harmless`].
     pub confirm: &'a str,
     pub dismiss: &'a str,
     pub width: f32,
+    pub danger: bool,
 }
 
 impl<'a> ConfirmSpec<'a> {
@@ -163,7 +164,14 @@ impl<'a> ConfirmSpec<'a> {
             confirm,
             dismiss: "Cancel",
             width: 460.0,
+            danger: true,
         }
+    }
+
+    /// For an action that only adds: nothing in the error color.
+    pub fn harmless(mut self) -> Self {
+        self.danger = false;
+        self
     }
 
     pub fn dismiss(mut self, dismiss: &'a str) -> Self {
@@ -187,19 +195,25 @@ pub(crate) fn confirm_modal(
     body: impl FnOnce(&mut egui::Ui),
     extra: impl FnOnce(&mut theme::DialogFooter),
 ) -> Option<bool> {
-    let response = theme::Dialog::new(spec.id, spec.icon, spec.title)
+    let mut dialog = theme::Dialog::new(spec.id, spec.icon, spec.title)
         .width(spec.width)
-        .danger()
-        .dismiss_on_backdrop()
-        .show(ctx, |d| {
-            d.body(body);
-            d.footer(|f| {
-                let confirmed = f.danger(spec.confirm, None);
-                f.cancel_as(spec.dismiss);
-                extra(f);
-                confirmed
-            })
-        });
+        .dismiss_on_backdrop();
+    if spec.danger {
+        dialog = dialog.danger();
+    }
+    let response = dialog.show(ctx, |d| {
+        d.body(body);
+        d.footer(|f| {
+            let confirmed = if spec.danger {
+                f.danger(spec.confirm, None)
+            } else {
+                f.primary(spec.confirm, None)
+            };
+            f.cancel_as(spec.dismiss);
+            extra(f);
+            confirmed
+        })
+    });
     if response.inner {
         Some(true)
     } else if response.closed {

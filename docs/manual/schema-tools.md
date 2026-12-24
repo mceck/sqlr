@@ -85,7 +85,7 @@ Use a writable test database for generated data.
 
 Generators include sequences, number and date ranges, UUIDs, JSON objects, names, addresses, pattern-based text, constants and choices from a list. **From table** fills a column with values from another table and column; for a real foreign key it starts on the referenced table and key. Values are read from the table's own database when it is not the connection's principal one, and the preview uses stand-in values. Columns with a single-column primary key, unique constraint or unique index start with **Unique** checked.
 
-The same specification and seed reproduce the same generated values. If a uniqueness requirement cannot be satisfied, enlarge the generator's range or reduce the row count. The run reports written and rejected rows and offers **Stop** while running.
+The same specification and seed reproduce the same generated values. A unique sequence continues after the values already in the table. If a uniqueness requirement cannot be satisfied, enlarge the generator's range or reduce the row count. The run reports written and rejected rows and offers **Stop** while running.
 
 ![Test data generator with row count, seed and column generators](images/schema-tools/generate-data.png)
 

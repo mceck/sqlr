@@ -73,8 +73,8 @@ pub use document::*;
 pub use driver::*;
 pub use encode::*;
 pub use er::{
-    ErColors, ErColumn, ErEdge, ErLayout, ErModel, ErTable, layout as er_layout,
-    to_svg as er_to_svg,
+    ErColors, ErColumn, ErEdge, ErLayout, ErModel, ErRoute, ErTable, layout as er_layout,
+    route as er_route, to_svg as er_to_svg,
 };
 pub use error::*;
 pub use es_request::*;

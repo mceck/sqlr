@@ -8,9 +8,10 @@ use egui::{ComboBox, RichText, TextEdit};
 use sqlr_core::{DiffKind, ObjectDiff, ObjectRef};
 use sqlr_engine::{Engine, JobId, JobOutcome, SessionStatus};
 use sqlr_ui::theme::{self, Spacing};
-use sqlr_ui::{diff_tree, text_diff};
+use sqlr_ui::{TreeAction, diff_tree, text_diff};
 
 use crate::app::SqlrApp;
+use crate::data_tools::DataTool;
 use crate::transfer_wizard::ConnChoice;
 
 /// What the dialog asks of the app.
@@ -357,6 +358,18 @@ impl CompareDialog {
 }
 
 impl SqlrApp {
+    /// "Compare schemas…" from the Tools menu or ⌘⇧P: the source is the schema selected in
+    /// the explorer, else the selected connection.
+    pub(crate) fn compare_from_selection(&mut self) {
+        if let Ok((_, TreeAction::ErDiagram { conn, node })) = self.data_tool(DataTool::ErDiagram) {
+            let (database, schema) = self.schema_target(&conn, &node);
+            self.open_compare(Some(&conn), database, Some(schema));
+            return;
+        }
+        let selected = self.tree.selected.as_ref().map(|(conn, _)| conn.clone());
+        self.open_compare(selected.as_deref(), None, None);
+    }
+
     /// "Compare with…" on a schema or database node, or ⌘⇧P "Compare schemas…".
     pub(crate) fn open_compare(
         &mut self,
@@ -365,11 +378,8 @@ impl SqlrApp {
         schema: Option<String>,
     ) {
         let conns = self.wizard_connections();
-        if conns.len() < 2 && conn.is_none() {
-            self.notify_as(
-                sqlr_ui::ToastKind::Info,
-                "Compare needs a connection to start from",
-            );
+        if conns.is_empty() {
+            self.notify_as(sqlr_ui::ToastKind::Info, "Add a connection first");
             return;
         }
         self.compare_dialog = Some(CompareDialog::new(&conns, conn, database, schema));

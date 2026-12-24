@@ -28,6 +28,34 @@ use crate::session::{SessionIo, SessionKey};
 /// Keys read from a referenced table for the generator's foreign keys.
 const FK_POOL: usize = 100_000;
 
+/// A whole number out of a cell: some drivers read exact numbers as text.
+fn whole(value: &Value) -> Option<i64> {
+    match value {
+        Value::Null => None,
+        Value::Int(n) => Some(*n),
+        other => {
+            let text = other.display();
+            let digits = text.split('.').next().unwrap_or_default();
+            digits.parse().ok()
+        }
+    }
+}
+
+/// Where a sequence that starts at `start` goes on once `last` is taken: the next value of
+/// the same series after it, or `None` when it already starts past it.
+fn sequence_after(start: i64, step: i64, last: i64) -> Option<i64> {
+    let taken = if step > 0 {
+        last >= start
+    } else {
+        last <= start
+    };
+    if !taken {
+        return None;
+    }
+    let steps = (i128::from(last) - i128::from(start)) / i128::from(step) + 1;
+    i64::try_from(i128::from(start) + steps * i128::from(step)).ok()
+}
+
 /// Documents in batches, or why reading stopped.
 pub(crate) type DocBatch = Result<Vec<DocValue>, TransferFileError>;
 
@@ -423,38 +451,49 @@ impl Shared {
             if pools.contains_key(&key) {
                 continue;
             }
-            let conn = target_conn.ok_or_else(not_connected)?;
-            let io = self
-                .live_io_or_reopen(conn)
-                .ok_or_else(|| self.absence(&SessionKey::meta(conn)))?;
-            io.connect_finished().await;
             // Introspection names a foreign key's target without its database: it lives in
             // the database of the table being filled, which need not be the connection's own.
             let database = table.database.as_deref().or(spec.table.database.as_deref());
-            let connection = self
-                .session_connection(&SessionKey::meta(conn), &io, database)
+            let values = self
+                .column_values(
+                    target_conn,
+                    database,
+                    table,
+                    |column_sql| column_sql,
+                    column,
+                )
                 .await?;
-            let rel = connection.relational().ok_or_else(|| {
-                DriverError::new(ErrorKind::Unsupported, "this connection does not run SQL")
-            })?;
-            let dialect = rel.dialect();
-            let local = TableRef {
-                database: None,
-                ..table.clone()
-            };
-            let sql = format!(
-                "SELECT {} FROM {} LIMIT {FK_POOL}",
-                dialect.quote_ident(column),
-                dialect.qualified(&local)
-            );
-            let mut values = Vec::new();
-            if let Execution::Rows(mut stream) = rel.execute(&sql).await? {
-                while let Some(chunk) = stream.next_chunk(super::EXPORT_CHUNK).await? {
-                    values.extend((0..chunk.len()).map(|r| Value::from_cell(chunk.cell(r, 0))));
-                }
-                stream.close().await?;
-            }
             pools.insert(key, values);
+        }
+        // A unique sequence that starts inside the values already in the table would repeat
+        // one of them: it goes on after the last.
+        let mut spec = spec.clone();
+        for i in 0..spec.columns.len() {
+            let column = &spec.columns[i];
+            let Generator::Sequence { start, step } = column.generator else {
+                continue;
+            };
+            if !column.unique || step == 0 {
+                continue;
+            }
+            let end = move |c: String| {
+                if step > 0 {
+                    format!("MAX({c})")
+                } else {
+                    format!("MIN({c})")
+                }
+            };
+            let database = spec.table.database.as_deref();
+            let last = self
+                .column_values(target_conn, database, &spec.table, end, &column.column)
+                .await?;
+            if let Some(start) = last
+                .first()
+                .and_then(whole)
+                .and_then(|last| sequence_after(start, step, last))
+            {
+                spec.columns[i].generator = Generator::Sequence { start, step };
+            }
         }
         // Columns the database fills (`Default`) are not written.
         let keep: Vec<usize> = (0..spec.columns.len())
@@ -471,7 +510,7 @@ impl Shared {
                 )
             })
             .collect();
-        let mut generator = RowGenerator::new(spec, pools);
+        let mut generator = RowGenerator::new(&spec, pools);
         let (tx, rx) = mpsc::channel(2);
         tokio::task::spawn_blocking(move || {
             let mut line = 0u64;
@@ -502,6 +541,51 @@ impl Shared {
             reader: rx,
             typed_text: false,
         })
+    }
+
+    /// Up to [`FK_POOL`] values of `column` in `table` (of `database`), read on the target's
+    /// explorer session; `wrap` turns the quoted column into the expression to select.
+    async fn column_values(
+        self: &Arc<Self>,
+        target_conn: Option<&str>,
+        database: Option<&str>,
+        table: &TableRef,
+        wrap: impl FnOnce(String) -> String,
+        column: &str,
+    ) -> Result<Vec<Value>, DriverError> {
+        let conn = target_conn.ok_or_else(not_connected)?;
+        let io = self
+            .live_io_or_reopen(conn)
+            .ok_or_else(|| self.absence(&SessionKey::meta(conn)))?;
+        io.connect_finished().await;
+        let connection = self
+            .session_connection(&SessionKey::meta(conn), &io, database)
+            .await?;
+        let rel = connection.relational().ok_or_else(|| {
+            DriverError::new(ErrorKind::Unsupported, "this connection does not run SQL")
+        })?;
+        let dialect = rel.dialect();
+        let local = TableRef {
+            database: None,
+            ..table.clone()
+        };
+        let sql = format!(
+            "SELECT {} FROM {}",
+            wrap(dialect.quote_ident(column)),
+            dialect.qualified(&local)
+        );
+        let mut values = Vec::new();
+        if let Execution::Rows(mut stream) = rel.execute(&sql).await? {
+            // Not every database has `LIMIT`: reading stops instead.
+            while values.len() < FK_POOL
+                && let Some(chunk) = stream.next_chunk(super::EXPORT_CHUNK).await?
+            {
+                values.extend((0..chunk.len()).map(|r| Value::from_cell(chunk.cell(r, 0))));
+            }
+            values.truncate(FK_POOL);
+            stream.close().await?;
+        }
+        Ok(values)
     }
 
     /// The driver id (`postgres`, `mysql`, `sqlite`…) of a connection.

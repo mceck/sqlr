@@ -44,6 +44,7 @@ pub(crate) fn messages_view(
     let palette = theme::palette(ui.ctx());
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = Spacing::S;
+        ui.add_space(Spacing::S);
         let n = messages.len();
         let noun = if n == 1 { "message" } else { "messages" };
         ui.label(RichText::new(format!("{n} {noun}")).color(palette.text_muted));
@@ -59,6 +60,7 @@ pub(crate) fn messages_view(
             for m in &messages[range] {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = Spacing::M;
+                    ui.add_space(0.0);
                     ui.label(
                         RichText::new(clock(m.at_ms))
                             .monospace()

@@ -1,6 +1,8 @@
 //! The Columns sub-tab: a virtualized table of a table's columns (only visible rows are
 //! built, so a thousand columns stay cheap), with add, duplicate, delete and move.
 
+use egui::text::{CCursor, CCursorRange};
+use egui::text_edit::TextEditState;
 use egui::{ComboBox, RichText, TextEdit};
 use sqlr_core::{ColumnDef, ConstraintDef, Identity, ObjectEditing, SqlSyntax, TableDef};
 
@@ -87,6 +89,8 @@ pub(super) fn columns_tab(
             table.columns.insert(at, column);
             *selected = Some(at);
             *scroll_to = Some(at);
+            // The next thing to type is its name.
+            ui.data_mut(|d| d.insert_temp(name_focus_id(), at));
         }
         let has = selected.is_some();
         if icons::short_button(ui, has, icons::DUPLICATE, None, "Duplicate", "Duplicate").clicked()
@@ -97,6 +101,7 @@ pub(super) fn columns_tab(
             copy.identity = None;
             table.columns.insert(i + 1, copy);
             *selected = Some(i + 1);
+            ui.data_mut(|d| d.insert_temp(name_focus_id(), i + 1));
         }
         if icons::delete_button(ui, has, "Delete").clicked()
             && let Some(i) = *selected
@@ -232,6 +237,11 @@ pub(super) fn columns_tab(
     }
 }
 
+/// Where the row whose name field takes the focus is kept until that row is drawn.
+fn name_focus_id() -> egui::Id {
+    egui::Id::new("object_columns_name_focus")
+}
+
 /// A fixed-width, vertically centered cell, so header and rows line up.
 fn cell(ui: &mut egui::Ui, width: f32, height: f32, add: impl FnOnce(&mut egui::Ui)) {
     // The cell takes exactly `width`, whatever its content measures, so columns never drift.
@@ -357,6 +367,17 @@ fn column_row(
             name = name.text_color(p.error);
         }
         let response = crate::text_menu::text_edit(ui, name);
+        if ui.data(|d| d.get_temp::<usize>(name_focus_id())) == Some(i) {
+            ui.data_mut(|d| d.remove::<usize>(name_focus_id()));
+            response.request_focus();
+            // Typing replaces the proposed name.
+            let mut state = TextEditState::load(ui.ctx(), response.id).unwrap_or_default();
+            state.cursor.set_char_range(Some(CCursorRange::two(
+                CCursor::new(0),
+                CCursor::new(c.name.chars().count()),
+            )));
+            state.store(ui.ctx(), response.id);
+        }
         if response.gained_focus() {
             *selected = Some(i);
         }

@@ -521,7 +521,7 @@ impl SqlrApp {
                         AppCommand::NewTabOnConnection,
                     ),
                     command("Go to a table or view…", "", AppCommand::OpenObject),
-                    command("New connection", "", AppCommand::NewConnection),
+                    command("New connection…", "", AppCommand::NewConnection),
                     command("Import connections…", "", AppCommand::ImportConnections),
                     command("Export connections…", "", AppCommand::ExportConnections),
                     command("Settings…", "", AppCommand::Settings),
@@ -794,7 +794,7 @@ impl SqlrApp {
             AppCommand::DriverManager => self.open_driver_manager(),
             AppCommand::TransferData => self.open_transfer_wizard(None),
             AppCommand::ShowOperations => self.show_operations = true,
-            AppCommand::CompareSchemas => self.open_compare(None, None, None),
+            AppCommand::CompareSchemas => self.compare_from_selection(),
             AppCommand::DataTool(tool) => match self.data_tool(tool) {
                 Ok((_, action)) => self.tree_action(ctx, action),
                 Err(why) => self.notify_as(ToastKind::Info, why),

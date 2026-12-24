@@ -42,7 +42,7 @@ flowchart LR
 
 ### Running statements
 
-⌘↵ runs the statement at the caret or the selection; ⇧⌘↵ runs the script (see [Query editor](query-editor.md) for how statements are found). A tab without a Connection asks the user to choose one. A run first passes the confirmations below, then connects when needed (asking for unsaved secrets first), then replaces the tab's previous run: its Results are closed and their memory freed.
+⌘↵ runs the statement at the caret or the selection; ⇧⌘↵ runs the script (see [Query editor](query-editor.md) for how statements are found). A tab without a Connection opens the connection chip's list, so the user chooses one and runs again. A run first passes the confirmations below, then connects when needed (asking for unsaved secrets first), then replaces the tab's previous run: its Results are closed and their memory freed.
 
 For each statement the engine:
 
@@ -63,8 +63,9 @@ Document and key-value statements run through their Families' own paths with the
 
 A script is split into statements by the Dialect, then run in order on the tab's Session, each as its own query with its own Result and History entry. Each statement waits for the previous one's first page or outcome, then takes the Session's stream over, so an earlier Result with rows left ends cut short.
 
-- Every statement that returns rows gets its own result tab; every statement writes a line to the Output pane: "Statement `k`: `N` rows · `t` ms", "Statement `k`: `N` rows affected · `t` ms", or "Statement `k`: `<error>`".
+- Every statement that returns rows gets its own result tab; every statement writes a line to the Output pane: "Statement `k`: `N` rows · `t` ms", "Statement `k`: `N` rows affected · `t` ms", or "Statement `k`: `<error>`" followed by the position in the tab ("line 2, column 8"), which moves the caret there when clicked.
 - On error the script **stops** by default ("Script stopped after statement `k`") or **continues**, by the setting `general.stop_script_on_error` (on by default, settable per profile and per Connection).
+- A script with a failed statement ends on its Output pane, whose tab counts the failures ("Output (1 error)"), even when other statements returned rows.
 - Stop cancels the running statement and runs no more ("Script cancelled"). Closing the script closes every Result it produced.
 - The Messages of all statements are gathered in run order. The script is one Operation; it ends Done with or without errors, or Cancelled.
 

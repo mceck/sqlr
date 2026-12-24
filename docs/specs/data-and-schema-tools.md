@@ -27,7 +27,7 @@ These are the tools that work on whole databases rather than on a single result:
 
 ### Where the tools start
 
-The Tools menu and the Palette hold every tool: Data transfer, Compare, Export result, and Import data, Generate data, ER diagram, Dump and Restore. The last five act on the Explorer's selection, as the Explorer's context menus do: Import and Generate on the selected table, the others on the database or schema the selection is in, or on the Connection's own database when the Connection itself is selected. When the selection does not fit, the menu entry is disabled with what to select as its hint; the Palette shows the target or that hint beside the command, and the macOS menu answers with a Toast.
+The Tools menu and the Palette hold every tool: Data transfer, Compare, Export result, and Import data, Generate data, ER diagram, Dump and Restore. Compare starts from the selected schema or Connection. The last five act on the Explorer's selection, as the Explorer's context menus do: Import and Generate on the selected table, the others on the database or schema the selection is in, or on the Connection's own database when the Connection itself is selected. When the selection does not fit, the menu entry is disabled with what to select as its hint; the Palette shows the target or that hint beside the command, and the macOS menu answers with a Toast.
 
 ### Dump
 
@@ -257,6 +257,8 @@ The generator opens from a table in the Explorer. It reads the table's columns a
 
 The dialog sets the row count, default 100 and up to 100,000,000, and the seed, default 42. Each column row carries its generator and parameters, a NULL ratio in percent, and a unique switch; uniqueness is offered and starts on for a single-column primary key, unique constraint or unique index. A value-from-table generator reads up to 100,000 values of the chosen column once at the start and picks among them; when the table lives in a database other than the connection's own, the values are read from that database.
 
+A unique sequence that starts inside the values already in the table goes on after the highest one (the lowest, for a negative step), so filling a table a second time does not repeat its keys.
+
 A preview of 20 rows shows the result before anything is written; value-from-table generators in the preview use small stand-in values. Insert asks for confirmation and writes through the Data transfer engine in batches of 1,000, then reports rows written and rejected. A failure with unique values after 200 attempts stops with an error saying the domain is too small. The generator is deterministic: the same specification and seed produce the same rows.
 
 ### Schema compare
@@ -293,7 +295,7 @@ ER diagrams are described next; the ER model is built from the same snapshots.
 
 ### ER diagrams
 
-An ER diagram opens from a schema in the Explorer, the Tools menu or the Palette. The source snapshot is read in a Job, and the diagram shows every table of the schema as a box of column names and types, with the primary key and foreign keys marked. A foreign key draws an edge from the referencing column to the referenced column with a crow's foot at the many end, a single stroke when the referencing column is unique, and a loop for a table that references itself.
+An ER diagram opens from a schema in the Explorer, the Tools menu or the Palette. The source snapshot is read in a Job, and the diagram shows every table of the schema as a box of column names and types, with the primary key and foreign keys marked. A foreign key draws an edge from the referencing column to the referenced column with a crow's foot at the many end, a single stroke when the referencing column is unique, and a loop for a table that references itself. The edge joins the rows of the two columns, and its vertical part runs in the free space beside the box on the right instead of behind a table that sits between the two; boxes one above the other are joined around their right side. The exported SVG draws the same lines.
 
 The layout is layered from the foreign-key graph: tables are placed in layers so that a referenced table sits before its referencing tables, sibling order is settled over four barycenter passes, cycles are broken by reversing the edge to the later-named table, and the result is deterministic. Table order within a layer is alphabetical before the passes.
 

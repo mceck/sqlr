@@ -20,7 +20,7 @@ A new tab opens either blank without a Connection, or bound to the Connection an
 
 - **Connection binding.** The tab's statements run on that Connection's Editor session, and its icon takes the Connection's color. A tab can be pointed at another Connection; its database binding is dropped, its editor switches to the new Connection's syntax, and a tab whose Session has an open transaction refuses the switch until the transaction ends. A tab that shows a Redis browser or a document result stays on the Connection it was opened on. A SQL tab pointed at a document or key-value Connection is refused with a notice ("`<name>` does not run SQL: open it from the explorer").
 - **Database binding.** A tab can target a server database other than the Connection's own. The breadcrumb's database segment lists the databases the Connection's root exposes and opens a menu; choosing one rebinds the tab. Changing the database is blocked while the tab's query is running or a transaction is open on its Session ("Finish the query or transaction before changing database."). The same database that the Connection's session already uses counts as no binding.
-- **What the tab shows.** The tab button carries a stripe in the Connection profile's color, a database icon in the Connection's color (or its profile's), and the title, underlined by the accent when active. Above the editor a breadcrumb reads `connection › database › title`, with the run shortcut on the right ("`⌘↵` to run"); clicking the connection segment reveals and selects the Connection in the explorer. The editor sits above the run's results in a vertical split that starts in favor of the results and can be dragged.
+- **What the tab shows.** The tab button carries a stripe in the Connection profile's color, a database icon in the Connection's color (or its profile's), and the title, underlined by the accent when active. Above the editor a breadcrumb reads `connection › database › title`, with the run shortcut on the right ("`⌘↵` to run"); clicking the connection segment reveals and selects the Connection in the explorer. A right-click in the editor offers Run statement and Run script with their shortcuts, then Cut, Copy (when text is selected), Paste and Select all. The editor sits above the run's results in a vertical split that starts in favor of the results and can be dragged.
 - **Dirty state.** The tab records that its text changed since it opened, including edits made through the MCP server, and exposes that state to Agent tools.
 - **Closing** a tab closes its Editor session, asking first when a changed JSON document or a Changeset would be lost; see [Query execution](query-execution.md) for transactions and session close rules.
 
@@ -72,7 +72,7 @@ A new tab opens either blank without a Connection, or bound to the Connection an
 ### Find and replace
 
 - ⌘F opens the find bar over the top right of the editor; ⌥⌘F opens it with the replace row. A one-line selection prefills the needle.
-- The bar offers Match case and Whole word, Previous and Next, and Replace and Replace all. ↵ goes to the next match, ⇧↵ to the previous; Esc closes the bar.
+- The bar offers Match case and Whole word, Previous and Next, how many matches there are, which one is selected ("1 of 2") or "No results", Replace and Replace all, and a close button. Buffers over 2 MB are not counted. ↵ goes to the next match, ⇧↵ to the previous; Esc closes the bar.
 - Find scans line by line from the caret's position, wraps around the document and never matches across a line break. Replacement and replace-all are one undo group; replace all reports the number of matches.
 - Matches are highlighted in the editor while the bar is open.
 
@@ -101,7 +101,7 @@ A subtle background marks the statement holding the primary caret. The tint neve
 
 ### Error underlines
 
-A syntax error with a position becomes a marker: the token at that buffer position is underlined and hovering shows the message. Markers move or drop as the text is edited. An error in a script marks the statement that failed, using the line and column the server reported. An edit applied by an Agent is marked the same way.
+A syntax error with a position becomes a marker: the token at that buffer position is underlined and hovering shows the message. A marker moves with its line and disappears as soon as that line's text changes, because what it said may no longer hold. An error in a script marks the statement that failed, using the line and column the server reported. An edit applied by an Agent is marked the same way.
 
 ### Autocomplete
 

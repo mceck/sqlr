@@ -403,11 +403,22 @@ fn panel_text(meta: &ColumnMeta, cell: Cell<'_>) -> String {
         (DisplayHint::Json, Cell::Text(raw)) if raw.len() <= PRETTY_MAX => {
             sqlr_core::pretty_json(raw).unwrap_or_else(|| raw.to_string())
         }
+        // JSON is often kept in a plain text column: an object or a list reads better laid out.
+        (_, Cell::Text(raw)) if looks_like_json(raw) => {
+            sqlr_core::pretty_json(raw).unwrap_or_else(|| raw.to_string())
+        }
         (DisplayHint::Xml, Cell::Text(raw)) if raw.len() <= PRETTY_MAX => {
             pretty_xml(raw).unwrap_or_else(|| raw.to_string())
         }
         _ => cell.to_string(),
     }
+}
+
+/// A JSON object or list, by its brackets.
+fn looks_like_json(raw: &str) -> bool {
+    let t = raw.trim();
+    raw.len() <= PRETTY_MAX
+        && ((t.starts_with('{') && t.ends_with('}')) || (t.starts_with('[') && t.ends_with(']')))
 }
 
 /// `N bytes`, then lines of `offset  16 hex bytes  |ASCII|`.
@@ -614,7 +625,16 @@ mod tests {
         assert_eq!(panel_text(&m, Cell::Text("{oops")), "{oops");
         assert_eq!(
             panel_text(&meta(DisplayHint::Plain), Cell::Text(r#"{"a":1}"#)),
-            r#"{"a":1}"#
+            "{\n  \"a\": 1\n}",
+            "JSON kept in a text column"
+        );
+        assert_eq!(
+            panel_text(&meta(DisplayHint::Plain), Cell::Text("[draft] call back")),
+            "[draft] call back"
+        );
+        assert_eq!(
+            panel_text(&meta(DisplayHint::Plain), Cell::Text("[1, 2")),
+            "[1, 2"
         );
         assert_eq!(panel_text(&m, Cell::Null), "NULL");
     }

@@ -119,6 +119,8 @@ pub struct GridState {
     sort_repaint: Option<egui::Context>,
     editor: Option<CellEditor>,
     actions: Vec<GridAction>,
+    /// The column whose header the open context menu belongs to.
+    menu_header: Option<usize>,
     /// Give the keyboard back to the grid on the next frame.
     refocus: bool,
 }
@@ -842,6 +844,11 @@ pub fn result_grid(
 /// A context-menu choice, applied once the menu is drawn.
 #[derive(Clone, Copy)]
 enum MenuChoice {
+    /// The order of one column, or no order at all.
+    Sort(Option<(usize, bool)>),
+    CopyName(usize),
+    SelectColumn(usize),
+    FitColumn(usize),
     Undo,
     Redo,
     CopyAll,
@@ -1042,7 +1049,10 @@ pub fn data_grid(ui: &mut egui::Ui, state: &mut GridState, input: &GridInput<'_>
 
         let mut choice = None;
         theme::context_menu(&response, |ui| {
-            choice = context_menu(ui, state, input.dialect.is_some() || input.table.is_some())
+            choice = match state.menu_header.filter(|c| *c < columns.len()) {
+                Some(col) => header_menu(ui, state, col),
+                None => context_menu(ui, state, input.dialect.is_some() || input.table.is_some()),
+            }
         });
         if let Some(choice) = choice {
             apply_menu(ui, state, input, choice);
@@ -1103,13 +1113,8 @@ fn resize_columns(
         if handle.drag_stopped() {
             state.resizing = None;
         }
-        if handle.double_clicked_by(egui::PointerButton::Primary)
-            && let Some(layout) = &mut state.layout
-        {
-            let sampled = rows.row_count().min(AUTOFIT_ROWS);
-            let width = fit_width(rows, col, sampled, glyph_width, formats)
-                .clamp(MIN_COL_WIDTH, AUTOFIT_MAX_WIDTH);
-            layout.resize(col, width);
+        if handle.double_clicked_by(egui::PointerButton::Primary) {
+            state.fit_column(rows, col, glyph_width, formats);
         }
     }
     active
@@ -1183,13 +1188,7 @@ fn pointer(
             }
             Hit::Header(c) => {
                 let next = sort::cycle(&state.sort, c);
-                if input.more_available && !state.fixed_rows {
-                    // The loaded rows are only a page: the whole order belongs to the query.
-                    state.actions.push(GridAction::SortOnServer(next));
-                } else {
-                    state.sort = next.clone();
-                    state.actions.push(GridAction::Sort(next));
-                }
+                state.sort_by(next, input);
                 return false;
             }
             Hit::Corner => {
@@ -1205,6 +1204,10 @@ fn pointer(
         return state.select(next);
     }
     if response.secondary_clicked() {
+        state.menu_header = match hit {
+            Hit::Header(c) => Some(c),
+            _ => None,
+        };
         let (r, c, whole_row) = match hit {
             Hit::Cell(r, c) => (r, c, false),
             Hit::Gutter(r) => (r, 0, true),
@@ -1767,6 +1770,84 @@ fn copy_format_icon(format: CopyFormat) -> &'static str {
     }
 }
 
+impl GridState {
+    /// Orders the rows: here when they are all loaded, else on the server.
+    fn sort_by(&mut self, order: Vec<(usize, bool)>, input: &GridInput<'_>) {
+        if input.more_available && !self.fixed_rows {
+            // The loaded rows are only a page: the whole order belongs to the query.
+            self.actions.push(GridAction::SortOnServer(order));
+        } else {
+            self.sort = order.clone();
+            self.actions.push(GridAction::Sort(order));
+        }
+    }
+
+    /// Makes column `col` as wide as its header and loaded values need.
+    fn fit_column(
+        &mut self,
+        rows: &RowBuffer,
+        col: usize,
+        glyph_width: f32,
+        formats: Option<&DataFormats>,
+    ) {
+        if let Some(layout) = &mut self.layout {
+            let sampled = rows.row_count().min(AUTOFIT_ROWS);
+            let width = fit_width(rows, col, sampled, glyph_width, formats)
+                .clamp(MIN_COL_WIDTH, AUTOFIT_MAX_WIDTH);
+            layout.resize(col, width);
+        }
+    }
+
+    /// Whether a selected cell has a pending edit.
+    fn selection_has_edits(&self) -> bool {
+        let Some(edits) = &self.edits else {
+            return false;
+        };
+        if edits.is_empty() {
+            return false;
+        }
+        let cols = self.selected_cols();
+        self.selected_view_rows().into_iter().any(|view| {
+            self.source(view).is_some_and(|source| {
+                edits.row_state(source) != RowState::Clean
+                    && cols.iter().any(|&col| self.is_selected(view, col))
+            })
+        })
+    }
+}
+
+/// The context menu of a column's header; returns the item clicked.
+fn header_menu(ui: &mut egui::Ui, state: &GridState, col: usize) -> Option<MenuChoice> {
+    let mut choice = None;
+    let order = state.sort.iter().find(|(c, _)| *c == col).map(|(_, d)| *d);
+    for (label, desc) in [("Sort ascending", false), ("Sort descending", true)] {
+        let item = MenuItem::new(label).checked(order == Some(desc)).ui(ui);
+        if item.clicked() {
+            choice = Some(MenuChoice::Sort(Some((col, desc))));
+            ui.close();
+        }
+    }
+    if MenuItem::new("Clear sort")
+        .enabled(!state.sort.is_empty())
+        .ui(ui)
+        .clicked()
+    {
+        choice = Some(MenuChoice::Sort(None));
+        ui.close();
+    }
+    ui.separator();
+    if menu_item(ui, true, icons::COPY, "Copy name") {
+        choice = Some(MenuChoice::CopyName(col));
+    }
+    if menu_item(ui, true, icons::COLUMN, "Select column") {
+        choice = Some(MenuChoice::SelectColumn(col));
+    }
+    if menu_item(ui, true, icons::TRANSFER, "Fit width to content") {
+        choice = Some(MenuChoice::FitColumn(col));
+    }
+    choice
+}
+
 /// The context menu of the selection; returns the item clicked.
 fn context_menu(ui: &mut egui::Ui, state: &GridState, allow_copy_all: bool) -> Option<MenuChoice> {
     let mut choice = None;
@@ -1848,7 +1929,7 @@ fn context_menu(ui: &mut egui::Ui, state: &GridState, allow_copy_all: bool) -> O
         }
         if menu_item(
             ui,
-            editable && state.selected.is_some(),
+            state.selection_has_edits(),
             icons::ROLLBACK_TO,
             "Revert selected cells",
         ) {
@@ -1914,6 +1995,31 @@ fn apply_menu(ui: &egui::Ui, state: &mut GridState, input: &GridInput<'_>, choic
             state.add_row();
             return;
         }
+        MenuChoice::Sort(order) => {
+            state.sort_by(order.into_iter().collect(), input);
+            return;
+        }
+        MenuChoice::CopyName(col) => {
+            if let Some(meta) = rows.columns().get(col) {
+                ui.ctx().copy_text(meta.name.clone());
+            }
+            return;
+        }
+        MenuChoice::SelectColumn(col) => {
+            if state.view_len() > 0 {
+                state.select(Selection {
+                    anchor: (0, col),
+                    cursor: (state.view_len() - 1, col),
+                });
+            }
+            return;
+        }
+        MenuChoice::FitColumn(col) => {
+            let font = theme::monospace(ui.ctx());
+            let glyph_width = ui.ctx().fonts_mut(|f| f.glyph_width(&font, '0'));
+            state.fit_column(rows, col, glyph_width, data_formats(ui.ctx()).as_deref());
+            return;
+        }
         _ => {}
     }
     let Some((row, col)) = state.selected else {
@@ -1925,7 +2031,11 @@ fn apply_menu(ui: &egui::Ui, state: &mut GridState, input: &GridInput<'_>, choic
         | MenuChoice::CopyAll
         | MenuChoice::Paste
         | MenuChoice::PasteRows
-        | MenuChoice::AddRow => {}
+        | MenuChoice::AddRow
+        | MenuChoice::Sort(_)
+        | MenuChoice::CopyName(_)
+        | MenuChoice::SelectColumn(_)
+        | MenuChoice::FitColumn(_) => {}
         MenuChoice::Copy(format) => copy_selection(ui.ctx(), state, input, format),
         MenuChoice::Edit => {
             let (vr, c) = state.selection.cursor;

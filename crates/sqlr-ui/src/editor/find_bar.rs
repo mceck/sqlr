@@ -1,6 +1,8 @@
 //! The find bar (⌘F) and its replace row (⌥⌘F), drawn over the top right of the editor. It
 //! only collects input; the editor runs the [`FindAction`]s on its model.
 
+use std::ops::Range;
+
 use egui::{Align2, Area, Frame, Id, Key, Order, Rect, TextEdit, pos2};
 
 use crate::editor::find::FindOptions;
@@ -14,6 +16,9 @@ pub(crate) enum FindAction {
     Close,
 }
 
+/// What a list of matches was found for: needle, options and text revision.
+type MatchKey = (String, FindOptions, u64);
+
 #[derive(Default)]
 pub(crate) struct FindBar {
     pub(crate) open: bool,
@@ -21,6 +26,8 @@ pub(crate) struct FindBar {
     pub(crate) needle: String,
     pub(crate) replacement: String,
     pub(crate) opts: FindOptions,
+    /// The matches of the needle in a revision of the text.
+    pub(crate) matches: Option<(MatchKey, Vec<Range<usize>>)>,
     focus_needle: bool,
     /// One of the bar's fields had keyboard focus in the last frame.
     focused: bool,
@@ -43,8 +50,15 @@ impl FindBar {
         self.focused = false;
     }
 
-    /// Shows the bar at the top right of `over`; returns what the user asked for.
-    pub(crate) fn show(&mut self, ctx: &egui::Context, id: Id, over: Rect) -> Vec<FindAction> {
+    /// Shows the bar at the top right of `over`; returns what the user asked for. `matches`
+    /// is the selected match (0 for none) and how many there are, when counted.
+    pub(crate) fn show(
+        &mut self,
+        ctx: &egui::Context,
+        id: Id,
+        over: Rect,
+        matches: Option<(usize, usize)>,
+    ) -> Vec<FindAction> {
         let mut actions = Vec::new();
         if !self.open {
             return actions;
@@ -80,6 +94,40 @@ impl FindBar {
                         }
                         if ui.button("Next").clicked() {
                             actions.push(FindAction::Next);
+                        }
+                        // A fixed width, so the buttons do not move while typing.
+                        let count = match matches {
+                            None => String::new(),
+                            Some((_, 0)) => "No results".to_string(),
+                            Some((0, 1)) => "1 match".to_string(),
+                            Some((0, n)) => format!("{n} matches"),
+                            Some((i, n)) => format!("{i} of {n}"),
+                        };
+                        let palette = crate::theme::palette(ui.ctx());
+                        let none = matches.is_some_and(|(_, n)| n == 0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(84.0, ui.spacing().interact_size.y),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.set_min_width(84.0);
+                                if !count.is_empty() {
+                                    ui.label(egui::RichText::new(count).small().color(if none {
+                                        palette.error
+                                    } else {
+                                        palette.text_muted
+                                    }));
+                                }
+                            },
+                        );
+                        if crate::theme::icons::icon_button(
+                            ui,
+                            crate::theme::icons::CLOSE,
+                            None,
+                            "Close find",
+                        )
+                        .clicked()
+                        {
+                            actions.push(FindAction::Close);
                         }
                     });
                     if self.replace {

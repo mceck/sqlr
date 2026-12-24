@@ -84,7 +84,7 @@ impl NativeMenu {
         let new_tab = MenuItem::new("New query tab", true, Some(cmd(Code::KeyT)));
         let new_tab_on_connection = item("New query tab on the current connection");
         let close_tab = MenuItem::new("Close tab", true, Some(cmd(Code::KeyW)));
-        let new_connection = MenuItem::new("New connection", true, None);
+        let new_connection = MenuItem::new("New connection…", true, None);
         let profiles = MenuItem::new("Connection profiles…", true, None);
         let import_connections = MenuItem::new("Import connections…", true, None);
         let export_connections = MenuItem::new("Export connections…", true, None);
@@ -102,8 +102,6 @@ impl NativeMenu {
                 &PredefinedMenuItem::separator(),
                 &import_connections,
                 &export_connections,
-                &PredefinedMenuItem::separator(),
-                &operations,
             ],
         )?;
 
@@ -166,6 +164,7 @@ impl NativeMenu {
                 &terminal_item,
                 &soft_wrap_item,
                 &PredefinedMenuItem::separator(),
+                &operations,
             ],
         )?;
 

@@ -179,6 +179,39 @@ fn datagen_respects_unique_and_fk() {
 }
 
 #[test]
+fn a_unique_sequence_continues_after_the_rows_already_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(&dir.path().join("t.db"));
+    run(&engine, "CREATE TABLE child (id INTEGER PRIMARY KEY)");
+    let columns = |start, step| {
+        vec![ColumnGen {
+            unique: true,
+            ..col("id", Generator::Sequence { start, step })
+        }]
+    };
+    let written =
+        |start, step| match finished(&engine, engine.transfer(gen_spec(5, columns(start, step)))) {
+            JobOutcome::Imported { written, .. } => written,
+            other => panic!("{other:?}"),
+        };
+    // Empty: as asked. Then after the highest value, keeping the step's grid.
+    assert_eq!(written(1, 1), 5);
+    assert_eq!(written(1, 1), 5);
+    assert_eq!(count(&engine, "SELECT max(id) FROM child"), 10);
+    assert_eq!(written(5, 10), 5);
+    assert_eq!(
+        count(&engine, "SELECT min(id) FROM child WHERE id > 10"),
+        15
+    );
+    // Past what is there: as asked.
+    assert_eq!(written(1000, 1), 5);
+    assert_eq!(count(&engine, "SELECT max(id) FROM child"), 1004);
+    // Downwards, before the lowest value.
+    assert_eq!(written(1, -1), 5);
+    assert_eq!(count(&engine, "SELECT min(id) FROM child"), -4);
+}
+
+#[test]
 fn datagen_null_ratio() {
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(&dir.path().join("t.db"));

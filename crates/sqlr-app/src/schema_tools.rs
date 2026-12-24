@@ -34,6 +34,7 @@ impl SqlrApp {
         }
         let Some(conn) = conn else {
             self.notify_as(ToastKind::Info, "Choose a connection for this tab first");
+            self.choose_connection = true;
             return;
         };
         if !self.explain_supported(&conn) {

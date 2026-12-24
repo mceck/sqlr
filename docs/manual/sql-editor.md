@@ -79,7 +79,7 @@ Starting from a word, ⌘D matches the whole word with the same case, so `id` do
 
 The editor also supports bracket pairing and automatic indentation. Set line numbers and soft wrap in **Editor** preferences. Soft wrap is also available through the command palette.
 
-When the server reports a syntax-error position, sqlr underlines it. Hover or read the error details to see what the database rejected.
+When the server reports a syntax-error position, sqlr underlines it. Hover or read the error details to see what the database rejected. In a script's **Output**, click the line and column to go there. The mark disappears when you change that line.
 
 ![Command palette showing available actions and their shortcuts](images/sql-editor/commands.png)
 

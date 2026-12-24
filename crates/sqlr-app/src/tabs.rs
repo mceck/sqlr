@@ -585,6 +585,7 @@ impl QueryTab {
     /// Turns new server error positions of the run into editor markers.
     fn update_markers(&mut self, engine: &Engine) {
         let mut new = Vec::new();
+        let mut failure = false;
         match &self.run {
             None => return,
             Some(TabRun::Single { q, origin }) => {
@@ -615,6 +616,13 @@ impl QueryTab {
                     return;
                 };
                 let s = script.read();
+                // The first failure brings its message forward: the result of a statement
+                // before it would look like the whole script went well.
+                let failed =
+                    |lines: &[sqlr_engine::OutputLine]| lines.iter().any(|l| l.error.is_some());
+                failure = self.marked < s.output.len()
+                    && failed(&s.output[self.marked..])
+                    && !failed(&s.output[..self.marked]);
                 for line in s.output.iter().skip(self.marked) {
                     if let Some(e) = &line.error
                         && let (Some(pos), Some(origin)) = (e.position, origins.get(line.statement))
@@ -648,6 +656,9 @@ impl QueryTab {
                 }
             }
         }
+        if failure && let Some(TabRun::Script { pane, .. }) = &mut self.run {
+            *pane = ScriptPane::Output;
+        }
         if !new.is_empty() {
             let mut markers = self.editor.markers().to_vec();
             markers.extend(new);
@@ -659,6 +670,19 @@ impl QueryTab {
     /// (0 for a single query), once it has arrived.
     fn error_at(&self, statement: usize) -> Option<(usize, usize)> {
         self.error_at.get(&statement).copied()
+    }
+
+    /// Puts the caret at a 1-based line and column of the editor, and the keyboard there.
+    fn go_to(&mut self, line: usize, column: usize) {
+        let text = self.editor.text();
+        let offset = text
+            .split('\n')
+            .take(line.saturating_sub(1))
+            .map(|l| l.chars().count() + 1)
+            .sum::<usize>()
+            + column.saturating_sub(1);
+        self.editor.set_caret_char(offset);
+        self.editor.request_focus();
     }
 
     /// 1-based line and column of buffer char offset `at`.
@@ -1082,6 +1106,14 @@ fn tab_context_menu(
         ui.close();
     }
     if ui
+        .add_enabled(left || right, egui::Button::new("Close other tabs"))
+        .clicked()
+    {
+        commands.push(TabCommand::CloseTabsLeft(key));
+        commands.push(TabCommand::CloseTabsRight(key));
+        ui.close();
+    }
+    if ui
         .add_enabled(left || right, egui::Button::new("Close all tabs"))
         .clicked()
     {
@@ -1489,10 +1521,11 @@ fn script_view(
         return;
     };
     // Copied out so no script guard is held while a result is drawn (that calls the engine).
-    let (results, running) = {
+    let (results, running, failures) = {
         let s = script.read();
         let results: Vec<(usize, QueryId)> = s.results.clone();
-        (results, s.running)
+        let failures = s.output.iter().filter(|l| l.error.is_some()).count();
+        (results, s.running, failures)
     };
     let muted = theme::palette(ui.ctx()).text_muted;
     let shown = match pane {
@@ -1521,6 +1554,9 @@ fn script_view(
                     } else {
                         format!("Result {}", n + 1)
                     }
+                }
+                ScriptPane::Output if failures > 0 => {
+                    format!("Output ({})", sqlr_core::counted(failures as u64, "error"))
                 }
                 ScriptPane::Output => "Output".to_string(),
                 ScriptPane::Messages => "Messages".to_string(),
@@ -1559,24 +1595,37 @@ fn script_view(
         _ => {
             // Drawing the log calls no engine method, so the guard may be held.
             let s = script.read();
+            let mut go_to = None;
             let row_height = ui.spacing().interact_size.y;
             egui::ScrollArea::vertical()
                 .id_salt(("script_output", tab.key))
                 .auto_shrink(false)
                 .show_rows(ui, row_height, s.output.len(), |ui, range| {
                     for line in &s.output[range] {
-                        if line.error.is_none() {
-                            ui.label(&line.text);
-                            continue;
-                        }
-                        let at = tab.error_at(line.statement);
-                        let text = match at {
-                            Some((l, c)) => format!("{} (at line {l}, column {c})", line.text),
-                            None => line.text.clone(),
-                        };
-                        ui.colored_label(theme::palette(ui.ctx()).error, text);
+                        ui.horizontal(|ui| {
+                            ui.add_space(Spacing::S);
+                            if line.error.is_none() {
+                                ui.label(&line.text);
+                                return;
+                            }
+                            let error = theme::palette(ui.ctx()).error;
+                            icons::paint(ui, icons::FAILED, error);
+                            ui.colored_label(error, &line.text);
+                            if let Some((l, c)) = tab.error_at(line.statement)
+                                && ui
+                                    .link(format!("line {l}, column {c}"))
+                                    .on_hover_text("Go to the error in the editor")
+                                    .clicked()
+                            {
+                                go_to = Some((l, c));
+                            }
+                        });
                     }
                 });
+            drop(s);
+            if let Some((line, column)) = go_to {
+                tab.go_to(line, column);
+            }
         }
     }
 }
@@ -1650,28 +1699,23 @@ fn result_view(
             if action == Some(ErrorAction::Reveal)
                 && let Some((line, column)) = at
             {
-                let text = tab.editor.text();
-                let offset = text
-                    .lines()
-                    .take(line.saturating_sub(1))
-                    .map(|l| l.chars().count() + 1)
-                    .sum::<usize>()
-                    + column.saturating_sub(1);
-                tab.editor.set_caret_char(offset);
-                tab.editor.request_focus();
+                tab.go_to(line, column);
             }
         }
         status => {
             if let Some(n) = r.affected {
-                ui.add_space(Spacing::M);
-                ui.label(format!(
-                    "{} affected · {} ms",
-                    sqlr_core::counted(n, "row"),
-                    r.elapsed.as_millis()
-                ));
+                hint(
+                    ui,
+                    &format!(
+                        "{} affected · {} ms",
+                        sqlr_core::counted(n, "row"),
+                        r.elapsed.as_millis()
+                    ),
+                );
             } else if *status == QueryStatus::Running && r.rows.row_count() == 0 {
                 ui.add_space(Spacing::M);
                 ui.horizontal(|ui| {
+                    ui.add_space(Spacing::M);
                     ui.spinner();
                     ui.label("Running…");
                 });
@@ -2128,7 +2172,10 @@ impl SqlrApp {
             conn = self.default_tab_connection();
             match &conn {
                 Some(id) => self.set_tab_conn(key, Some(id.clone())),
-                None => self.notify_as(ToastKind::Info, "Choose a connection for this tab first"),
+                None => {
+                    self.notify_as(ToastKind::Info, "Choose a connection for this tab first");
+                    self.choose_connection = true;
+                }
             }
         }
         conn
@@ -3028,6 +3075,7 @@ mod tests {
                 .accesskit_node()
                 .is_disabled()
         );
+        h.get_by_label("Close other tabs");
         h.get_by_label("Close tabs to the right").click();
         h.run_steps(2);
         drop(h);

@@ -376,14 +376,9 @@ fn new_connection_dialog_validates() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = harness(&dir);
     assert!(h.query_by_label("Save").is_none());
-    // The explorer's "+" button carries the same label as the menu item.
-    let plus = h.get_by_label("New connection").accesskit_node().id();
     h.get_by_label("File").click();
     h.run_steps(2);
-    h.get_all_by_label("New connection")
-        .find(|n| n.accesskit_node().id() != plus)
-        .expect("File menu has a New connection item")
-        .click();
+    h.get_by_label("New connection…").click();
     h.run_steps(2);
     // The defaults are enough, the name included; an emptied required field is not.
     assert!(!h.get_by_label("Save").accesskit_node().is_disabled());
@@ -2041,6 +2036,54 @@ fn result_without_origins_explains_why_it_is_read_only() {
 }
 
 #[test]
+fn a_script_with_a_failure_brings_its_error_forward() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_script(
+        &dir,
+        FakeScript {
+            fail_matching: Some("boom".into()),
+            ..Default::default()
+        },
+    );
+    open_orders(&mut h);
+    replace_text(&mut h, "select 1; select boom;");
+    press(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter);
+    wait_for_label(&mut h, "Output (1 error)");
+    h.run_steps(3);
+    h.get_by_label_contains("Statement 2:");
+}
+
+#[test]
+fn running_without_a_connection_opens_the_list_to_choose_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (deps, _driver) = deps_with(dir.path(), FakeScript::default());
+    // Two connections: no obvious one to take.
+    let other = ConnectionConfig {
+        id: "c2".into(),
+        name: "other-conn".into(),
+        driver: "fake".into(),
+        group: None,
+        color: None,
+        values: Default::default(),
+        profile: None,
+        save_secrets: true,
+        agent_access: Default::default(),
+    };
+    deps.repo.save(&other, &Secrets::default()).unwrap();
+    let app = SqlrApp::new(deps, &egui::Context::default());
+    let mut h = Harness::builder()
+        .with_size((1400.0, 900.0))
+        .with_step_dt(0.01)
+        .build_ui_state(|ui, app: &mut SqlrApp| app.ui(ui), app);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::T);
+    h.run_steps(2);
+    replace_text(&mut h, "select 1");
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    wait_for_label(&mut h, "New connection…");
+}
+
+#[test]
 fn messages_tab_lists_statements() {
     let dir = tempfile::tempdir().unwrap();
     let (mut h, _driver) = harness_with_driver(&dir);
@@ -2284,13 +2327,9 @@ fn render_config_screens(out: &std::path::Path, theme: ThemePref, suffix: &str) 
     h.get_by_label("Cancel").click();
     h.run_steps(3);
 
-    let plus = h.get_by_label("New connection").accesskit_node().id();
     h.get_by_label("File").click();
     h.run_steps(2);
-    h.get_all_by_label("New connection")
-        .find(|n| n.accesskit_node().id() != plus)
-        .expect("File menu has a New connection item")
-        .click();
+    h.get_by_label("New connection…").click();
     h.run_steps(5);
     h.event(egui::Event::PointerMoved(egui::pos2(1390.0, 890.0)));
     h.run_steps(2);
@@ -3764,11 +3803,11 @@ fn remapped_run_reaches_engine_and_old_binding_stops_running() {
 }
 
 #[test]
-fn operations_panel_closes_and_reopens_from_file() {
+fn operations_panel_closes_and_reopens_from_the_view_menu() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = harness(&dir);
     for _ in 0..2 {
-        h.get_by_label("File").click();
+        h.get_by_label("View").click();
         h.run_steps(2);
         h.get_by_label_contains("Operations").click();
         h.run_steps(2);

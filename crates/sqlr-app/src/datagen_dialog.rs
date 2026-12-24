@@ -336,7 +336,7 @@ impl DatagenDialog {
                 theme::section_title(ui, "Column generators");
                 theme::hint(
                     ui,
-                    "Uncheck a column to let the database fill it. From table takes values from another table's column. NULL % controls how often values are left empty.",
+                    "Uncheck a column to let the database fill it. A unique sequence continues after the values already in the table. From table takes values from another table's column.",
                 );
                 ui.add_space(Spacing::M);
                 egui::ScrollArea::both().max_height(260.0).show(ui, |ui| {
@@ -412,14 +412,16 @@ impl DatagenDialog {
                 theme::icons::ROWS,
                 "Insert generated rows",
                 "Insert rows",
-            );
+            )
+            .harmless();
             if let Some(yes) = crate::confirm::confirm_modal(
                 ctx,
                 spec,
                 |ui| {
                     ui.label(format!(
-                        "Insert {} generated rows into {}?",
-                        self.rows, self.table.name
+                        "Insert {} into {}?",
+                        sqlr_core::counted(self.rows, "generated row"),
+                        self.table.name
                     ));
                 },
                 |_| {},

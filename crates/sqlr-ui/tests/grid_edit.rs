@@ -1467,3 +1467,34 @@ fn a_result_of_no_table_does_not_offer_to_open_one() {
     h.get_by_label("Read-only: computed columns");
     assert!(h.query_by_label("Open table to edit").is_none());
 }
+
+#[test]
+fn a_column_header_has_its_own_menu() {
+    let mut h = harness_with(sequential(5), false, Some(editable()));
+    h.get_by_label("name").click_secondary();
+    h.run_steps(3);
+    assert!(h.query_by_label("Edit cell").is_none());
+    h.get_by_label("Copy name");
+    h.get_by_label("Sort descending").click();
+    h.run_steps(3);
+    assert_eq!(h.state().state.sort, vec![(1, true)]);
+    h.get_by_label("name").click_secondary();
+    h.run_steps(3);
+    h.get_by_label("Clear sort").click();
+    h.run_steps(3);
+    assert!(h.state().state.sort.is_empty());
+}
+
+#[test]
+fn reverting_cells_needs_a_changed_one() {
+    use egui_kittest::kittest::NodeT;
+    let mut h = harness_with(sequential(5), false, Some(editable()));
+    click(&mut h, "name 1");
+    h.get_by_label("name 1").click_secondary();
+    h.run_steps(3);
+    assert!(
+        h.get_by_label("Revert selected cells")
+            .accesskit_node()
+            .is_disabled()
+    );
+}

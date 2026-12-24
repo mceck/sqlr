@@ -200,6 +200,8 @@ pub struct SqlrApp {
     /// Keeps the open tabs on disk for the next start.
     pub(crate) open_tabs: crate::open_tabs::OpenTabs,
     pub(crate) show_value_panel: bool,
+    /// Open the toolbar's list of connections: something was run without one.
+    pub(crate) choose_connection: bool,
     pub(crate) show_history: bool,
     pub(crate) show_operations: bool,
     pub(crate) cancel_all_operations: bool,
@@ -391,11 +393,12 @@ impl SqlrApp {
             profiles_seen: 0,
             dialects: HashMap::new(),
             tree: TreeState::default(),
-            dock: DockState::new(Vec::new()),
+            dock: DockState::new(Vec::new()).with_translations(dock_texts()),
             next_tab: 0,
             closed_tabs: Vec::new(),
             open_tabs,
             show_value_panel: false,
+            choose_connection: false,
             show_history: false,
             show_operations: false,
             cancel_all_operations: false,
@@ -578,7 +581,12 @@ impl SqlrApp {
         egui::Panel::top("toolbar")
             .exact_size(Spacing::TOOLBAR)
             .frame(bar(ui.style()).fill(theme::palette(ui.ctx()).bg_toolbar))
-            .show(ui, |ui| self.toolbar(ui));
+            .show(ui, |ui| {
+                if std::mem::take(&mut self.choose_connection) {
+                    sqlr_ui::open_connection_chip(ui.ctx());
+                }
+                self.toolbar(ui);
+            });
         egui::Panel::bottom("status_bar")
             .exact_size(Spacing::STATUS)
             .frame(bar(ui.style()))
@@ -1275,7 +1283,11 @@ impl SqlrApp {
 
     /// The database and schema a tree node stands for. A database node of a server that keeps
     /// schemas inside databases (Postgres) means that database's default schema.
-    fn schema_target(&self, conn: &str, node: &sqlr_core::Node) -> (Option<String>, String) {
+    pub(crate) fn schema_target(
+        &self,
+        conn: &str,
+        node: &sqlr_core::Node,
+    ) -> (Option<String>, String) {
         let database = self.engine.database_for_path(conn, &node.path);
         match node.kind {
             sqlr_core::NodeKind::Schema => (database, node.name.clone()),
@@ -2024,6 +2036,13 @@ pub(crate) fn profile_of(
 }
 
 /// The tab with `key`; a free function so callers can hold other fields of the app.
+fn dock_texts() -> egui_dock::Translations {
+    let mut texts = egui_dock::Translations::english();
+    texts.tab_context_menu.close_button = "Close tab".into();
+    texts.tab_context_menu.eject_button = "Move to its own window".into();
+    texts
+}
+
 pub(crate) fn tab_mut(dock: &mut DockState<QueryTab>, key: u64) -> Option<&mut QueryTab> {
     dock.iter_all_tabs_mut()
         .find(|(_, t)| t.key == key)

@@ -63,10 +63,22 @@ pub enum ChipAction {
 }
 
 /// The chip's widest and narrowest sizes; it shrinks with the space it is given.
-const MAX_WIDTH: f32 = 220.0;
+const MAX_WIDTH: f32 = 340.0;
+/// The width the chip keeps for a short name, so the controls after it rarely move.
+const USUAL_WIDTH: f32 = 220.0;
 const MIN_WIDTH: f32 = 72.0;
 const POPUP_WIDTH: f32 = 260.0;
 const POPUP_LIST_HEIGHT: f32 = 320.0;
+
+fn open_request() -> egui::Id {
+    egui::Id::new("sqlr_open_connection_chip")
+}
+
+/// Opens the chip's list of connections the next time the chip is drawn.
+pub fn open_connection_chip(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(open_request(), true));
+    ctx.request_repaint();
+}
 
 /// The chip of `current` (or "No connection"): state dot, driver icon, name, driver short
 /// name and a chevron, tinted with the connection's color. A click opens a popup listing
@@ -81,7 +93,20 @@ pub fn connection_chip(
     let p = theme::palette(ui.ctx());
     let name = current.map_or("No connection", |c| c.name.as_str());
     let height = icons::TOOLBAR_SIZE.y;
-    let width = ui.available_width().clamp(MIN_WIDTH, MAX_WIDTH);
+    let text_width = |text: &str, size: f32| {
+        ui.painter()
+            .layout_no_wrap(text.to_string(), FontId::proportional(size), p.text)
+            .size()
+            .x
+    };
+    // Dot, icon, gaps and chevron around the name and the driver.
+    let natural = current.map_or(0.0, |c| {
+        text_width(name, 13.0) + text_width(&c.detail, 12.0) + 74.0
+    });
+    let width = natural
+        .clamp(USUAL_WIDTH, MAX_WIDTH)
+        .min(ui.available_width())
+        .max(MIN_WIDTH);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, name));
 
@@ -152,6 +177,13 @@ pub fn connection_chip(
     };
 
     let mut action = None;
+    if ui
+        .ctx()
+        .data_mut(|d| d.remove_temp::<bool>(open_request()))
+        .unwrap_or(false)
+    {
+        Popup::open_id(ui.ctx(), Popup::default_response_id(&response));
+    }
     Popup::menu(&response)
         .width(POPUP_WIDTH.max(width))
         .show(|ui| {

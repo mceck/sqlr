@@ -72,7 +72,7 @@ img{max-width:100%}
 <ol><li>Put the caret on the alias and press ⌘D. sqlr selects the word.</li><li>Press ⌘D again for each further occurrence. The search wraps to the top of the text and skips what is already selected.</li><li>Press ⌘U if you went one occurrence too far.</li><li>Type the new name.</li></ol>
 <p>Starting from a word, ⌘D matches the whole word with the same case, so <code>id</code> does not match <code>order_id</code> or <code>ID</code>. Starting from a selection, it follows the <strong>Match case</strong> and <strong>Whole word</strong> options of the find bar.</p>
 <p>The editor also supports bracket pairing and automatic indentation. Set line numbers and soft wrap in <strong>Editor</strong> preferences. Soft wrap is also available through the command palette.</p>
-<p>When the server reports a syntax-error position, sqlr underlines it. Hover or read the error details to see what the database rejected.</p>
+<p>When the server reports a syntax-error position, sqlr underlines it. Hover or read the error details to see what the database rejected. In a script&#x27;s <strong>Output</strong>, click the line and column to go there. The mark disappears when you change that line.</p>
 <p><img src="images/sql-editor/commands.png" alt="Command palette showing available actions and their shortcuts"></p>
 <h2 id="reuse-history-and-snippets">Reuse history and snippets</h2>
 <p>Open <strong>History</strong> from <strong>View</strong> to search statements by their text and connection. Entries include execution time, duration and outcome. You can insert a statement into the current editor, copy it or reopen it on its original connection and database. History entries are also searchable in the command palette.</p>

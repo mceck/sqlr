@@ -722,6 +722,48 @@ impl EditorState {
         for c in changes {
             shift_markers(&mut self.markers, &mut self.marker_tokens, c);
         }
+        self.drop_stale_markers(changes);
+    }
+
+    /// Drops the markers of the lines `changes` touched: their text is no longer the one the
+    /// server refused.
+    fn drop_stale_markers(&mut self, changes: &[Change]) {
+        if self.markers.is_empty() {
+            return;
+        }
+        let buf = self.model.buffer();
+        let mut lines = Vec::with_capacity(changes.len());
+        for (i, c) in changes.iter().enumerate() {
+            // Where the change is once the later ones are in.
+            let mut start = c.start_char;
+            for later in &changes[i + 1..] {
+                if later.start_char + later.removed_chars <= start {
+                    start = start + later.inserted_chars - later.removed_chars;
+                }
+            }
+            let end = (start + c.inserted_chars).min(buf.len_chars());
+            let (from, to) = (buf.pos_of_char(start.min(end)), buf.pos_of_char(end));
+            // Whole lines put above a line leave its text as it was.
+            let last = if to.col == 0 && to.line > from.line {
+                to.line - 1
+            } else {
+                to.line
+            };
+            lines.push(from.line..=last);
+        }
+        let mut keep = self
+            .markers
+            .iter()
+            .map(|m| {
+                let line = buf.pos_of_char(m.at.min(buf.len_chars())).line;
+                !lines.iter().any(|touched| touched.contains(&line))
+            })
+            .collect::<Vec<_>>()
+            .into_iter();
+        let mut keep_tokens = keep.clone();
+        self.markers.retain(|_| keep.next().unwrap_or(true));
+        self.marker_tokens
+            .retain(|_| keep_tokens.next().unwrap_or(true));
     }
 
     /// Applies `cmd`; true if the text changed.
@@ -832,6 +874,43 @@ impl EditorState {
         changed
     }
 }
+
+impl EditorState {
+    /// Where the selection is among the matches of the open find bar: `(place, matches)`,
+    /// with place 0 while no match is selected. `None` with nothing to find, or in a text
+    /// too large to search on every change.
+    fn find_matches(&mut self) -> Option<(usize, usize)> {
+        if !self.find.open
+            || self.find.needle.is_empty()
+            || self.model.buffer().rope().len_bytes() > FIND_COUNT_BYTES
+        {
+            return None;
+        }
+        let key = (
+            self.find.needle.clone(),
+            self.find.opts,
+            self.model.revision(),
+        );
+        if self.find.matches.as_ref().is_none_or(|(k, _)| *k != key) {
+            let found = self
+                .model
+                .find_all(&self.find.needle, self.find.opts, usize::MAX);
+            self.find.matches = Some((key, found));
+        }
+        let (_, found) = self.find.matches.as_ref()?;
+        let buf = self.model.buffer();
+        let (lo, hi) = self.model.primary().range();
+        let selected = buf.char_index(lo)..buf.char_index(hi);
+        let place = found
+            .iter()
+            .position(|m| *m == selected)
+            .map_or(0, |i| i + 1);
+        Some((place, found.len()))
+    }
+}
+
+/// The find bar counts the matches of a text up to this size.
+const FIND_COUNT_BYTES: usize = 2 * 1024 * 1024;
 
 /// Shifts the markers past `c`, and drops those whose token it overlaps.
 fn shift_markers(markers: &mut Vec<Marker>, tokens: &mut Vec<Range<usize>>, c: &Change) {
@@ -996,7 +1075,8 @@ pub fn query_editor(
     let mut needs = Vec::new();
 
     // The find bar's own keys and buttons.
-    for action in state.find.show(&ctx, id.with("find"), outer) {
+    let matches = state.find_matches();
+    for action in state.find.show(&ctx, id.with("find"), outer, matches) {
         changed |= state.run_find(action, now);
     }
 
@@ -1327,6 +1407,9 @@ pub fn query_editor(
             use crate::theme::icons as i;
             use sqlr_core::ActionId as A;
             let item = crate::text_menu::shortcut_item;
+            item(ui, &response, i::RUN, "Run statement", A::RunStatement);
+            item(ui, &response, i::RUN_SCRIPT, "Run script", A::RunScript);
+            ui.separator();
             item(ui, &response, i::SEARCH, "Find…", A::Find);
             item(ui, &response, i::FORMAT, "Format SQL", A::FormatSql);
             item(

@@ -120,9 +120,10 @@ Ticked when fixed.
 - [x] Settings › Editor: descriptions that belong to other settings, one text for every formatter setting.
 - [x] Settings: the unit after the "No limit" checkbox, a truncated label, "0 means no cap" next to a checkbox.
 - [x] Driver settings show literal backticks; SQLite speaks of a "server default".
-- [ ] The toolbar cuts the connection name with free space next to it.
+- [x] The toolbar cuts the connection name with free space next to it.
 - [ ] Welcome: "More databases…" is cut at 1280 px.
-- [ ] The only schema of a new connection stays collapsed; the toolbar says "No connection" while one is selected.
+- [x] The toolbar says "No connection" while one is selected in the explorer.
+- [ ] The only schema of a new connection stays collapsed.
 - [ ] Accessibility: unnamed form fields, checkboxes and colour dots; dock tabs missing from the tree.
 - [ ] Transfer says "Reading the source preview…" while it shows "Load preview".
 - [ ] Operations entries do not say what the operation was.
@@ -130,17 +131,22 @@ Ticked when fixed.
 - [ ] Import says "Map at least one column" while the columns load.
 - [x] The filter bar loses the focus after Enter, also when the filter failed.
 - [x] Applying a filter drops the sort.
-- [ ] A script with a failed statement looks successful.
-- [ ] Output, Messages and "N rows affected" have no left margin.
-- [ ] The find bar has no match count and no close button.
-- [ ] The error mark stays after the failing line changed.
-- [ ] The editor's context menu has no "Run statement"; Cut and Copy are enabled without a selection.
+- [x] A script with a failed statement looks successful.
+- [x] Output, Messages and "N rows affected" have no left margin.
+- [x] The find bar has no match count and no close button.
+- [x] The error mark stays after the failing line changed.
+- [x] The editor's context menu has no "Run statement"; Cut and Copy are enabled without a selection.
 - [x] "Open table to edit" for a result that comes from no table.
-- [ ] Tab context menu: odd order, "Eject" is unclear, no "Close others".
-- [ ] Running without a connection only shows a toast instead of offering the choice.
+- [x] Tab context menu: odd order, "Eject" is unclear, no "Close others".
+- [x] Running without a connection only shows a toast instead of offering the choice.
 - [ ] Commit-mode menu: names and descriptions are misaligned.
-- [ ] A right-click on a column header opens the menu of the selected cell.
-- [ ] "Revert selected cells" is enabled with nothing to revert.
-- [ ] The value panel does not offer JSON for JSON kept in a text column.
+- [x] A right-click on a column header opens the menu of the selected cell.
+- [x] "Revert selected cells" is enabled with nothing to revert.
+- [x] The value panel does not offer JSON for JSON kept in a text column.
 - [ ] Smaller: snippets search alignment, "No saved connections yet." above "New connection", form field widths, "New query tab" and "New editor tab", "Test connection" with required fields empty.
 - [x] A notice above the grid took the keyboard from it: ⌘Z did nothing after a failed Apply.
+- [x] Table editor: a new column was called "column1" and what was typed next was lost.
+- [x] Generate data fails on a table that already has rows: the key sequence starts again from 1. Values from another table could not be read on SQL Server and Oracle (`LIMIT`).
+- [x] Compare schemas from the Tools menu says "needs a connection" with one selected.
+- [x] ER diagram: a line passes behind the table between the two it joins, and does not reach the columns.
+- [x] View menu ends with an empty separator; Operations sat in File beside Quit; "New connection" without "…".
