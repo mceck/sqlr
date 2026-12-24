@@ -1367,7 +1367,7 @@ impl SqlrApp {
         let title = format!("Connect to {}", prompt.name);
         let response = theme::Dialog::new("secret_prompt", icons::KEY, &title)
             .subtitle(match prompt.save {
-                Some(_) => "The saved credentials did not work",
+                Some(_) => "The server refused the login",
                 None => "Secrets stay in memory until sqlr quits",
             })
             .width(420.0)

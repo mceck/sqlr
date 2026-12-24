@@ -520,6 +520,27 @@ fn connecting_opens_the_restored_browser_and_no_other() {
     assert_eq!(h.state().tab_titles(), ["after", "redis-conn (db0)"]);
 }
 
+/// A new editor tab on a closed connection opens the console, also in a browser of the last
+/// session.
+#[test]
+fn a_restored_browser_opens_on_the_console_it_was_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("open-tabs.json"),
+        r#"{"active":0,"tabs":[
+            {"title":"after","tab":{"Editor":{"title":"after","conn":null,"database":null,"text":"x"}}},
+            {"title":"old","tab":{"Redis":{"conn":"r1","db":0,"key":null}}}
+        ]}"#,
+    )
+    .unwrap();
+    let (mut h, _driver) = app(dir.path(), None);
+    h.get_by_label("redis-conn").click_secondary();
+    h.run_steps(3);
+    h.get_by_label("New editor tab").click();
+    wait_for_label(&mut h, "Redis console");
+    assert_eq!(h.state().tab_titles(), ["after", "redis-conn (db0)"]);
+}
+
 use crate::visual;
 
 #[test]

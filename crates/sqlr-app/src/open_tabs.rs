@@ -62,6 +62,8 @@ pub(crate) struct RestoredTab {
     failed: bool,
     /// It is being opened: [`SqlrApp::wake_restored`] leaves it alone.
     opening: bool,
+    /// The line a Redis browser shows in its console once open.
+    pub(crate) console: Option<String>,
 }
 
 /// The thread that writes the file. It ends when `jobs` is dropped, and `errors` closes
@@ -263,6 +265,7 @@ impl SqlrApp {
                     tab,
                     failed: false,
                     opening: false,
+                    console: None,
                 }));
                 Some(key)
             }
@@ -417,6 +420,7 @@ impl SqlrApp {
             restored.failed = false;
         }
         let tab = restored.tab.clone();
+        let console = restored.console.clone();
         let Some(conn) = tab.conn().map(str::to_string) else {
             return;
         };
@@ -461,6 +465,11 @@ impl SqlrApp {
             *place = tab;
         }
         self.focus_tab(opened);
+        if let Some(line) = console
+            && let Some(redis) = self.tab(opened).and_then(|t| t.redis.as_mut())
+        {
+            redis.console_with(&line);
+        }
     }
 }
 

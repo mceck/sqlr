@@ -607,6 +607,9 @@ impl SqlrApp {
             && let Some(redis) = self.tab(tab).and_then(|t| t.redis.as_mut())
         {
             redis.console_with(line);
+        } else if let Some(waiting) = self.active_tab().and_then(|t| t.restored.as_deref_mut()) {
+            // The browser of the last session, now connecting.
+            waiting.console = Some(line.to_string());
         }
     }
 
