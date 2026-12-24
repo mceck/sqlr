@@ -121,7 +121,7 @@ pub(crate) fn manifest() -> DriverManifest {
             field("port", "Port", FieldType::Port, Some("1521"), true, main),
             field(
                 "service",
-                "Service name",
+                "Service / SID",
                 FieldType::Text,
                 Some("FREEPDB1"),
                 true,

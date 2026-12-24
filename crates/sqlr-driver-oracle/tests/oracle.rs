@@ -69,7 +69,8 @@ async fn connect_and_ping() {
     let conn = support::connect().await;
     let info = conn.ping().await.unwrap();
     assert_eq!(info.product, "Oracle");
-    assert!(!info.version.is_empty(), "{info:?}");
+    // The release, not the platform the login reports.
+    assert!(info.version.starts_with("23."), "{info:?}");
     assert_eq!(conn.database_name(), Some("FREEPDB1"));
 }
 

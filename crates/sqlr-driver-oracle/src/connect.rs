@@ -12,6 +12,7 @@ use sqlr_core::{
 };
 
 use crate::dialect::OracleDialect;
+use crate::errors::connect_error;
 use crate::syntax::oracle_syntax;
 use crate::{browse, catalog, describe, execute, introspect, manifest, map_error};
 
@@ -31,6 +32,8 @@ pub struct OracleConnection {
     /// The live connection; replaced when Oracle closes it (see [`Self::healed`]).
     conn: parking_lot::Mutex<Arc<OraConnection>>,
     config: Config,
+    /// The server's version, read once.
+    version: String,
     service: String,
     dialect: OracleDialect,
     /// The session runs an explicit transaction: the engine opened it with `SET
@@ -137,15 +140,31 @@ impl Driver for OracleDriver {
         }
         let conn = OraConnection::connect_with_config(config.clone())
             .await
-            .map_err(map_error)?;
+            .map_err(|e| connect_error(e, &service, by_sid))?;
+        let version = server_version(&conn).await;
         Ok(Arc::new(OracleConnection {
             conn: parking_lot::Mutex::new(Arc::new(conn)),
             config,
+            version,
             service,
             dialect: OracleDialect,
             explicit_transaction: AtomicBool::new(false),
         }))
     }
+}
+
+/// The release (`23.26.0.0.0`): what the login itself reports is the platform. Servers
+/// before 18c have no `version_full`.
+async fn server_version(conn: &OraConnection) -> String {
+    for column in ["version_full", "version"] {
+        let sql = format!("SELECT {column} FROM product_component_version WHERE ROWNUM = 1");
+        if let Ok(result) = browse::query(conn, &sql, &[]).await
+            && let Some(version) = result.rows.first().and_then(|r| browse::text(r, 0))
+        {
+            return version;
+        }
+    }
+    conn.server_info().await.version
 }
 
 impl OracleConnection {
@@ -257,17 +276,9 @@ impl Connection for OracleConnection {
     async fn ping(&self) -> Result<ServerInfo, DriverError> {
         let conn = self.live().await?;
         self.healed(conn.ping().await.map_err(map_error)).await?;
-        let info = conn.server_info().await;
-        let version = if !info.version.is_empty() {
-            info.version
-        } else if !info.banner.is_empty() {
-            info.banner
-        } else {
-            info.instance_name.unwrap_or_else(|| "Oracle".to_string())
-        };
         Ok(ServerInfo {
             product: "Oracle".into(),
-            version,
+            version: self.version.clone(),
         })
     }
 
@@ -418,6 +429,7 @@ mod tests {
             .await
             .unwrap();
         OracleConnection {
+            version: String::new(),
             conn: parking_lot::Mutex::new(Arc::new(conn)),
             config,
             service: "FREEPDB1".into(),

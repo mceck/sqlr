@@ -80,7 +80,7 @@ pub(crate) fn int(row: &oracle_rs::Row, index: usize) -> Option<i64> {
         .or_else(|| value.as_str().and_then(|s| s.trim().parse().ok()))
 }
 
-fn text(row: &oracle_rs::Row, index: usize) -> Option<String> {
+pub(crate) fn text(row: &oracle_rs::Row, index: usize) -> Option<String> {
     row.get(index)
         .and_then(OracleValue::as_str)
         .map(String::from)

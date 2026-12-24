@@ -239,7 +239,8 @@ Every Bundled driver is registered at startup. Installed Sidecar drivers are reg
 
 #### Oracle
 
-- Pure-Rust driver, no Instant Client. Connection form: host (`localhost`), port (1521), service name (`FREEPDB1`), connect by (`service` or `sid`), user (`system`), password; TLS (off). URL scheme `oracle`.
+- Pure-Rust driver, no Instant Client. Connection form: host (`localhost`), port (1521), service name or SID (`FREEPDB1`), connect by (`service` or `sid`), user (`system`), password; TLS (off). URL scheme `oracle`.
+- The client library drops the reason of a refused connection or login. The message names what to check: the service or SID, or the user and password.
 - The driver declares no `server_cancel`: Oracle cannot cancel a running statement without closing the connection, and a cancel answers `Unsupported`.
 - Autocommit: outside an explicit transaction (opened by the engine with `SET TRANSACTION READ WRITE` in Manual and Smart modes, applies and imports) each writing statement commits its own work. DDL commits on the server, so a list of DDL statements is not atomic.
 - ORA-00028 (session killed), ORA-01012 (not logged on), ORA-01034, ORA-01089 and ORA-01092 (instance unavailable or shutting down), ORA-02396 (idle time exceeded), ORA-03113, ORA-03114 and ORA-03135 (the channel to the server is gone), ORA-12537 and ORA-12547 are `Connection` errors, so the session is replaced instead of failing every statement.

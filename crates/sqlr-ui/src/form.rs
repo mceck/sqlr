@@ -697,7 +697,9 @@ fn url_box(ui: &mut egui::Ui, state: &mut FormState, manifest: &DriverManifest) 
             .inner;
         let hint = manifest.url_schemes.first().map_or_else(String::new, |s| {
             if manifest.default_port.is_some() {
-                format!("{s}://user@host:port/database")
+                let service = manifest.fields.iter().any(|f| f.key == "service");
+                let name = if service { "service" } else { "database" };
+                format!("{s}://user@host:port/{name}")
             } else {
                 format!("{s}:/path/to/file")
             }

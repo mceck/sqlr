@@ -41,9 +41,52 @@ pub(crate) fn map_error(error: Error) -> DriverError {
     DriverError::new(kind, error.to_string())
 }
 
+/// Why a connection could not be opened. The library drops the listener's and the login's
+/// own reason, so the message says what it can mean. `by_sid`: `service` is a SID.
+pub(crate) fn connect_error(error: Error, service: &str, by_sid: bool) -> DriverError {
+    let what = if by_sid { "SID" } else { "service" };
+    let message = match &error {
+        Error::ConnectionRefused { .. }
+        | Error::InvalidServiceName { .. }
+        | Error::InvalidSid { .. } => {
+            format!("The server refused the connection: it may not know the {what} \"{service}\"")
+        }
+        Error::InvalidCredentials | Error::AuthenticationFailed(_) => {
+            "The login was refused: wrong user or password, or a locked account".to_string()
+        }
+        _ => return map_error(error),
+    };
+    let mut refused = map_error(error);
+    refused.message = message;
+    refused
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_connection_says_what_to_look_at() {
+        let refused = || Error::ConnectionRefused {
+            error_code: None,
+            message: Some("Connection refused by server".into()),
+        };
+        let e = connect_error(refused(), "NOPE", false);
+        assert_eq!(e.kind, ErrorKind::Connection);
+        assert_eq!(
+            e.message,
+            "The server refused the connection: it may not know the service \"NOPE\""
+        );
+        assert!(
+            connect_error(refused(), "NOPE", true)
+                .message
+                .contains("the SID")
+        );
+        let login = Error::AuthenticationFailed("Server sent MARKER".into());
+        let e = connect_error(login, "X", false);
+        assert_eq!(e.kind, ErrorKind::Auth);
+        assert!(!e.message.contains("MARKER"));
+    }
 
     #[test]
     fn oracle_codes_map_to_kinds() {
