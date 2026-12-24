@@ -144,9 +144,14 @@ impl JsonViewState {
     pub fn begin_insert(&mut self, template: &DocValue) {
         self.refused = None;
         self.error = None;
+        let text = template.to_relaxed_json_pretty();
+        let mut editor = editor_for(&text);
+        if text == "{}" {
+            editor.set_caret_char(1);
+        }
         self.edit = Some(Edit {
             index: None,
-            editor: editor_for(&template.to_relaxed_json_pretty()),
+            editor,
         });
     }
 
@@ -338,5 +343,16 @@ mod tests {
             JsonViewState::validate("[1]").unwrap_err().to_string(),
             "A document is an object, not array"
         );
+    }
+
+    #[test]
+    fn a_new_document_is_typed_between_its_braces() {
+        let mut state = JsonViewState::default();
+        state.begin_insert(&DocValue::Document(Vec::new()));
+        assert_eq!(state.edit.as_ref().unwrap().editor.caret_char(), 1);
+        // A copy to insert starts at its top, as an edited document does.
+        let copy = DocValue::Document(vec![("a".into(), DocValue::Int32(1))]);
+        state.begin_insert(&copy);
+        assert_eq!(state.edit.as_ref().unwrap().editor.caret_char(), 0);
     }
 }
