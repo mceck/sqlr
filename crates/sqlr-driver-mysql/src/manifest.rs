@@ -180,6 +180,7 @@ fn forms() -> sqlr_core::EditingForms {
     let list = |items: &[&str]| items.iter().map(|i| i.to_string()).collect::<Vec<_>>();
     sqlr_core::EditingForms {
         identities: vec![sqlr_core::Identity::AutoIncrement],
+        generated_stored: false,
         index_methods: list(&["BTREE", "HASH", "FULLTEXT", "SPATIAL"]),
         index_prefix: true,
         index_where: false,

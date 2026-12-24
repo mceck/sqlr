@@ -137,6 +137,8 @@ pub struct ObjectEditing {
 pub struct EditingForms {
     /// How the server can number a column.
     pub identities: Vec<Identity>,
+    /// A column that gets a generated expression in the form is stored, not virtual.
+    pub generated_stored: bool,
     /// Index methods to choose from (`btree`, `FULLTEXT`…); empty when there is no choice.
     pub index_methods: Vec<String>,
     /// An index can take only the first characters of a column.
@@ -228,6 +230,7 @@ impl Default for EditingForms {
                 Identity::ByDefault,
                 Identity::AutoIncrement,
             ],
+            generated_stored: false,
             index_methods: list(&["btree", "hash", "gin", "gist", "spgist", "brin"]),
             index_prefix: false,
             index_where: true,

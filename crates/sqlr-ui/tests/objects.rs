@@ -195,6 +195,25 @@ fn a_new_column_is_ready_to_be_named() {
     );
 }
 
+/// PostgreSQL before 18 has no virtual columns.
+#[test]
+fn a_new_generated_column_is_stored_where_the_driver_says_so() {
+    for stored in [true, false] {
+        let mut own = editing(true);
+        own.forms.generated_stored = stored;
+        let mut h = harness(orders(&["id"]), own);
+        h.get_by_label("Generated expression of id").click();
+        h.run_steps(2);
+        h.event(Event::Text("id * 2".into()));
+        h.run_steps(2);
+        let ObjectDef::Table(t) = &h.state().state.after else {
+            panic!("a table");
+        };
+        assert_eq!(t.columns[0].generated.as_deref(), Some("id * 2"));
+        assert_eq!(t.columns[0].generated_stored, stored);
+    }
+}
+
 /// The line that says what is wrong appears and goes above the field being typed in.
 #[test]
 fn a_problem_line_does_not_take_the_focus() {

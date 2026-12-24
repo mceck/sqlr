@@ -508,6 +508,7 @@ fn column_row(
         let response = ui.checkbox(&mut c.nullable, "").on_hover_text("Nullable");
         named(&response, format!("{label} can be NULL"));
     });
+    let had_expression = c.generated.is_some();
     for (value, text, name) in [
         (&mut c.default, "default expression", "Default"),
         (
@@ -523,6 +524,9 @@ fn column_row(
                 on_hover_if_cut(ui, response, value);
             }
         });
+    }
+    if !had_expression && c.generated.is_some() {
+        c.generated_stored = editing.forms.generated_stored;
     }
     cell(ui, W_IDENTITY, ROW, |ui| {
         let response = ComboBox::from_id_salt(("column_identity", i))

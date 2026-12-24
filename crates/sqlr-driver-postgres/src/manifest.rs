@@ -169,6 +169,8 @@ fn editing() -> ObjectEditing {
         // PostgreSQL has everything the forms offer.
         forms: sqlr_core::EditingForms {
             identities: vec![sqlr_core::Identity::Always, sqlr_core::Identity::ByDefault],
+            // Every version has stored columns, only 18 and later virtual ones.
+            generated_stored: true,
             options: Some(options()),
             ..Default::default()
         },
