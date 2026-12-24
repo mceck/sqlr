@@ -207,7 +207,12 @@ pub(super) fn columns_tab(
                     ui.set_min_height(ROW);
                     ui.spacing_mut().item_spacing.x = Spacing::S;
                     let duplicate = names[..i].contains(&names[i]);
-                    let old_name = names[i].clone();
+                    // While the typed name is empty or another column's, keys and indexes
+                    // keep the last good one.
+                    let renaming = egui::Id::new(("object_columns_renaming", &table.table.name, i));
+                    let old_name = ui
+                        .data(|d| d.get_temp::<String>(renaming))
+                        .unwrap_or_else(|| names[i].clone());
                     let mut pk = in_primary_key(table, &old_name);
                     let was_pk = pk;
                     column_row(
@@ -221,10 +226,20 @@ pub(super) fn columns_tab(
                         syntax,
                     );
                     let new_name = table.columns[i].name.clone();
-                    if pk != was_pk {
-                        set_primary_key(table, &new_name, pk);
-                    } else if new_name != old_name && was_pk {
-                        rename_in_primary_key(table, &old_name, &new_name);
+                    let taken = names
+                        .iter()
+                        .enumerate()
+                        .any(|(j, n)| j != i && *n == new_name);
+                    if new_name != old_name && (taken || new_name.is_empty()) {
+                        ui.data_mut(|d| d.insert_temp(renaming, old_name.clone()));
+                    } else {
+                        ui.data_mut(|d| d.remove::<String>(renaming));
+                        if new_name != old_name {
+                            rename_references(table, &old_name, &new_name);
+                        }
+                        if pk != was_pk {
+                            set_primary_key(table, &new_name, pk);
+                        }
                     }
                 },
             );
@@ -300,14 +315,31 @@ fn set_primary_key(table: &mut TableDef, name: &str, on: bool) {
     }
 }
 
-/// Keeps the primary key pointing at a renamed column.
-fn rename_in_primary_key(table: &mut TableDef, old: &str, new: &str) {
-    for c in &mut table.constraints {
-        if let ConstraintDef::PrimaryKey { columns, .. } = c {
-            for col in columns.iter_mut().filter(|c| *c == old) {
-                *col = new.to_string();
-            }
+/// Keeps the keys, foreign keys and indexes pointing at a renamed column, as the database
+/// does.
+fn rename_references(table: &mut TableDef, old: &str, new: &str) {
+    let rename = |names: &mut Vec<String>| {
+        for name in names.iter_mut().filter(|n| *n == old) {
+            *name = new.to_string();
         }
+    };
+    for c in &mut table.constraints {
+        match c {
+            ConstraintDef::PrimaryKey { columns, .. }
+            | ConstraintDef::Unique { columns, .. }
+            | ConstraintDef::ForeignKey { columns, .. } => rename(columns),
+            _ => {}
+        }
+    }
+    for index in &mut table.indexes {
+        for part in index
+            .columns
+            .iter_mut()
+            .filter(|c| !c.is_expression() && c.expr == old)
+        {
+            part.expr = new.to_string();
+        }
+        rename(&mut index.include);
     }
 }
 
@@ -409,7 +441,7 @@ fn column_row(
             egui::ScrollArea::vertical()
                 .max_height(300.0)
                 .show(ui, |ui| {
-                    for t in &editing.column_types {
+                    for t in editing.column_types.iter().filter(|t| !t.is_empty()) {
                         if ui.button(t).clicked() {
                             c.type_name = t.clone();
                             ui.close();
@@ -492,7 +524,7 @@ mod tests {
     fn rename_keeps_the_key() {
         let mut t = table();
         set_primary_key(&mut t, "a", true);
-        rename_in_primary_key(&mut t, "a", "z");
+        rename_references(&mut t, "a", "z");
         assert!(in_primary_key(&t, "z"));
     }
 }

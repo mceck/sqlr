@@ -1297,6 +1297,14 @@ fn pane_strip(
     picked
 }
 
+/// Why the database cannot run a statement to measure its plan; `None` when it can.
+pub(crate) fn analyze_missing(dialect: &dyn Dialect) -> Option<String> {
+    dialect
+        .explain_spec("SELECT 1", true)
+        .err()
+        .map(|e| e.message)
+}
+
 /// The Explain split button at the right of a run's strip: `Explain` on a click, the
 /// chevron for `Explain Analyze`.
 fn explain_controls(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>) {
@@ -1359,7 +1367,13 @@ fn explain_controls(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>) 
                         requested = Some(false);
                         ui.close();
                     }
-                    if icons::menu_item(ui, icons::PLAN, "Explain Analyze").clicked() {
+                    let missing = cx.dialect.and_then(analyze_missing);
+                    let item = theme::menu::MenuItem::new("Explain Analyze")
+                        .icon(icons::PLAN)
+                        .enabled(missing.is_none())
+                        .ui(ui)
+                        .on_disabled_hover_text(missing.unwrap_or_default());
+                    if item.clicked() {
                         requested = Some(true);
                         ui.close();
                     }
@@ -1558,6 +1572,7 @@ fn plan_pane_content(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>)
                 sql: &sql,
                 stale,
                 running,
+                analyze: cx.dialect.and_then(analyze_missing).is_none(),
             },
         ) {
             match action {
@@ -1806,8 +1821,8 @@ fn result_view(
                     ui.spinner();
                     ui.label("Running…");
                 });
-            } else if *status == QueryStatus::Cancelled && r.rows.columns().is_empty() {
-                hint(ui, "Cancelled");
+            } else if *status == QueryStatus::Cancelled && r.rows.row_count() == 0 {
+                hint(ui, "Cancelled before the first row");
             } else {
                 let more = *status == QueryStatus::Ready { more: true };
                 let edit = tab.edits.get(&q).cloned().unwrap_or_default();
@@ -1878,6 +1893,7 @@ fn result_view(
                     .inner;
                 match bar {
                     Some(ResultBarAction::Changes(action)) => {
+                        grid.focus();
                         cx.commands.push(TabCommand::Changes {
                             tab: tab.key,
                             q,
@@ -3119,18 +3135,17 @@ mod tests {
     }
 
     #[test]
-    fn analyze_of_a_write_confirms_then_reports_the_server_error() {
-        use egui_kittest::kittest::Queryable;
+    fn analyze_is_off_where_the_database_has_none() {
+        use egui_kittest::kittest::{NodeT, Queryable};
 
         let dir = tempfile::tempdir().unwrap();
         let mut app = sqlite_app(dir.path());
         app.new_tab(
             Some("plan".into()),
             Some("db".into()),
-            "UPDATE orders SET total = 1",
+            "SELECT * FROM orders",
         );
         let mut h = app_harness(app);
-        // The chevron menu asks for Analyze; SQLite has none, and the engine says so.
         let options = h.get_by_label("Explain options").rect();
         assert!(
             options.width() >= 30.0,
@@ -3139,16 +3154,22 @@ mod tests {
         assert!(options.height() >= 28.0);
         h.get_by_label("Explain options").click();
         h.run_steps(2);
-        h.get_by_label("Explain Analyze").click();
-        h.run_steps(2);
-        h.get_by_label("Run Explain Analyze");
-        h.get_by_label("Run Explain Analyze").click();
-        h.run_steps(2);
-        step_until(&mut h, "the analyze error", |h| {
+        // SQLite has no EXPLAIN ANALYZE: the entry is off and says why.
+        let item = h.get_by_label("Explain Analyze");
+        assert!(item.accesskit_node().is_disabled());
+        item.hover();
+        step_until(&mut h, "the reason", |h| {
             h.query_by_label_contains("SQLite has no EXPLAIN ANALYZE")
                 .is_some()
         });
-        h.get_by_label("Retry");
+        // So does the shortcut's command.
+        h.state_mut().explain_active(true);
+        h.run_steps(2);
+        assert!(
+            h.state().toast_texts()[0].contains("SQLite has no EXPLAIN ANALYZE"),
+            "{:?}",
+            h.state().toast_texts()
+        );
     }
 
     #[test]

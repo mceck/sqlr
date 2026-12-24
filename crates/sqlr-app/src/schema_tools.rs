@@ -45,6 +45,14 @@ impl SqlrApp {
             );
             return;
         }
+        let missing = self
+            .dialects
+            .get(&conn)
+            .and_then(|d| crate::tabs::analyze_missing(&**d));
+        if let Some(why) = missing.filter(|_| analyze) {
+            self.notify_as(ToastKind::Info, why);
+            return;
+        }
         let Some(target) = target else {
             self.notify_as(ToastKind::Info, "Put the caret in a statement to explain");
             return;

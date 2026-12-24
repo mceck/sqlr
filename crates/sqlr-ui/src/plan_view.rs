@@ -70,6 +70,8 @@ pub struct PlanChrome<'a> {
     pub stale: bool,
     /// A new explain is running: the plan stays, dimmed.
     pub running: bool,
+    /// The database can run the statement to measure its plan.
+    pub analyze: bool,
 }
 
 /// Draws the plan; returns the toolbar action the user chose.
@@ -218,7 +220,7 @@ fn header(
             );
         }
         composition(ui, p, insights);
-        if !insights.timed {
+        if !insights.timed && chrome.analyze {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let analyze = ui
                     .add_enabled(

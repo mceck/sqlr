@@ -105,7 +105,11 @@ fn retype(h: &mut Harness<'static, App>, value: &str, text: &str) {
     h.get(field(value)).click();
     h.run_steps(2);
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
-    h.event(Event::Text(text.into()));
+    if text.is_empty() {
+        h.key_press(Key::Backspace);
+    } else {
+        h.event(Event::Text(text.into()));
+    }
     h.run_steps(2);
 }
 
@@ -354,6 +358,37 @@ fn column_editor_thousand_columns() {
 }
 
 #[test]
+fn a_renamed_column_stays_in_its_indexes_and_keys() {
+    let mut table = orders(&["id", "total"]);
+    table.indexes.push(sqlr_core::IndexDef {
+        name: "ix_total".into(),
+        columns: vec![sqlr_core::IndexColumn::column("total")],
+        ..Default::default()
+    });
+    table.constraints.push(ConstraintDef::Unique {
+        name: None,
+        columns: vec!["total".into()],
+    });
+    let mut h = harness(table, editing(true));
+    retype(&mut h, "total", "");
+    // "id" on the way to "idle" is the name of another column.
+    for letter in ["i", "d", "l", "e"] {
+        h.event(Event::Text(letter.into()));
+        h.run_steps(2);
+    }
+    // Only the column changes: the database carries its name into the index and the key.
+    let changes = h.state_mut().state.changes().to_vec();
+    assert!(
+        matches!(&changes[..], [SchemaChange::AlterColumn { after, .. }] if after.name == "idle"),
+        "{changes:?}"
+    );
+    let ObjectDef::Table(after) = &h.state().state.after else {
+        unreachable!()
+    };
+    assert_eq!(after.indexes.last().unwrap().columns[0].expr, "idle");
+}
+
+#[test]
 fn pg_disables_column_reorder() {
     let mut h = harness(orders(&["id", "a", "b"]), editing(false));
     // Select row 2 through its number.
@@ -374,6 +409,29 @@ fn pg_disables_column_reorder() {
     let names: Vec<&str> = after.columns.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["id", "b", "a"]);
     assert_eq!(pending(&mut h), 1);
+}
+
+#[test]
+fn the_types_a_table_already_has_are_no_problem() {
+    let types = ["INTEGER".to_string(), "TEXT".to_string()];
+    let mut def = TableDef::new(t("loose"));
+    def.columns = [("id", "INTEGER"), ("any", ""), ("at", "datetime")]
+        .map(|(name, type_name)| sqlr_core::ColumnDef {
+            name: name.into(),
+            type_name: type_name.into(),
+            ..Default::default()
+        })
+        .to_vec();
+    let mut state = ObjectEditorState::new(ObjectDef::Table(def));
+    assert!(state.problems(&types).is_empty());
+    // A new mistake is still told.
+    let ObjectDef::Table(after) = &mut state.after else {
+        unreachable!()
+    };
+    after.columns[0].type_name = "intger".into();
+    let problems = state.problems(&types);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].text.contains("intger"), "{problems:?}");
 }
 
 #[test]

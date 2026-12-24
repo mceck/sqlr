@@ -491,7 +491,12 @@ impl GridState {
             self.editor = None;
             return true;
         };
-        let outcome = parse_input(meta, &ed.text)
+        let number = matches!(
+            self.value(rows, row, col),
+            Some(Value::Int(_) | Value::Float(_))
+        );
+        let outcome = edit::mixed_number(meta, number, &ed.text)
+            .map_or_else(|| parse_input(meta, &ed.text), Ok)
             .map_err(CellEditError::from)
             .and_then(|value| {
                 let edits = self.edits.as_mut().ok_or(EditError::ResultNotEditable)?;
@@ -522,6 +527,11 @@ impl GridState {
         if self.editor.take().is_some() {
             self.refocus = true;
         }
+    }
+
+    /// Gives the keyboard to the grid on the next frame.
+    pub fn focus(&mut self) {
+        self.refocus = true;
     }
 
     /// Appends a row of defaults and reveals it (the result bar's "Add row").
@@ -919,9 +929,14 @@ pub fn data_grid(ui: &mut egui::Ui, state: &mut GridState, input: &GridInput<'_>
         });
     }
     let view_len = state.view_len();
-    if let Some(source) = state.reveal.take()
-        && let Some(row) = state.view_row_of(source)
-    {
+    let reveal = state
+        .reveal
+        .and_then(|source| Some((source, state.view_row_of(source)?)));
+    // A row added to a long sorted result is in the view once the worker sorted it again.
+    if reveal.is_some() || !state.is_sorting() {
+        state.reveal = None;
+    }
+    if let Some((source, row)) = reveal {
         state.selected = Some((source, 0));
         state.selection = Selection::cell(row, 0);
         state.scroll_to_row = Some(row);

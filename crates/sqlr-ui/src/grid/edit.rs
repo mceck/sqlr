@@ -579,6 +579,20 @@ pub fn parse_input(meta: &ColumnMeta, text: &str) -> Result<Value, InputError> {
     }
 }
 
+/// The number typed over a number (`number`) of a column whose cells each have their own
+/// type: it stays a number instead of becoming text.
+pub(crate) fn mixed_number(meta: &ColumnMeta, number: bool, text: &str) -> Option<Value> {
+    if !number || meta.kind != ColumnKind::Mixed {
+        return None;
+    }
+    let t = text.trim();
+    let int = t.parse().ok().map(Value::Int);
+    int.or_else(|| {
+        let float = t.parse().ok().filter(|f: &f64| f.is_finite());
+        float.map(Value::Float)
+    })
+}
+
 /// `0x` followed by hex digits (whitespace between them is ignored) as bytes.
 pub fn parse_hex(text: &str) -> Option<Vec<u8>> {
     let digits: String = text

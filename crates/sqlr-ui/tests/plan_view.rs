@@ -25,6 +25,7 @@ struct App {
     sql: &'static str,
     stale: bool,
     running: bool,
+    analyze: bool,
 }
 
 fn harness_with(
@@ -47,6 +48,7 @@ fn harness_with(
                         sql: app.sql,
                         stale: app.stale,
                         running: app.running,
+                        analyze: app.analyze,
                     },
                 ) {
                     app.actions.push(a);
@@ -59,6 +61,7 @@ fn harness_with(
                 sql,
                 stale,
                 running,
+                analyze: true,
             },
         );
     h.run_steps(4);
@@ -235,4 +238,8 @@ fn estimated_plan_offers_a_measured_run() {
         format!("{:?}", h.state().actions.last().unwrap()),
         "Analyze"
     );
+    // A database that cannot measure (SQLite, Oracle, SQL Server) does not offer it.
+    h.state_mut().analyze = false;
+    h.run_steps(2);
+    assert!(h.query_by_label("Explain Analyze").is_none());
 }

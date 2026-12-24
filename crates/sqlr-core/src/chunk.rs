@@ -189,6 +189,10 @@ impl fmt::Display for Cell<'_> {
             Cell::Null => f.write_str("NULL"),
             Cell::Bool(v) => write!(f, "{v}"),
             Cell::Int(v) => write!(f, "{v}"),
+            // As databases print them: 1e308 instead of 309 digits.
+            Cell::Float(v) if v.is_finite() && *v != 0.0 && !(1e-5..1e16).contains(&v.abs()) => {
+                write!(f, "{v:e}")
+            }
             Cell::Float(v) => write!(f, "{v}"),
             Cell::Text(v) => f.write_str(v),
             Cell::Bytes(v) => f.write_str(&hex_bytes(v)),
@@ -635,6 +639,9 @@ mod tests {
         assert_eq!(Cell::Null.to_string(), "NULL");
         assert_eq!(Cell::Bool(false).to_string(), "false");
         assert_eq!(Cell::Float(0.25).to_string(), "0.25");
+        assert_eq!(Cell::Float(1e15).to_string(), "1000000000000000");
+        assert_eq!(Cell::Float(1e308).to_string(), "1e308");
+        assert_eq!(Cell::Float(-2.5e-7).to_string(), "-2.5e-7");
     }
 
     #[test]

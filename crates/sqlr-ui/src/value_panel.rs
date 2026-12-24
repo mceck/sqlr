@@ -104,6 +104,8 @@ pub struct ValueEdit {
     /// The query editor of a JSON value: same highlighting, editing and error markers as a
     /// query tab. Created on the first frame.
     editor: Option<Box<EditorState>>,
+    /// The text field had the keyboard once: it takes it when the editor opens.
+    focused: bool,
 }
 
 impl Clone for ValueEdit {
@@ -116,6 +118,7 @@ impl Clone for ValueEdit {
             text: self.text.clone(),
             error: self.error.clone(),
             editor: None,
+            focused: false,
         }
     }
 }
@@ -170,6 +173,7 @@ impl ValueEdit {
             text,
             error: None,
             editor: None,
+            focused: false,
         }
     }
 
@@ -262,14 +266,16 @@ pub fn value_editor(
         .id_salt("value_editor_scroll")
         .auto_shrink(false)
         .show(ui, |ui| {
-            let changed = crate::text_menu::text_edit(
+            let field = crate::text_menu::text_edit(
                 ui,
                 TextEdit::multiline(&mut edit.text)
                     .font(theme::monospace(ui.ctx()))
                     .desired_width(f32::INFINITY),
-            )
-            .changed();
-            if changed {
+            );
+            if !std::mem::replace(&mut edit.focused, true) {
+                field.request_focus();
+            }
+            if field.changed() {
                 edit.error = None;
             }
         });
@@ -310,6 +316,7 @@ fn json_editor(ui: &mut egui::Ui, edit: &mut ValueEdit) {
         // A JSON value has no names to complete.
         state.set_completion(false);
         state.set_markers(json_markers(&text));
+        state.request_focus();
         Box::new(state)
     });
     let out = query_editor(ui, editor, &NoCatalog);

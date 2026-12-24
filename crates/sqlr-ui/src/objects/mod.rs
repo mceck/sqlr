@@ -376,7 +376,29 @@ impl ObjectEditorState {
         problems
     }
 
+    /// `column_types` and the types the loaded table has beside them: what exists is no
+    /// mistake (SQLite takes any type name, and none). `None` when it adds nothing.
+    fn with_own_types(&self, column_types: &[String]) -> Option<Vec<String>> {
+        let Some(ObjectDef::Table(t)) = &self.before else {
+            return None;
+        };
+        let types: std::collections::HashSet<&str> =
+            t.columns.iter().map(|c| c.type_name.trim()).collect();
+        let mut own: Vec<String> = types
+            .into_iter()
+            .filter(|t| t.is_empty() || !known_type(t, column_types))
+            .map(str::to_string)
+            .collect();
+        if own.is_empty() {
+            return None;
+        }
+        own.sort();
+        Some(column_types.iter().cloned().chain(own).collect())
+    }
+
     fn check(&self, column_types: &[String]) -> Vec<Problem> {
+        let own = self.with_own_types(column_types);
+        let column_types = own.as_deref().unwrap_or(column_types);
         let mut out = Vec::new();
         if self.name().trim().is_empty() {
             out.push(Problem::error("The name is empty"));
@@ -441,7 +463,7 @@ fn table_problems(t: &TableDef, column_types: &[String], out: &mut Vec<Problem>)
                 c.name
             )));
         }
-        if c.type_name.trim().is_empty() {
+        if c.type_name.trim().is_empty() && !column_types.iter().any(String::is_empty) {
             out.push(Problem::error(format!("Column \"{}\" has no type", c.name)));
         } else if !known_type(&c.type_name, column_types) {
             out.push(Problem::warning(format!(
@@ -732,6 +754,13 @@ fn object_editor_body(
     let kind = state.kind();
     let pending = state.pending();
     let problems = state.problems(&editing.column_types);
+    let own = state
+        .with_own_types(&editing.column_types)
+        .map(|column_types| ObjectEditing {
+            column_types,
+            ..editing.clone()
+        });
+    let editing = own.as_ref().unwrap_or(editing);
     let blocking = problems.iter().any(|p| p.error);
     let p = theme::palette(ui.ctx());
 

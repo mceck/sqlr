@@ -2099,21 +2099,28 @@ fn a_failed_filter_leaves_the_caret_in_the_field() {
 
 #[test]
 fn undoing_the_edit_that_failed_drops_its_error() {
-    let dir = tempfile::tempdir().unwrap();
-    let (mut h, _driver) = harness_with_script(
-        &dir,
-        FakeScript {
-            fail_matching: Some("UPDATE".into()),
-            ..orders_table_script()
-        },
-    );
-    type_total(&mut h, true);
-    press(&mut h, Modifiers::COMMAND, Key::S);
-    wait_for_label(&mut h, "Nothing was applied");
-    press(&mut h, Modifiers::COMMAND, Key::Z);
-    wait_for_label(&mut h, "No pending changes");
-    h.run_steps(3);
-    assert!(h.query_by_label("Nothing was applied").is_none());
+    // The button gives the keyboard back to the grid.
+    for by_key in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut h, _driver) = harness_with_script(
+            &dir,
+            FakeScript {
+                fail_matching: Some("UPDATE".into()),
+                ..orders_table_script()
+            },
+        );
+        type_total(&mut h, true);
+        if by_key {
+            press(&mut h, Modifiers::COMMAND, Key::S);
+        } else {
+            h.get_by_label("Apply").click();
+        }
+        wait_for_label(&mut h, "Nothing was applied");
+        press(&mut h, Modifiers::COMMAND, Key::Z);
+        wait_for_label(&mut h, "No pending changes");
+        h.run_steps(3);
+        assert!(h.query_by_label("Nothing was applied").is_none());
+    }
 }
 
 #[test]
@@ -2808,6 +2815,9 @@ fn toolbar_run_stop_toggles() {
     h.get_by_label("Stop").click();
     step_until(&mut h, "the run is cancelled", |h| is_disabled(h, "Stop"));
     h.get_by_label_contains("cancelled");
+    // Not "No rows": nobody knows how many there would have been.
+    h.get_by_label("Cancelled before the first row");
+    assert!(h.query_by_label("No rows").is_none());
 }
 
 /// Whether the toolbar's Stop (the topmost "Stop": the palette lists one too) is disabled.

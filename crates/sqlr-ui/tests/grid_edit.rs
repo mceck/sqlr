@@ -721,6 +721,33 @@ fn add_row_appends_an_inserted_row() {
 /// With rows still to load, a new row neither loads them nor loses the selection when they
 /// come: what is typed must not land on a row of the table.
 #[test]
+fn a_new_row_is_revealed_once_a_long_sorted_result_is_sorted_again() {
+    let mut h = harness_with(sequential(10_000), false, Some(editable()));
+    click(&mut h, "id");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let sorted = |h: &mut Harness<'static, App>| {
+        while h.state().state.is_sorting() {
+            h.step();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        h.run_steps(2);
+    };
+    sorted(&mut h);
+    h.state_mut().state.add_row();
+    h.run_steps(2);
+    sorted(&mut h);
+    let added = h
+        .state()
+        .state
+        .edits
+        .as_ref()
+        .unwrap()
+        .inserted_row_numbers()[0];
+    assert_eq!(h.state().state.selected, Some((added, 0)));
+}
+
+#[test]
 fn a_new_row_keeps_the_selection_while_more_rows_load() {
     let mut h = harness_with(sequential(100), true, Some(editable()));
     click(&mut h, "name 0");
@@ -1033,6 +1060,71 @@ fn value_editor_checks_and_highlights_json_live() {
         !has_wavy_underline(&h, sqlr_ui::theme::palette(&h.ctx).error),
         "valid JSON has no underline"
     );
+}
+
+#[test]
+fn an_opened_value_editor_takes_the_keyboard() {
+    use sqlr_ui::{ValueEdit, value_editor};
+    for (meta, value) in [
+        (
+            ColumnMeta::new("b", "blob", ColumnKind::Bytes, DisplayHint::Binary),
+            Value::Bytes(vec![1]),
+        ),
+        (
+            ColumnMeta::new("j", "json", ColumnKind::Text, DisplayHint::Json),
+            Value::Text("{}".into()),
+        ),
+    ] {
+        let edit = ValueEdit::new(0, 0, &meta, &value);
+        let mut h = Harness::builder()
+            .with_size(vec2(600.0, 400.0))
+            .build_ui_state(
+                move |ui, edit: &mut ValueEdit| {
+                    value_editor(ui, &meta, edit, false);
+                },
+                edit,
+            );
+        h.run_steps(3);
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.event(Event::Text("0x02".into()));
+        h.run_steps(2);
+        assert_eq!(h.state().text, "0x02");
+    }
+}
+
+#[test]
+fn a_number_in_a_mixed_column_stays_a_number_when_edited() {
+    let cols: Arc<[ColumnMeta]> = Arc::from(vec![ColumnMeta::new(
+        "v",
+        "",
+        ColumnKind::Mixed,
+        DisplayHint::Plain,
+    )]);
+    let mut rows = RowBuffer::new(cols.clone());
+    let mut b = ChunkBuilder::new(cols);
+    b.push_row(&[Cell::Int(7)]).unwrap();
+    b.push_row(&[Cell::Float(1.25)]).unwrap();
+    b.push_row(&[Cell::Text("word")]).unwrap();
+    rows.push_chunk(b.finish());
+    let mut h = harness_with(rows, false, Some(editable()));
+    for (label, typed, value) in [
+        ("7", "8", Value::Int(8)),
+        ("1.25", "2.5", Value::Float(2.5)),
+        ("word", "9", Value::Text("9".into())),
+        ("8", "eight", Value::Text("eight".into())),
+    ] {
+        h.run_steps(100);
+        double_click(&mut h, label);
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.event(Event::Text(typed.into()));
+        h.run_steps(2);
+        press(&mut h, Modifiers::NONE, Key::Enter);
+        assert!(
+            matches!(h.state().actions.last(), Some(GridAction::SetCell { value: v, .. }) if *v == value),
+            "{label} -> {typed}: {:?}",
+            h.state().actions.last()
+        );
+    }
 }
 
 #[test]

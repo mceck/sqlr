@@ -327,7 +327,7 @@ The Plan pane shows:
 - Execution time and planning time where the plan reports them, total cost, estimated rows, actual rows, and the warning count.
 - Up to four plain-language warnings in full, then a count for the rest.
 - The operator mix by role: scans, joins, sorts, aggregates and other.
-- An Explain Analyze action when the plan is estimated.
+- An Explain Analyze action when the plan is estimated and the database can measure one. Where it cannot (SQLite, Oracle, SQL Server) the action is absent, the entry in the Explain menu is off with the reason, and the shortcut shows that reason.
 - The hot path as a horizontal bar of the operators that carry the most work, in plan order, each selectable.
 - The operator tree as cards with a HOT badge for the three hottest operators, self time, total time and percentage, cost, rows and loops. Selecting a card reveals it in the tree and shows its inspector: cost, estimated and actual rows, loops, timing, issues, extra properties and buffer counters.
 - The raw plan as text.
