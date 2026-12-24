@@ -19,6 +19,7 @@ use sqlr_ui::ToastKind;
 use sqlr_ui::theme::{self, Spacing};
 use sqlr_ui::{ObjectEditorAction, TreeAction, kind_label, sql_view, template_label};
 
+use crate::admin::tab_actions_blocked;
 use crate::app::{SqlrApp, tab_mut};
 use crate::closed_tabs::ClosedTab;
 use crate::confirm::{ConfirmSpec, confirm_modal, confirmation, prompt_lines};
@@ -536,6 +537,12 @@ impl SqlrApp {
         options: ApplyOptions,
         then: AfterApply,
     ) {
+        if let AfterApply::Tab(key) | AfterApply::Admin(key) | AfterApply::Grants(key) = then
+            && let Some(why) = tab_actions_blocked(&self.engine, conn, key, true)
+        {
+            self.notify(why.to_string());
+            return;
+        }
         let Some(cfg) = self.connection(conn).cloned() else {
             return;
         };
@@ -1191,11 +1198,16 @@ impl SqlrApp {
             .map(|t| t.conn.clone())
             .map_or_else(SqlSyntax::ansi, |c| self.syntax_of(&c));
         // What keeps the editor's own Apply off.
-        let blocked = self.object_tab(key).and_then(|tab| {
-            let state = tab.state.as_mut()?;
-            let problems = state.problems(&tab.editing.column_types);
-            problems.into_iter().find(|p| p.error).map(|p| p.text)
-        });
+        let engine = &self.engine;
+        let blocked = tab_mut(&mut self.dock, key)
+            .and_then(|t| t.object.as_deref_mut())
+            .and_then(|tab| {
+                let state = tab.state.as_mut()?;
+                let problems = state.problems(&tab.editing.column_types);
+                let wrong = problems.into_iter().find(|p| p.error).map(|p| p.text);
+                wrong
+                    .or_else(|| tab_actions_blocked(engine, &tab.conn, key, true).map(String::from))
+            });
         let Some((_, statements)) = &self.objects.preview else {
             return;
         };

@@ -638,6 +638,7 @@ impl ObjectTab {
         &mut self,
         ui: &mut egui::Ui,
         engine: &Engine,
+        key: u64,
         syntax: Arc<SqlSyntax>,
     ) -> Option<ObjectEditorAction> {
         self.poll(engine);
@@ -682,7 +683,7 @@ impl ObjectTab {
             _ => Default::default(),
         };
         // As the engine's apply decides it.
-        let blocked = crate::admin::actions_blocked(engine, &self.conn, true);
+        let blocked = crate::admin::tab_actions_blocked(engine, &self.conn, key, true);
         let busy = if self.apply.is_some() {
             Some("Applying…")
         } else if self.load.is_some() {

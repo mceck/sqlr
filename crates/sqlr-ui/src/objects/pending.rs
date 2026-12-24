@@ -132,7 +132,14 @@ pub fn code_editor(
 
 /// The DDL sub-tab: the object's DDL as loaded, then the pending statements.
 pub(super) fn ddl_tab(ui: &mut egui::Ui, ctx: &ObjectEditorContext) {
-    let half = (ui.available_height() / 2.0 - 40.0).max(80.0);
+    // The current definition has the whole page while nothing is pending.
+    let pending = !matches!(&ctx.pending_ddl, None | Some(Ok([])));
+    let room = if pending {
+        ui.available_height() / 2.0 - 40.0
+    } else {
+        ui.available_height() - 100.0
+    };
+    let half = room.max(80.0);
     caption(ui, "Current DDL");
     match ctx.current_ddl {
         Some(ddl) => sql_view(ui, "current_ddl", ddl, &ctx.syntax, half),

@@ -149,6 +149,21 @@ pub(crate) fn actions_blocked(engine: &Engine, conn: &str, ddl: bool) -> Option<
     }
 }
 
+/// [`actions_blocked`] for what the tab `key` applies. The toolbar's Read-only switch acts on
+/// the tab's own session while the apply runs on the explorer's: either one refuses it.
+pub(crate) fn tab_actions_blocked(
+    engine: &Engine,
+    conn: &str,
+    key: u64,
+    ddl: bool,
+) -> Option<&'static str> {
+    let own = engine.session(conn, Some(key));
+    match engine.transaction(&own) {
+        Some(t) if t.read_only => Some("The session is read-only"),
+        _ => actions_blocked(engine, conn, ddl),
+    }
+}
+
 /// The query column the value panel shows a session's query under.
 pub(crate) fn query_meta() -> ColumnMeta {
     ColumnMeta::new("query", "text", ColumnKind::Text, DisplayHint::Plain)

@@ -1239,7 +1239,7 @@ impl Viewer<'_> {
         let conn = object.conn.clone();
         let dialect = self.dialects.get(&conn);
         let syntax = dialect.map_or_else(SqlSyntax::ansi, |d| d.syntax());
-        let action = object.show(ui, self.engine, syntax);
+        let action = object.show(ui, self.engine, tab.key, syntax);
         if object.take_apply_grants() {
             self.commands.push(TabCommand::ApplyGrants(tab.key));
         }

@@ -303,3 +303,5 @@ Ticked when fixed.
 - [x] "This will ALTER … DROP on …" and "This will dropIndex drops an index on …" were not sentences.
 - [x] Table editor: the DDL preview offered Apply for a definition with errors; an error on another page did not say where; line numbers were wrong next to wrapped lines; "index1" collided with another table's.
 - [x] A table could only be chosen in the object's own schema and without a filter, also among thousands; a schema without tables said "Loading tables…" for ever, and one that failed was read again on every frame.
+- [x] With Read-only switched on in the toolbar, a table editor, its Permissions and the administration tabs still changed the server: the switch was about the tab's session, the apply ran on the explorer's.
+- [x] The status bar spoke of rows and pages on every page of a table editor; the DDL page used half of its height with nothing pending.

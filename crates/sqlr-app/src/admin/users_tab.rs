@@ -498,7 +498,7 @@ impl UsersTab {
             let pending = self.pending();
             let busy = self.apply.is_some();
             let existing = editor.before.clone();
-            let blocked = super::actions_blocked(engine, &self.conn, true);
+            let blocked = super::tab_actions_blocked(engine, &self.conn, key, true);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = Spacing::S;
                 if icons::button(ui, pending > 0 && !busy, icons::SEARCH, None, "Preview").clicked()

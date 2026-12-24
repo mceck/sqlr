@@ -962,10 +962,15 @@ impl SqlrApp {
                     status,
                 })
             });
-        let result_controls = self.active_tab().is_some_and(|t| {
+        let runs = self.active_tab().is_some_and(|t| {
             t.ddl.is_none() && t.er.is_none() && t.pane != crate::tabs::SinglePane::Plan
         });
-        let transaction = result_controls.then(|| self.tx_line()).flatten();
+        let transaction = runs.then(|| self.tx_line()).flatten();
+        // Rows and pages: a table editor has them on its Data page only.
+        let result_controls = runs
+            && self.active_tab().is_some_and(|t| {
+                t.admin.is_none() && t.object.as_ref().is_none_or(|o| o.data_shown())
+            });
         let selection = result.and_then(|q| {
             let key = self.active_key()?;
             let engine = &self.engine;

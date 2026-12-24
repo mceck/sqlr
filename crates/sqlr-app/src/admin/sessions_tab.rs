@@ -116,7 +116,7 @@ impl SessionsTab {
         let now = ui.input(|i| i.time);
         self.poll(engine, now);
         self.state.actions_blocked =
-            super::actions_blocked(engine, &self.conn, false).map(String::from);
+            super::tab_actions_blocked(engine, &self.conn, key, false).map(String::from);
         let interval = f64::from(self.state.interval_s.clamp(1, 60));
         let idle = self.sessions_job.is_none() && self.locks_job.is_none();
         let due = self.last.is_none_or(|t| now - t >= interval);

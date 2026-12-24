@@ -857,6 +857,43 @@ fn cmd_s_applies_the_schema_change_list_on_the_other_pages() {
     });
 }
 
+/// The toolbar's switch is about the tab's own session, an apply runs on the explorer's: the
+/// lock the user sees must hold for both.
+#[test]
+fn a_read_only_tab_applies_nothing() {
+    let (mut h, driver, _dir) = harness(FakeScript::default());
+    open_orders_editor(&mut h);
+    h.get_by_label("Read-only").click();
+    h.run_steps(5);
+    h.get_by_label("Add column").click();
+    h.run_steps(3);
+    wait_for_label(&mut h, "1 pending change");
+    assert!(h.get_by_label("Apply").accesskit_node().is_disabled());
+    press(&mut h, egui::Modifiers::COMMAND, egui::Key::S);
+    wait_for_label(&mut h, "The session is read-only");
+    h.get_by_label("Preview DDL").click();
+    h.run_steps(5);
+    for button in h.get_all_by_label("Apply") {
+        assert!(button.accesskit_node().is_disabled());
+    }
+    assert!(driver.executed().is_empty(), "{:?}", driver.executed());
+}
+
+/// Rows, time and page size belong to the Data page.
+#[test]
+fn the_status_bar_speaks_of_rows_on_the_data_page_only() {
+    let (mut h, _driver, _dir) = harness(FakeScript::default());
+    open_orders_editor(&mut h);
+    assert!(h.query_by_label_contains(" ms").is_none());
+    h.get_by_label("Data").click();
+    step_until(&mut h, "the rows", |h| {
+        h.query_by_label_contains(" ms").is_some()
+    });
+    h.get_by_label("Columns").click();
+    h.run_steps(3);
+    assert!(h.query_by_label_contains(" ms").is_none());
+}
+
 #[test]
 fn f5_reloads_the_object_and_asks_when_edits_are_pending() {
     let (mut h, driver, _dir) = harness(FakeScript::default());

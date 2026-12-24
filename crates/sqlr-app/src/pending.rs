@@ -80,7 +80,8 @@ impl SqlrApp {
                     .is_some_and(|a| match a {
                         AdminTab::Users(u) => {
                             u.editable_now()
-                                && crate::admin::actions_blocked(engine, &u.conn, true).is_none()
+                                && crate::admin::tab_actions_blocked(engine, &u.conn, key, true)
+                                    .is_none()
                         }
                         _ => false,
                     });

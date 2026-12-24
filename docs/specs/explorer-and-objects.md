@@ -202,7 +202,7 @@ After a failure the remaining statements are skipped, except cleanup ones. A rej
 An apply is refused:
 
 - without a live explorer session ("not connected");
-- when the explorer session is read-only ("The session is read-only");
+- when the explorer session is read-only, or the tab's own Session, which is the one the toolbar's Read-only switch is about ("The session is read-only"); the same holds for grants and for the administration tabs;
 - when a transaction is open on the explorer session, or a transaction that wrote is open on another Session of the Connection, since it may hold locks the DDL would wait on ("A transaction is open in tab N: commit or roll back first"; a transaction that only read is ignored).
 
 Once something was applied, the Connection's Catalog is invalidated and the Explorer paths the editor came from are reloaded (a loaded Node is browsed again; expanded descendants follow when shown). After a partial, non-transactional apply the editor reloads the definition and keeps the edits that did not apply as pending. A failed apply keeps every edit pending. A failed reload is shown in the editor.
