@@ -94,6 +94,13 @@ pub struct DialectSpec {
     pub ddl_commits_transaction: bool,
     /// A failed statement aborts the open transaction until it is rolled back.
     pub error_aborts_transaction: bool,
+    /// A transaction can have savepoints.
+    #[serde(default = "yes")]
+    pub has_savepoints: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn leak(s: &str) -> &'static str {
@@ -223,6 +230,7 @@ impl DialectSpec {
             read_only_off: dialect.read_only_sql(false),
             ddl_commits_transaction: dialect.ddl_commits_transaction(),
             error_aborts_transaction: dialect.error_aborts_transaction(),
+            has_savepoints: dialect.has_savepoints(),
         }
     }
 }
@@ -329,5 +337,9 @@ impl Dialect for SidecarDialect {
 
     fn error_aborts_transaction(&self) -> bool {
         self.spec.error_aborts_transaction
+    }
+
+    fn has_savepoints(&self) -> bool {
+        self.spec.has_savepoints
     }
 }

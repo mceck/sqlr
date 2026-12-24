@@ -500,3 +500,106 @@ async fn bare_bound_values_keep_their_native_types() {
         values
     );
 }
+
+/// The message of `sql`'s failure and its position.
+async fn failure(conn: &dyn Connection, sql: &str) -> (String, Option<usize>) {
+    match conn.relational().unwrap().execute(sql).await {
+        Err(e) => (e.message, e.position),
+        Ok(_) => panic!("{sql} succeeded"),
+    }
+}
+
+#[tokio::test]
+async fn json_and_parquet_need_no_installation() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("people.parquet");
+    let conn = connect(":memory:", false).await;
+    let sql = format!(
+        "COPY (SELECT 1 AS id, 'Ada' AS name) TO '{}' (FORMAT parquet)",
+        file.display()
+    );
+    conn.relational().unwrap().execute(&sql).await.unwrap();
+    assert_eq!(
+        rows(&*conn, &format!("SELECT * FROM '{}'", file.display())).await,
+        vec![vec![Value::Int(1), Value::Text("Ada".into())]]
+    );
+    assert_eq!(
+        rows(
+            &*conn,
+            r#"SELECT '{"a": [1, 2]}'::JSON, '{"a": 5}'::JSON ->> 'a'"#
+        )
+        .await,
+        vec![vec![
+            Value::Text(r#"{"a": [1, 2]}"#.into()),
+            Value::Text("5".into())
+        ]]
+    );
+}
+
+#[tokio::test]
+async fn errors_point_at_their_place() {
+    let conn = connect(":memory:", false).await;
+    let (message, position) = failure(&*conn, "SELECT 1;\nSELECT * FORM t").await;
+    assert_eq!(position, Some(24), "{message}");
+    let (message, position) = failure(&*conn, "SELECT 'è',\n  nope").await;
+    assert_eq!(position, Some(14), "{message}");
+    assert!(message.contains("nope"), "{message}");
+    assert!(
+        !message.contains("LINE"),
+        "the editor shows the place: {message}"
+    );
+    // DuckDB cuts a long line on both sides.
+    let long = format!(
+        "SELECT {}, nope, {}",
+        "1".to_string() + &", 2".repeat(60),
+        "3, ".repeat(60) + "4"
+    );
+    let (message, position) = failure(&*conn, &long).await;
+    assert_eq!(position, long.find("nope"), "{message}");
+}
+
+/// The grid sends the text of an edited cell as a bound value.
+#[tokio::test]
+async fn edited_cells_fit_every_type() {
+    let conn = connect(":memory:", false).await;
+    assert!(DuckdbDriver::new().manifest().capabilities.editable_results);
+    let rel = conn.relational().unwrap();
+    for (ty, text) in [
+        ("BOOLEAN", "true"),
+        ("SMALLINT", "12"),
+        ("HUGEINT", "170141183460469231731687303715884105727"),
+        ("DOUBLE", "1.5"),
+        ("DECIMAL(38,10)", "1234567890.0123456789"),
+        ("DATE", "2026-12-24"),
+        ("TIMESTAMP", "2026-12-24 12:34:56.789"),
+        ("TIMESTAMPTZ", "2026-12-24 12:34:56+00"),
+        ("INTERVAL", "1 year 2 days"),
+        ("UUID", "6b0e4d3c-1111-2222-3333-444455556666"),
+        ("ENUM ('sad', 'ok')", "ok"),
+        ("JSON", r#"{"a": 1}"#),
+        ("INTEGER[]", "[1, 2, NULL]"),
+        ("STRUCT(a INTEGER, b VARCHAR)", "{'a': 1, 'b': x}"),
+        ("MAP(VARCHAR, INTEGER)", "{k=1}"),
+    ] {
+        let create = format!("CREATE OR REPLACE TABLE t (id INTEGER PRIMARY KEY, c {ty})");
+        rel.execute(&create).await.unwrap();
+        rel.execute("INSERT INTO t (id) VALUES (1)").await.unwrap();
+        let update = rel
+            .execute_with(
+                "UPDATE \"main\".\"t\" SET \"c\" = ? WHERE \"id\" = ?",
+                &[Value::Text(text.into()), Value::Int(1)],
+            )
+            .await;
+        assert!(
+            matches!(update, Ok(Execution::Affected(1))),
+            "{ty}: {:?}",
+            update.err()
+        );
+        let same = format!("SELECT c = '{}'::{ty} FROM t", text.replace('\'', "''"));
+        assert_eq!(
+            rows(&*conn, &same).await,
+            vec![vec![Value::Bool(true)]],
+            "{ty}"
+        );
+    }
+}

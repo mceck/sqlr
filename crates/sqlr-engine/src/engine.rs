@@ -3536,6 +3536,7 @@ impl Shared {
         };
         if first
             || !rules.error_aborts
+            || !rel.dialect().has_savepoints()
             || matches!(stmt.class, sqlr_core::StatementClass::Transaction(_))
         {
             return false;

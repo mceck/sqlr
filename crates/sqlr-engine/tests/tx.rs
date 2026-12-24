@@ -807,6 +807,25 @@ fn a_failed_statement_is_undone_alone_on_a_postgres_like_driver() {
 }
 
 #[test]
+fn a_statement_savepoint_is_not_set_where_there_are_none() {
+    let script = FakeScript {
+        error_aborts_transaction: true,
+        no_savepoints: true,
+        fail_matching: Some("oops".into()),
+        ..writes()
+    };
+    let (engine, fake, key) = setup(script, profile(CommitMode::Manual));
+    ok(&engine, &key, "insert into t values (1)");
+    ok(&engine, &key, "insert into t values (2)");
+    assert!(matches!(
+        run(&engine, &key, "select oops"),
+        QueryStatus::Failed(_)
+    ));
+    assert!(!fake.executed().iter().any(|s| s.contains("SAVEPOINT")));
+    assert_eq!(phase(&engine, &key), TxPhase::Failed);
+}
+
+#[test]
 fn a_statement_savepoint_is_not_set_where_errors_do_not_abort() {
     let script = FakeScript {
         fail_matching: Some("oops".into()),

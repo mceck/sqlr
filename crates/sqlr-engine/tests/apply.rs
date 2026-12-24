@@ -298,6 +298,35 @@ fn apply_joins_open_manual_transaction_without_releasing_the_savepoint() {
 }
 
 #[test]
+fn apply_in_an_open_transaction_without_savepoints() {
+    // DuckDB has none: the changes join the transaction, and a failure fails all of it
+    // because nothing can undo them alone.
+    let (engine, fake) = engine_with(FakeScript {
+        no_savepoints: true,
+        error_aborts_transaction: true,
+        dml_affected: vec![1, 0],
+        ..Default::default()
+    });
+    engine.set_commit_mode(&tab(), CommitMode::Manual);
+    open_tab_session(&engine);
+    let apply = |value| {
+        let changes = changeset(vec![update(1, "total", Value::Int(value))]);
+        let JobOutcome::Applied(report) = outcome(&engine, engine.apply_changeset(&tab(), changes))
+        else {
+            panic!("expected an apply report");
+        };
+        report
+    };
+    let before = fake.executed().len();
+    assert_eq!(apply(5).applied, 1);
+    assert_eq!(engine.transaction(&tab()).unwrap().phase, TxPhase::Open);
+    assert_eq!(apply(6).failed.unwrap().0, "row id=1");
+    assert_eq!(engine.transaction(&tab()).unwrap().phase, TxPhase::Failed);
+    let run = executed_after(&fake, before);
+    assert!(!run.iter().any(|s| s.contains("SAVEPOINT")), "{run:?}");
+}
+
+#[test]
 fn failed_apply_without_release_undoes_only_the_changeset() {
     let (engine, fake) = engine_with(FakeScript {
         savepoints_never_released: true,

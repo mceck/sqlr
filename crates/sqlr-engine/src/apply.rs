@@ -155,10 +155,14 @@ impl Shared {
             }
         }
         let start = match mode {
-            Mode::Own | Mode::Opens => dialect.begin_sql().to_string(),
-            Mode::Joins => dialect.savepoint_sql(SAVEPOINT),
+            Mode::Own | Mode::Opens => Some(dialect.begin_sql().to_string()),
+            Mode::Joins => dialect
+                .has_savepoints()
+                .then(|| dialect.savepoint_sql(SAVEPOINT)),
         };
-        if let Err(e) = run_sql(&conn, &start).await {
+        if let Some(start) = start
+            && let Err(e) = run_sql(&conn, &start).await
+        {
             self.on_error(key, io, &e);
             return Err(e);
         }
@@ -232,6 +236,7 @@ impl Shared {
         job.set_cancel(None);
         let finish = match mode {
             Mode::Own => Some("COMMIT".to_string()),
+            Mode::Joins if !dialect.has_savepoints() => None,
             Mode::Joins => dialect.release_savepoint_sql(SAVEPOINT),
             Mode::Opens => None,
         };
@@ -272,6 +277,13 @@ impl Shared {
         let Some(rel) = conn.relational() else {
             return;
         };
+        if mode == Mode::Joins && !rel.dialect().has_savepoints() {
+            // The changes cannot be undone alone: the whole transaction has to be.
+            if let Some(s) = self.inner.lock().session(key, io) {
+                s.tx.phase = TxPhase::Failed;
+            }
+            return;
+        }
         let outcome = match mode {
             Mode::Own | Mode::Opens => run_sql(conn, "ROLLBACK").await,
             Mode::Joins => {

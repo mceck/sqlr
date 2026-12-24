@@ -308,6 +308,10 @@ pub trait Dialect: Send + Sync {
     fn savepoint_starts_transaction(&self) -> bool {
         false
     }
+    /// Whether a transaction can have savepoints (not in DuckDB).
+    fn has_savepoints(&self) -> bool {
+        true
+    }
     /// The statement that sets the savepoint `name`.
     fn savepoint_sql(&self, name: &str) -> String {
         format!("SAVEPOINT {}", self.quote_ident(name))

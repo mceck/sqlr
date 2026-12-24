@@ -268,49 +268,56 @@ impl SqlrApp {
             .as_ref()
             .map(|t| t.savepoints.clone())
             .unwrap_or_default();
-        let can_savepoint = phase == TxPhase::Open && mode != CommitMode::Auto;
-        let savepoint = icons::toolbar_button(
-            ui,
-            can_savepoint,
-            icons::SAVEPOINT,
-            None,
-            false,
-            "Savepoint",
-        );
-        let savepoint = theme::tooltip(
-            savepoint,
-            "Savepoint",
-            None,
-            Some("Mark a point in the transaction to roll back to"),
-        )
-        .clicked();
+        let has_savepoints = key
+            .as_ref()
+            .and_then(|key| self.dialects.get(&key.conn))
+            .is_none_or(|dialect| dialect.has_savepoints());
+        let mut savepoint = false;
         let mut rollback_to = None;
-        let can_rollback_to = open && !savepoints.is_empty();
-        // A flat toolbar button like its neighbours; its popup lists the savepoints.
-        let menu = icons::toolbar_button(
-            ui,
-            can_rollback_to,
-            icons::ROLLBACK_TO,
-            None,
-            false,
-            "Rollback to savepoint",
-        );
-        egui::Popup::menu(&menu)
-            .style(theme::menu_style(ui.ctx()))
-            .show(|ui| {
-                for name in &savepoints {
-                    if theme::menu::item(ui, icons::ROLLBACK_TO, name, None).clicked() {
-                        rollback_to = Some(name.clone());
-                        ui.close();
+        if has_savepoints {
+            let can_savepoint = phase == TxPhase::Open && mode != CommitMode::Auto;
+            let button = icons::toolbar_button(
+                ui,
+                can_savepoint,
+                icons::SAVEPOINT,
+                None,
+                false,
+                "Savepoint",
+            );
+            savepoint = theme::tooltip(
+                button,
+                "Savepoint",
+                None,
+                Some("Mark a point in the transaction to roll back to"),
+            )
+            .clicked();
+            let can_rollback_to = open && !savepoints.is_empty();
+            // A flat toolbar button like its neighbours; its popup lists the savepoints.
+            let menu = icons::toolbar_button(
+                ui,
+                can_rollback_to,
+                icons::ROLLBACK_TO,
+                None,
+                false,
+                "Rollback to savepoint",
+            );
+            egui::Popup::menu(&menu)
+                .style(theme::menu_style(ui.ctx()))
+                .show(|ui| {
+                    for name in &savepoints {
+                        if theme::menu::item(ui, icons::ROLLBACK_TO, name, None).clicked() {
+                            rollback_to = Some(name.clone());
+                            ui.close();
+                        }
                     }
-                }
-            });
-        theme::tooltip(
-            menu,
-            "Roll back to a savepoint",
-            None,
-            Some("Undo the changes made after a savepoint, keeping the transaction open"),
-        );
+                });
+            theme::tooltip(
+                menu,
+                "Roll back to a savepoint",
+                None,
+                Some("Undo the changes made after a savepoint, keeping the transaction open"),
+            );
+        }
         let Some(key) = key else {
             return;
         };
@@ -1039,6 +1046,32 @@ mod tests {
                 harness.query_by_label(label).is_none(),
                 "unexpected {label} control"
             );
+        }
+    }
+
+    #[test]
+    fn a_database_without_savepoints_offers_none() {
+        use egui_kittest::kittest::Queryable;
+        for no_savepoints in [false, true] {
+            let (mut app, _dir) = app_with_fake(FakeDriver::new(FakeScript {
+                no_savepoints,
+                ..Default::default()
+            }));
+            app.connect("c1");
+            wait("connect", || app.is_live("c1"));
+            app.new_tab(None, Some("c1".into()), "select 1");
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size((900.0, 100.0))
+                .build_ui_state(
+                    |ui, app: &mut SqlrApp| app.transaction_controls(ui, true),
+                    app,
+                );
+            sqlr_ui::theme::install_fonts(&harness.ctx, &[]);
+            harness.run_steps(2);
+            harness.get_by_label("Rollback");
+            for label in ["Savepoint", "Rollback to savepoint"] {
+                assert_eq!(harness.query_by_label(label).is_none(), no_savepoints);
+            }
         }
     }
 

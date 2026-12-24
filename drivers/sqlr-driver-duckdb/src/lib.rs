@@ -167,6 +167,48 @@ pub(crate) fn map_error(error: duckdb::Error) -> DriverError {
     DriverError::new(kind_of(&message), message)
 }
 
+/// [`map_error`] for an error of the statement `sql`: the "LINE 2: …" drawing with its caret
+/// becomes a position in `sql`.
+pub(crate) fn map_error_in(error: duckdb::Error, sql: &str) -> DriverError {
+    let mut error = map_error(error);
+    if let Some((start, end, position)) = place(&error.message, sql) {
+        error.position = Some(position);
+        error.message.replace_range(start..end, "");
+        error.message.truncate(error.message.trim_end().len());
+    }
+    error
+}
+
+/// Where the drawing of the place is in `message`, and the char offset in `sql` it shows:
+///
+/// ```text
+/// LINE 2: ...a, b, nope, c...
+///                  ^^^^
+/// ```
+fn place(message: &str, sql: &str) -> Option<(usize, usize, usize)> {
+    let start = message.rfind("\nLINE ")? + 1;
+    let mut lines = message[start..].lines();
+    let (shown, carets) = (lines.next()?, lines.next()?);
+    let end = start + shown.len() + 1 + carets.len();
+    let (number, text) = shown.strip_prefix("LINE ")?.split_once(": ")?;
+    let number: usize = number.parse().ok()?;
+    let prefix = shown.chars().count() - text.chars().count();
+    let caret = carets.chars().position(|c| c == '^')?.checked_sub(prefix)?;
+    // The whole line, or a part of it between dots.
+    let cut = text.strip_prefix("...");
+    let part = cut.unwrap_or(text);
+    let caret = caret.checked_sub(if cut.is_some() { 3 } else { 0 })?;
+    let part = part.strip_suffix("...").unwrap_or(part);
+    let line = sql.split('\n').nth(number.checked_sub(1)?)?;
+    let at = line.find(part)?;
+    let before: usize = sql
+        .split('\n')
+        .take(number - 1)
+        .map(|l| l.chars().count() + 1)
+        .sum();
+    Some((start, end, before + line[..at].chars().count() + caret))
+}
+
 /// The kind of a DuckDB error, from its message.
 fn kind_of(message: &str) -> ErrorKind {
     let lower = message.to_ascii_lowercase();

@@ -270,6 +270,8 @@ pub struct FakeScript {
     /// The dialect's `release_savepoint_sql` returns `None` (SQL Server, Oracle): a
     /// savepoint is left to its transaction.
     pub savepoints_never_released: bool,
+    /// The dialect's `has_savepoints()` is false (DuckDB).
+    pub no_savepoints: bool,
     /// The dialect's `begin_is_plsql()` is true (Oracle): `BEGIN … END` is a block.
     pub begin_is_plsql: bool,
     /// `connect` opens a TCP connection to the config's `host:port`, writes `ping\n` and
@@ -820,6 +822,7 @@ impl FakeDriver {
             updates_move_rows: script.updates_move_rows,
             read_only_sql: script.read_only_sql,
             savepoints_never_released: script.savepoints_never_released,
+            no_savepoints: script.no_savepoints,
             begin_is_plsql: script.begin_is_plsql,
             ddl: script.editing.is_some().then(|| self.shared.ddl.clone()),
             quote_idents: script.quote_idents,
@@ -1650,6 +1653,7 @@ struct FakeDialect {
     updates_move_rows: bool,
     read_only_sql: bool,
     savepoints_never_released: bool,
+    no_savepoints: bool,
     begin_is_plsql: bool,
     ddl: Option<Arc<FakeDdl>>,
     quote_idents: bool,
@@ -1661,6 +1665,10 @@ fn ansi_quote(ident: &str) -> String {
 }
 
 impl Dialect for FakeDialect {
+    fn has_savepoints(&self) -> bool {
+        !self.no_savepoints
+    }
+
     fn savepoint_sql(&self, name: &str) -> String {
         format!("SAVEPOINT {}", ansi_quote(name))
     }

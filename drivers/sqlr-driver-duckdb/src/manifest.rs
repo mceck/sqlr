@@ -8,13 +8,14 @@ pub(crate) fn manifest() -> DriverManifest {
         capabilities: Capabilities {
             transactions: true,
             server_cancel: true,
+            editable_results: true,
             schemas: true,
             ..Default::default()
         },
         fields: vec![
             FieldSpec {
                 key: "path".into(),
-                label: "Database file (:memory: for temporary)".into(),
+                label: "Database file".into(),
                 ty: FieldType::File {
                     save: false,
                     extensions: vec!["duckdb".into(), "db".into()],

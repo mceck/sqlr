@@ -26,6 +26,9 @@ impl Dialect for DuckdbDialect {
     fn default_schemas(&self) -> Vec<String> {
         vec!["main".into()]
     }
+    fn has_savepoints(&self) -> bool {
+        false
+    }
     fn error_aborts_transaction(&self) -> bool {
         true
     }

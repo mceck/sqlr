@@ -81,6 +81,15 @@ pub(crate) struct Process {
     pub(crate) cancel_grace: Duration,
 }
 
+/// The process of driver `id` is gone, `how` when it is known.
+fn exited(id: &str, how: Option<&str>) -> DriverError {
+    let how = how.map_or_else(String::new, |how| format!(" ({how})"));
+    protocol_error(format!("The {id} driver stopped unexpectedly{how}")).with_hint(
+        "Run the statement again: the driver starts by itself. \
+         Open transactions and temporary data are lost.",
+    )
+}
+
 fn protocol_error(message: impl Into<String>) -> DriverError {
     DriverError::new(ErrorKind::Protocol, message)
 }
@@ -254,10 +263,7 @@ impl Process {
                         _ => {}
                     },
                     Ok(None) => {
-                        reader.fail_all(protocol_error(format!(
-                            "The {} driver stopped unexpectedly",
-                            reader.id
-                        )));
+                        reader.fail_all(exited(&reader.id, None));
                         break;
                     }
                     Err(e) => {
@@ -294,9 +300,7 @@ impl Process {
                         "driver process exited"
                     );
                     }
-                    waiter.fail_all(protocol_error(format!(
-                        "The {} driver stopped unexpectedly ({how})", waiter.id
-                    )));
+                    waiter.fail_all(exited(&waiter.id, Some(&how)));
                 }
                 _ = kill_rx => {
                     let _ = child.kill().await;

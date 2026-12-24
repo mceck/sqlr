@@ -10,7 +10,7 @@ description = "DuckDB driver for sqlr, a sidecar embedding the bundled DuckDB en
 parking_lot.workspace = true
 sqlr-driver-sdk = { path = "../../crates/sqlr-driver-sdk" }
 async-trait.workspace = true
-duckdb = { version = "=1.20000.0", default-features = false, features = ["bundled"] }
+duckdb = { version = "=1.20000.0", default-features = false, features = ["bundled", "json", "parquet"] }
 tokio = { workspace = true, features = ["sync"] }
 tracing-subscriber.workspace = true
 

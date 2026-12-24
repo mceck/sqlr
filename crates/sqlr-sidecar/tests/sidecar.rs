@@ -209,6 +209,9 @@ async fn crash_fails_only_its_connections() {
     let e = run(&conn, "crash").await.err().unwrap();
     assert_eq!(e.kind, ErrorKind::Protocol, "{e:?}");
     assert!(e.message.contains("echo"), "{}", e.message);
+    // It says how to go on, and what does not come back.
+    let hint = e.hint.unwrap_or_default();
+    assert!(hint.contains("again") && hint.contains("lost"), "{hint}");
     assert!(!driver.is_running());
     // Every later request on a connection of the dead process fails as a lost connection,
     // so its session reconnects (starting a new process) instead of failing for good…

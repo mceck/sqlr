@@ -11,9 +11,9 @@ use sqlr_driver_sdk::{
 };
 use tokio::sync::oneshot;
 
-use crate::map_error;
 use crate::types;
 use crate::worker::{Command, Running, Worker, closed};
+use crate::{map_error, map_error_in};
 
 pub(crate) enum Started {
     Rows {
@@ -68,7 +68,7 @@ pub(crate) fn run(
     let mut stmt = match conn.prepare(sql) {
         Ok(stmt) => stmt,
         Err(e) => {
-            let _ = reply.send(Err(map_error(e)));
+            let _ = reply.send(Err(map_error_in(e, sql)));
             return DONE;
         }
     };
@@ -100,7 +100,7 @@ pub(crate) fn run(
         let _running = Running::start(running);
         stmt.stream_arrow(duckdb::params_from_iter(bound.iter()))
             .map(|_| ())
-            .map_err(map_error)
+            .map_err(|e| map_error_in(e, sql))
     };
     if let Err(error) = started {
         let _ = reply.send(Err(error));
