@@ -3368,7 +3368,8 @@ impl Shared {
                         RunMessage::new(
                             MessageLevel::Warning,
                             format!(
-                                "The statement finished before it could be stopped: {n} rows affected"
+                                "The statement finished before it could be stopped: {} affected",
+                                sqlr_core::counted(n, "row")
                             ),
                         ),
                     );
@@ -4251,7 +4252,10 @@ fn outcome_message(r: &QueryResult) -> RunMessage {
         }
         (_, Some(n)) => RunMessage::new(
             MessageLevel::Info,
-            format!("{line} · {n} rows affected · {ms} ms"),
+            format!(
+                "{line} · {} affected · {ms} ms",
+                sqlr_core::counted(n, "row")
+            ),
         ),
         (status, None) => {
             let more = if *status == (QueryStatus::Ready { more: true }) {
@@ -4261,7 +4265,10 @@ fn outcome_message(r: &QueryResult) -> RunMessage {
             };
             RunMessage::new(
                 MessageLevel::Info,
-                format!("{line} · {} rows{more} · {ms} ms", r.rows.row_count()),
+                format!(
+                    "{line} · {}{more} · {ms} ms",
+                    sqlr_core::counted(r.rows.row_count(), "row")
+                ),
             )
         }
     }

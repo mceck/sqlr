@@ -366,7 +366,10 @@ impl SqlrApp {
     ) {
         let conns = self.wizard_connections();
         if conns.len() < 2 && conn.is_none() {
-            self.notify("Compare needs a connection to start from".to_string());
+            self.notify_as(
+                sqlr_ui::ToastKind::Info,
+                "Compare needs a connection to start from",
+            );
             return;
         }
         self.compare_dialog = Some(CompareDialog::new(&conns, conn, database, schema));
@@ -388,6 +391,8 @@ impl SqlrApp {
             CompareEvent::Close => self.compare_dialog = None,
             CompareEvent::OpenScript { conn, title, text } => {
                 self.new_tab(Some(title), Some(conn), &text);
+                // The tab opens behind the dialog.
+                self.compare_dialog = None;
             }
         }
     }

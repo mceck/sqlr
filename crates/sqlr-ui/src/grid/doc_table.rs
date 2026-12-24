@@ -99,6 +99,7 @@ pub fn doc_table(
             state.rows.row_count()
         ));
     }
+    state.grid.fixed_rows = true;
     let output = data_grid(
         ui,
         &mut state.grid,
@@ -111,10 +112,14 @@ pub fn doc_table(
     );
     let mut action = None;
     for a in state.grid.take_actions() {
-        if let GridAction::EditCell { row, .. } | GridAction::OpenValue { row, .. } = a
-            && row < state.rows.row_count()
-        {
-            action = Some(DocAction::Edit(row));
+        match a {
+            GridAction::EditCell { row, .. } | GridAction::OpenValue { row, .. }
+                if row < state.rows.row_count() =>
+            {
+                action = Some(DocAction::Edit(row));
+            }
+            GridAction::Copy(_) => action = Some(DocAction::CopyTooLarge),
+            _ => {}
         }
     }
     let selected = state

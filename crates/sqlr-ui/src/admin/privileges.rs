@@ -252,9 +252,13 @@ pub fn privilege_grid(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = Spacing::M;
         let count = if shown.len() == rows.len() {
-            format!("{} rows", rows.len())
+            sqlr_core::counted(rows.len(), "row")
         } else {
-            format!("{} of {} rows", shown.len(), rows.len())
+            format!(
+                "{} of {}",
+                shown.len(),
+                sqlr_core::counted(rows.len(), "row")
+            )
         };
         caption(ui, &count);
         if !state.hide_pending {

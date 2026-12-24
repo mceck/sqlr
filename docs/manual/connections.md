@@ -16,14 +16,14 @@ The database picker also includes compatible services with preset ports and opti
 ## Save and test a connection
 
 1. Choose **New connection** from the explorer or command palette.
-2. Select the database in **Data sources**.
-3. Give the connection a **Name** you will recognise later.
+2. Select the database, or paste a connection URL and let sqlr pick it.
+3. Give the connection a **Name** you will recognise later. Left empty, it is named after its database and host.
 4. Complete the driver's fields. A server normally needs host, port, database and user; SQLite needs a file path.
 5. Enter passwords or tokens in the masked secret fields.
 6. Choose a **Profile** and an **Agent access** level. Use [Profiles and transactions](profiles-and-transactions.md) to decide which write protections you need.
 7. Enable **Save password securely on this device** if you want sqlr to retain credentials.
 8. Choose **Test connection** to check access, server version and round-trip time.
-9. Choose **Save**. Open the saved connection from the explorer when you want to work.
+9. Choose **Save and connect** to start working, or **Save** to keep it for later. Either way the explorer shows and selects it.
 
 ![The SQLite connection form with its database file and connection settings](images/connections/form.png)
 
@@ -31,7 +31,7 @@ Testing uses a temporary session. Saving keeps the definition; it does not prove
 
 ## Fill the form from a URL
 
-Paste a connection URL into **URL**, for example `postgresql://analyst@db.example.test:5432/shop`. sqlr fills recognised fields. Enter secrets separately: a URL containing a password or token is refused with **Remove the password from the URL; enter it in the Password field**.
+Paste a connection URL into **URL**, for example `postgresql://analyst@db.example.test:5432/shop`. sqlr fills recognised fields, and for a new connection selects the driver the URL belongs to. A password in the URL moves to the masked **Password** field. When sqlr cannot tell where the password ends, or the driver has no field for it, it asks you to remove it from the URL and enter it yourself.
 
 SQLite and DuckDB URLs can identify local files. DuckDB also accepts `:memory:` for a database that disappears when its session ends.
 
@@ -47,7 +47,7 @@ Use the driver's TLS or SSL fields to enable encryption and certificate verifica
 
 Right-click a connection for connection, editing, duplication, refresh and removal actions. Group connections in folders and drag them into order. Duplication gives the copy a new name and resets agent exposure to **None**.
 
-Each editor gets a separate session by default. Transactions and read-only choices belong to that session. Turning off per-editor sessions in **Connections** preferences affects newly opened tabs; existing editor sessions remain until their tabs close. Disconnecting a connection closes all its sessions, with a transaction decision when needed.
+Each editor gets a separate session by default. Transactions and read-only choices belong to that session. Turning off per-editor sessions in the **Connections** settings affects newly opened tabs; existing editor sessions remain until their tabs close. Disconnecting a connection closes all its sessions, with a transaction decision when needed.
 
 Snowflake requests use independent auto-commit SQL API calls. Persistent transactions, cross-request `USE` changes and editable result cells are unavailable; set database, schema, warehouse and role in the form.
 

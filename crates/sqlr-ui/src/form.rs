@@ -5,8 +5,8 @@ use std::fmt;
 
 use egui::{Color32, Sense, TextEdit, vec2};
 use sqlr_core::{
-    ConnectionConfig, DriverManifest, FieldSpec, FieldType, Secrets, parse_connection_url,
-    redact_url,
+    ConnectionConfig, DriverManifest, FieldSpec, FieldType, Secrets, UrlError,
+    parse_connection_url, redact_url, split_url_secrets,
 };
 
 use crate::theme::{self, Spacing};
@@ -44,6 +44,24 @@ pub enum FormAction {
     PickFile {
         key: String,
     },
+    /// The URL box holds a URL of another driver, by its scheme. The caller may switch the
+    /// form to it and hand the URL over ([`FormState::take_other_url`]).
+    OtherDriver {
+        scheme: String,
+    },
+}
+
+/// What the user can lose by closing the form. No `Debug`: it holds secrets.
+#[derive(Clone, PartialEq)]
+struct FormContent {
+    name: String,
+    group: String,
+    color: Option<[u8; 3]>,
+    values: BTreeMap<String, String>,
+    secrets: BTreeMap<String, String>,
+    profile: Option<String>,
+    save_secrets: bool,
+    agent_access: sqlr_core::AgentAccess,
 }
 
 /// Editable connection fields. Secret fields live in `secrets`, everything else in `values`.
@@ -64,6 +82,14 @@ pub struct FormState {
     /// The URL box; a URL holding a password is replaced by its redacted form.
     pub url: String,
     pub url_error: Option<String>,
+    /// The password of the entered URL went to the Password field.
+    url_password_moved: bool,
+    /// A URL of another driver, as entered, for the caller to switch to.
+    other_url: Option<String>,
+    /// The next frame focuses the URL box, or the first empty field without one.
+    pub focus_first: bool,
+    /// What the form held when it was opened or loaded.
+    clean: Option<Box<FormContent>>,
     /// The field group shown when the manifest has several.
     pub tab: String,
     property_key: String,
@@ -131,6 +157,10 @@ impl FormState {
             agent_access: sqlr_core::AgentAccess::None,
             url: String::new(),
             url_error: None,
+            url_password_moved: false,
+            other_url: None,
+            focus_first: false,
+            clean: None,
             tab: String::new(),
             property_key: String::new(),
             property_value: String::new(),
@@ -206,9 +236,6 @@ impl FormState {
 
     pub fn validate(&self, manifest: &DriverManifest) -> Vec<String> {
         let mut errors = Vec::new();
-        if self.name.trim().is_empty() {
-            errors.push("Name is required".to_string());
-        }
         for field in &manifest.fields {
             let value = self.field_value(field).trim();
             if value.is_empty() {
@@ -229,6 +256,10 @@ impl FormState {
                     _ => {}
                 }
             }
+        }
+        // Last: filling the fields above usually names the connection too.
+        if self.name.trim().is_empty() && self.suggested_name(manifest).is_none() {
+            errors.push("Name is required".to_string());
         }
         let properties = self
             .values
@@ -271,7 +302,10 @@ impl FormState {
         let group = self.group.trim();
         let config = ConnectionConfig {
             id,
-            name: self.name.trim().to_string(),
+            name: match self.name.trim() {
+                "" => self.suggested_name(manifest).unwrap_or_default(),
+                name => name.to_string(),
+            },
             driver: manifest.id.clone(),
             group: (!group.is_empty()).then(|| group.to_string()),
             color: self.color,
@@ -283,35 +317,164 @@ impl FormState {
         (config, Secrets(secrets))
     }
 
-    /// Fills the fields from `self.url`, or sets `url_error`.
-    fn apply_url(&mut self, manifest: &DriverManifest) {
-        let text = self.url.trim().to_string();
+    /// The name a connection without one is saved under: `database@host`, or the file's
+    /// name for a file database.
+    pub fn suggested_name(&self, manifest: &DriverManifest) -> Option<String> {
+        let value = |key: &str| {
+            manifest
+                .fields
+                .iter()
+                .any(|f| f.key == key && !f.secret)
+                .then(|| self.values.get(key).map_or("", |v| v.trim()))
+                .filter(|v| !v.is_empty())
+        };
+        // With a host, `path` is some other file (a key, a certificate).
+        if value("host").is_none()
+            && let Some(path) = value("path")
+        {
+            if path == ":memory:" {
+                return Some(format!("{} in memory", manifest.name));
+            }
+            return std::path::Path::new(path)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned());
+        }
+        match (value("database"), value("host")) {
+            (Some(database), Some(host)) => Some(format!("{database}@{host}")),
+            (None, Some(host)) => Some(host.to_string()),
+            _ => None,
+        }
+    }
+
+    /// What the form holds, without the empty entries drawing a field adds.
+    fn content(&self) -> FormContent {
+        let filled = |map: &BTreeMap<String, String>| {
+            map.iter()
+                .filter(|(_, v)| !v.is_empty())
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        };
+        FormContent {
+            name: self.name.clone(),
+            group: self.group.clone(),
+            color: self.color,
+            values: filled(&self.values),
+            secrets: filled(&self.secrets),
+            profile: self.profile.clone(),
+            save_secrets: self.save_secrets,
+            agent_access: self.agent_access,
+        }
+    }
+
+    /// Takes what the form holds now as its saved state.
+    pub fn mark_clean(&mut self) {
+        self.clean = Some(Box::new(self.content()));
+    }
+
+    /// The form differs from its last [`FormState::mark_clean`].
+    pub fn is_changed(&self) -> bool {
+        self.clean.as_ref().is_some_and(|c| **c != self.content())
+    }
+
+    /// The stored value of a secret field was read: it fills the field unless the user typed
+    /// in it already.
+    pub fn stored_secret(&mut self, key: String, value: String) {
+        if let Some(clean) = &mut self.clean {
+            clean.secrets.insert(key.clone(), value.clone());
+        }
+        let entry = self.secrets.entry(key).or_default();
+        if entry.is_empty() {
+            *entry = value;
+        }
+    }
+
+    /// Takes over what `old`, the form of another driver, holds: the fields both drivers
+    /// have, unless `old` left them at its own default.
+    pub fn carry_from(&mut self, old: &FormState, from: &DriverManifest, to: &DriverManifest) {
+        for field in &to.fields {
+            let Some(before) = from
+                .fields
+                .iter()
+                .find(|f| f.key == field.key && f.ty == field.ty && f.secret == field.secret)
+            else {
+                continue;
+            };
+            let value = old.field_value(before);
+            if !value.is_empty() && value != default_for(before) {
+                let map = if field.secret {
+                    &mut self.secrets
+                } else {
+                    &mut self.values
+                };
+                map.insert(field.key.clone(), value.to_string());
+            }
+        }
+    }
+
+    /// The URL behind the last [`FormAction::OtherDriver`].
+    pub fn take_other_url(&mut self) -> Option<String> {
+        self.other_url.take()
+    }
+
+    /// Enters `url` as if it had been pasted into the URL box.
+    pub fn enter_url(&mut self, url: String, manifest: &DriverManifest) {
+        self.url = url;
+        self.apply_url(manifest, true);
+    }
+
+    /// Fills the fields from `self.url`, or sets `url_error`. `pasted`: the URL came whole,
+    /// so a password-like parameter is complete too. Returns the scheme of a URL that
+    /// belongs to another driver.
+    fn apply_url(&mut self, manifest: &DriverManifest, pasted: bool) -> Option<String> {
+        self.url_error = None;
+        self.url_password_moved = false;
+        self.other_url = None;
+        let mut text = self.url.trim().to_string();
         if text.is_empty() {
-            self.url_error = None;
-            return;
+            return None;
+        }
+        let scheme = text.split_once(':').map(|(s, _)| s.to_ascii_lowercase());
+        if let Some(scheme) = scheme.filter(|s| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+                && !manifest.url_schemes.contains(s)
+        }) {
+            let schemes: Vec<String> = manifest
+                .url_schemes
+                .iter()
+                .map(|s| format!("{s}://"))
+                .collect();
+            self.url = redact_url(&text);
+            self.url_error = Some(format!(
+                "This connection takes {} URLs",
+                schemes.join(" or ")
+            ));
+            self.other_url = Some(text);
+            return Some(scheme);
+        }
+        // A password typed as a parameter is not complete at its first character.
+        if (pasted || !text.contains('?'))
+            && let Some((url, secrets)) = split_url_secrets(&text, manifest)
+        {
+            self.secrets.extend(secrets.0);
+            self.url_password_moved = true;
+            self.url.clone_from(&url);
+            text = url;
         }
         match parse_connection_url(&text) {
             Err(e) => {
                 // Never keep a typed password around.
                 self.url = redact_url(&text);
-                self.url_error = Some(e.to_string());
+                self.url_error = Some(if self.url == text {
+                    e.to_string()
+                } else {
+                    UrlError::PasswordRefused.to_string()
+                });
             }
-            Ok(url) if !manifest.url_schemes.contains(&url.scheme) => {
-                let schemes: Vec<String> = manifest
-                    .url_schemes
-                    .iter()
-                    .map(|s| format!("{s}://"))
-                    .collect();
-                self.url_error = Some(format!(
-                    "This connection takes {} URLs",
-                    schemes.join(" or ")
-                ));
-            }
-            Ok(url) => {
-                url.apply(manifest, &mut self.values);
-                self.url_error = None;
-            }
+            Ok(url) => url.apply(manifest, &mut self.values),
         }
+        None
     }
 }
 
@@ -334,7 +497,12 @@ fn labeled(ui: &mut egui::Ui, caption: &str, add: impl FnOnce(&mut egui::Ui)) {
 
 /// A field with its caption on the left; a checkbox keeps the caption in the label column so
 /// the column stays aligned.
-fn field_edit(ui: &mut egui::Ui, state: &mut FormState, field: &FieldSpec) -> FormAction {
+fn field_edit(
+    ui: &mut egui::Ui,
+    state: &mut FormState,
+    field: &FieldSpec,
+    focus: bool,
+) -> FormAction {
     let caption = if field.required {
         format!("{} *", field.label)
     } else {
@@ -348,6 +516,12 @@ fn field_edit(ui: &mut egui::Ui, state: &mut FormState, field: &FieldSpec) -> Fo
     };
     let value = map.entry(field.key.clone()).or_default();
     let mut action = FormAction::None;
+    let focused = |response: egui::Response| {
+        if focus {
+            response.request_focus();
+        }
+        response
+    };
     match &field.ty {
         FieldType::Bool => {
             labeled(ui, &caption, |ui| {
@@ -358,8 +532,10 @@ fn field_edit(ui: &mut egui::Ui, state: &mut FormState, field: &FieldSpec) -> Fo
             });
         }
         FieldType::Port | FieldType::Number => labeled(ui, &caption, |ui| {
-            let response =
-                crate::text_menu::text_edit(ui, TextEdit::singleline(value).desired_width(96.0));
+            let response = focused(crate::text_menu::text_edit(
+                ui,
+                TextEdit::singleline(value).desired_width(96.0),
+            ));
             if response.changed() {
                 value.retain(|c| c.is_ascii_digit());
                 if field.ty == FieldType::Port {
@@ -368,20 +544,21 @@ fn field_edit(ui: &mut egui::Ui, state: &mut FormState, field: &FieldSpec) -> Fo
             }
         }),
         FieldType::Password => labeled(ui, &caption, |ui| {
-            crate::text_menu::text_edit_secret(
+            let width = field_width(ui);
+            focused(crate::text_menu::text_edit_secret(
                 ui,
                 TextEdit::singleline(value)
                     .password(!show_secrets)
-                    .desired_width(field_width(ui)),
-            );
+                    .desired_width(width),
+            ));
         }),
         FieldType::File { .. } => labeled(ui, &caption, |ui| {
             ui.horizontal(|ui| {
                 let width = field_width(ui);
-                crate::text_menu::text_edit(
+                focused(crate::text_menu::text_edit(
                     ui,
                     TextEdit::singleline(value).desired_width(width - 88.0),
-                );
+                ));
                 if ui.button("Browse…").clicked() {
                     action = FormAction::PickFile {
                         key: field.key.clone(),
@@ -422,9 +599,9 @@ fn field_edit(ui: &mut egui::Ui, state: &mut FormState, field: &FieldSpec) -> Fo
         FieldType::Text => labeled(ui, &caption, |ui| {
             let edit = TextEdit::singleline(value).desired_width(field_width(ui));
             if field.secret && !show_secrets {
-                crate::text_menu::text_edit_secret(ui, edit.password(true));
+                focused(crate::text_menu::text_edit_secret(ui, edit.password(true)));
             } else {
-                crate::text_menu::text_edit(ui, edit);
+                focused(crate::text_menu::text_edit(ui, edit));
             }
         }),
     }
@@ -432,7 +609,8 @@ fn field_edit(ui: &mut egui::Ui, state: &mut FormState, field: &FieldSpec) -> Fo
 }
 
 /// The URL box: pasting or typing a URL fills the fields it names.
-fn url_box(ui: &mut egui::Ui, state: &mut FormState, manifest: &DriverManifest) {
+fn url_box(ui: &mut egui::Ui, state: &mut FormState, manifest: &DriverManifest) -> FormAction {
+    let mut action = FormAction::None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = Spacing::M;
         let label = ui
@@ -455,18 +633,39 @@ fn url_box(ui: &mut egui::Ui, state: &mut FormState, manifest: &DriverManifest) 
         let width = field_width(ui);
         let response = crate::text_menu::text_edit(
             ui,
+            // The same box in every driver's form: typing goes on after the form switched.
             TextEdit::singleline(&mut state.url)
+                .id(egui::Id::new("connection_url"))
                 .hint_text(hint)
                 .desired_width(width),
         )
         .labelled_by(label.id);
+        if std::mem::take(&mut state.focus_first) {
+            response.request_focus();
+        }
         if response.changed() {
-            state.apply_url(manifest);
+            let pasted = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))));
+            if let Some(scheme) = state.apply_url(manifest, pasted) {
+                action = FormAction::OtherDriver { scheme };
+            }
         }
     });
+    let note = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
+        ui.horizontal(|ui| {
+            ui.add_space(LABEL_WIDTH + Spacing::M);
+            add(ui);
+        });
+    };
     if let Some(error) = &state.url_error {
-        ui.colored_label(theme::palette(ui.ctx()).error, error);
+        note(ui, &mut |ui| {
+            ui.colored_label(theme::palette(ui.ctx()).error, error);
+        });
+    } else if state.url_password_moved {
+        note(ui, &mut |ui| {
+            theme::hint(ui, "The password moved to the Password field");
+        });
     }
+    action
 }
 
 fn color_picker(ui: &mut egui::Ui, color: &mut Option<[u8; 3]>) {
@@ -497,14 +696,17 @@ fn color_picker(ui: &mut egui::Ui, color: &mut Option<[u8; 3]>) {
 }
 
 /// Name, group and color, the three fields every driver has.
-pub fn connection_identity(ui: &mut egui::Ui, state: &mut FormState) {
+pub fn connection_identity(ui: &mut egui::Ui, state: &mut FormState, manifest: &DriverManifest) {
+    let hint = state
+        .suggested_name(manifest)
+        .unwrap_or_else(|| "e.g. Development database".to_string());
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = Spacing::M;
         labeled(ui, "Name", |ui| {
             crate::text_menu::text_edit(
                 ui,
                 TextEdit::singleline(&mut state.name)
-                    .hint_text("e.g. Development database")
+                    .hint_text(hint)
                     .desired_width(field_width(ui)),
             );
         });
@@ -547,14 +749,24 @@ pub fn connection_form_body(
     }
     ui.add_space(Spacing::M);
     if !manifest.url_schemes.is_empty() && groups.first().is_none_or(|g| *g == state.tab) {
-        url_box(ui, state, manifest);
+        action = url_box(ui, state, manifest);
         ui.add_space(Spacing::M);
     }
     let tab = state.tab.clone();
+    // Without a URL box to focus: the first field still to fill.
+    let focus = std::mem::take(&mut state.focus_first)
+        .then(|| {
+            manifest.fields.iter().find(|f| {
+                f.group == tab
+                    && !matches!(f.ty, FieldType::Bool | FieldType::Choice(_))
+                    && state.field_value(f).is_empty()
+            })
+        })
+        .flatten();
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = Spacing::M;
         for field in manifest.fields.iter().filter(|f| f.group == tab) {
-            let a = field_edit(ui, state, field);
+            let a = field_edit(ui, state, field, focus.is_some_and(|f| f.key == field.key));
             if a != FormAction::None {
                 action = a;
             }
@@ -662,7 +874,7 @@ pub fn connection_form(
     manifest: &DriverManifest,
     test: Option<&TestStatus>,
 ) -> FormAction {
-    connection_identity(ui, state);
+    connection_identity(ui, state, manifest);
     ui.add_space(Spacing::M);
     let mut action = connection_form_body(ui, state, manifest);
     let errors = state.validate(manifest);

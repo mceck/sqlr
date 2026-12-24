@@ -25,6 +25,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSAttributedString, NSData, NSDictionary, NSString};
 
+use crate::data_tools::DataTool;
 use crate::palette::AppCommand;
 
 /// The native menu and the state the app needs to keep in sync with it.
@@ -85,8 +86,8 @@ impl NativeMenu {
         let close_tab = MenuItem::new("Close tab", true, Some(cmd(Code::KeyW)));
         let new_connection = MenuItem::new("New connection", true, None);
         let profiles = MenuItem::new("Connection profiles…", true, None);
-        let import_connections = MenuItem::new("Import…", true, None);
-        let export_connections = MenuItem::new("Export…", true, None);
+        let import_connections = MenuItem::new("Import connections…", true, None);
+        let export_connections = MenuItem::new("Export connections…", true, None);
         let operations = MenuItem::new("Operations", true, None);
         let file = Submenu::with_items(
             "File",
@@ -198,11 +199,13 @@ impl NativeMenu {
             ],
         )?;
 
-        // Tools: the data tools that otherwise hide in the explorer's context menus.
+        // Tools: the data tools that otherwise hide in the explorer's context menus. One
+        // that needs another selection says so when chosen.
+        let data_tools = DataTool::ALL.map(|tool| (MenuItem::new(tool.label(), true, None), tool));
         let transfer = MenuItem::new("Transfer data…", true, None);
         let compare = MenuItem::new("Compare schemas…", true, None);
         let export_result = MenuItem::new("Export result…", true, None);
-        let drivers = MenuItem::new("Drivers…", true, None);
+        let drivers = MenuItem::new("Driver Manager…", true, None);
         let tools = Submenu::with_items(
             "Tools",
             true,
@@ -210,6 +213,12 @@ impl NativeMenu {
                 &transfer,
                 &compare,
                 &export_result,
+                &PredefinedMenuItem::separator(),
+                &data_tools[0].0,
+                &data_tools[1].0,
+                &data_tools[2].0,
+                &data_tools[3].0,
+                &data_tools[4].0,
                 &PredefinedMenuItem::separator(),
                 &drivers,
             ],
@@ -240,7 +249,7 @@ impl NativeMenu {
         // The AppKit callback only knows the item id, so the ids are mapped to commands
         // once, here.
         use sqlr_core::ActionId as A;
-        let actions: Vec<(MenuId, AppCommand)> = vec![
+        let mut actions: Vec<(MenuId, AppCommand)> = vec![
             (
                 new_tab_on_connection.id().clone(),
                 AppCommand::NewTabOnConnection,
@@ -299,6 +308,11 @@ impl NativeMenu {
             (terminal_item.id().clone(), AppCommand::ToggleTerminal),
             (soft_wrap_item.id().clone(), AppCommand::ToggleSoftWrap),
         ];
+        actions.extend(
+            data_tools
+                .iter()
+                .map(|(item, tool)| (item.id().clone(), AppCommand::DataTool(*tool))),
+        );
 
         let pending: Arc<Mutex<Vec<AppCommand>>> = Arc::new(Mutex::new(Vec::new()));
         let queue = Arc::clone(&pending);

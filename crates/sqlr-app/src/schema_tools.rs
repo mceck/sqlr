@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use sqlr_core::{ErColors, ErLayout, ErModel, StatementClass, er_layout, er_to_svg};
 use sqlr_engine::{Engine, JobId, JobOutcome};
 use sqlr_ui::ToastKind;
-use sqlr_ui::theme::{self, Spacing};
-use sqlr_ui::{ColumnsShown, ErAction, ErView, er_canvas, er_measure};
+use sqlr_ui::theme::Spacing;
+use sqlr_ui::{ErAction, ErView, er_canvas, er_measure};
 
 use crate::app::{SqlrApp, tab_mut};
 use crate::transfer_dialogs::FileAsk;
@@ -83,8 +83,18 @@ pub(crate) struct ErDialog {
     saved_loaded: bool,
     view: ErView,
     error: Option<String>,
-    ask: Option<(bool, FileAsk)>,
-    export_jobs: Vec<JobId>,
+    ask: Option<FileAsk>,
+    export_job: Option<JobId>,
+}
+
+/// What the diagram asks of the app.
+pub(crate) enum ErEvent {
+    /// The export ended.
+    Notice(ToastKind, String),
+    /// A table was double-clicked.
+    OpenTable(sqlr_core::TableRef),
+    /// Retry of a diagram that did not load.
+    Reload,
 }
 
 impl ErDialog {
@@ -118,7 +128,7 @@ impl ErDialog {
             view: ErView::default(),
             error: None,
             ask: None,
-            export_jobs: Vec::new(),
+            export_job: None,
         }
     }
 
@@ -194,6 +204,24 @@ impl ErDialog {
         true
     }
 
+    /// Reads the tables again (⌘R, or Retry); boxes the user moved stay where they are.
+    pub(crate) fn reload(&mut self, engine: &Engine) {
+        self.close(engine);
+        self.model = None;
+        self.error = None;
+        self.saved = None;
+        self.saved_loaded = false;
+    }
+
+    pub(crate) fn conn(&self) -> &str {
+        &self.conn
+    }
+
+    /// Where a double-clicked table is, when its reference leaves it out.
+    pub(crate) fn schema(&self) -> (Option<String>, String) {
+        (self.database.clone(), self.schema.clone())
+    }
+
     pub(crate) fn close(&mut self, engine: &Engine) {
         for job in [self.model_job.take(), self.layout_job.take()]
             .into_iter()
@@ -209,7 +237,8 @@ impl ErDialog {
         ui: &mut egui::Ui,
         engine: &Engine,
         answer: Option<&std::path::PathBuf>,
-    ) {
+    ) -> Option<ErEvent> {
+        let mut event = None;
         let ctx = ui.ctx().clone();
         if self.model_job.is_none() && self.model.is_none() && self.error.is_none() {
             self.model_job = Some(engine.er_model(
@@ -246,18 +275,34 @@ impl ErDialog {
                 _ => {}
             }
         }
+        if let Some(id) = self.export_job
+            && let Some(outcome) = engine.job(id).and_then(|s| s.outcome)
+        {
+            engine.forget_job(id);
+            self.export_job = None;
+            event = match outcome {
+                JobOutcome::Exported { path, .. } => Some(ErEvent::Notice(
+                    ToastKind::Success,
+                    format!("Diagram exported to {}", path.display()),
+                )),
+                JobOutcome::Failed(e) => Some(ErEvent::Notice(
+                    ToastKind::Error,
+                    format!("Could not export the diagram: {}", e.message),
+                )),
+                _ => None,
+            };
+        }
         if self.model.is_some() && self.saved_loaded && self.saved.is_some() {
             self.apply_saved();
             self.saved = None;
         }
-        if let Some((svg, ask)) = &mut self.ask
+        if let Some(ask) = &mut self.ask
             && let Some(done) = ask.poll(&ctx)
         {
-            let svg = *svg;
             self.ask = None;
-            if let (Some(path), Some(model), true) = (done, &self.model, svg) {
+            if let (Some(path), Some(model)) = (done, &self.model) {
                 let text = er_to_svg(model, &self.layout, &ErColors::default());
-                self.export_jobs.push(engine.save_text(path, text));
+                self.export_job = Some(engine.save_text(path, text));
             }
         }
         let action = egui::Frame::NONE
@@ -265,7 +310,9 @@ impl ErDialog {
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 if let Some(e) = &self.error {
-                    ui.colored_label(theme::palette(ui.ctx()).error, e);
+                    if sqlr_ui::empty_state(ui, "Could not load the diagram", e, Some("Retry")) {
+                        event = Some(ErEvent::Reload);
+                    }
                     None
                 } else if let Some(model) = &self.model {
                     er_canvas(ui, model, &mut self.layout, &mut self.view)
@@ -285,23 +332,19 @@ impl ErDialog {
                 self.save(engine);
             }
             Some(ErAction::ExportSvg) => {
-                self.ask = Some((
-                    true,
-                    FileAsk::save(
-                        answer,
-                        "Export the diagram",
-                        &format!("{}.svg", self.schema),
-                    ),
+                self.ask = Some(FileAsk::save(
+                    answer,
+                    "Export the diagram",
+                    &format!("{}.svg", self.schema),
                 ));
             }
-            Some(ErAction::ExportPng) => {
-                // A PNG needs the GPU screenshot of the canvas; the SVG is exact and opens
-                // everywhere.
-                self.error = None;
+            Some(ErAction::OpenTable(i)) => {
+                let table = self.model.as_ref().and_then(|m| m.tables.get(i));
+                event = table.map(|t| ErEvent::OpenTable(t.table.clone()));
             }
-            Some(ErAction::OpenTable(_)) | None => {}
+            None => {}
         }
-        let _ = ColumnsShown::All;
+        event
     }
 }
 
@@ -456,14 +499,53 @@ mod tests {
         dialog.saved_loaded = true;
         dialog.model = Some(ErModel::default());
         dialog.relayout();
-        dialog.ask = Some((
-            true,
-            FileAsk::save(Some(&path), "Export the diagram", "diagram.svg"),
+        dialog.ask = Some(FileAsk::save(
+            Some(&path),
+            "Export the diagram",
+            "diagram.svg",
         ));
         frame(&engine, |ctx| {
             dialog.show(ctx, &engine, Some(&path));
         });
         assert!(dialog.ask.is_none());
-        assert_eq!(dialog.export_jobs.len(), 1);
+        assert!(dialog.export_job.is_some());
+
+        // The app hears how it ended.
+        let mut said = None;
+        let start = std::time::Instant::now();
+        while said.is_none() && start.elapsed().as_secs() < 10 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let ctx = egui::Context::default();
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                said = dialog.show_ui(ui, &engine, None);
+            });
+            out.textures_delta.clear();
+        }
+        let Some(ErEvent::Notice(ToastKind::Success, text)) = said else {
+            panic!("no notice of the export");
+        };
+        assert!(text.contains("diagram.svg"), "{text}");
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn a_diagram_that_did_not_load_is_read_again() {
+        use egui_kittest::kittest::Queryable;
+        let engine = engine();
+        let mut dialog = ErDialog::new("c".into(), None, "main".into(), None);
+        dialog.error = Some("the server went away".into());
+        let mut h = egui_kittest::Harness::builder().build_ui_state(
+            |ui, dialog: &mut ErDialog| {
+                if let Some(ErEvent::Reload) = dialog.show_ui(ui, &engine, None) {
+                    dialog.reload(&engine);
+                }
+            },
+            dialog,
+        );
+        h.run_steps(1);
+        h.get_by_label("the server went away");
+        h.get_by_label("Retry").click();
+        h.run_steps(1);
+        assert!(h.state().error.is_none() && h.state().model.is_none());
     }
 }

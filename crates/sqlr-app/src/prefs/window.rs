@@ -218,8 +218,8 @@ impl PrefsWindow {
                 .keymap
                 .as_ref()
                 .is_some_and(|original| original != keymap);
-        let response = theme::Dialog::new("preferences", icons::SETTINGS, "Preferences")
-            .subtitle("Application, editor and per-connection preferences")
+        let response = theme::Dialog::new("preferences", icons::SETTINGS, "Settings")
+            .subtitle("Application, editor and per-connection settings")
             .width(880.0)
             .body_height(600.0)
             .min_body_height(260.0)
@@ -722,7 +722,7 @@ impl PrefsWindow {
                 ui.add_space(Spacing::XS);
                 theme::hint(
                     ui,
-                    "The MCP server is off. Exposure is saved and takes effect when you enable the server below.",
+                    "The MCP server is off. Exposure is saved and takes effect when you enable the server above.",
                 );
             }
 

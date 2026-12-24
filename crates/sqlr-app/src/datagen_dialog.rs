@@ -279,7 +279,11 @@ impl DatagenDialog {
                 self.outcome = Some(match outcome {
                     JobOutcome::Imported {
                         written, rejected, ..
-                    } => Ok(format!("Wrote {written} rows, rejected {}", rejected.len())),
+                    } => Ok(format!(
+                        "Wrote {}, rejected {}",
+                        sqlr_core::counted(written, "row"),
+                        rejected.len()
+                    )),
                     JobOutcome::Failed(e) => Err(e.into()),
                     JobOutcome::Cancelled => Err(JobFailure::Cancelled),
                     _ => Ok("Done".into()),
@@ -387,14 +391,14 @@ impl DatagenDialog {
                 }
                 if let Some(id) = self.run {
                     f.left().spinner();
-                    f.left().label(format!("{} rows", self.progress.rows));
+                    f.left().label(sqlr_core::counted(self.progress.rows, "row"));
                     if f.button("Stop", true) {
                         engine.cancel_job(id);
                     }
                     f.cancel_as(RUN_IN_BACKGROUND);
                     return;
                 }
-                if f.primary(&format!("Insert {} rows", self.rows), None) { self.confirm_insert = true; }
+                if f.primary(&format!("Insert {}", sqlr_core::counted(self.rows, "row")), None) { self.confirm_insert = true; }
                 f.cancel_as(if self.outcome.is_some() {
                     "Close"
                 } else {

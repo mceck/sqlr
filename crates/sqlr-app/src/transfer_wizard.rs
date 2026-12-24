@@ -703,6 +703,14 @@ impl TransferWizard {
                         if f.button("Back", true) {
                             action = Some(WizardAction::Back);
                         }
+                    } else {
+                        // A failed transfer can run again as it is; any can be changed first.
+                        if matches!(self.outcome, Some(Err(_))) && f.primary("Run again", None) {
+                            action = Some(WizardAction::Finish);
+                        }
+                        if f.button("Back", true) {
+                            action = Some(WizardAction::Back);
+                        }
                     }
                     if f.cancel_as(if self.run.is_some() {
                         RUN_IN_BACKGROUND
@@ -721,7 +729,10 @@ impl TransferWizard {
             open = false;
         }
         match action {
-            Some(WizardAction::Back) => self.step = self.step.saturating_sub(1),
+            Some(WizardAction::Back) => {
+                self.outcome = None;
+                self.step = self.step.saturating_sub(1);
+            }
             Some(WizardAction::Next) => self.step += 1,
             Some(WizardAction::Cancel) => open = false,
             Some(WizardAction::Finish) => {
@@ -1092,9 +1103,9 @@ impl TransferWizard {
             ui.add_space(Spacing::S);
             ui.label(
                 RichText::new(format!(
-                    "{} columns, first {} rows",
-                    probe.columns.len(),
-                    probe.rows.len()
+                    "{}, first {}",
+                    sqlr_core::counted(probe.columns.len(), "column"),
+                    sqlr_core::counted(probe.rows.len(), "row")
                 ))
                 .color(theme::palette(ui.ctx()).text_muted),
             );
@@ -1214,7 +1225,10 @@ impl TransferWizard {
                         Some(sqlr_engine::LoadState::Ready(info)) => {
                             ui.colored_label(
                                 theme::palette(ui.ctx()).success,
-                                format!("Table exists · {} columns", info.columns.len()),
+                                format!(
+                                    "Table exists · {}",
+                                    sqlr_core::counted(info.columns.len(), "column")
+                                ),
                             );
                         }
                         Some(sqlr_engine::LoadState::Failed(e)) => {
@@ -1464,8 +1478,8 @@ impl TransferWizard {
                 }
                 muted(ui, "Batches");
                 ui.label(format!(
-                    "{} rows each, {}",
-                    self.options.batch,
+                    "{} each, {}",
+                    sqlr_core::counted(self.options.batch, "row"),
                     if self.options.commit_per_batch {
                         "committed one by one (done batches stay if it stops)"
                     } else {
@@ -1550,8 +1564,8 @@ impl TransferWizard {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(format!(
-                    "{} rows{}",
-                    self.progress.rows,
+                    "{}{}",
+                    sqlr_core::counted(self.progress.rows, "row"),
                     if self.progress.bytes > 0 {
                         format!(" · {}", human_bytes(self.progress.bytes))
                     } else {
@@ -1601,7 +1615,7 @@ impl SqlrApp {
     pub(crate) fn open_transfer_wizard(&mut self, table: Option<(&str, &Node)>) {
         let conns = self.wizard_connections();
         if conns.is_empty() {
-            self.notify("Add a connection first".to_string());
+            self.notify_as(sqlr_ui::ToastKind::Info, "Add a connection first");
             return;
         }
         // One that runs in the background is shown again.
@@ -1682,12 +1696,15 @@ fn summarize(outcome: JobOutcome) -> Result<String, JobFailure> {
             written,
             rejected,
         } => Ok(format!(
-            "Read {read} rows, wrote {written}, rejected {}",
+            "Read {}, wrote {written}, rejected {}",
+            sqlr_core::counted(read, "row"),
             rejected.len()
         )),
-        JobOutcome::Exported { rows, path } => {
-            Ok(format!("Wrote {rows} rows to {}", path.display()))
-        }
+        JobOutcome::Exported { rows, path } => Ok(format!(
+            "Wrote {} to {}",
+            sqlr_core::counted(rows, "row"),
+            path.display()
+        )),
         JobOutcome::Failed(e) => Err(e.into()),
         JobOutcome::Cancelled => Err(JobFailure::Cancelled),
         _ => Ok("Done".into()),
@@ -2168,8 +2185,31 @@ mod tests {
         wizard.log = vec!["batch 1".into()];
         frame(&mut wizard, &engine, &conns(), None);
 
+        // A failed transfer runs again, or goes back to be changed.
+        {
+            use egui_kittest::kittest::Queryable;
+            wizard.outcome = Some(Err(WizardError::NoColumnMapped));
+            let mut h = egui_kittest::Harness::builder()
+                .with_size((1200.0, 900.0))
+                .build_ui_state(
+                    |ui, wizard: &mut TransferWizard| {
+                        wizard.show(ui.ctx(), &engine, &conns(), None);
+                    },
+                    wizard,
+                );
+            h.run_steps(2);
+            h.get_by_label("Run again");
+            h.get_by_label("Back").click();
+            h.run_steps(2);
+            assert!(h.query_by_label("Run again").is_none());
+            assert_eq!(h.state().step, 3, "Options, before Review");
+            assert!(h.state().outcome.is_none());
+            wizard = h.into_state();
+            wizard.step = 5;
+        }
+
         for outcome in [
-            Ok("Read 1 rows, wrote 1, rejected 0".into()),
+            Ok("Read 1 row, wrote 1, rejected 0".into()),
             Err(WizardError::NoColumnMapped),
         ] {
             wizard.outcome = Some(outcome);

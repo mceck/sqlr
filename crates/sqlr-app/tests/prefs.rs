@@ -76,7 +76,7 @@ fn prefs_sections_keep_the_window_width() {
     let mut h = app(dir.path());
     open_preferences(&mut h);
     h.run_steps(3);
-    let width = |h: &Harness<'static, SqlrApp>| h.get_by_label("Close Preferences").rect().right();
+    let width = |h: &Harness<'static, SqlrApp>| h.get_by_label("Close Settings").rect().right();
     let general = width(&h);
     for section in ["Appearance", "Data formats"] {
         h.get_by_label(section).click();

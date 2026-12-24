@@ -89,6 +89,32 @@ fn doc_table_union_of_keys() {
     assert!(h.state().actions.contains(&DocAction::Select(1)));
 }
 
+#[test]
+fn the_document_table_offers_only_what_it_can_do() {
+    let mut h = Harness::builder()
+        .with_size(vec2(800.0, 400.0))
+        .build_ui_state(
+            |ui, state: &mut DocTableState| {
+                // More pages are available: a server sort would have no query to run.
+                doc_table(ui, state, &sample(), 500, true);
+            },
+            DocTableState::default(),
+        );
+    h.run_steps(2);
+    assert!(
+        h.query_by_label_contains("WHERE").is_none(),
+        "documents take no SQL filter"
+    );
+    // A header click sorts the loaded documents.
+    h.get_by_label("_id").click();
+    h.run_steps(2);
+    assert_eq!(h.state().grid.sort.len(), 1);
+    h.get_by_label("ann").click_secondary();
+    h.run_steps(3);
+    h.get_by_label("Copy");
+    assert!(h.query_by_label("Filter by this value").is_none());
+}
+
 struct Tree {
     state: DocTreeState,
     chunks: Vec<DocChunk>,

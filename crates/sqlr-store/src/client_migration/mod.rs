@@ -70,7 +70,7 @@ impl ClientFormat {
             Self::Tabularis => {
                 "In Tabularis, use Connections → Import and select this JSON file. Encrypted Tabularis backups must first be exported as plaintext."
             }
-            Self::Sqlr => "Import this backup with File → Import… in sqlr.",
+            Self::Sqlr => "Import this backup with File → Import connections… in sqlr.",
             Self::Dbeaver => {
                 "Place this additional data-sources-sqlr.json file in your project's .dbeaver folder, then restart DBeaver. Keep the existing data-sources.json."
             }

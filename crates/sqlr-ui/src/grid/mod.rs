@@ -96,8 +96,9 @@ pub struct GridState {
     pub where_filter: String,
     /// The WHERE field's column completion session.
     filter_completion: filter::Completion,
-    /// No WHERE field: the rows come from a file or a fixed sample, not a query to re-run.
-    pub hide_filter: bool,
+    /// The rows come from no query the grid can re-run (documents, a file, a sample): no
+    /// WHERE field or "Filter by this value", and a header click sorts the loaded rows.
+    pub fixed_rows: bool,
     /// Pending edits; `Some` when the result can be edited.
     pub edits: Option<EditBuffer>,
     /// Rows inside the viewport during the last frame (without overscan).
@@ -217,7 +218,7 @@ impl GridState {
     /// A grid of rows that no query produced (a file preview, a sample): no WHERE field.
     pub fn preview() -> Self {
         Self {
-            hide_filter: true,
+            fixed_rows: true,
             ..Self::default()
         }
     }
@@ -330,7 +331,7 @@ impl GridState {
                 length
             ));
         }
-        let mut text = format!("{count} cells");
+        let mut text = sqlr_core::counted(count, "cell");
         if count > 10_000 {
             return Some(text);
         }
@@ -865,11 +866,11 @@ pub fn data_grid(ui: &mut egui::Ui, state: &mut GridState, input: &GridInput<'_>
     if columns.is_empty() {
         return output;
     }
-    if !state.hide_filter {
+    if !state.fixed_rows {
         filter::bar(ui, state, input);
     }
     state.sort_repaint = Some(ui.ctx().clone());
-    state.refresh_view(rows, !input.more_available);
+    state.refresh_view(rows, state.fixed_rows || !input.more_available);
     if state.is_sorting() {
         ui.horizontal(|ui| {
             ui.spinner();
@@ -1177,7 +1178,7 @@ fn pointer(
             }
             Hit::Header(c) => {
                 let next = sort::cycle(&state.sort, c);
-                if input.more_available {
+                if input.more_available && !state.fixed_rows {
                     // The loaded rows are only a page: the whole order belongs to the query.
                     state.actions.push(GridAction::SortOnServer(next));
                 } else {
@@ -1862,7 +1863,7 @@ fn context_menu(ui: &mut egui::Ui, state: &GridState, allow_copy_all: bool) -> O
     if menu_item(ui, true, icons::PANEL, "Open in value panel") {
         choice = Some(MenuChoice::OpenValue);
     }
-    if menu_item(ui, true, icons::FILTER, "Filter by this value") {
+    if !state.fixed_rows && menu_item(ui, true, icons::FILTER, "Filter by this value") {
         choice = Some(MenuChoice::FilterByValue);
     }
     if editable {

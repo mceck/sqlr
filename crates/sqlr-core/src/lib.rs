@@ -11,6 +11,8 @@ pub mod classify;
 pub mod clipboard;
 pub mod compare;
 pub mod config;
+mod counted;
+pub use counted::counted;
 pub mod datagen;
 pub mod doc;
 pub mod doc_admin;

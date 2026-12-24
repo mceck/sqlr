@@ -43,6 +43,30 @@ struct SnapConn {
     badge: ConnBadge,
 }
 
+/// The database a connection-level tool works on: the configured one, or SQLite's `main`.
+pub(crate) fn connection_database(engine: &Engine, cfg: &ConnectionConfig) -> Option<String> {
+    if cfg.driver == "sqlite" {
+        return Some("main".to_string());
+    }
+    let manifest = engine.manifest(&cfg.driver)?;
+    cfg.value(&manifest, "database")
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .map(str::to_string)
+}
+
+/// The whole-database tools of a connected connection's driver.
+pub(crate) fn database_tools(engine: &Engine, driver: &str) -> DatabaseTools {
+    engine
+        .manifest(driver)
+        .map(|m| DatabaseTools {
+            dump: m.capabilities.dump,
+            restore: m.capabilities.dump,
+            schema: m.capabilities.dump && m.family == sqlr_core::Family::Relational,
+        })
+        .unwrap_or_default()
+}
+
 impl<'a> TreeSnapshot<'a> {
     /// `tints` holds the profile color of each connection that has one; `editing` the
     /// object editing support of each connection's driver.
@@ -122,16 +146,7 @@ impl<'a> TreeSnapshot<'a> {
                 }
                 let manifest = engine.manifest(&cfg.driver);
                 let detail = conn_detail(cfg, manifest.as_ref());
-                let database = if cfg.driver == "sqlite" {
-                    Some("main".to_string())
-                } else {
-                    manifest.as_ref().and_then(|m| {
-                        cfg.value(m, "database")
-                            .map(str::trim)
-                            .filter(|d| !d.is_empty())
-                            .map(str::to_string)
-                    })
-                };
+                let database = connection_database(engine, cfg);
                 SnapConn {
                     id: cfg.id.clone(),
                     name: cfg.name.clone(),
@@ -232,12 +247,7 @@ impl SchemaSource for TreeSnapshot<'_> {
         self.conns
             .iter()
             .find(|c| c.id == conn)
-            .and_then(|c| self.engine.manifest(&c.driver))
-            .map(|m| DatabaseTools {
-                dump: m.capabilities.dump,
-                restore: m.capabilities.dump,
-                schema: m.capabilities.dump && m.family == sqlr_core::Family::Relational,
-            })
+            .map(|c| database_tools(self.engine, &c.driver))
             .unwrap_or_default()
     }
 

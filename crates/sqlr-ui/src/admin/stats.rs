@@ -125,7 +125,11 @@ pub fn table_stats_view(ui: &mut egui::Ui, state: &mut StatsState, stats: &[Tabl
         let total: i64 = stats.iter().filter_map(|s| s.total_bytes).sum();
         caption(
             ui,
-            &format!("{} tables · {}", stats.len(), human_bytes(total)),
+            &format!(
+                "{} · {}",
+                sqlr_core::counted(stats.len(), "table"),
+                human_bytes(total)
+            ),
         );
     });
     ui.horizontal(|ui| {

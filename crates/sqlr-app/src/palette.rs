@@ -19,6 +19,7 @@ use sqlr_ui::{
 };
 
 use crate::app::SqlrApp;
+use crate::data_tools::DataTool;
 
 /// History matches listed in ⌘⇧P.
 const HISTORY_ITEMS: usize = 20;
@@ -81,6 +82,8 @@ pub enum AppCommand {
     TransferData,
     ShowOperations,
     CompareSchemas,
+    /// A data tool on what is selected in the explorer.
+    DataTool(DataTool),
     Explain,
     ExplainAnalyze,
     /// Editing commands drive the focused widget with a synthetic egui event.
@@ -547,6 +550,14 @@ impl SqlrApp {
                     command("Operations", "", AppCommand::ShowOperations),
                     command("Compare schemas…", "", AppCommand::CompareSchemas),
                 ];
+                // The explorer's data tools: on what, or what to select first.
+                for tool in DataTool::ALL {
+                    let detail = match self.data_tool(tool) {
+                        Ok((target, _)) => target,
+                        Err(why) => why.to_string(),
+                    };
+                    commands.push(command(tool.label(), &detail, AppCommand::DataTool(tool)));
+                }
                 // Object editors: create on the active tab's connection, edit the selection.
                 if let Some(conn) = active_conn.filter(|c| self.is_live(c))
                     && let Some(editing) = self.editing_for(conn)
@@ -704,16 +715,12 @@ impl SqlrApp {
     /// The node selected in the explorer, if its parent is loaded.
     fn selected_node(&self) -> Option<Node> {
         let (conn, path) = self.tree.selected.as_ref()?;
-        let parent = NodePath(path.segments()[..path.segments().len().checked_sub(1)?].to_vec());
-        match self.engine.children(conn, &parent) {
-            Some(LoadState::Ready(nodes)) => nodes.into_iter().find(|n| n.path == *path),
-            _ => None,
-        }
+        self.explorer_node(conn, path)
     }
 
     /// Opens a catalog relation's data in a new tab, connecting if needed, and remembers it
     /// as recently opened.
-    fn open_relation(
+    pub(crate) fn open_relation(
         &mut self,
         conn: &str,
         database: Option<String>,
@@ -788,6 +795,10 @@ impl SqlrApp {
             AppCommand::TransferData => self.open_transfer_wizard(None),
             AppCommand::ShowOperations => self.show_operations = true,
             AppCommand::CompareSchemas => self.open_compare(None, None, None),
+            AppCommand::DataTool(tool) => match self.data_tool(tool) {
+                Ok((_, action)) => self.tree_action(ctx, action),
+                Err(why) => self.notify_as(ToastKind::Info, why),
+            },
             AppCommand::Explain => self.explain_active(false),
             AppCommand::ExplainAnalyze => self.explain_active(true),
             AppCommand::Settings => self.open_preferences(sqlr_core::Level::Global),
@@ -812,19 +823,10 @@ impl SqlrApp {
             AppCommand::Rollback => self.commit_active(false),
             AppCommand::Profiles => self.open_profiles(),
             AppCommand::NewObject(conn, kind) => self.new_object(&conn, None, kind),
-            AppCommand::EditSelected(conn, path) => {
-                let parent = NodePath(path.segments()[..path.segments().len() - 1].to_vec());
-                let node = match self.engine.children(&conn, &parent) {
-                    Some(LoadState::Ready(nodes)) => nodes.into_iter().find(|n| n.path == path),
-                    _ => None,
-                };
-                match node {
-                    Some(node) => self.open_object(&conn, &node),
-                    None => {
-                        self.notify_as(ToastKind::Info, "Select an object in the explorer first")
-                    }
-                }
-            }
+            AppCommand::EditSelected(conn, path) => match self.explorer_node(&conn, &path) {
+                Some(node) => self.open_object(&conn, &node),
+                None => self.notify_as(ToastKind::Info, "Select an object in the explorer first"),
+            },
             AppCommand::OpenAdmin(conn, panel) => self.open_admin(&conn, panel),
             AppCommand::ExportResult => {
                 let active = self.active_key();
@@ -884,13 +886,7 @@ impl SqlrApp {
                 }
             }
             AppCommand::NewIndex(conn, path) => {
-                let parent =
-                    NodePath(path.segments()[..path.segments().len().saturating_sub(1)].to_vec());
-                let node = match self.engine.children(&conn, &parent) {
-                    Some(LoadState::Ready(nodes)) => nodes.into_iter().find(|n| n.path == path),
-                    _ => None,
-                };
-                if let Some(node) = node {
+                if let Some(node) = self.explorer_node(&conn, &path) {
                     self.open_index_dialog(&conn, &node);
                 }
             }

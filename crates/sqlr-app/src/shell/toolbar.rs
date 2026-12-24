@@ -10,6 +10,7 @@ use sqlr_ui::theme::{self, Spacing, icons, menu};
 use sqlr_ui::{ChipAction, ChipItem, ChipState, PaletteMode, connection_chip};
 
 use crate::app::{SqlrApp, tab_mut};
+use crate::data_tools::DataTool;
 use crate::palette::AppCommand;
 
 /// Widths the toolbar budgets before it has measured its groups, in points.
@@ -37,7 +38,7 @@ fn command_item(ui: &mut egui::Ui, app: &mut SqlrApp, label: &str, command: AppC
     let response = if enabled {
         response
     } else {
-        response.on_disabled_hover_text("Give it a shortcut in Preferences → Keymap")
+        response.on_disabled_hover_text("Give it a shortcut in Settings → Keymap")
     };
     if response.clicked() {
         app.run_command(command, ui.ctx());
@@ -108,8 +109,8 @@ impl SqlrApp {
             command_item(ui, self, "New connection", C::NewConnection);
             command_item(ui, self, "Connection profiles…", C::Profiles);
             ui.separator();
-            command_item(ui, self, "Import…", C::ImportConnections);
-            command_item(ui, self, "Export…", C::ExportConnections);
+            command_item(ui, self, "Import connections…", C::ImportConnections);
+            command_item(ui, self, "Export connections…", C::ExportConnections);
             ui.separator();
             command_item(ui, self, "Settings…", C::Settings);
             ui.separator();
@@ -197,13 +198,21 @@ impl SqlrApp {
             command_item(ui, self, "Compare schemas…", C::CompareSchemas);
             command_item(ui, self, "Export result…", C::ExportResult);
             ui.separator();
-            command_item(ui, self, "Drivers…", C::DriverManager);
+            for tool in DataTool::ALL {
+                let blocked = self.data_tool(tool).err();
+                let item = menu::MenuItem::new(tool.label())
+                    .enabled(blocked.is_none())
+                    .ui(ui);
+                let item = match blocked {
+                    Some(why) => item.on_disabled_hover_text(why),
+                    None => item,
+                };
+                if item.clicked() {
+                    self.run_command(C::DataTool(tool), ui.ctx());
+                }
+            }
             ui.separator();
-            menu::hint(
-                ui,
-                "Import, generate data, ER diagrams, dump and restore: right-click a table or \
-                 database in the explorer.",
-            );
+            command_item(ui, self, "Driver Manager…", C::DriverManager);
         });
         menu::bar_menu(ui, "Help", |ui| {
             command_item(ui, self, "Keyboard Shortcuts", C::Shortcuts);
@@ -676,7 +685,9 @@ mod tests {
             "Transfer data…",
             "Compare schemas…",
             "Export result…",
-            "Drivers…",
+            "Import data…",
+            "Restore database…",
+            "Driver Manager…",
         ] {
             h.get_by_label(label);
         }

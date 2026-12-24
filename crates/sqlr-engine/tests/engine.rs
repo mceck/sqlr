@@ -943,7 +943,7 @@ fn a_cancelled_statement_that_reports_rows_affected_ends_cancelled() {
     assert!(
         messages.iter().any(|m| m
             .text
-            .contains("finished before it could be stopped: 1 rows affected")),
+            .contains("finished before it could be stopped: 1 row affected")),
         "{messages:?}"
     );
 }

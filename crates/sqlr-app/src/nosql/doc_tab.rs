@@ -11,8 +11,8 @@ use sqlr_core::{Cell, ColumnKind, ColumnMeta, DisplayHint, DocTarget, DocValue, 
 use sqlr_engine::{DocResult, Engine, JobId, JobOutcome, QueryId, QueryStatus};
 use sqlr_ui::theme::{self, Spacing};
 use sqlr_ui::{
-    DocAction, DocTableState, DocTreeState, EditorState, GridInput, GridState, JsonViewState,
-    data_grid, doc_table, doc_tree, json_view, value_panel,
+    DocAction, DocTableState, DocTreeState, EditorState, GridAction, GridInput, GridState,
+    JsonViewState, data_grid, doc_table, doc_tree, json_view, value_panel,
 };
 
 use super::DocCommand;
@@ -564,6 +564,7 @@ fn result_ui(
                 after.push(After::FetchMore(q));
             }
         }
+        DocAction::CopyTooLarge => d.status = Some((false, copy_too_large())),
         DocAction::Edit(i) => {
             views.selected = i;
             if let Some(doc) = r.doc(i) {
@@ -628,7 +629,11 @@ fn result_ui(
             if skipped > 0 {
                 d.status = Some((
                     false,
-                    format!("{skipped} documents without `_id` are read-only"),
+                    if skipped == 1 {
+                        "1 document without `_id` is read-only".to_string()
+                    } else {
+                        format!("{skipped} documents without `_id` are read-only")
+                    },
                 ));
             }
             if n > 0 {
@@ -636,6 +641,13 @@ fn result_ui(
             }
         }
     }
+}
+
+fn copy_too_large() -> String {
+    format!(
+        "Select fewer cells to copy (at most {}), or export the data to a file",
+        sqlr_ui::MAX_COPY_CELLS
+    )
 }
 
 /// A tabular result (`distinct`, ES|QL, SQL): the ordinary grid.
@@ -656,11 +668,12 @@ fn rows_ui(ui: &mut egui::Ui, d: &mut DocTab, engine: &Engine, q: QueryId, after
     }
     let more = r.status == QueryStatus::Ready { more: true };
     ui.label(format!(
-        "{} rows{}",
-        r.rows.row_count(),
+        "{}{}",
+        sqlr_core::counted(r.rows.row_count(), "row"),
         if more { " (more available)" } else { "" }
     ));
     let views = d.views.entry(q).or_default();
+    views.grid.fixed_rows = true;
     let out = data_grid(
         ui,
         &mut views.grid,
@@ -671,7 +684,10 @@ fn rows_ui(ui: &mut egui::Ui, d: &mut DocTab, engine: &Engine, q: QueryId, after
             table: None,
         },
     );
-    views.grid.take_actions();
+    let copy = |a: &GridAction| matches!(a, GridAction::Copy(_));
+    if views.grid.take_actions().iter().any(copy) {
+        d.status = Some((false, copy_too_large()));
+    }
     if out.need_more && more {
         after.push(After::RowsMore(q));
     }

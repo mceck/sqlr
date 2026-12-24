@@ -104,11 +104,12 @@ impl SqlrApp {
         if access == sqlr_core::AgentAccess::None {
             self.engine.close_agent_sessions_for_connection(id);
         }
-        self.notify(format!(
+        let text = format!(
             "Agent access for {}: {}",
             self.connection(id).map_or(id, |c| c.name.as_str()),
             access.as_str()
-        ));
+        );
+        self.notify_as(ToastKind::Success, text);
     }
 
     pub(crate) fn retry_connection(&mut self, conn: &str) {

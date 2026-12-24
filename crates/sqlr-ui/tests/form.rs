@@ -25,12 +25,49 @@ fn validate_required_and_port() {
     let mut s = FormState::new(&m);
     s.values.insert("port".into(), "70000".into());
     let errors = s.validate(&m);
-    assert!(errors.contains(&"Name is required".to_string()));
     assert!(errors.contains(&"Port must be 1–65535".to_string()));
     s.name = "x".into();
     s.values.insert("port".into(), "5432".into());
     s.values.insert("host".into(), " ".into());
     assert_eq!(s.validate(&m), vec!["Host is required".to_string()]);
+    // Nothing to name it after.
+    s.name = String::new();
+    assert!(s.validate(&m).contains(&"Name is required".to_string()));
+}
+
+#[test]
+fn a_connection_without_a_name_is_named_after_its_database() {
+    let m = rich_manifest();
+    let mut s = FormState::new(&m);
+    assert_eq!(s.suggested_name(&m).as_deref(), Some("localhost"));
+    s.values.insert("database".into(), "shop".into());
+    // A key file does not name a server connection.
+    s.values.insert("path".into(), "/keys/id.pem".into());
+    assert!(!s.validate(&m).contains(&"Name is required".to_string()));
+    assert_eq!(s.to_config("id".into(), &m).0.name, "shop@localhost");
+    s.name = " mine ".into();
+    assert_eq!(s.to_config("id".into(), &m).0.name, "mine");
+
+    let mut file = rich_manifest();
+    file.fields.retain(|f| f.key == "path");
+    let mut s = FormState::new(&file);
+    assert_eq!(s.suggested_name(&file), None);
+    s.values.insert("path".into(), "/data/shop.db".into());
+    assert_eq!(s.suggested_name(&file).as_deref(), Some("shop"));
+}
+
+#[test]
+fn a_form_knows_what_closing_it_would_lose() {
+    let m = manifest();
+    let mut s = FormState::new(&m);
+    s.mark_clean();
+    // Drawing a field adds its empty entry; stored secrets arrive later.
+    s.values.insert("database".into(), String::new());
+    s.stored_secret("password".into(), "stored".into());
+    assert!(!s.is_changed());
+    assert_eq!(s.secrets["password"], "stored");
+    s.secrets.insert("password".into(), "typed".into());
+    assert!(s.is_changed());
 }
 
 #[test]
@@ -103,11 +140,14 @@ fn harness(name: &str) -> Harness<'static, App> {
 #[test]
 fn save_disabled_until_valid() {
     let mut h = harness("");
+    let values = &mut h.state_mut().state.values;
+    values.insert("host".into(), String::new());
+    h.run_steps(2);
     assert!(h.get_by_label("Save").accesskit_node().is_disabled());
     h.get_by_label("Save").click();
     h.run_steps(2);
     assert_eq!(h.state().last, FormAction::None);
-    h.get_by_label("Name is required");
+    h.get_by_label("Host is required");
 
     let mut h = harness("db");
     assert!(!h.get_by_label("Save").accesskit_node().is_disabled());
@@ -304,6 +344,22 @@ fn form_url_paste_fills_fields() {
     assert_eq!(values["user"], "bob");
     assert_eq!(values["ssl_mode"], "require");
 
+    // The password goes to its own masked field; the rest of the URL is used.
+    let mut h = rich_harness();
+    h.state_mut().manifest.fields.push(FieldSpec {
+        secret: true,
+        ..rich_field("password", "Password", FieldType::Password, None, "Main")
+    });
+    h.run_steps(1);
+    paste_url(&mut h, "postgresql://bob:s%20ecret@h/db");
+    h.get_by_label("The password moved to the Password field");
+    let state = &h.state().state;
+    assert_eq!(state.values["host"], "h");
+    assert_eq!(state.secrets["password"], "s ecret");
+    assert_eq!(state.url, "postgresql://bob@h/db");
+    assert!(!format!("{state:?}").contains("s ecret"));
+
+    // Without a field to hold it, it is refused and does not stay on screen.
     let mut h = rich_harness();
     paste_url(&mut h, "postgresql://bob:secret@h/db");
     h.get_by_label("Remove the password from the URL; enter it in the Password field");
@@ -322,6 +378,16 @@ fn form_url_paste_fills_fields() {
     let mut h = rich_harness();
     paste_url(&mut h, "mysql://h/db");
     h.get_by_label("This connection takes postgresql:// or postgres:// URLs");
+    assert_eq!(
+        h.state().last,
+        FormAction::OtherDriver {
+            scheme: "mysql".into()
+        }
+    );
+    assert_eq!(
+        h.state_mut().state.take_other_url().as_deref(),
+        Some("mysql://h/db")
+    );
     // The fake driver declares no URL schemes, so its form has no URL box.
     let h = harness("db");
     assert!(h.query_by_label("URL").is_none());

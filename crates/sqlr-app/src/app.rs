@@ -1135,6 +1135,8 @@ impl SqlrApp {
             .style(theme::dock_style(ui.ctx()))
             .show_add_buttons(true)
             .show_leaf_collapse_buttons(false)
+            // It sits beside "+" and closes every tab; the tab menu has it by name.
+            .show_leaf_close_all_buttons(false)
             .show_inside(ui, &mut viewer);
         // Grids outside the tabs (previews, dialogs) use the global formats.
         sqlr_ui::set_data_formats(ui.ctx(), self.formats.global().clone());
@@ -1148,6 +1150,7 @@ impl SqlrApp {
                 TabCommand::RequestClose(key) => self.request_close_tab(key),
                 TabCommand::CloseTabsLeft(key) => self.close_tabs_left(key),
                 TabCommand::CloseTabsRight(key) => self.close_tabs_right(key),
+                TabCommand::CloseAllTabs(key) => self.close_all_tabs(key),
                 TabCommand::RevealConnection(key) => self.reveal_tab_connection(key),
                 TabCommand::ChangeDatabase { tab, database } => {
                     if let Some(tab) = tab_mut(&mut self.dock, tab) {
@@ -1171,13 +1174,26 @@ impl SqlrApp {
                 TabCommand::Refresh { tab, q } => self.refresh_result(tab, q),
                 TabCommand::Reconnect(conn) => self.request_reconnect(&conn),
                 TabCommand::EditConnection(conn) => self.open_edit_connection(&conn),
+                TabCommand::Notify(kind, text) => self.notify_as(kind, text),
+                TabCommand::OpenTable {
+                    conn,
+                    database,
+                    schema,
+                    name,
+                } => self.open_relation(
+                    &conn,
+                    database,
+                    schema,
+                    name,
+                    sqlr_core::RelationKind::Table,
+                ),
             }
         }
     }
 
     // ----- actions -----
 
-    fn tree_action(&mut self, ctx: &egui::Context, action: TreeAction) {
+    pub(crate) fn tree_action(&mut self, ctx: &egui::Context, action: TreeAction) {
         match action {
             TreeAction::Retry(id) => self.retry_connection(&id),
             TreeAction::InstallDriver(driver) => self.request_driver_install(&driver, None),
@@ -1615,7 +1631,10 @@ impl SqlrApp {
                     for (ack, name) in acks {
                         let result = match &outcome {
                             Ok(()) => {
-                                self.notify(format!("Agent updated connection {name}"));
+                                self.notify_as(
+                                    ToastKind::Info,
+                                    format!("Agent updated connection {name}"),
+                                );
                                 Ok(())
                             }
                             Err(error) => Err(sqlr_mcp::error::ToolError::invalid(error.clone())),

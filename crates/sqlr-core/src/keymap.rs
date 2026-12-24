@@ -135,7 +135,7 @@ actions! {
     Apply => ("apply_changes", "Apply pending changes", "General", Global),
     Discard => ("discard_changes", "Discard pending changes", "General", Global),
     NewConnection => ("new_connection", "New connection", "General", Global),
-    Settings => ("settings", "Preferences", "General", Global),
+    Settings => ("settings", "Settings", "General", Global),
     Shortcuts => ("shortcuts", "Keyboard shortcuts", "General", Global),
     Profiles => ("profiles", "Connection profiles", "General", Global),
     DriverManager => ("driver_manager", "Driver Manager", "General", Global),

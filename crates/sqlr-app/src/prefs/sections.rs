@@ -25,6 +25,7 @@ fn group_of(def: &SettingDef) -> &'static str {
         "General" if def.id.starts_with("updates.") => "Updates",
         "General" if def.id.starts_with("diagnostics.") => "Privacy & diagnostics",
         "General" if def.id.starts_with("operations.") => "Operations",
+        "General" if def.id.starts_with("explorer.") => "Explorer",
         "General" => "Execution",
         "Drivers" if def.id.starts_with("drivers.postgres.") => "PostgreSQL",
         "Drivers" if def.id.starts_with("drivers.mysql.") => "MySQL",

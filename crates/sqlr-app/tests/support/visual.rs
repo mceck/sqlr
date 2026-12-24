@@ -13,7 +13,7 @@ pub fn set_theme(h: &mut Harness<'static, SqlrApp>, light: bool) {
     h.run_steps(3);
     h.get_by_label("Save").click();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while h.query_by_label("Close Preferences").is_some() {
+    while h.query_by_label("Close Settings").is_some() {
         assert!(
             std::time::Instant::now() < deadline,
             "preferences save timed out"

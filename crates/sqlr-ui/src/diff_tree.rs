@@ -89,9 +89,9 @@ pub fn diff_tree(
         .filter(|&i| filter.keeps(&diffs[i]))
         .collect();
     let counts = format!(
-        "{} of {} objects{}",
+        "{} of {}{}",
         visible.len(),
-        diffs.len(),
+        sqlr_core::counted(diffs.len(), "object"),
         if excluded.is_empty() {
             String::new()
         } else {

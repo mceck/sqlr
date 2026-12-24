@@ -29,6 +29,8 @@ pub enum DocAction {
     Delete(Vec<usize>),
     /// Copy the document as JSON.
     CopyJson(usize),
+    /// The table's selection has too many cells to copy.
+    CopyTooLarge,
     /// Fetch the next page.
     LoadMore,
 }

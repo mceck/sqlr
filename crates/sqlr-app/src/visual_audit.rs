@@ -374,11 +374,11 @@ fn capture_case(
 
 #[test]
 fn configuration_dialogs_fit_a_small_display() {
-    for title in ["Preferences", "New connection", "Connection profiles"] {
+    for title in ["Settings", "New connection", "Connection profiles"] {
         let dir = tempfile::tempdir().unwrap();
         let mut app = fixture(dir.path(), ThemePref::Dark);
         match title {
-            "Preferences" => {
+            "Settings" => {
                 app.prefs = Some(crate::prefs::PrefsWindow::new(&app.layered, Level::Global))
             }
             "New connection" => {

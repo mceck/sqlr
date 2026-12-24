@@ -474,9 +474,9 @@ pub(super) fn mapping_ui(ui: &mut egui::Ui, state: &mut GridState, input: &GridI
                 return;
             }
             ui.label(format!(
-                "{} rows · {} source columns",
-                dialog.data.rows.len() - usize::from(dialog.header),
-                dialog.data.columns.len()
+                "{} · {}",
+                sqlr_core::counted(dialog.data.rows.len() - usize::from(dialog.header), "row"),
+                sqlr_core::counted(dialog.data.columns.len(), "source column")
             ));
             ui.label("Match source columns to destination columns. Unmapped columns are skipped.");
             ui.checkbox(&mut dialog.regenerate, "Regenerate automatic IDs");

@@ -792,7 +792,7 @@ impl ImportDialog {
         // Rejected rows are listed, and saved, in the dialog.
         let outcome = match &self.summary {
             Some((_, written, rejected)) if rejected.is_empty() => {
-                Some(Ok(format!("wrote {written} rows")))
+                Some(Ok(format!("wrote {}", sqlr_core::counted(written, "row"))))
             }
             Some(_) => None,
             None if self.stopped => Some(Err(crate::job_failure::JobFailure::Cancelled)),
@@ -879,7 +879,10 @@ impl ImportDialog {
                         }
                         if let Some(preview) = &mut self.preview {
                             ui.separator();
-                            ui.label(format!("First {} rows", preview.rows.row_count()));
+                            ui.label(format!(
+                                "First {}",
+                                sqlr_core::counted(preview.rows.row_count(), "row")
+                            ));
                             let height =
                                 (40.0 + preview.rows.row_count().min(6) as f32 * 26.0 + 12.0)
                                     .min(220.0);
@@ -933,7 +936,8 @@ impl ImportDialog {
             theme::hairline(ui);
             ui.add_space(Spacing::M);
             ui.label(format!(
-                "Read {read} rows, wrote {written}, rejected {}",
+                "Read {}, wrote {written}, rejected {}",
+                sqlr_core::counted(read, "row"),
                 rejected.len()
             ));
             for (line, reason) in rejected.iter().take(LISTED_REJECTED) {
@@ -973,7 +977,8 @@ impl ImportDialog {
         if let Some(job) = self.run {
             let rows = engine.job(job).map_or(0, |j| j.progress.rows);
             f.left().spinner();
-            f.left().label(format!("Importing… {rows} rows"));
+            f.left()
+                .label(format!("Importing… {}", sqlr_core::counted(rows, "row")));
             if f.button("Stop import", true) {
                 engine.cancel_job(job);
             }
@@ -1452,16 +1457,26 @@ impl SqlrApp {
             let (kind, text) = match (outcome, what) {
                 (JobOutcome::Exported { rows, path }, None) => (
                     ToastKind::Success,
-                    format!("Exported {rows} rows to {}", path.display()),
+                    format!(
+                        "Exported {} to {}",
+                        sqlr_core::counted(rows, "row"),
+                        path.display()
+                    ),
                 ),
                 (JobOutcome::GridCopied(data), Some(_)) => {
                     let rows = data.rows.len();
                     sqlr_ui::set_grid_clipboard(ctx, data);
-                    (ToastKind::Success, format!("Copied {rows} rows"))
+                    (
+                        ToastKind::Success,
+                        format!("Copied {}", sqlr_core::counted(rows, "row")),
+                    )
                 }
                 (JobOutcome::Copied(text), Some(cells)) => {
                     ctx.copy_text(text);
-                    (ToastKind::Success, format!("Copied {cells} cells"))
+                    (
+                        ToastKind::Success,
+                        format!("Copied {}", sqlr_core::counted(cells, "cell")),
+                    )
                 }
                 (JobOutcome::Failed(e), _) => (ToastKind::Error, format!("Failed: {}", e.message)),
                 (JobOutcome::Cancelled, _) => (ToastKind::Info, "Cancelled".to_string()),
@@ -1477,7 +1492,7 @@ impl SqlrApp {
             let state = self.engine.job(id)?;
             let rows = state.progress.rows;
             let text = if rows > 0 {
-                format!("{name}… {rows} rows")
+                format!("{name}… {}", sqlr_core::counted(rows, "row"))
             } else {
                 format!("{name}…")
             };
@@ -1486,12 +1501,22 @@ impl SqlrApp {
         let job = self.jobs.first()?;
         let state = self.engine.job(job.id)?;
         let text = match job.what {
-            JobWhat::Export => format!("Exporting… {} rows", state.progress.rows),
+            JobWhat::Export => format!(
+                "Exporting… {}",
+                sqlr_core::counted(state.progress.rows, "row")
+            ),
             JobWhat::Copy { cells: 0 } => {
-                format!("Copying all results… {} rows", state.progress.rows)
+                format!(
+                    "Copying all results… {}",
+                    sqlr_core::counted(state.progress.rows, "row")
+                )
             }
             JobWhat::Copy { cells } => {
-                format!("Copying {cells} cells… {} rows", state.progress.rows)
+                format!(
+                    "Copying {}… {}",
+                    sqlr_core::counted(cells, "cell"),
+                    sqlr_core::counted(state.progress.rows, "row")
+                )
             }
         };
         Some((text, job.id))

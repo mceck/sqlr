@@ -200,18 +200,18 @@ pub fn snippets_panel(
         };
         theme::empty_panel(ui, icons::SNIPPET, text, description);
         if snippets.is_empty() {
-            if ui
-                .add(theme::primary_button(ui.ctx(), "New snippet"))
-                .clicked()
-            {
-                actions.push(SnippetAction::Edit(SnippetDraft::default()));
-            }
             let hint = crate::keymap::tooltip(
                 ui.ctx(),
                 "Or save SQL from the editor",
                 sqlr_core::ActionId::SaveSnippet,
             );
-            theme::hint(ui, &hint);
+            ui.vertical_centered(|ui| {
+                let new = theme::primary_button(ui.ctx(), "New snippet");
+                if ui.add(new).clicked() {
+                    actions.push(SnippetAction::Edit(SnippetDraft::default()));
+                }
+                theme::hint(ui, &hint);
+            });
         }
         return actions;
     }

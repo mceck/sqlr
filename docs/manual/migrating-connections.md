@@ -6,7 +6,7 @@ Import connection definitions to avoid entering the same server settings again. 
 
 ## Import connections
 
-1. Choose **File → Import…**, or **Import connections…** on the welcome screen.
+1. Choose **File → Import connections…**, or **Import connections…** on the welcome screen.
 2. Select a detected source, choose **Choose file…**, drop a file onto the dialog, or choose **Paste from clipboard**.
 3. Review the recognised connections and migration notes.
 4. Select the connections to keep, then choose the import button, labelled with the selected count.
@@ -36,7 +36,7 @@ Read every migration note before connecting. Local certificate and key paths may
 
 ## Export a backup or another client's format
 
-1. Choose **File → Export…**.
+1. Choose **File → Export connections…**.
 2. Select the destination in **Export to**.
 3. Select the connections. Definitions that the format cannot represent are unavailable.
 4. If needed and supported, enable **Include credentials**.
@@ -47,7 +47,7 @@ Read every migration note before connecting. Local certificate and key paths may
 
 | Destination | Output and how to use it |
 | --- | --- |
-| sqlr | JSON backup; restore with **File → Import…** |
+| sqlr | JSON backup; restore with **File → Import connections…** |
 | DBeaver | Additional `data-sources-sqlr.json`; put it in the project's `.dbeaver` folder without replacing `data-sources.json`, then restart DBeaver |
 | DataGrip / JetBrains | XML; copy its contents and use the destination's clipboard import |
 | TablePlus | One URL per line; import each URL |

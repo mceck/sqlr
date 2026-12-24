@@ -169,11 +169,13 @@ pub fn empty_panel(ui: &mut egui::Ui, icon: &str, title: &str, description: &str
     egui::Frame::new()
         .inner_margin(Margin::symmetric(12, 20))
         .show(ui, |ui| {
-            icons::paint(ui, icon, p.text_muted);
-            ui.add_space(Spacing::M);
-            section_title(ui, title);
-            ui.add_space(Spacing::S);
-            ui.label(RichText::new(description).color(p.text_muted));
+            ui.vertical_centered(|ui| {
+                icons::paint(ui, icon, p.text_muted);
+                ui.add_space(Spacing::M);
+                section_title(ui, title);
+                ui.add_space(Spacing::S);
+                ui.label(RichText::new(description).color(p.text_muted));
+            });
         });
 }
 

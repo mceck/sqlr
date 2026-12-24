@@ -17,6 +17,7 @@ mod client_migration;
 mod closed_tabs;
 mod compare_dialog;
 mod confirm;
+mod data_tools;
 mod database_tools;
 mod databases_dialog;
 mod datagen_dialog;

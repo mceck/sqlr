@@ -354,9 +354,9 @@ impl PlanTree {
                 };
                 if ratio >= ESTIMATE_FACTOR {
                     out.issues.push(warn(format!(
-                        "{}: {} rows estimated, {} read{} ({}× {})",
+                        "{}: {} estimated, {} read{} ({}× {})",
                         title,
-                        grouped(estimate),
+                        crate::counted(grouped(estimate), "row"),
                         grouped(actual),
                         if loops > 1.0 { " per loop" } else { "" },
                         grouped(ratio),
@@ -1215,7 +1215,7 @@ mod tests {
         assert!(
             !messages
                 .iter()
-                .any(|m| m.contains("Index Scan on small: 1 rows estimated")),
+                .any(|m| m.contains("Index Scan on small: 1 row estimated")),
             "{messages:?}"
         );
         // Warnings name the node they are about, and the paths point at it.

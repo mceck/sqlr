@@ -20,6 +20,7 @@ use sqlr_core::{
     KnownStatus, NodePath, Secrets,
 };
 use sqlr_engine::{Engine, SessionStatus};
+use sqlr_ui::ToastKind;
 use sqlr_ui::text_edit_secret;
 use sqlr_ui::theme::{self, Spacing, icons};
 use sqlr_ui::{
@@ -152,6 +153,10 @@ pub struct ConnDialog {
     /// The connection id that save was for (a fresh one for a new connection), so a store
     /// reply about another connection is not mistaken for this dialog's.
     saving_id: Option<String>,
+    /// The save came from "Save and connect".
+    connect_after: bool,
+    /// Closing would drop edits: the question is open.
+    confirm_discard: bool,
 }
 
 /// The editable state of a data source that is not the active one.
@@ -305,10 +310,14 @@ impl ConnDialog {
             outbox: Vec::new(),
             saving: false,
             saving_id: None,
+            connect_after: false,
+            confirm_discard: false,
         };
         if let Some(folder) = folder {
             dialog.form.group = folder.to_string();
         }
+        dialog.form.focus_first = true;
+        dialog.form.mark_clean();
         dialog
     }
 
@@ -325,6 +334,7 @@ impl ConnDialog {
         if matches!(known.status, KnownStatus::Compatible { .. }) && self.form.name.is_empty() {
             self.form.name = known.name.to_string();
         }
+        self.form.mark_clean();
     }
 
     /// Switches the open dialog to a new data source for a known database (picked in the
@@ -357,10 +367,12 @@ impl ConnDialog {
     }
 
     pub fn edit(cfg: &ConnectionConfig, secrets: &Secrets, manifest: &DriverManifest) -> Self {
+        let mut form = FormState::from_config(cfg, secrets, manifest);
+        form.mark_clean();
         Self {
             editing: Some(cfg.id.clone()),
             driver: manifest.id.clone(),
-            form: FormState::from_config(cfg, secrets, manifest),
+            form,
             test_id: None,
             error: None,
             stored_secrets: secrets
@@ -376,6 +388,8 @@ impl ConnDialog {
             outbox: Vec::new(),
             saving: false,
             saving_id: None,
+            connect_after: false,
+            confirm_discard: false,
         }
     }
 
@@ -414,10 +428,7 @@ impl ConnDialog {
                         continue;
                     }
                     stored.push(key.clone());
-                    let entry = form.secrets.entry(key).or_default();
-                    if entry.is_empty() {
-                        *entry = value;
-                    }
+                    form.stored_secret(key, value);
                 }
             }
             Err(e) => {
@@ -442,6 +453,46 @@ impl ConnDialog {
     /// Whether this dialog is waiting for the store's answer about connection `id`.
     pub(crate) fn is_saving_id(&self, id: &str) -> bool {
         self.saving && self.saving_id.as_deref() == Some(id)
+    }
+
+    /// The new connection waiting for its save is to be connected, with these secrets if
+    /// they are not kept in the vault.
+    fn connect_after_save(&self) -> Option<Option<Secrets>> {
+        self.connect_after.then(|| {
+            let typed = self.form.secrets.iter().filter(|(_, v)| !v.is_empty());
+            (!self.form.save_secrets)
+                .then(|| Secrets(typed.map(|(k, v)| (k.clone(), v.clone())).collect()))
+        })
+    }
+
+    /// The form or a draft of the list differs from what is saved.
+    fn has_unsaved_edits(&self) -> bool {
+        self.form.is_changed() || self.others.values().any(|d| d.form.is_changed())
+    }
+
+    /// After a save: shows the next draft with unsaved edits, if there is one.
+    fn next_unsaved_draft(&mut self) -> bool {
+        let Some(key) = self
+            .others
+            .iter()
+            .find(|(_, d)| d.form.is_changed())
+            .map(|(key, _)| key.clone())
+        else {
+            return false;
+        };
+        let Some(draft) = self.others.remove(&key) else {
+            return false;
+        };
+        self.driver = draft.driver;
+        self.form = draft.form;
+        self.error = draft.error;
+        self.stored_secrets = draft.stored_secrets;
+        self.editing = (!key.is_empty()).then_some(key);
+        self.pick = None;
+        self.saving = false;
+        self.saving_id = None;
+        self.connect_after = false;
+        true
     }
 
     fn test_status(&self, engine: &Engine) -> Option<TestStatus> {
@@ -531,9 +582,9 @@ impl ConnDialog {
         new_clicked: &mut bool,
     ) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Data sources").font(theme::semibold(ui.ctx(), 12.0)));
+            ui.label(RichText::new("Connections").font(theme::semibold(ui.ctx(), 12.0)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if icons::icon_button(ui, icons::ADD, None, "New data source").clicked() {
+                if icons::icon_button(ui, icons::ADD, None, "Add a connection").clicked() {
                     *new_clicked = true;
                 }
                 if icons::icon_button(ui, icons::DATABASE, None, "More databases…").clicked() {
@@ -542,15 +593,13 @@ impl ConnDialog {
             });
         });
         ui.add_space(Spacing::S);
-        theme::hint(ui, "Project data sources");
-        ui.add_space(Spacing::XS);
         egui::ScrollArea::vertical()
             .id_salt("conn_dialog_sources")
             .auto_shrink(false)
             .show(ui, |ui| {
                 if connections.is_empty() {
                     ui.add_space(Spacing::S);
-                    theme::hint(ui, "No saved data sources yet.");
+                    theme::hint(ui, "No saved connections yet.");
                 }
                 if source_row(
                     ui,
@@ -589,11 +638,6 @@ impl ConnDialog {
             match pick.poll() {
                 Some(chosen) => {
                     if let Some(path) = chosen {
-                        if self.form.name.trim().is_empty() && pick.key == "path" {
-                            self.form.name = Path::new(&path)
-                                .file_stem()
-                                .map_or(String::new(), |s| s.to_string_lossy().into_owned());
-                        }
                         self.form.values.insert(pick.key.clone(), path);
                     }
                     self.pick = None;
@@ -662,7 +706,7 @@ impl ConnDialog {
                                     ui.add_space(Spacing::L);
                                     theme::section_title(ui, "Connection details");
                                     ui.add_space(Spacing::S);
-                                    connection_identity(ui, &mut self.form);
+                                    connection_identity(ui, &mut self.form, manifest);
                                     if manifest.fields.iter().any(|f| f.secret && (f.group != "SSH" || self.form.values.get("ssh_enabled").is_some_and(|v| v == "true"))) {
                                         ui.checkbox(&mut self.form.save_secrets, "Save password securely on this device")
                                             .on_hover_text("Otherwise sqlr asks for the password when it connects");
@@ -702,8 +746,16 @@ impl ConnDialog {
                         action = FormAction::Test;
                     }
                     connection_form_status(f.left(), test.as_ref());
-                    if f.primary("Save", blocked.as_deref()) {
+                    // A new connection is made to be used: its primary also opens it.
+                    let new = self.editing.is_none();
+                    let label = if new { "Save and connect" } else { "Save" };
+                    if f.primary(label, blocked.as_deref()) {
                         action = FormAction::Save;
+                        self.connect_after = new;
+                    }
+                    if new && f.button("Save", blocked.is_none()) {
+                        action = FormAction::Save;
+                        self.connect_after = false;
                     }
                     f.cancel();
                 });
@@ -744,11 +796,73 @@ impl ConnDialog {
                 }
                 DialogEvent::None
             }
+            (FormAction::OtherDriver { scheme }, Some(from)) => {
+                self.follow_url_scheme(&scheme, from, &manifests);
+                DialogEvent::None
+            }
+            (FormAction::Cancel, _) if self.has_unsaved_edits() && !self.saving => {
+                self.confirm_discard = true;
+                DialogEvent::None
+            }
             (FormAction::Cancel, _) => {
                 self.finish(engine);
                 DialogEvent::Closed
             }
-            _ => DialogEvent::None,
+            _ => self.discard_ui(ctx, engine),
+        }
+    }
+
+    /// "Discard changes?", when closing would drop what was typed.
+    fn discard_ui(&mut self, ctx: &egui::Context, engine: &Engine) -> DialogEvent {
+        if !self.confirm_discard {
+            return DialogEvent::None;
+        }
+        let spec = crate::confirm::ConfirmSpec::new(
+            Id::new("connection_discard"),
+            icons::DATA_SOURCE,
+            "Discard changes",
+            "Discard",
+        )
+        .dismiss("Keep editing");
+        match crate::confirm::confirm_modal(
+            ctx,
+            spec,
+            |ui| {
+                ui.label("What you entered is not saved.");
+            },
+            |_| {},
+        ) {
+            None => {}
+            Some(false) => self.confirm_discard = false,
+            Some(true) => {
+                self.finish(engine);
+                return DialogEvent::Closed;
+            }
+        }
+        DialogEvent::None
+    }
+
+    /// A URL of another driver was entered: a new connection switches to the driver that
+    /// takes it. A saved one keeps its driver, and the form says which URLs it takes.
+    fn follow_url_scheme(
+        &mut self,
+        scheme: &str,
+        from: &DriverManifest,
+        manifests: &[DriverManifest],
+    ) {
+        let url = self.form.take_other_url();
+        if self.editing.is_some() {
+            return;
+        }
+        let takes = |m: &&DriverManifest| m.url_schemes.iter().any(|s| s == scheme);
+        let first = |m: &&DriverManifest| m.url_schemes.first().is_some_and(|s| s == scheme);
+        let target = manifests
+            .iter()
+            .find(first)
+            .or_else(|| manifests.iter().find(takes));
+        if let (Some(target), Some(url)) = (target, url) {
+            self.switch_driver(Some(from), target);
+            self.form.enter_url(url, target);
         }
     }
 
@@ -787,7 +901,7 @@ impl ConnDialog {
                         if ui.selectable_label(m.id == self.driver, &m.name).clicked()
                             && m.id != self.driver
                         {
-                            self.switch_driver(m);
+                            self.switch_driver(current, m);
                         }
                     }
                 });
@@ -880,16 +994,25 @@ impl ConnDialog {
         });
     }
 
-    /// Keeps name, group, color, profile and "Save password"; the fields start from the new
-    /// driver's defaults.
-    fn switch_driver(&mut self, manifest: &DriverManifest) {
+    /// Keeps name, group, color, profile, "Save password" and the fields both drivers have;
+    /// the others start from the new driver's defaults.
+    fn switch_driver(&mut self, from: Option<&DriverManifest>, manifest: &DriverManifest) {
+        let untouched = self.editing.is_none() && !self.form.is_changed();
         let mut form = FormState::new(manifest);
+        // Before anything typed counts as a change: the new driver's defaults do not.
+        form.mark_clean();
+        if let Some(from) = from {
+            form.carry_from(&self.form, from, manifest);
+        }
         form.name = std::mem::take(&mut self.form.name);
         form.group = std::mem::take(&mut self.form.group);
         form.color = self.form.color;
         form.profile = self.form.profile.take();
         form.save_secrets = self.form.save_secrets;
         form.agent_access = self.form.agent_access;
+        if untouched {
+            form.mark_clean();
+        }
         self.form = form;
         self.driver = manifest.id.clone();
         self.pick = None;
@@ -1054,7 +1177,10 @@ impl SqlrApp {
             }
             if copy_mcp && let Some(config) = self.mcp.client_config() {
                 ctx.copy_text(config);
-                self.notify("MCP client configuration copied (it contains the token)");
+                self.notify_as(
+                    ToastKind::Success,
+                    "MCP client configuration copied (it contains the token)",
+                );
             }
             if rotate {
                 // The outcome arrives in a later frame (`agents_tick`).
@@ -1308,8 +1434,7 @@ impl SqlrApp {
     ) {
         match copy {
             Ok(id) => {
-                self.tree.selected = Some((id, NodePath::root()));
-                self.tree.selected_folder = None;
+                self.reveal_connection(&id);
             }
             Err(e) => self.notify(format!("Could not duplicate {name}: {e}")),
         }
@@ -1333,11 +1458,32 @@ impl SqlrApp {
     ) {
         match result {
             Ok(()) => {
+                let mut created = None;
                 if let Some(mut dialog) = self.conn_dialog.take_if(|d| d.is_saving_id(id)) {
                     dialog.finish(&self.engine);
+                    if !editing {
+                        created = Some(dialog.connect_after_save());
+                    }
+                    // The drafts of other connections are not lost with the dialog.
+                    if dialog.next_unsaved_draft() {
+                        self.conn_dialog = Some(dialog);
+                    }
                 }
                 if editing {
                     self.connection_saved(id);
+                }
+                if let Some(connect) = created {
+                    self.reveal_connection(id);
+                    if let Some(secrets) = connect {
+                        // Just typed, but not kept in the vault: not asked for again.
+                        if let Some(secrets) = secrets {
+                            self.entered_secrets.insert(id.to_string(), secrets);
+                        }
+                        self.tree.set_expanded(id, &NodePath::root(), true);
+                        if self.connect(id) {
+                            self.engine.browse(id, NodePath::root());
+                        }
+                    }
                 }
             }
             Err(e) => {
@@ -1355,6 +1501,13 @@ impl SqlrApp {
                 }
             }
         }
+    }
+
+    /// Selects a connection in the explorer and scrolls to it.
+    fn reveal_connection(&mut self, id: &str) {
+        let folder = self.connection(id).and_then(|c| c.group.clone());
+        self.left = crate::app::LeftPane::Connections;
+        self.tree.reveal(id, folder.as_deref(), NodePath::root());
     }
 
     pub(crate) fn delete_connection(&mut self, id: &str) {
@@ -1430,6 +1583,56 @@ mod tests {
             .unwrap()
             .rect();
         assert!(file.top() < h.get_by_label("Name").rect().top());
+    }
+
+    #[test]
+    fn a_pasted_url_switches_a_new_connection_to_its_driver() {
+        let postgres = sqlr_driver_postgres::PostgresDriver::new();
+        let mysql = sqlr_driver_mysql::MysqlDriver::new();
+        let manifests = [postgres.manifest().clone(), mysql.manifest().clone()];
+        let url = "mysql://bob:secret@db.example:3307/shop";
+
+        let mut dialog = ConnDialog::create(&manifests[0]);
+        dialog.form.name = "Shop".into();
+        dialog.form.enter_url(url.into(), &manifests[0]);
+        dialog.follow_url_scheme("mysql", &manifests[0], &manifests);
+        assert_eq!(dialog.driver, "mysql");
+        let (cfg, secrets) = dialog.form.to_config("c".into(), &manifests[1]);
+        assert_eq!(cfg.name, "Shop");
+        assert_eq!(cfg.values["host"], "db.example");
+        assert_eq!(cfg.values["port"], "3307");
+        assert_eq!(cfg.values["user"], "bob");
+        assert_eq!(secrets.0["password"], "secret");
+        assert!(!dialog.form.url.contains("secret"));
+
+        // A saved connection keeps its driver.
+        let (cfg, _) = FormState::new(&manifests[0]).to_config("c".into(), &manifests[0]);
+        let mut dialog = ConnDialog::edit(&cfg, &Secrets::default(), &manifests[0]);
+        dialog.form.enter_url(url.into(), &manifests[0]);
+        dialog.follow_url_scheme("mysql", &manifests[0], &manifests);
+        assert_eq!(dialog.driver, "postgres");
+        assert!(!dialog.form.url.contains("secret"));
+        assert!(dialog.form.url_error.is_some());
+    }
+
+    #[test]
+    fn another_driver_keeps_what_was_typed_but_not_the_old_defaults() {
+        let postgres = sqlr_driver_postgres::PostgresDriver::new();
+        let mysql = sqlr_driver_mysql::MysqlDriver::new();
+        let (from, to) = (postgres.manifest(), mysql.manifest());
+        let mut dialog = ConnDialog::create(from);
+        dialog.switch_driver(Some(from), to);
+        assert!(!dialog.has_unsaved_edits(), "only the driver was picked");
+        assert_eq!(dialog.form.values["port"], "3306");
+
+        let mut dialog = ConnDialog::create(from);
+        dialog.form.values.insert("host".into(), "db".into());
+        dialog.form.secrets.insert("password".into(), "pw".into());
+        dialog.switch_driver(Some(from), to);
+        assert_eq!(dialog.form.values["host"], "db");
+        assert_eq!(dialog.form.values["port"], "3306");
+        assert_eq!(dialog.form.secrets["password"], "pw");
+        assert!(dialog.has_unsaved_edits());
     }
 
     #[test]

@@ -273,10 +273,10 @@ impl Shared {
                 QueryStatus::Cancelled => was_cancelled = true,
                 _ => {
                     let what = match end.affected {
-                        Some(n) => format!("{n} rows affected"),
+                        Some(n) => format!("{} affected", sqlr_core::counted(n, "row")),
                         None => {
                             s.results.push((i, q));
-                            format!("{} rows", end.rows)
+                            sqlr_core::counted(end.rows, "row")
                         }
                     };
                     s.output.push(OutputLine {

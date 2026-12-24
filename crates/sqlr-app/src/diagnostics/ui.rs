@@ -5,6 +5,7 @@ use std::sync::mpsc::Receiver;
 
 use egui::{Align2, Frame, Id, Margin, RichText, ScrollArea};
 use sqlr_engine::{OperationState, SessionKey, SessionStatus, TxPhase};
+use sqlr_ui::ToastKind;
 use sqlr_ui::theme::{self, Spacing, icons};
 
 use crate::app::SqlrApp;
@@ -252,7 +253,7 @@ impl SqlrApp {
         }
         if copy {
             ctx.copy_text(notice.json().to_string());
-            self.notify("Crash report copied");
+            self.notify_as(ToastKind::Success, "Crash report copied");
         }
         if report_issue {
             let incident = serde_json::from_str(notice.json()).ok();

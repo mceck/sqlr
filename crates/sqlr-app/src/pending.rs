@@ -208,6 +208,10 @@ impl SqlrApp {
             }
             return;
         }
+        if let Some(er) = tab.er.as_deref_mut() {
+            er.reload(engine);
+            return;
+        }
         if let Some(ddl) = tab.ddl.as_deref() {
             if ddl.state != crate::ddl_tab::DdlState::Loading {
                 self.ddl_action(key, crate::ddl_tab::DdlAction::Reload);

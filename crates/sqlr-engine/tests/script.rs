@@ -165,7 +165,7 @@ fn continue_on_error() {
     assert_eq!(fake.executed(), ["select 1", "bad", "select 3"]);
     assert_eq!(s.output.len(), 3);
     assert!(s.output[1].error.is_some());
-    assert_line(&s.output[2], 2, "1 rows");
+    assert_line(&s.output[2], 2, "1 row");
     let results: Vec<usize> = s.results.iter().map(|(i, _)| *i).collect();
     assert_eq!(results, [0, 2]);
 }

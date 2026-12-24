@@ -1107,7 +1107,7 @@ fn messages_record_each_statement() {
     let texts: Vec<&str> = messages.iter().map(|m| m.text.as_str()).collect();
     assert_eq!(texts[0], "Transaction started");
     assert!(
-        texts[1].starts_with("insert into t values (1) · 1 rows affected · "),
+        texts[1].starts_with("insert into t values (1) · 1 row affected · "),
         "{texts:?}"
     );
 }

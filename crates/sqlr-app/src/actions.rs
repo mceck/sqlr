@@ -205,6 +205,7 @@ impl AppCommand {
             Self::TransferData => i::TRANSFER,
             Self::ShowOperations => i::TIMER,
             Self::CompareSchemas => i::COMPARE,
+            Self::DataTool(tool) => tool.icon(),
             Self::Explain => i::PLAN,
             Self::ExplainAnalyze => i::TIMER,
             Self::Undo => i::UNDO,

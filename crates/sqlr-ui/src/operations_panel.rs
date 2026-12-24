@@ -108,7 +108,10 @@ pub fn operations_panel(ui: &mut egui::Ui, rows: &[OperationRow]) -> Vec<Operati
                                     .on_hover_text(&row.state);
                                 let mut metrics = crate::history::format_duration(row.elapsed_ms);
                                 if row.rows > 0 {
-                                    metrics.push_str(&format!(" · {} rows", row.rows));
+                                    metrics.push_str(&format!(
+                                        " · {}",
+                                        sqlr_core::counted(row.rows, "row")
+                                    ));
                                 }
                                 if row.bytes > 0 {
                                     metrics.push_str(&format!(

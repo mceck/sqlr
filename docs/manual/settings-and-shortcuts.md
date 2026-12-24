@@ -2,15 +2,15 @@
 
 # Set up your workspace and shortcuts
 
-Use Preferences to make queries easier to read, control result sizes and choose defaults for each connection. The settings search finds both labels and related words, such as `zoom` for **UI scale**.
+Use Settings to make queries easier to read, control result sizes and choose defaults for each connection. The settings search finds both labels and related words, such as `zoom` for **UI scale**.
 
 ## Change a setting
 
-1. Open **Settings…**, or press ⌘, on macOS (Ctrl+, elsewhere). The window is titled **Preferences**.
+1. Open **Settings…**, or press ⌘, on macOS (Ctrl+, elsewhere).
 2. Select a section or type in **Search settings**.
 3. For settings that support it, choose the global, profile or connection level.
 4. Change the value. Changes take effect in the running interface while you edit.
-5. Choose **Apply** to save and stay in Preferences, or **Save** to save and close.
+5. Choose **Apply** to save and stay in Settings, or **Save** to save and close.
 
 **Cancel** restores the settings from when you opened the window or last chose **Apply**. Connection exposure changes in **Agents** apply and save immediately, separately from these preference edits.
 
@@ -147,7 +147,7 @@ The editor shortcuts follow VS Code. In a result grid, ⌘D duplicates rows inst
 
 To customize a shortcut:
 
-1. Open **Keymap** in Preferences.
+1. Open **Keymap** in Settings.
 2. Choose the **sqlr** or **VS Code** preset.
 3. Search for the command and use its recording control.
 4. Press the replacement chord, or Escape to cancel recording.
@@ -165,7 +165,7 @@ When a release is offered, **Install** downloads and verifies its checksum. **Sk
 
 ## Locate your files
 
-Use **Open settings folder** in Preferences for the configuration directory. Diagnostics shows the data directory.
+Use **Open settings folder** in Settings for the configuration directory. Diagnostics shows the data directory.
 
 | Directory | Files and contents |
 |---|---|

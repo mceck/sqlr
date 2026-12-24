@@ -118,7 +118,7 @@ pub fn history_panel(
             "Past queries also appear in Commands",
             sqlr_core::ActionId::Commands,
         );
-        theme::hint(ui, &hint);
+        ui.vertical_centered(|ui| theme::hint(ui, &hint));
         return actions;
     }
     let row_height = ui.spacing().interact_size.y;
@@ -164,9 +164,12 @@ fn entry_row(
                 RichText::new(format_duration(entry.duration_ms)).color(muted),
             ));
             let (icon, icon_color, badge, color) = match &entry.outcome {
-                HistoryOutcome::Rows(n) => {
-                    (icons::SUCCESS, palette.success, format!("{n} rows"), muted)
-                }
+                HistoryOutcome::Rows(n) => (
+                    icons::SUCCESS,
+                    palette.success,
+                    sqlr_core::counted(n, "row"),
+                    muted,
+                ),
                 HistoryOutcome::Affected(n) => (
                     icons::AFFECTED,
                     palette.success,

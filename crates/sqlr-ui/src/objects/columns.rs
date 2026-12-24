@@ -138,7 +138,7 @@ pub(super) fn columns_tab(
             table.columns.swap(i, i + 1);
             *selected = Some(i + 1);
         }
-        caption(ui, &format!("{} columns", table.columns.len()));
+        caption(ui, &sqlr_core::counted(table.columns.len(), "column"));
     });
     ui.add_space(Spacing::S);
 

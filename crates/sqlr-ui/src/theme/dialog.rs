@@ -646,6 +646,8 @@ pub fn scroll_body<R>(
             // A solid, always-visible bar beside the content (not over it) while it overflows.
             let scroll = &mut ui.spacing_mut().scroll;
             scroll.floating = false;
+            // The handle in the widgets' fill, not in the text color.
+            scroll.foreground_color = false;
             scroll.bar_width = 6.0;
             scroll.bar_inner_margin = Spacing::S;
             scroll.bar_outer_margin = 0.0;

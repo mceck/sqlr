@@ -385,16 +385,87 @@ fn new_connection_dialog_validates() {
         .expect("File menu has a New connection item")
         .click();
     h.run_steps(2);
+    // The defaults are enough, the name included; an emptied required field is not.
+    assert!(!h.get_by_label("Save").accesskit_node().is_disabled());
+    h.get(text_field("fake-host")).click();
+    h.run_steps(2);
+    press(&mut h, Modifiers::COMMAND, Key::A);
+    press(&mut h, Modifiers::NONE, Key::Backspace);
     let save = h.get_by_label("Save");
     assert!(save.accesskit_node().is_disabled());
     // The footer says why Save is disabled, beside the button.
     let save = save.rect();
     assert!(
-        h.get_all_by_label("Name is required").any(|n| {
+        h.get_all_by_label("Host is required").any(|n| {
             n.rect().right() <= save.left() && (n.rect().center().y - save.center().y).abs() < 4.0
         }),
         "Save does not say why it is disabled"
     );
+}
+
+/// Opens the new-connection dialog and names the connection.
+fn start_new_connection(h: &mut Harness<'static, SqlrApp>, name: &str) {
+    h.get_by_label("New connection").click();
+    h.run_steps(3);
+    // The empty field on the row of the "Name" caption.
+    let caption = h.get_by_label("Name").rect().center().y;
+    h.get_all_by_role(Role::TextInput)
+        .find(|n| (n.rect().center().y - caption).abs() < 4.0)
+        .expect("the Name field")
+        .click();
+    h.run_steps(2);
+    type_text(h, name);
+}
+
+#[test]
+fn a_saved_new_connection_is_selected_in_the_explorer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = harness_with_driver(&dir);
+    start_new_connection(&mut h, "second");
+    h.get_by_label("Save").click();
+    wait_for_label(&mut h, "Expand second");
+    h.run_steps(2);
+    assert!(h.query_by_label("Save and connect").is_none());
+    let (selected, path) = h.state().explorer_selection_for_tests().unwrap();
+    assert_ne!(selected, "c1");
+    assert!(path.is_empty());
+    assert!(driver.connects().is_empty(), "Save does not connect");
+}
+
+#[test]
+fn save_and_connect_opens_the_new_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = harness_with_driver(&dir);
+    start_new_connection(&mut h, "second");
+    h.get_by_label("Save and connect").click();
+    wait_for_label(&mut h, "Collapse second");
+    wait_for_label(&mut h, "connected");
+    assert_eq!(driver.connects().len(), 1);
+}
+
+#[test]
+fn closing_the_connection_dialog_asks_before_dropping_what_was_typed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(&dir);
+    // Nothing typed: it just closes.
+    h.get_by_label("New connection").click();
+    h.run_steps(3);
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Save and connect").is_none());
+
+    start_new_connection(&mut h, "second");
+    h.get_all_by_label("Cancel").last().unwrap().click();
+    h.run_steps(3);
+    h.get_by_label("Keep editing").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Keep editing").is_none());
+    h.get(text_field("second"));
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    h.get_by_label("Discard").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Save and connect").is_none());
 }
 
 #[test]
@@ -686,6 +757,50 @@ fn command_palette_runs_command() {
     type_text(&mut h, "new query");
     press(&mut h, Modifiers::NONE, Key::Enter);
     assert_eq!(h.state().tab_titles(), ["Query 1", "Query 2"]);
+}
+
+#[test]
+fn the_tools_menu_and_the_palette_act_on_the_explorer_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = FakeScript {
+        dump: true,
+        ..FakeScript::default()
+    };
+    let (mut h, _) = harness_with_script(&dir, script);
+    let open_tools = |h: &mut Harness<'static, SqlrApp>| {
+        h.get_by_label("Tools").click();
+        h.run_steps(2);
+    };
+    let disabled = |h: &Harness<'static, SqlrApp>, label: &str| {
+        h.get_by_label(label).accesskit_node().is_disabled()
+    };
+    // Nothing is selected yet: the tools wait for a selection.
+    open_tools(&mut h);
+    for tool in ["Import data…", "ER diagram", "Dump database…"] {
+        assert!(disabled(&h, tool), "{tool}");
+    }
+    press(&mut h, Modifiers::NONE, Key::Escape);
+
+    expand_to_orders(&mut h);
+    h.run_steps(100);
+    h.get_by_label("orders").click();
+    h.run_steps(2);
+    open_tools(&mut h);
+    // A table: its own data, and the schema it is in.
+    assert!(!disabled(&h, "Generate data…"));
+    assert!(!disabled(&h, "ER diagram"));
+    h.get_by_label("Import data…").click();
+    h.run_steps(3);
+    wait_for_label(&mut h, "Choose file…");
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+
+    press(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::P);
+    type_text(&mut h, "er diagram");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    step_until(&mut h, "the diagram tab", |h| {
+        h.state().tab_titles().iter().any(|t| t == "ER · s")
+    });
 }
 
 #[test]
@@ -2558,7 +2673,7 @@ fn cmd_comma_opens_settings() {
     let mut h = harness(&dir);
     h.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
     h.run_steps(3);
-    h.get_by_label("Preferences");
+    h.get_by_label("Close Settings");
     assert!(h.query_by_label("Theme").is_none());
 }
 
@@ -3041,6 +3156,8 @@ fn history_context_menu_saves_the_query_as_a_snippet() {
     h.run_steps(2);
     open_history(&mut h);
     wait_for_label(&mut h, "select 42");
+    // The panel's layout settles first, as in `context_menu`.
+    h.run_steps(100);
     h.get_by_label("select 42").click_secondary();
     wait_for_label(&mut h, "Save as snippet…");
     h.run_steps(2);

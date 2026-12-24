@@ -168,9 +168,26 @@ pub struct TreeState {
     /// Folders the user expanded; every folder starts closed.
     expanded_folders: HashSet<String>,
     expanded: HashMap<String, HashSet<NodePath>>,
+    /// The node to scroll to once its row is there.
+    reveal: Option<(String, NodePath)>,
 }
 
 impl TreeState {
+    /// Selects a node and scrolls to it, opening `folder` (the connection's) and what the
+    /// node is in. A filter that may hide it is dropped.
+    pub fn reveal(&mut self, conn: &str, folder: Option<&str>, path: NodePath) {
+        if let Some(folder) = folder {
+            self.expand_folder(folder);
+        }
+        for depth in 0..path.segments().len() {
+            self.set_expanded(conn, &NodePath(path.segments()[..depth].to_vec()), true);
+        }
+        self.filter.clear();
+        self.selected_folder = None;
+        self.selected = Some((conn.to_string(), path.clone()));
+        self.reveal = Some((conn.to_string(), path));
+    }
+
     pub fn is_expanded(&self, conn: &str, path: &NodePath) -> bool {
         self.expanded.get(conn).is_some_and(|s| s.contains(path))
     }
@@ -980,6 +997,21 @@ pub fn schema_tree(
         }
     }
 
+    // Selecting something else ends the wait for a row that has not loaded.
+    if state.reveal.is_some() && state.reveal != state.selected {
+        state.reveal = None;
+    }
+    let reveal = state.reveal.as_ref().and_then(|(conn, path)| {
+        rows.iter().position(|row| match row {
+            Row::Conn { conn: c, .. } => c.id == conn && path.is_root(),
+            Row::Node { conn: c, node, .. } => c == conn && node.path == *path,
+            _ => false,
+        })
+    });
+    if reveal.is_some() {
+        state.reveal = None;
+    }
+
     // Rows are separated by a micro gap so adjacent connections and nodes stay distinct.
     ui.spacing_mut().item_spacing.y = Spacing::XS;
     egui::ScrollArea::vertical()
@@ -990,6 +1022,15 @@ pub fn schema_tree(
         .content_margin(Margin::symmetric(0, 1))
         .show_rows(ui, Spacing::ROW_TREE, rows.len(), |ui, range| {
             ui.spacing_mut().item_spacing.x = 6.0;
+            if let Some(row) = reveal {
+                let step = Spacing::ROW_TREE + ui.spacing().item_spacing.y;
+                let top = ui.max_rect().top() + (row as f32 - range.start as f32) * step;
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(ui.max_rect().left(), top),
+                    vec2(1.0, Spacing::ROW_TREE),
+                );
+                ui.scroll_to_rect(rect, None);
+            }
             for row in &rows[range] {
                 render_row(ui, row, state, source, &palette, &mut actions);
             }

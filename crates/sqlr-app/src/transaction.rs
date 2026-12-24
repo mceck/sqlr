@@ -502,6 +502,13 @@ impl SqlrApp {
         }
     }
 
+    /// Closes every tab of the leaf `key` is in, `key` last.
+    pub(crate) fn close_all_tabs(&mut self, key: u64) {
+        self.close_tabs_right(key);
+        self.close_tabs_left(key);
+        self.request_close_tab(key);
+    }
+
     /// The keys of the tabs left (or right) of `key` in its leaf, nearest first.
     fn tabs_beside(&self, key: u64, left: bool) -> Vec<u64> {
         let Some(path) = self.dock.find_tab_from(|t| t.key == key) else {

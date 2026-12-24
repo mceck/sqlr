@@ -186,9 +186,13 @@ pub fn sessions_table(
             action = Some(SessionsAction::Terminate(id.clone()));
         }
         let count = if visible.len() == sessions.len() {
-            format!("{} sessions", sessions.len())
+            sqlr_core::counted(sessions.len(), "session")
         } else {
-            format!("{} of {} sessions", visible.len(), sessions.len())
+            format!(
+                "{} of {}",
+                visible.len(),
+                sqlr_core::counted(sessions.len(), "session")
+            )
         };
         caption(ui, &count);
     });

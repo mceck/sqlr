@@ -25,6 +25,10 @@ These are the tools that work on whole databases rather than on a single result:
 
 ## Behaviour
 
+### Where the tools start
+
+The Tools menu and the Palette hold every tool: Data transfer, Compare, Export result, and Import data, Generate data, ER diagram, Dump and Restore. The last five act on the Explorer's selection, as the Explorer's context menus do: Import and Generate on the selected table, the others on the database or schema the selection is in, or on the Connection's own database when the Connection itself is selected. When the selection does not fit, the menu entry is disabled with what to select as its hint; the Palette shows the target or that hint beside the command, and the macOS menu answers with a Toast.
+
 ### Dump
 
 A Dump starts from the database node in the Explorer, or from SQLite's `main` schema, when the Driver declares native dump support. The dialog shows the native program it will use and the formats that program supports:
@@ -237,7 +241,7 @@ Import is offered from a table or view in the Explorer and from a document colle
 
 #### The transfer wizard
 
-The wizard runs in five steps: Source, Target, Mapping, Options and Review. Mapping appears for a table target. The defaults are the Explorer's current schema on each side (`public` for PostgreSQL, `main` for SQLite), the same table name on the target, and another connected Connection as the target when one exists. Steps are shown as a row of five, each marked complete or missing something; Next is enabled only when the current step is complete, and Back keeps every choice. The Review step lists both Endpoints, the mapped column count, the row estimate, the batch count, whether it is an upsert, the bad-row handling, the rejected rows file, the source encoding, and the DDL of a new table with its warnings.
+The wizard runs in five steps: Source, Target, Mapping, Options and Review. Mapping appears for a table target. The defaults are the Explorer's current schema on each side (`public` for PostgreSQL, `main` for SQLite), the same table name on the target, and another connected Connection as the target when one exists. Steps are shown as a row of five, each marked complete or missing something; Next is enabled only when the current step is complete, and Back keeps every choice. The Review step lists both Endpoints, the mapped column count, the row estimate, the batch count, whether it is an upsert, the bad-row handling, the rejected rows file, the source encoding, and the DDL of a new table with its warnings. After a run, Back returns to the choices; a transfer that failed can also run again as it is.
 
 Truncate and disabling constraints are marked as risky and ask for confirmation before the transfer starts. A running transfer shows its log, a progress line and a Stop action, and ends with the same summary as the Import preset.
 
@@ -267,7 +271,7 @@ A compare reads both schemas into snapshots and computes the Diff without writin
 
 Objects are matched by kind, name and, for routines, signature. Definitions are compared after normalizing type names and whitespace, so a formatting difference is not a change. The diff reports the pieces of a definition that changed, marks the changes that lose data, and lists the dependencies of each object. A schema rename is applied to the target snapshot by requalifying its objects, while string literals and name-taking casts stay as written.
 
-The migration script transforms the target into the source:
+Opening the migration script closes the dialog and shows the script in its Editor tab. The script transforms the target into the source:
 
 1. A header comment, then a warning block listing every destructive step.
 2. New sequences.
@@ -289,11 +293,11 @@ ER diagrams are described next; the ER model is built from the same snapshots.
 
 ### ER diagrams
 
-An ER diagram opens from a schema in the Explorer. The source snapshot is read in a Job, and the diagram shows every table of the schema as a box of column names and types, with the primary key and foreign keys marked. A foreign key draws an edge from the referencing column to the referenced column with a crow's foot at the many end, a single stroke when the referencing column is unique, and a loop for a table that references itself.
+An ER diagram opens from a schema in the Explorer, the Tools menu or the Palette. The source snapshot is read in a Job, and the diagram shows every table of the schema as a box of column names and types, with the primary key and foreign keys marked. A foreign key draws an edge from the referencing column to the referenced column with a crow's foot at the many end, a single stroke when the referencing column is unique, and a loop for a table that references itself.
 
 The layout is layered from the foreign-key graph: tables are placed in layers so that a referenced table sits before its referencing tables, sibling order is settled over four barycenter passes, cycles are broken by reversing the edge to the later-named table, and the result is deterministic. Table order within a layer is alphabetical before the passes.
 
-The user can drag a table; the layout is saved per Connection, database and schema, keyed also by the sorted table names, so a diagram reopens where it was left. Relayout discards the saved positions for that diagram. Export writes an SVG file through the save dialog. An identical set of tables opens the same diagram tab instead of a second one.
+The user can drag a table; the layout is saved per Connection, database and schema, keyed also by the sorted table names, so a diagram reopens where it was left. Relayout discards the saved positions for that diagram. Export writes an SVG file through the save dialog, and a Toast says where it is or why it failed. A double-click on a table opens its data. Refresh (`⌘R`) reads the tables again and keeps the saved layout; a diagram that did not load shows the error with **Retry**. An identical set of tables opens the same diagram tab instead of a second one.
 
 ### Explain plans
 

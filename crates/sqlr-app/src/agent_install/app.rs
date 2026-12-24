@@ -157,7 +157,10 @@ impl SqlrApp {
                 }
                 AgentRequest::Install(kind) => {
                     if !endpoint.is_running() {
-                        self.notify("Start the MCP server before installing an agent");
+                        self.notify_as(
+                            ToastKind::Info,
+                            "Start the MCP server before installing an agent",
+                        );
                         continue;
                     }
                     if let Some(installer) = self.agent_installer() {
@@ -180,7 +183,10 @@ impl SqlrApp {
                             ),
                         );
                     }
-                    None => self.notify("Start the MCP server before copying its configuration"),
+                    None => self.notify_as(
+                        ToastKind::Info,
+                        "Start the MCP server before copying its configuration",
+                    ),
                 },
             }
         }

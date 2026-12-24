@@ -1,10 +1,11 @@
 //! Connection URLs (`postgresql://user@host:5432/db?sslmode=require`, `sqlite:/path/to.db`).
 //!
-//! A URL fills the connection form; it is never stored. Passwords are refused so they only
-//! ever reach the keychain.
+//! A URL fills the connection form; it is never stored. [`parse_connection_url`] refuses a
+//! password; [`split_url_secrets`] takes it out first, for the form's masked field.
 
 use std::collections::BTreeMap;
 
+use crate::config::Secrets;
 use crate::manifest::{DriverManifest, FieldType};
 
 /// Why a connection URL is refused. No message echoes text that may hold a password.
@@ -299,6 +300,79 @@ pub fn redact_url(url: &str) -> String {
     out
 }
 
+/// The secret field a password-like parameter fills: the field of that name, or `password`
+/// for its usual aliases.
+fn secret_field<'a>(manifest: &'a DriverManifest, key: &str) -> Option<&'a str> {
+    let key = normalized(key);
+    let key = match key.as_str() {
+        "pass" | "passwd" | "pwd" => "password",
+        other => other,
+    };
+    manifest
+        .fields
+        .iter()
+        .find(|f| f.secret && normalized(&f.key) == key)
+        .map(|f| f.key.as_str())
+}
+
+/// Takes the password out of `url` (`user:password@`, or a password-like parameter) when
+/// `manifest` has a secret field for it: the URL without it, and the secrets by field key.
+/// `None` when there is nothing to take, or it cannot be told apart from the rest.
+pub fn split_url_secrets(url: &str, manifest: &DriverManifest) -> Option<(String, Secrets)> {
+    let mut out = url.trim().to_string();
+    let mut secrets = BTreeMap::new();
+    let start = out.find("://")? + 3;
+    if let Some(q) = out.find('?') {
+        let (query, fragment) = match out[q + 1..].split_once('#') {
+            Some((query, fragment)) => (query, Some(fragment)),
+            None => (&out[q + 1..], None),
+        };
+        let mut kept = Vec::new();
+        for pair in query.split('&') {
+            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+            let key = percent_decode(k).ok()?;
+            match secret_field(manifest, &key).filter(|_| is_password_key(&key)) {
+                Some(field) => {
+                    secrets.insert(field.to_string(), percent_decode(v).ok()?);
+                }
+                None => kept.push(pair),
+            }
+        }
+        if !secrets.is_empty() {
+            let mut rest = kept.join("&");
+            if !rest.is_empty() {
+                rest.insert(0, '?');
+            }
+            if let Some(fragment) = fragment {
+                rest.push('#');
+                rest.push_str(fragment);
+            }
+            out.replace_range(q.., &rest);
+        }
+    }
+    let end = out[start..]
+        .find(['/', '?', '#'])
+        .map_or(out.len(), |i| start + i);
+    // A raw `/` or `?` in the password: where it ends cannot be told.
+    if out[end..]
+        .split('?')
+        .next()
+        .is_some_and(|p| p.contains('@'))
+    {
+        return None;
+    }
+    if let Some(at) = out[start..end].rfind('@').map(|i| start + i)
+        && let Some(colon) = out[start..at].find(':').map(|i| start + i)
+        && colon + 1 < at
+        && let Some(field) = secret_field(manifest, "password")
+    {
+        secrets.insert(field.to_string(), percent_decode(&out[colon + 1..at]).ok()?);
+        out.replace_range(colon..at, "");
+    }
+    secrets.retain(|_, v| !v.is_empty());
+    (!secrets.is_empty()).then_some((out, Secrets(secrets)))
+}
+
 /// Lowercase without `_` and `-`, so `sslmode`, `ssl_mode` and `ssl-mode` match.
 fn normalized(key: &str) -> String {
     key.chars()
@@ -434,6 +508,69 @@ pub fn connection_url(
 mod tests {
     use super::*;
     use crate::manifest::{Capabilities, Family, FieldSpec, FieldType};
+
+    fn secret_manifest(secrets: &[&str]) -> DriverManifest {
+        let mut fields = vec![field("host", FieldType::Text)];
+        fields.extend(secrets.iter().map(|key| FieldSpec {
+            secret: true,
+            ..field(key, FieldType::Password)
+        }));
+        DriverManifest {
+            id: "pg".into(),
+            name: "PG".into(),
+            family: Family::Relational,
+            capabilities: Capabilities::default(),
+            fields,
+            dialect: "pg".into(),
+            url_schemes: vec!["pg".into()],
+            default_port: Some(1),
+            editing: None,
+        }
+    }
+
+    #[test]
+    fn a_password_is_split_from_the_url_that_holds_it() {
+        let m = secret_manifest(&["password", "api_key"]);
+        let split = |url: &str| split_url_secrets(url, &m).map(|(url, s)| (url, s.0));
+        let password = |v: &str| BTreeMap::from([("password".to_string(), v.to_string())]);
+        assert_eq!(
+            split("pg://bob:p%40ss@h:1/db?ssl=on"),
+            Some(("pg://bob@h:1/db?ssl=on".into(), password("p@ss")))
+        );
+        // An unescaped `@` in the password: the host starts after the last one.
+        assert_eq!(
+            split("pg://bob:p@ss@h/db"),
+            Some(("pg://bob@h/db".into(), password("p@ss")))
+        );
+        assert_eq!(
+            split("pg://h/db?a=1&pwd=x&b=2#f"),
+            Some(("pg://h/db?a=1&b=2#f".into(), password("x")))
+        );
+        assert_eq!(
+            split("pg://h/db?password=x"),
+            Some(("pg://h/db".into(), password("x")))
+        );
+        assert_eq!(
+            split("pg://h?apikey=k"),
+            Some((
+                "pg://h".into(),
+                BTreeMap::from([("api_key".to_string(), "k".to_string())])
+            ))
+        );
+        for nothing in [
+            "pg://bob@h/db",
+            "pg://bob:@h/db",
+            "pg://h:12/db",
+            "pg://h?token=t",
+            "pg://bob:p@a/ss@h/db",
+            "text",
+        ] {
+            assert_eq!(split(nothing), None, "{nothing}");
+        }
+        // No field to move it to: the caller refuses the URL.
+        let none = secret_manifest(&[]);
+        assert!(split_url_secrets("pg://bob:x@h", &none).is_none());
+    }
 
     #[test]
     fn duckdb_urls_name_local_files_and_memory() {

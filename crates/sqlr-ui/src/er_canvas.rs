@@ -90,7 +90,6 @@ pub enum ErAction {
     Moved(usize, (f32, f32)),
     /// A table was double-clicked.
     OpenTable(usize),
-    ExportPng,
     ExportSvg,
     Relayout,
 }
@@ -130,9 +129,6 @@ pub fn er_canvas(
         }
         if ui.button("Export SVG").clicked() {
             action = Some(ErAction::ExportSvg);
-        }
-        if ui.button("Export PNG").clicked() {
-            action = Some(ErAction::ExportPng);
         }
     });
     let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());

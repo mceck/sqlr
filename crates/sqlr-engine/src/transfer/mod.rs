@@ -1066,7 +1066,10 @@ impl Load<'_> {
         let batch = options.batch.clamp(1, 10_000);
         let kept_note = |committed: u64| {
             if committed > 0 {
-                format!("; {committed} rows committed by earlier batches stay")
+                format!(
+                    "; {} committed by earlier batches stay",
+                    sqlr_core::counted(committed, "row")
+                )
             } else {
                 "; nothing was imported".to_string()
             }
@@ -1089,7 +1092,8 @@ impl Load<'_> {
                     session.rollback().await;
                     if committed > 0 {
                         job.log(format!(
-                            "{committed} rows committed by earlier batches stay"
+                            "{} committed by earlier batches stay",
+                            sqlr_core::counted(committed, "row")
                         ));
                     }
                     return JobOutcome::Cancelled;
@@ -1134,7 +1138,8 @@ impl Load<'_> {
                                 session.rollback().await;
                                 if committed > 0 && job.is_cancelled() {
                                     job.log(format!(
-                                        "{committed} rows committed by earlier batches stay"
+                                        "{} committed by earlier batches stay",
+                                        sqlr_core::counted(committed, "row")
                                     ));
                                 }
                                 return cancelled_or(job, e);

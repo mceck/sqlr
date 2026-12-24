@@ -19,7 +19,7 @@ Start with the error shown beside your query or connection. Use Diagnostics for 
 | A feature or action is absent | The driver does not declare that capability | Check [driver support](drivers.md) and the relevant database's limitations |
 | Saved credentials cannot be read | Locked keychain, denied access or damaged vault | Unlock or authorize the OS keychain and retry. Keep the existing vault; moving it alone does not transfer its key |
 | MCP client cannot connect | Server disabled, occupied port or stale token | Follow the [MCP troubleshooting table](agents.md#fix-a-connection-problem) |
-| Preferences cannot save | Configuration folder is unwritable | Check folder permissions or select a writable configuration directory at startup |
+| Settings cannot save | Configuration folder is unwritable | Check folder permissions or select a writable configuration directory at startup |
 
 A syntax error, authentication error, permission denial, timeout or cancellation does not normally create an incident. It is still shown where the operation failed.
 
@@ -38,7 +38,7 @@ The log level returns to `info` on the next launch. When `RUST_LOG` is set, it c
 
 ## Control SQL privacy
 
-**Include SQL in logs and reports** appears in both Diagnostics and **Preferences → General**. It is enabled by default and applies globally.
+**Include SQL in logs and reports** appears in both Diagnostics and **Settings → General**. It is enabled by default and applies globally.
 
 > **Warning:** SQL is recorded as typed, without automatic masking of literal values. Turn this off before reproducing an issue with sensitive statements.
 

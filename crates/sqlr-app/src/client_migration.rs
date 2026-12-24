@@ -289,7 +289,8 @@ impl MigrationDialog {
             }
             MigrationResult::Imported(count) => {
                 self.done = Some(format!(
-                    "Imported {count} connections. They are ready in the explorer."
+                    "Imported {}. Find them in the explorer.",
+                    sqlr_core::counted(count, "connection")
                 ));
             }
             MigrationResult::Exported { path, warnings } => {
@@ -997,8 +998,9 @@ mod tests {
         h.run_steps(3);
         h.get_by_label("File").click();
         h.run_steps(2);
-        h.get_by_label("Import…");
-        h.get_by_label("Export…").click();
+        // The welcome screen offers the import too.
+        assert_eq!(h.get_all_by_label("Import connections…").count(), 2);
+        h.get_by_label("Export connections…").click();
         h.run_steps(3);
         assert!(
             h.state()

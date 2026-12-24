@@ -659,6 +659,15 @@ impl QueryTab {
 
 /// Work the dock area asks for; applied once the dock is drawn (and no result guard is held).
 pub enum TabCommand {
+    /// A toast.
+    Notify(sqlr_ui::ToastKind, String),
+    /// Opens a table's data (a double-click in the ER diagram).
+    OpenTable {
+        conn: String,
+        database: Option<String>,
+        schema: String,
+        name: String,
+    },
     FetchMore(QueryId),
     /// Reads a result again, asking first when it holds edits.
     Refresh {
@@ -695,6 +704,7 @@ pub enum TabCommand {
     CloseTabsLeft(u64),
     /// "Close tabs to the right" from the tab's context menu.
     CloseTabsRight(u64),
+    CloseAllTabs(u64),
     /// "Save as snippet…" from the tab's editor context menu.
     SaveSnippet(u64),
     /// The breadcrumb's connection or database: select the tab's connection in the explorer.
@@ -904,7 +914,23 @@ impl egui_dock::TabViewer for Viewer<'_> {
             return;
         }
         if let Some(er) = tab.er.as_deref_mut() {
-            er.show_ui(ui, self.engine, None);
+            use crate::schema_tools::ErEvent;
+            match er.show_ui(ui, self.engine, None) {
+                Some(ErEvent::Notice(kind, text)) => {
+                    self.commands.push(TabCommand::Notify(kind, text));
+                }
+                Some(ErEvent::OpenTable(table)) => {
+                    let (database, schema) = er.schema();
+                    self.commands.push(TabCommand::OpenTable {
+                        conn: er.conn().to_string(),
+                        database: table.database.or(database),
+                        schema: table.schema.unwrap_or(schema),
+                        name: table.name,
+                    });
+                }
+                Some(ErEvent::Reload) => er.reload(self.engine),
+                None => {}
+            }
             return;
         }
         if let Some(ddl) = tab.ddl.as_deref_mut() {
@@ -1042,6 +1068,13 @@ fn tab_context_menu(
         .clicked()
     {
         commands.push(TabCommand::CloseTabsRight(key));
+        ui.close();
+    }
+    if ui
+        .add_enabled(left || right, egui::Button::new("Close all tabs"))
+        .clicked()
+    {
+        commands.push(TabCommand::CloseAllTabs(key));
         ui.close();
     }
     ui.separator();
@@ -1620,7 +1653,11 @@ fn result_view(
         status => {
             if let Some(n) = r.affected {
                 ui.add_space(Spacing::M);
-                ui.label(format!("{n} rows affected · {} ms", r.elapsed.as_millis()));
+                ui.label(format!(
+                    "{} affected · {} ms",
+                    sqlr_core::counted(n, "row"),
+                    r.elapsed.as_millis()
+                ));
             } else if *status == QueryStatus::Running && r.rows.row_count() == 0 {
                 ui.add_space(Spacing::M);
                 ui.horizontal(|ui| {
@@ -2977,6 +3014,19 @@ mod tests {
             commands.as_slice(),
             [TabCommand::CloseTabsRight(1)]
         ));
+    }
+
+    #[test]
+    fn closing_all_tabs_leaves_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = sqlite_app(dir.path());
+        app.dock = egui_dock::DockState::new(vec![]);
+        for _ in 0..3 {
+            app.new_tab(None, None, "");
+        }
+        let key = app.active_key().unwrap();
+        app.close_all_tabs(key);
+        assert!(app.tab_titles().is_empty());
     }
 
     #[test]

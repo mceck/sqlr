@@ -16,6 +16,7 @@ use sqlr_mcp::host::{
 };
 use sqlr_mcp::server::{McpServer, StartError, StartOptions, TokenError};
 use sqlr_store::McpTokenStore;
+use sqlr_ui::ToastKind;
 use tokio::sync::oneshot;
 
 use crate::app::SqlrApp;
@@ -162,7 +163,7 @@ impl AgentHost for AppHostClient {
                 .map_err(|e| ToolError::invalid(e.to_string()))?;
             app.reload_live_settings();
             app.save_settings_now();
-            app.notify(format!("Agent updated setting {id}"));
+            app.notify_as(ToastKind::Info, format!("Agent updated setting {id}"));
             Ok(())
         })
         .await
@@ -190,7 +191,7 @@ impl AgentHost for AppHostClient {
             app.keymap
                 .save(&app.config_dir)
                 .map_err(|e| ToolError::internal(e.to_string()))?;
-            app.notify(format!("Agent updated shortcut {action}"));
+            app.notify_as(ToastKind::Info, format!("Agent updated shortcut {action}"));
             Ok(())
         })
         .await
@@ -881,7 +882,7 @@ impl SqlrApp {
             }
         };
         self.store.send(target);
-        self.notify("Agent updated a folder".to_string());
+        self.notify_as(ToastKind::Info, "Agent updated a folder".to_string());
     }
 
     fn agent_delete(&mut self, target: &str, id: &str) -> ToolResult<()> {
@@ -894,24 +895,31 @@ impl SqlrApp {
                 let Some(manifest) = self.engine.manifest(&cfg.driver) else {
                     return Err(ToolError::invalid("The driver is not installed"));
                 };
+                let name = cfg.name.clone();
                 self.store.send(StoreOp::Delete { cfg, manifest });
                 self.connections.retain(|config| config.id != id);
                 self.engine.disconnect(id);
                 self.engine.invalidate_catalog(id);
-                self.notify(format!("Agent deleted connection {id}"));
+                self.notify_as(ToastKind::Info, format!("Agent deleted connection {name}"));
                 Ok(())
             }
             "folder" => {
                 self.store.send(StoreOp::DeleteFolder(id.to_string()));
-                self.notify(format!("Agent deleted folder {id}"));
+                self.notify_as(ToastKind::Info, format!("Agent deleted folder {id}"));
                 Ok(())
             }
             "profile" => {
+                let name = self
+                    .profiles
+                    .iter()
+                    .find(|p| p.id == id)
+                    .map_or(id, |p| p.name.as_str())
+                    .to_string();
                 self.engine
                     .delete_profile(self.config_dir.clone(), id.to_string());
                 self.layered.forget(&Level::Profile(id.to_string()));
                 self.reload_profiles();
-                self.notify(format!("Agent deleted profile {id}"));
+                self.notify_as(ToastKind::Info, format!("Agent deleted profile {name}"));
                 Ok(())
             }
             _ => Err(ToolError::invalid("Unknown delete target")),
@@ -1038,7 +1046,10 @@ impl SqlrApp {
             }
             None => return Err(ToolError::internal("the new tab is missing")),
         };
-        self.notify(format!("Agent opened the tab \u{201c}{title}\u{201d}"));
+        self.notify_as(
+            ToastKind::Info,
+            format!("Agent opened the tab \u{201c}{title}\u{201d}"),
+        );
         self.agent_tab(key)
     }
 
@@ -1080,20 +1091,16 @@ impl SqlrApp {
                     .map(|cfg| (cfg.name.clone(), cfg.group.clone()))
                     .ok_or_else(|| ToolError::not_found("Unknown connection"))?;
                 self.left = crate::app::LeftPane::Connections;
-                if let Some(group) = &group {
-                    self.tree.expand_folder(group);
-                }
-                for depth in 0..path.len() {
-                    self.tree.set_expanded(
-                        &connection_id,
-                        &sqlr_core::NodePath(path[..depth].to_vec()),
-                        true,
-                    );
-                }
-                self.tree.selected = Some((connection_id, sqlr_core::NodePath(path.clone())));
-                self.tree.selected_folder = None;
+                self.tree.reveal(
+                    &connection_id,
+                    group.as_deref(),
+                    sqlr_core::NodePath(path.clone()),
+                );
                 let target = path.last().cloned().unwrap_or(name);
-                self.notify(format!("Agent showed {target} in the Explorer"));
+                self.notify_as(
+                    ToastKind::Info,
+                    format!("Agent showed {target} in the Explorer"),
+                );
                 return Ok(Shown::default());
             }
             ShowView::Ddl {
@@ -1135,9 +1142,10 @@ impl SqlrApp {
                 tab.start_explain(&engine, &conn, statement, analyze, false);
                 let title = tab.title.clone();
                 self.focus_tab(tab_id);
-                self.notify(format!(
-                    "Agent explained a statement in \u{201c}{title}\u{201d}"
-                ));
+                self.notify_as(
+                    ToastKind::Info,
+                    format!("Agent explained a statement in \u{201c}{title}\u{201d}"),
+                );
                 return Ok(Shown {
                     tab_id: Some(tab_id),
                     opened: false,
@@ -1145,7 +1153,7 @@ impl SqlrApp {
             }
         };
         let active = self.active_key();
-        self.notify(notice);
+        self.notify_as(ToastKind::Info, notice);
         Ok(Shown {
             tab_id: active,
             opened: active.is_some_and(|key| !before.contains(&key)),
@@ -1380,7 +1388,10 @@ impl SqlrApp {
         }
         self.approval_alert_tick(ctx);
         match self.mcp.poll_rotation() {
-            Some(Ok(())) => self.notify("MCP token rotated; active agents were disconnected"),
+            Some(Ok(())) => self.notify_as(
+                ToastKind::Success,
+                "MCP token rotated; active agents were disconnected",
+            ),
             Some(Err(error)) => self.notify(format!("Could not rotate the token: {error}")),
             None if self.mcp.rotating() => {
                 ctx.request_repaint_after(Duration::from_millis(50));

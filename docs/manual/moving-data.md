@@ -28,13 +28,13 @@ You can export CSV, TSV, a JSON array, JSON Lines, SQL `INSERT` statements or a 
 
 For a partially loaded result, choose between its loaded rows and rerunning the whole statement. The whole-statement option requires a read statement. Rerunning reads the database again, so the export can reflect changes made since the result appeared.
 
-Exports use raw values unless **Use for export** is enabled under **Data formats** in Preferences. A successful export replaces its temporary output with the finished file; cancelling or failing removes the partial output.
+Exports use raw values unless **Use for export** is enabled under **Data formats** in Settings. A successful export replaces its temporary output with the finished file; cancelling or failing removes the partial output.
 
 ![Export dialog with output format and file options](images/moving-data/export.png)
 
 ## Import a file into a table
 
-1. Right-click the destination table in the explorer and open its import action.
+1. Right-click the destination table in the explorer and open its import action, or select it and choose **Tools → Import data…**.
 2. Choose a CSV, TSV, JSON array or JSON Lines file.
 3. Check the sample rows and detected columns.
 4. Map each file column to its destination column. Leave automatic IDs unmapped when the database should generate them.

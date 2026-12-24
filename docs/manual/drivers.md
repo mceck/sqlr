@@ -19,7 +19,7 @@ SQL Server and Oracle use native bundled drivers, so you do not need Java or Ora
 
 ## Download a driver
 
-1. Open Preferences, select **Drivers**, then open the **Driver Manager**. You can also find it in the command palette.
+1. Open Settings, select **Drivers**, then open the **Driver Manager**. You can also find it in the command palette.
 2. Find the driver under **Available**.
 3. Choose **Download and install**.
 4. Wait for installation to finish, then create the connection.
@@ -55,7 +55,7 @@ The manager groups entries into **Installed**, **Built in** and **Available**. S
 
 Changing the active version stops the previous process. Reconnect affected connections to use the selected version. Removing the last version makes its saved connections unavailable until you install the driver again. Bundled drivers cannot be removed or replaced through this window.
 
-A sidecar starts when first needed and stops after its idle timeout, five minutes by default. Change that timeout under **Drivers** in Preferences. A crash affects that driver's connections; reconnect to start a fresh process.
+A sidecar starts when first needed and stops after its idle timeout, five minutes by default. Change that timeout under **Drivers** in Settings. A crash affects that driver's connections; reconnect to start a fresh process.
 
 ## Connect to MongoDB
 

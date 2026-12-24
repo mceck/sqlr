@@ -52,13 +52,18 @@ impl ResultInfo {
         let ms = self.elapsed.as_millis();
         match (&self.status, self.affected) {
             (QueryStatus::Failed(_), _) => ("Failed".into(), format!("{ms} ms")),
-            (QueryStatus::Running, _) => (format!("{} rows", self.rows), "running…".into()),
-            (QueryStatus::Cancelled, _) => (format!("{} rows", self.rows), "cancelled".into()),
+            (QueryStatus::Running, _) => (sqlr_core::counted(self.rows, "row"), "running…".into()),
+            (QueryStatus::Cancelled, _) => {
+                (sqlr_core::counted(self.rows, "row"), "cancelled".into())
+            }
             (QueryStatus::Ready { .. }, Some(_)) => ("Done".into(), format!("{ms} ms")),
             (QueryStatus::Ready { more }, None) => {
                 let more = if *more { " (more available)" } else { "" };
                 let cut = if self.cut_short { CUT_SHORT } else { "" };
-                (format!("{} rows{more}", self.rows), format!("{ms} ms{cut}"))
+                (
+                    format!("{}{more}", sqlr_core::counted(self.rows, "row")),
+                    format!("{ms} ms{cut}"),
+                )
             }
         }
     }

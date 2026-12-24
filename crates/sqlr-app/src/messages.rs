@@ -83,14 +83,14 @@ mod tests {
     #[test]
     fn copied_text_has_one_line_per_message() {
         let messages = vec![
-            RunMessage::new(MessageLevel::Info, "select 1 · 1 rows · 2 ms"),
+            RunMessage::new(MessageLevel::Info, "select 1 · 1 row · 2 ms"),
             RunMessage::new(MessageLevel::Error, "boom"),
         ];
         let text = messages_text(&messages);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 2);
         assert!(
-            lines[0].ends_with("info     select 1 · 1 rows · 2 ms"),
+            lines[0].ends_with("info     select 1 · 1 row · 2 ms"),
             "{}",
             lines[0]
         );

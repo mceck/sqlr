@@ -31,13 +31,14 @@ The comparison lists added, removed and changed objects. Generated statements ar
 
 ## Draw an ER diagram
 
-Open the ER diagram action from a schema in the explorer. Each table shows its columns and types; primary and foreign keys are marked, and relationships connect the relevant columns.
+Select a schema in the explorer and choose **ER diagram** from its context menu, the **Tools** menu or the command palette. Each table shows its columns and types; primary and foreign keys are marked, and relationships connect the relevant columns.
 
 - Drag a table to reposition it. sqlr remembers the arrangement for that connection, database, schema and set of tables.
 - Choose **Fit** to bring the diagram into view.
 - Choose **All columns**, **Keys only** or **No columns** to control detail.
 - Choose **Relayout** to replace your positions with an automatic layout.
-- Use **Export SVG** to save a vector image. The visible **Export PNG** button does not currently save a file.
+- Double-click a table to open its data.
+- Use **Export SVG** to save a vector image.
 
 The diagram shows declared foreign keys. Relationships implied only by naming conventions do not appear.
 
@@ -75,7 +76,7 @@ The plan runs in the editor tab's session, so its temporary tables and session s
 
 Use a writable test database for generated data.
 
-1. Right-click a table and choose **Generate data…** from its import/export actions.
+1. Right-click a table and choose **Generate data…** from its import/export actions, or select it and use the **Tools** menu.
 2. Set **Rows** and **Seed**. The default is 100 rows with seed 42.
 3. Review the proposed **Column generators**. Uncheck a column to let its database default fill it.
 4. Choose generators and parameters for the included columns, including their NULL percentage.

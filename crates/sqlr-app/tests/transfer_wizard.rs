@@ -224,6 +224,9 @@ fn compare_wizard_opens_script_tab() {
     wait_for_label_containing(&mut h, "1 to create");
     h.get_by_label("Open migration script").click_accesskit();
     wait_for_label(&mut h, "Migrate main.sql");
+    // The dialog does not stay over the script it opened.
+    h.run_steps(3);
+    assert!(h.query_by_label("Open migration script").is_none());
 }
 
 #[test]

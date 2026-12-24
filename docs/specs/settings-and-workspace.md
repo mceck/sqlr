@@ -1,6 +1,6 @@
 # Settings and workspace
 
-This area is the frame everything else runs in: the main window and its panels, the chrome around the tabs, the welcome screen, the Palette, the Preferences window with every setting, the Setting levels that let one Connection differ from another, the Keymap, the themes and fonts, the command-line arguments, and updates and distribution. It owns how a user shapes the app and how the app presents itself before any database work starts.
+This area is the frame everything else runs in: the main window and its panels, the chrome around the tabs, the welcome screen, the Palette, the Settings window with every setting, the Setting levels that let one Connection differ from another, the Keymap, the themes and fonts, the command-line arguments, and updates and distribution. It owns how a user shapes the app and how the app presents itself before any database work starts.
 
 ## Concepts
 
@@ -8,7 +8,7 @@ This area is the frame everything else runs in: the main window and its panels, 
 - **Chrome** is the persistent interface around the content: toolbar, connection chip, run controls, breadcrumb, toasts and status bar.
 - The **welcome screen** fills the central area while no tab is open.
 - The **Palette** is the keyboard-first search window for objects and commands.
-- **Preferences** is the settings window, with one section per area of behaviour.
+- **Settings** is the window that edits every setting, with one section per area of behaviour.
 - A **setting** has an identifier, a label, a description, a type, a default, the levels it accepts and whether it is a Safety flag.
 - A **Setting level** is where a value is set: global, Connection profile or Connection.
 - A **Safety flag** is a setting that a lower level or an agent can switch on and never off.
@@ -49,7 +49,7 @@ The central area is a dockable tab area. Tabs can be reordered and split into si
 
 A tab holds an Editor script, an object editor, a result with its panes, an ER diagram, a migration script or another tool surface. Closing the last tab brings back the welcome screen.
 
-A tab's context menu closes it, closes the tabs to its left or right in the same group, or ejects it into its own window. The neighbour closes use the clicked tab as the reference, are disabled when there is nothing on that side, and take the same path as the tab's close button, so an open transaction or pending edits are asked about first.
+A tab's context menu closes it, closes the tabs to its left or right or all the tabs in the same group, or ejects it into its own window. The tab bar has no button that closes every tab: it sat beside "+" without a name. The neighbour closes use the clicked tab as the reference, are disabled when there is nothing on that side, and take the same path as the tab's close button, so an open transaction or pending edits are asked about first.
 
 ### Chrome
 
@@ -61,7 +61,7 @@ Next is the connection chip, between 96 and 220 pixels wide, tinted with the Con
 
 The run controls are Run, Run script and Stop. Stop is shown while something runs and is also reachable with Escape. Transaction controls (commit, rollback, commit mode) sit next to them while a transaction is open, or under a More tools menu when space is short.
 
-The right side of the toolbar holds, in order, the Operations toggle with a count and a spinner while work runs, Preferences, the value panel toggle, history, the terminal toggle when the window is wide enough, a divider, and a search field that opens the Palette. A hairline separates the toolbar from the content. On macOS the toolbar is the window's title bar, as in VS Code: the content runs behind a transparent title bar with the title hidden, the traffic lights are centred on the toolbar's middle line, the controls start to their right (the left 78 pixels stay free, except in full screen), and dragging the bar moves the window while a double click zooms it. Other platforms keep the native title bar above the toolbar.
+The right side of the toolbar holds, in order, the Operations toggle with a count and a spinner while work runs, Settings, the value panel toggle, history, the terminal toggle when the window is wide enough, a divider, and a search field that opens the Palette. A hairline separates the toolbar from the content. On macOS the toolbar is the window's title bar, as in VS Code: the content runs behind a transparent title bar with the title hidden, the traffic lights are centred on the toolbar's middle line, the controls start to their right (the left 78 pixels stay free, except in full screen), and dragging the bar moves the window while a double click zooms it. Other platforms keep the native title bar above the toolbar.
 
 #### Connection chip and breadcrumb
 
@@ -115,11 +115,11 @@ Matching is case-insensitive fuzzy matching with accents normalized when the que
 
 The window is 600 pixels wide, near the top of the screen, with the list at most 420 pixels high. Up and down move the selection, Enter chooses, Escape closes, and a click outside closes. `⌘↵` on an object opens its structure in the Objects editor. The footer names the shortcut that opened the Palette.
 
-Commands include app actions (new tab, connect, transfer data, compare schemas, Preferences, Driver Manager, quit), object actions (new table, view, index and the other creatable kinds), and Connection actions (connect, disconnect, reconnect).
+Commands include app actions (new tab, connect, transfer data, compare schemas, Settings, Driver Manager, quit), object actions (new table, view, index and the other creatable kinds), and Connection actions (connect, disconnect, reconnect).
 
-### Preferences
+### Settings
 
-Preferences opens with `⌘,`, from the toolbar, from the application menu or from the Palette. It is 880 pixels wide with a 600-pixel body. Switching sections keeps that width; control groups wrap inside the available settings row, including the scale presets and number-grouping choices. A list of sections 196 pixels wide sits on the left with a search field above it, focused when the window opens. A section with unsaved changes shows a dot. The footer has Apply, Save, Cancel and Open settings folder, plus an unsaved changes label.
+Settings opens with `⌘,`, from the toolbar, from the application menu or from the Palette. It is 880 pixels wide with a 600-pixel body. Switching sections keeps that width; control groups wrap inside the available settings row, including the scale presets and number-grouping choices. A list of sections 196 pixels wide sits on the left with a search field above it, focused when the window opens. A section with unsaved changes shows a dot. The footer has Apply, Save, Cancel and Open settings folder, plus an unsaved changes label.
 
 Search matches every word typed against a setting's identifier, section, label, description and keywords, and lists the matching settings with their section.
 
@@ -222,7 +222,7 @@ Read-only, Confirm writes and Confirm destructive statements are Safety flags. T
 
 Every command that carries a shortcut has an Action identifier, a group and a scope. Groups are Query, Editor, Navigation, View, Results, Objects and General. Scopes are Global, Editor, Grid and Explorer. The global scope runs for the whole window, the editor scope only while an Editor tab's text has focus, the grid scope only while a Result grid has focus, and the Explorer scope only in the Explorer. The grid also answers the editor's undo, redo, select all and copy actions, so a grid chord conflicts with those editor actions too.
 
-Commands include run, run script, stop, explain and explain analyze, commit and rollback, save snippet, format, comment, add selection to next occurrence, select all occurrences, undo last cursor operation, add cursor above and below, add cursors to line ends, move line up and down, copy line up and down, delete line, select line, indent and outdent line, find, replace, find next and previous, complete, undo, redo, copy, cut, paste, select all, newline, indent, outdent, soft wrap, open object, commands, new tab, new tab on a Connection, close tab, next and previous tab, go to tab 1 to 8, go to the last tab, reopen closed tab, history, value panel, terminal, operations, export result, delete rows, add row, duplicate rows, set NULL, rename, apply pending changes, discard pending changes, refresh, new Connection, Preferences, shortcuts, profiles, Driver Manager, transfer data, compare schemas, about and quit.
+Commands include run, run script, stop, explain and explain analyze, commit and rollback, save snippet, format, comment, add selection to next occurrence, select all occurrences, undo last cursor operation, add cursor above and below, add cursors to line ends, move line up and down, copy line up and down, delete line, select line, indent and outdent line, find, replace, find next and previous, complete, undo, redo, copy, cut, paste, select all, newline, indent, outdent, soft wrap, open object, commands, new tab, new tab on a Connection, close tab, next and previous tab, go to tab 1 to 8, go to the last tab, reopen closed tab, history, value panel, terminal, operations, export result, delete rows, add row, duplicate rows, set NULL, rename, apply pending changes, discard pending changes, refresh, new Connection, Settings, shortcuts, profiles, Driver Manager, transfer data, compare schemas, about and quit.
 
 The sqlr preset binds, among others:
 
@@ -232,7 +232,7 @@ The sqlr preset binds, among others:
 - New tab `⌘T`, new tab on a Connection `⌘N`, close tab `⌘W`, reopen closed tab `⇧⌘T`.
 - Next and previous tab `Ctrl+Tab` and `Ctrl+Shift+Tab`; go to tab 1 to 8 `⌘1` to `⌘8`, go to the last tab `⌘9`.
 - Apply pending changes `⌘S`, refresh `F5` and `⌘R`, save snippet `⇧⌘S`. Discard pending changes has no chord in either preset; it runs from the Palette or from a chord the user assigns.
-- Open object `⌘P`, commands `⇧⌘P`, Preferences `⌘,`, terminal `⌃\``.
+- Open object `⌘P`, commands `⇧⌘P`, Settings `⌘,`, terminal `⌃\``.
 - Operations `⇧⌘O`, format `⌥⌘L`, comment `⌘/`.
 - In the editor, VS Code's chords: next occurrence `⌘D`, all occurrences `⇧⌘L`, undo last cursor operation `⌘U`, cursor above and below `⌥⌘↑` and `⌥⌘↓`, cursors at line ends `⇧⌥I`, move line `⌥↑` and `⌥↓`, copy line `⇧⌥↑` and `⇧⌥↓`, delete line `⇧⌘K`, select line `⌘L`, indent and outdent line `⌘]` and `⌘[`.
 - Find `⌘F`, replace `⌥⌘F`, next `⌘G`, previous `⇧⌘G`, complete `⌃Space`.
@@ -293,7 +293,7 @@ Results, pending edits and transactions belong to the closed tab and end with it
 
 The themes are System, Light and Dark. System follows the operating system's setting and uses the dark theme when the operating system reports none. Each theme defines the background and surface colors, text at several emphasis levels, borders, the accent and its soft variant, semantic colors for success, warning and error, editor syntax colors, and a spacing scale that sets the toolbar, tab, status bar and control heights.
 
-Scrollable dialog bodies and form panes, including Connections, Preferences and Connection profiles, keep 4 logical pixels of padding above and below their content. At either end of the scroll range, the first and last controls and their focus borders remain fully visible.
+Scrollable dialog bodies and form panes, including Connections, Settings and Connection profiles, keep 4 logical pixels of padding above and below their content. At either end of the scroll range, the first and last controls and their focus borders remain fully visible.
 
 The accent color is configurable. Text and icons on the accent are chosen for contrast, and a custom accent that is too light for the surface is adjusted toward readable contrast.
 
@@ -316,7 +316,7 @@ Both `--option value` and `--option=value` work. An unknown option, a missing pa
 
 When Check for updates at startup is on, the app asks GitHub for the latest release at most once a day, on a background thread. The request names the app and its version, follows at most 5 redirects, and only talks to GitHub's API host, its release download hosts and their subdomains. It has a 15-second connect timeout and a 30-second total timeout for the check. The last check time and the version the user skipped are kept in an update state file in the configuration folder.
 
-An automatic check is silent: a failure is not reported, and the next launch tries again. An explicit check, from Preferences or Help, reports up to date or the failure, and shows a skipped version again.
+An automatic check is silent: a failure is not reported, and the next launch tries again. An explicit check, from Settings or Help, reports up to date or the failure, and shows a skipped version again.
 
 A newer release offers its version and notes with Install, Skip this version and Later. Install downloads the asset for the platform and architecture, at most 512 MiB, with progress every 100 ms and a Cancel action, within a 10-minute timeout. The text of the release is at most 4 MiB. The download is verified against the release's `SHA256SUMS.txt`; a release without that file is not installed.
 
@@ -339,11 +339,11 @@ Continuous integration checks formatting, Clippy with warnings as errors, the de
 
 The application binary owns the shell: it draws the panels and the tab area each frame, applies the theme and the UI scale, dispatches commands from the Keymap, the menus and the Palette, and keeps the dialogs.
 
-A core settings catalogue is the single source of truth for every setting: identifier, section, label, description, type, default, accepted levels, Safety flag, agent readability and writability. The Preferences window, the settings search, the default values and the Agent interface all read it, so a new setting is declared once.
+A core settings catalogue is the single source of truth for every setting: identifier, section, label, description, type, default, accepted levels, Safety flag, agent readability and writability. The Settings window, the settings search, the default values and the Agent interface all read it, so a new setting is declared once.
 
 The store persists three files in the configuration folder: the settings file with the global values, the overrides file grouped by profile and Connection, and the Keymap file as the preset plus differences. Resolution is a pure function over the three, together with the built-in profiles. Saves run on a background worker, one at a time, so an older state cannot overwrite a newer one. Corrupt files are moved aside and defaults used.
 
-The Preferences window is a pure widget over a working copy of the settings. It reads the catalogue to build its sections and the scope picker, and it writes only on Apply or Save. The Keymap editor is a sibling widget over the Keymap and the catalogue.
+The Settings window is a pure widget over a working copy of the settings. It reads the catalogue to build its sections and the scope picker, and it writes only on Apply or Save. The Keymap editor is a sibling widget over the Keymap and the catalogue.
 
 The theme is a palette derived from the theme choice and the accent, applied to the toolkit context every frame, with the spacing scale and font sizes from the settings. Fonts are installed once, with the bundled faces and the lazy system fallbacks.
 
@@ -381,7 +381,7 @@ Updates are a background state machine in the app: idle, checking, offering, dow
 
 - **Terminal launch controls use the existing settings lifecycle.** The agent picker, executable, arguments and return option participate in Apply, Save, Cancel and search, and take effect at the next terminal start.
 
-- **One settings catalogue as the source of truth.** Labels, defaults, types and levels live beside the code that reads them, so the Preferences window, search, Agent interface and defaults cannot drift apart.
+- **One settings catalogue as the source of truth.** Labels, defaults, types and levels live beside the code that reads them, so the Settings window, search, Agent interface and defaults cannot drift apart.
 - **Three levels with a strict override order.** A user wants the same editor preferences everywhere but different safety rules per environment, so values resolve Connection, then profile, then global, then default.
 - **Global-only settings for anything that describes the whole app.** Theme, UI scale, memory budgets, privacy switches and the update check have no meaningful per-Connection value, and allowing them per Connection would make two Connections behave as different applications.
 - **Safety flags that only tighten.** Protection must survive a lower level, an imported overrides file or an agent writing a setting, so a false value for a Safety flag is ignored when read.

@@ -113,14 +113,17 @@ impl AdminTab {
         dialect: Option<&dyn Dialect>,
         key: u64,
     ) -> Option<AdminCommand> {
-        match self {
-            AdminTab::Users(t) => t.show(ui, engine, dialect, key),
-            AdminTab::Sessions(t) => t.show(ui, engine, key),
-            AdminTab::Server(t) => {
-                t.show(ui, engine, dialect);
-                None
-            }
-        }
+        egui::Frame::NONE
+            .inner_margin(sqlr_ui::theme::Spacing::M)
+            .show(ui, |ui| match self {
+                AdminTab::Users(t) => t.show(ui, engine, dialect, key),
+                AdminTab::Sessions(t) => t.show(ui, engine, key),
+                AdminTab::Server(t) => {
+                    t.show(ui, engine, dialect);
+                    None
+                }
+            })
+            .inner
     }
 }
 

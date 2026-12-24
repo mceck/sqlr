@@ -48,7 +48,7 @@ This manual describes the application as shipped. Database permissions still app
 
 The **Explorer** on the left contains your connections and database objects. The center holds editor and object tabs. Query results appear below their editor; the value panel lets you inspect a selected value in full. The toolbar shows the active connection and execution controls. The status bar reports the active session, transaction state and result timing.
 
-Use ⌘P to find an object and ⇧⌘P to find a command. Keyboard examples use macOS notation; use Ctrl in place of ⌘ on Windows and Linux unless a page gives a platform-specific chord. You can change bindings in **Preferences → Keymap**.
+Use ⌘P to find an object and ⇧⌘P to find a command. Keyboard examples use macOS notation; use Ctrl in place of ⌘ on Windows and Linux unless a page gives a platform-specific chord. You can change bindings in **Settings → Keymap**.
 
 Work that takes time appears in **Operations**. You can cancel an operation while continuing to work in another tab. Grid edits and schema edits wait for **Apply**; statements you run in the editor follow the session's commit mode instead.
 
