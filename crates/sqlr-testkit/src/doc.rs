@@ -25,6 +25,8 @@ pub struct FakeDocScript {
     pub partial_insert_before_error: Option<usize>,
     /// When set, `run` returns this value instead of documents.
     pub value: Option<DocValue>,
+    /// When set, `run` takes this long and then returns one row of a table.
+    pub rows_after: Option<std::time::Duration>,
     /// `run` answers only once it is cancelled, with [`ErrorKind::Cancelled`].
     pub until_cancelled: bool,
     /// The collection names that are views (`is_view`).
@@ -217,6 +219,10 @@ impl DocumentConn for FakeDocConnection {
         }
         if let Some(e) = &self.shared.script.run_error {
             return Err(e.clone());
+        }
+        if let Some(time) = self.shared.script.rows_after {
+            tokio::time::sleep(time).await;
+            return Ok(DocExecution::Rows(crate::one_row()));
         }
         if let Some(v) = &self.shared.script.value {
             return Ok(DocExecution::Value(v.clone()));

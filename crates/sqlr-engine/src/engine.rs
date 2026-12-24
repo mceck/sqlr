@@ -2192,6 +2192,10 @@ impl Shared {
             undone: false,
             messages: Vec::new(),
         };
+        // The time of the whole run, the request included.
+        let (started, started_at_ms) = self
+            .doc_started(q)
+            .unwrap_or_else(|| (Instant::now(), now_ms()));
         {
             let mut inner = self.inner.lock();
             inner.results.insert(
@@ -2200,8 +2204,8 @@ impl Shared {
                     result: Arc::new(RwLock::new(result)),
                     key: key.clone(),
                     io: Some(io.clone()),
-                    started: Instant::now(),
-                    started_at_ms: now_ms(),
+                    started,
+                    started_at_ms,
                     cancel_requested: false,
                     superseded_by: None,
                     recorded: false,

@@ -4,7 +4,7 @@ use serde_json::{Value as Json, json};
 use sqlr_core::{DocExecution, DocTarget, DocValue, DriverError, ErrorKind};
 
 use crate::client::{Body, segment};
-use crate::errors::error_parts;
+use crate::errors::{by_query_failure, error_parts};
 use crate::query::{doc_to_json, json_to_doc};
 
 /// Search-hit metadata that is not part of a document's source.
@@ -81,9 +81,14 @@ pub(crate) fn written_of(resp: &Json) -> Result<Option<DocExecution>, DriverErro
             return Err(DriverError::new(
                 ErrorKind::Other,
                 format!(
-                    "{} of {} bulk items failed; the first: {}: {}",
+                    "{} of {} bulk items failed{}; the first: {}: {}",
                     failed.len(),
                     items.len(),
+                    match items.len() - failed.len() {
+                        0 => String::new(),
+                        1 => " (the other one was applied)".into(),
+                        n => format!(" (the other {n} were applied)"),
+                    },
                     ty.unwrap_or_default(),
                     reason.unwrap_or_default()
                 ),
@@ -97,28 +102,20 @@ pub(crate) fn written_of(resp: &Json) -> Result<Option<DocExecution>, DriverErro
         return Ok(Some(c.done()));
     }
     if resp.get("batches").is_some() && resp.get("total").is_some() {
-        if let Some(failures) = resp["failures"].as_array()
-            && let Some(first) = failures.first()
-        {
-            let cause = &first["cause"];
-            let ty = cause["type"]
-                .as_str()
-                .or_else(|| first["error"]["type"].as_str())
-                .unwrap_or("unknown");
-            let reason = cause["reason"]
-                .as_str()
-                .or_else(|| first["error"]["reason"].as_str())
-                .unwrap_or("no reason given");
+        if let Some(e) = by_query_failure(resp) {
+            return Err(e);
+        }
+        let n = |k: &str| resp[k].as_u64().unwrap_or(0);
+        if resp.get("canceled").is_some() {
             return Err(DriverError::new(
                 ErrorKind::Other,
                 format!(
-                    "{} of {} documents failed; the first: {ty}: {reason}",
-                    failures.len(),
-                    resp["total"].as_u64().unwrap_or(0)
+                    "Stopped after {} of {} documents: what was already written stays",
+                    n("updated") + n("created") + n("deleted"),
+                    n("total")
                 ),
             ));
         }
-        let n = |k: &str| resp[k].as_u64().unwrap_or(0);
         return Ok(Some(DocExecution::Written {
             matched: n("total"),
             modified: n("updated"),
@@ -373,6 +370,26 @@ mod tests {
             }) => (matched, modified, inserted, deleted, ids),
             _ => panic!("no counts"),
         }
+    }
+
+    #[test]
+    fn a_partly_done_write_says_what_was_written() {
+        let fails = |resp: &Json| written_of(resp).err().expect("an error").message;
+        let error = json!({"type": "t", "reason": "r"});
+        let items = json!({"errors": true, "items": [
+            {"index": {"_id": "1", "result": "created"}},
+            {"index": {"_id": "2", "error": error}},
+            {"delete": {"_id": "3", "result": "deleted"}}]});
+        assert_eq!(
+            fails(&items),
+            "1 of 3 bulk items failed (the other 2 were applied); the first: t: r"
+        );
+        let stopped = json!({"total": 900, "updated": 200, "batches": 1, "failures": [],
+            "canceled": "by user request"});
+        assert_eq!(
+            fails(&stopped),
+            "Stopped after 200 of 900 documents: what was already written stays"
+        );
     }
 
     #[test]

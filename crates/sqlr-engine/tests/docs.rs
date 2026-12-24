@@ -874,3 +874,35 @@ fn mongodb_database_tools_run_through_the_sidecar() {
     );
     assert_eq!(job(engine, id), JobOutcome::Done);
 }
+
+/// The time of a run whose answer is a table counts the wait for the answer.
+#[test]
+fn a_tabular_run_is_timed_from_its_request() {
+    let wait = Duration::from_millis(120);
+    let (engine, _) = fake_engine(
+        FakeDocScript {
+            rows_after: Some(wait),
+            ..Default::default()
+        },
+        dev(),
+    );
+    let q = engine.run_doc(&meta(), None, "db.users.distinct('name')".into(), 10);
+    settled(&engine, q);
+    assert!(wait_until(TIMEOUT, || engine
+        .result(q)
+        .is_some_and(
+            |r| r.read().status == QueryStatus::Ready { more: false }
+        )));
+    let elapsed = engine.result(q).unwrap().read().elapsed;
+    assert!(elapsed >= wait, "{elapsed:?}");
+    // In a script each statement has its own time, without the ones before it.
+    let mut last = None;
+    for _ in 0..4 {
+        let text = "db.users.distinct('name')".into();
+        last = Some(engine.run_doc_after(last, &meta(), None, text, 10));
+    }
+    let last = last.unwrap();
+    settled(&engine, last);
+    let elapsed = engine.doc_result(last).unwrap().read().elapsed;
+    assert!(elapsed >= wait && elapsed < wait * 4, "{elapsed:?}");
+}

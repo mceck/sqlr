@@ -59,10 +59,11 @@ impl crate::EsConnection {
                             return None;
                         }
                         let text = |k: &str| ix[k].as_str().unwrap_or("?").to_string();
+                        let docs = text("docs.count");
+                        let noun = if docs == "1" { "doc" } else { "docs" };
                         let detail = format!(
-                            "{} · {} docs · {}",
+                            "{} · {docs} {noun} · {}",
                             text("health"),
-                            text("docs.count"),
                             text("store.size")
                         );
                         Some(node(path, name, NodeKind::Table, Some(detail)))

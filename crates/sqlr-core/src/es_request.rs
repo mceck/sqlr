@@ -272,6 +272,11 @@ fn parse_body(src: &str, base: usize) -> Result<Option<serde_json::Value>, Shell
                 let message = text
                     .rfind(" at line ")
                     .map_or(text.as_str(), |n| &text[..n]);
+                let message = if e.is_eof() {
+                    "it ends before its last bracket or quote is closed"
+                } else {
+                    message
+                };
                 return Err(ShellError::new(
                     format!("invalid JSON in the request body: {message}"),
                     base + pos,

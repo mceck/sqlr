@@ -128,11 +128,12 @@ fn labeled_field(
     response
 }
 
-fn json_field(ui: &mut egui::Ui, text: &mut String, label: &str) {
+fn json_field(ui: &mut egui::Ui, text: &mut String, label: &str, example: &str) {
     ui.label(label);
     let response = ui.add(
         TextEdit::multiline(text)
             .code_editor()
+            .hint_text(example)
             .desired_rows(4)
             .desired_width(f32::INFINITY),
     );
@@ -229,7 +230,12 @@ impl CreateDialog {
                         *ttl = None;
                     }
                 });
-                json_field(ui, partial, "Partial filter (a document; optional)");
+                json_field(
+                    ui,
+                    partial,
+                    "Partial filter (a document; optional)",
+                    r#"{"age": {"$gt": 18}}"#,
+                );
             }
             Form::Es {
                 name,
@@ -243,8 +249,18 @@ impl CreateDialog {
                         input.request_focus();
                     }
                 });
-                json_field(ui, settings, "Settings (JSON; optional)");
-                json_field(ui, mappings, "Mappings (JSON; optional)");
+                json_field(
+                    ui,
+                    settings,
+                    "Settings (JSON; optional)",
+                    r#"{"number_of_shards": 1}"#,
+                );
+                json_field(
+                    ui,
+                    mappings,
+                    "Mappings (JSON; optional)",
+                    r#"{"properties": {"name": {"type": "keyword"}}}"#,
+                );
             }
         }
         if let Some(e) = &self.error {
@@ -319,8 +335,8 @@ impl SqlrApp {
             }
             Some(QueryLanguage::EsConsole) => match es_drop_index(&node.name) {
                 Ok(text) => (
-                    "Delete index",
-                    format!("Delete index {} and all its documents?", node.name),
+                    "Drop index",
+                    format!("Drop index {} and all its documents?", node.name),
                     None,
                     text,
                 ),

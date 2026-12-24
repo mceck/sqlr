@@ -1585,6 +1585,16 @@ impl FakeStream {
     }
 }
 
+/// One row of one text column.
+fn one_row() -> Box<dyn RowStream> {
+    let column = ColumnMeta::new("name", "text", ColumnKind::Text, DisplayHint::Plain);
+    Box::new(ScriptedStream {
+        columns: vec![column].into(),
+        rows: vec![vec![Value::Text("ann".into())]],
+        next_row: 0,
+    })
+}
+
 /// Streams the rows of a [`FakeResult`].
 struct ScriptedStream {
     columns: Arc<[ColumnMeta]>,

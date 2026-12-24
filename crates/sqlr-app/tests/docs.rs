@@ -635,3 +635,26 @@ fn document_results_have_one_inspector_and_respect_the_value_panel_toggle() {
         "Value panel toggle must hide the document inspector"
     );
 }
+
+/// An aggregation or a command's reply is read as JSON; a choice of the user holds.
+#[test]
+fn a_nested_reply_opens_as_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let reply = DocValue::Document(vec![(
+        "aggregations".into(),
+        DocValue::Document(vec![("n".into(), DocValue::Int32(7))]),
+    )]);
+    let (mut h, _) = app_with(
+        dir.path(),
+        FakeDocScript {
+            value: Some(reply),
+            ..script()
+        },
+    );
+    expand_to_users(&mut h);
+    double_click(&mut h, "users");
+    wait_for_label(&mut h, "Document 1 of 1");
+    h.get_by_label("Table").click();
+    wait_for_label(&mut h, "aggregations");
+    assert!(h.query_by_label("Document 1 of 1").is_none());
+}

@@ -62,6 +62,8 @@ pub struct DocResult {
     pub skipped: bool,
     /// What a write did ("3 inserted"); `None` for a statement that read.
     pub written: Option<String>,
+    /// The server's answer to a command, with values inside values: no row of a table.
+    pub nested_reply: bool,
 }
 
 impl DocResult {
@@ -80,6 +82,7 @@ impl DocResult {
             cut_short: false,
             skipped: false,
             written: None,
+            nested_reply: false,
         }
     }
 
@@ -556,6 +559,12 @@ impl Shared {
             .map(|e| (e.result.clone(), e.stream.clone()))
     }
 
+    /// When the run of `q` began.
+    pub(crate) fn doc_started(&self, q: QueryId) -> Option<(Instant, i64)> {
+        let entries = self.docs.entries.lock();
+        entries.get(&q).map(|e| (e.started, e.started_at_ms))
+    }
+
     /// Whether fetching `q` must stop: cancelled or closed, or superseded.
     fn doc_stop(&self, q: QueryId) -> Option<PageEnd> {
         let entries = self.docs.entries.lock();
@@ -702,6 +711,11 @@ impl Shared {
             self.settle_docs(q, QueryStatus::Cancelled, Vec::new());
             return;
         }
+        // Its own time, without the wait for the statements before it.
+        if let Some(e) = self.docs.entries.lock().get_mut(&q) {
+            e.started = Instant::now();
+            e.started_at_ms = now_ms();
+        }
         let conn = match self.session_connection(&key, &io, None).await {
             Ok(conn) => conn,
             Err(e) => {
@@ -789,8 +803,12 @@ impl Shared {
                     d @ DocValue::Document(_) => d,
                     other => DocValue::Document(vec![("value".into(), other)]),
                 };
+                let nested = matches!(&doc, DocValue::Document(fields) if fields
+                    .iter()
+                    .any(|(_, v)| matches!(v, DocValue::Document(_) | DocValue::Array(_))));
                 {
                     let mut r = result.write();
+                    r.nested_reply = nested;
                     r.chunks.push(DocChunk::from_docs(&[doc]));
                     r.read_only = Some("A reply is not a stored document".into());
                 }

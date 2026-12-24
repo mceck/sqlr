@@ -130,6 +130,8 @@ pub(crate) struct DocTab {
     /// The result shown (index into `results`); `None` shows the Messages pane.
     shown: Option<usize>,
     pub view: DocView,
+    /// The user chose the view: it holds for every result of the tab.
+    view_chosen: bool,
     views: HashMap<QueryId, Views>,
     pub page_size: usize,
     /// Documents waiting for the delete confirmation, grouped by target, and how many.
@@ -163,6 +165,7 @@ impl DocTab {
             error_at: HashMap::new(),
             shown: Some(0),
             view: DocView::default(),
+            view_chosen: false,
             views: HashMap::new(),
             page_size,
             delete: None,
@@ -171,6 +174,16 @@ impl DocTab {
             pending_action: None,
             failed_actions: Vec::new(),
             status: None,
+        }
+    }
+
+    /// The view a result shows. An aggregation or a command's reply is no row of a table:
+    /// it is JSON until the user chooses.
+    fn view_of(&self, nested_reply: bool) -> DocView {
+        if nested_reply && !self.view_chosen {
+            DocView::Json
+        } else {
+            self.view
         }
     }
 
@@ -445,14 +458,15 @@ fn doc_results_ui(ui: &mut egui::Ui, d: &mut DocTab, cx: &mut DocCx<'_>) -> Opti
         return None;
     }
     // Rows (`distinct`, SQL) have one view.
-    let documents = d
+    let shown = d
         .shown
         .and_then(|i| d.results.get(i))
-        .and_then(|q| engine.doc_result(*q))
-        .is_some_and(|r| {
-            let r = r.read();
-            !r.tabular && !matches!(r.status, QueryStatus::Failed(_))
-        });
+        .and_then(|q| engine.doc_result(*q));
+    let documents = shown.as_ref().is_some_and(|r| {
+        let r = r.read();
+        !r.tabular && !matches!(r.status, QueryStatus::Failed(_))
+    });
+    let view_shown = d.view_of(shown.is_some_and(|r| r.read().nested_reply));
     // Panes: one per result, then Messages; the view switch on the right.
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = Spacing::S;
@@ -476,7 +490,8 @@ fn doc_results_ui(ui: &mut egui::Ui, d: &mut DocTab, cx: &mut DocCx<'_>) -> Opti
             }
             ui.add_space(Spacing::S);
             for (view, label) in DocView::ALL.iter().rev() {
-                if ui.selectable_label(d.view == *view, *label).clicked() {
+                if ui.selectable_label(view_shown == *view, *label).clicked() {
+                    d.view_chosen = true;
                     d.view = *view;
                 }
             }
@@ -632,6 +647,7 @@ fn result_ui(
     }
     // The guard lives for this frame's drawing; engine calls are deferred (`after`).
     let r = result.read();
+    let view = d.view_of(r.nested_reply);
     let views = d.views.entry(q).or_default();
     match &r.status {
         QueryStatus::Failed(e) => {
@@ -710,7 +726,7 @@ fn result_ui(
         });
     let editable = read_only.is_none();
     let es = d.language == QueryLanguage::EsConsole;
-    let action = match d.view {
+    let action = match view {
         DocView::Table | DocView::Tree if r.is_empty() => {
             crate::tabs::hint(ui, "No documents");
             None
