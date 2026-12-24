@@ -13,6 +13,7 @@ What is different:
 - Requests larger than a packet are split.
 - A connection whose last answer was not read (the call was given up) is closed.
 - The place of an error, and the warning of a program that does not compile, can be read.
+- A running statement can be cancelled.
 - All types are decoded: see `parse_column_value`.
 
 Go back to the published crate when a release has the same.

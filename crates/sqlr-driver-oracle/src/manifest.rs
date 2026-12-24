@@ -100,9 +100,7 @@ pub(crate) fn manifest() -> DriverManifest {
         capabilities: Capabilities {
             explain: true,
             transactions: true,
-            // oracle-rs has no out-of-band cancel: a running statement must finish or the
-            // connection must be closed.
-            server_cancel: false,
+            server_cancel: true,
             editable_results: true,
             schemas: true,
             ssh: true,
@@ -183,7 +181,7 @@ mod tests {
         );
         assert!(m.fields[5].secret);
         assert!(m.capabilities.transactions);
-        assert!(!m.capabilities.server_cancel);
+        assert!(m.capabilities.server_cancel);
         assert!(m.url_schemes.contains(&"oracle".to_string()));
     }
 }

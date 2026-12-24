@@ -358,15 +358,6 @@ async fn explain_returns_the_estimated_plan() {
 }
 
 #[tokio::test]
-async fn cancel_is_unsupported_and_says_so() {
-    sqlr_testkit::skip_container_tests!();
-    let conn = support::connect().await;
-    let e = conn.cancel_handle().cancel().await.unwrap_err();
-    assert_eq!(e.kind, ErrorKind::Unsupported);
-    assert!(e.message.contains("cancel"), "{e:?}");
-}
-
-#[tokio::test]
 async fn wrong_password_is_an_auth_error() {
     sqlr_testkit::skip_container_tests!();
     let (host, port) = service("ORACLE");

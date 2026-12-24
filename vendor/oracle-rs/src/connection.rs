@@ -31,7 +31,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
 use crate::batch::{BatchBinds, BatchResult};
 use crate::buffer::{ReadBuffer, WriteBuffer};
@@ -254,6 +254,14 @@ impl OracleStream {
         }
     }
 
+    /// Read what is there, at most `buf`: nothing is lost when this is given up.
+    async fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            OracleStream::Plain(stream) => stream.read(buf).await,
+            OracleStream::Tls(stream) => stream.read(buf).await,
+        }
+    }
+
     async fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
         match self {
             OracleStream::Plain(stream) => stream.write_all(buf).await,
@@ -287,6 +295,10 @@ struct ConnectionInner {
     /// A request was sent and its response is not read yet. A caller that gives up in
     /// between leaves it on the way, and the connection cannot be used again.
     awaiting: bool,
+    /// Asks the server to stop the statement that is running: see [`Connection::cancel`].
+    cancel: Arc<Notify>,
+    /// A BREAK was sent and the statement ended without it: it will stop the next one.
+    late_break: bool,
 }
 
 impl ConnectionInner {
@@ -306,6 +318,8 @@ impl ConnectionInner {
             },
             cursors_to_close: Vec::new(),
             awaiting: false,
+            cancel: Arc::new(Notify::new()),
+            late_break: false,
         }
     }
 
@@ -387,7 +401,7 @@ impl ConnectionInner {
         }
         let mut payload: Vec<u8> = Vec::new();
         loop {
-            let packet = self.receive().await?;
+            let packet = self.receive_or_break().await?;
             if packet.len() < PACKET_HEADER_SIZE + 2 {
                 return Err(Error::Protocol("Packet too small".to_string()));
             }
@@ -475,11 +489,40 @@ impl ConnectionInner {
     }
 
     async fn receive(&mut self) -> Result<bytes::Bytes> {
+        self.receive_after(None).await
+    }
+
+    /// Receive a packet; a cancel that comes before it is sent to the server as a BREAK. It
+    /// answers with a MARKER, and then with the error ORA-01013.
+    async fn receive_or_break(&mut self) -> Result<bytes::Bytes> {
+        const MARKER_TYPE_BREAK: u8 = 1;
+        let cancel = self.cancel.clone();
+        let mut first = [0u8; 1];
+        loop {
+            let stream = self.stream.as_mut().ok_or(Error::ConnectionClosed)?;
+            tokio::select! {
+                read = stream.read(&mut first) => {
+                    if read? == 0 {
+                        return Err(Error::ConnectionClosed);
+                    }
+                    return self.receive_after(Some(first[0])).await;
+                }
+                () = cancel.notified() => {}
+            }
+            self.send_marker(MARKER_TYPE_BREAK).await?;
+            self.late_break = true;
+        }
+    }
+
+    /// Receive a packet, whose first byte may have been read already.
+    async fn receive_after(&mut self, first: Option<u8>) -> Result<bytes::Bytes> {
         if let Some(stream) = &mut self.stream {
             // Read packet header first (always 8 bytes)
             // large_sdu only affects how the length field is interpreted, not header size
             let mut header_buf = vec![0u8; PACKET_HEADER_SIZE];
-            stream.read_exact(&mut header_buf).await?;
+            let read = usize::from(first.is_some());
+            header_buf[0] = first.unwrap_or_default();
+            stream.read_exact(&mut header_buf[read..]).await?;
 
             // Parse header to get payload length
             // In large_sdu mode, first 4 bytes are length; otherwise first 2 bytes
@@ -724,6 +767,7 @@ impl ConnectionInner {
     }
 
     async fn reset_after_marker(&mut self) -> Result<bytes::Bytes> {
+        self.late_break = false;
         const MARKER_TYPE_RESET: u8 = 2;
 
         // Send reset marker
@@ -1003,6 +1047,7 @@ pub struct Connection {
     failed_cursor: AtomicU16,
     /// The last statement created a program that does not compile.
     compile_warning: AtomicBool,
+    cancel: Arc<Notify>,
 }
 
 // Connection ID counter
@@ -1073,6 +1118,7 @@ impl Connection {
         inner.stream = Some(stream);
         inner.state = ConnectionState::Connected;
 
+        let cancel = inner.cancel.clone();
         let conn = Connection {
             inner: Arc::new(Mutex::new(inner)),
             config,
@@ -1082,6 +1128,7 @@ impl Connection {
             error_position: AtomicI32::new(-1),
             failed_cursor: AtomicU16::new(0),
             compile_warning: AtomicBool::new(false),
+            cancel,
         };
 
         // Perform connection handshake
@@ -1106,6 +1153,12 @@ impl Connection {
     /// the server creates it and reports success.
     pub fn take_compile_warning(&self) -> bool {
         self.compile_warning.swap(false, Ordering::Relaxed)
+    }
+
+    /// Asks the server to stop the statement another task is waiting for: it fails with
+    /// ORA-01013. Without one this does nothing.
+    pub fn cancel(&self) {
+        self.cancel.notify_waiters();
     }
 
     /// Check if the connection is closed
@@ -5206,6 +5259,17 @@ impl Connection {
 
         if self.state().await != ConnectionState::Ready {
             return Err(Error::ConnectionNotReady);
+        }
+
+        let late_break = std::mem::take(&mut self.inner.lock().await.late_break);
+        if late_break {
+            // This statement is there to be stopped.
+            let statement = Statement::new("SELECT 1 FROM dual");
+            match self.execute_query_with_params(&statement, &[]).await {
+                Ok(_) | Err(Error::OracleError { .. }) => {}
+                Err(e) => return Err(e),
+            }
+            self.take_error_position();
         }
 
         Ok(())

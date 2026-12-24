@@ -16,6 +16,7 @@ const SYSTEM_SCHEMAS: &[&str] = &[
     "CTXSYS",
     "DBSFWUSER",
     "DBSNMP",
+    "DVF",
     "DVSYS",
     "GSMADMIN_INTERNAL",
     "LBACSYS",

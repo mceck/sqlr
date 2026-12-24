@@ -24,6 +24,7 @@ pub(crate) fn map_error(error: Error) -> DriverError {
             ErrorKind::Unsupported
         }
         Error::OracleError { code, .. } | Error::ServerError { code, .. } => match code {
+            1013 => ErrorKind::Cancelled,
             1017 | 28000 | 28001 => ErrorKind::Auth,
             54 | 4021 | 30036 => ErrorKind::Timeout,
             1031 | 1033 | 1045 | 1046 | 1071 => ErrorKind::Permission,

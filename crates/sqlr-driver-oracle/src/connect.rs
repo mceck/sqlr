@@ -30,7 +30,7 @@ impl OracleDriver {
 
 pub struct OracleConnection {
     /// The live connection; replaced when Oracle closes it (see [`Self::healed`]).
-    conn: parking_lot::Mutex<Arc<OraConnection>>,
+    conn: Arc<parking_lot::Mutex<Arc<OraConnection>>>,
     config: Config,
     /// The server's version, read once.
     version: String,
@@ -149,7 +149,7 @@ impl Driver for OracleDriver {
             .map_err(|e| connect_error(e, &service, by_sid))?;
         let version = server_version(&conn).await;
         Ok(Arc::new(OracleConnection {
-            conn: parking_lot::Mutex::new(Arc::new(conn)),
+            conn: Arc::new(parking_lot::Mutex::new(Arc::new(conn))),
             config,
             version,
             service,
@@ -306,7 +306,7 @@ impl Connection for OracleConnection {
     }
 
     fn cancel_handle(&self) -> Arc<dyn CancelHandle> {
-        Arc::new(OracleCancel)
+        Arc::new(OracleCancel(self.conn.clone()))
     }
 
     fn relational(&self) -> Option<&dyn RelationalConn> {
@@ -426,15 +426,14 @@ impl Introspect for OracleConnection {
     }
 }
 
-struct OracleCancel;
+/// Stops what the session is running, whichever connection it uses by then.
+struct OracleCancel(Arc<parking_lot::Mutex<Arc<OraConnection>>>);
 
 #[async_trait::async_trait]
 impl CancelHandle for OracleCancel {
     async fn cancel(&self) -> Result<(), DriverError> {
-        Err(DriverError::new(
-            ErrorKind::Unsupported,
-            "Oracle cannot cancel a running statement without closing the connection",
-        ))
+        self.0.lock().cancel();
+        Ok(())
     }
 }
 
@@ -452,7 +451,7 @@ mod tests {
             .unwrap();
         OracleConnection {
             version: String::new(),
-            conn: parking_lot::Mutex::new(Arc::new(conn)),
+            conn: Arc::new(parking_lot::Mutex::new(Arc::new(conn))),
             config,
             service: "FREEPDB1".into(),
             dialect: OracleDialect,

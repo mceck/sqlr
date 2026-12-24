@@ -23,7 +23,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 # Async runtime
-tokio = { version = "1", features = ["net", "io-util", "time", "rt", "sync"] }
+tokio = { version = "1", features = ["net", "io-util", "macros", "time", "rt", "sync"] }
 
 # Byte manipulation
 bytes = "1"
