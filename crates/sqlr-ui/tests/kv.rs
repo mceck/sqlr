@@ -5,11 +5,11 @@ use std::sync::Arc;
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use sqlr_core::{KeyInfo, KeyType, KvEdit, KvPage, RespValue};
 use sqlr_ui::theme::{self, Palette};
 use sqlr_ui::{
-    ConsoleState, KeyBrowserAction, KeyBrowserState, KvViewAction, KvViewState, console,
+    ConsoleState, KeyBrowserAction, KeyBrowserState, KeyList, KvViewAction, KvViewState, console,
     key_browser, key_value_view,
 };
 
@@ -23,6 +23,8 @@ struct Browser {
     state: KeyBrowserState,
     keys: Vec<KeyInfo>,
     more: bool,
+    loading: bool,
+    read_only: Option<&'static str>,
     actions: Vec<KeyBrowserAction>,
 }
 
@@ -35,6 +37,8 @@ fn browser(keys: Vec<KeyInfo>, more: bool) -> Harness<'static, Browser> {
         state: KeyBrowserState::default(),
         keys,
         more,
+        loading: false,
+        read_only: None,
         actions: Vec::new(),
     };
     let mut h = Harness::builder()
@@ -43,7 +47,13 @@ fn browser(keys: Vec<KeyInfo>, more: bool) -> Harness<'static, Browser> {
         .build_ui_state(
             |ui, app: &mut Browser| {
                 theme_apply(ui.ctx());
-                if let Some(a) = key_browser(ui, &mut app.state, &app.keys, app.more, ":") {
+                let list = KeyList {
+                    keys: &app.keys,
+                    more: app.more,
+                    loading: app.loading,
+                    read_only: app.read_only,
+                };
+                if let Some(a) = key_browser(ui, &mut app.state, list, ":") {
                     app.actions.push(a);
                 }
             },
@@ -147,6 +157,87 @@ fn key_browser_pattern_load_more_and_refresh() {
 }
 
 #[test]
+fn key_browser_moves_with_the_arrow_keys() {
+    let mut h = browser(sample(), false);
+    h.get_by_label("Expand order").click();
+    h.run_steps(2);
+    // From the group into its key, which opens as a click does.
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    assert_eq!(
+        h.state().actions,
+        vec![KeyBrowserAction::Open(b"order:7".to_vec())]
+    );
+    // Left goes to the group, left again closes it, right opens it.
+    h.key_press(Key::ArrowLeft);
+    h.run_steps(2);
+    h.key_press(Key::ArrowLeft);
+    h.run_steps(2);
+    h.get_by_label("Expand order");
+    h.key_press(Key::ArrowRight);
+    h.run_steps(2);
+    h.get_by_label("Collapse order");
+    h.key_press(Key::End);
+    h.run_steps(2);
+    assert_eq!(
+        h.state().actions.last(),
+        Some(&KeyBrowserAction::Open(b"plain".to_vec()))
+    );
+    // Delete asks.
+    h.key_press(Key::Delete);
+    h.run_steps(2);
+    h.get_by_label("Delete this key?");
+}
+
+#[test]
+fn key_browser_says_why_it_is_empty() {
+    let mut h = browser(Vec::new(), false);
+    h.get_by_label("This database has no keys.");
+    h.state_mut().state.pattern = "zz*".into();
+    h.run_steps(2);
+    h.get_by_label("No key matches the filter.");
+    h.state_mut().more = true;
+    h.run_steps(2);
+    h.get_by_label("No key found so far. Load more goes on searching.");
+    h.state_mut().loading = true;
+    h.run_steps(2);
+    h.get_by_label("Searching…");
+    assert!(h.query_by_label("Load more").is_none());
+}
+
+#[test]
+fn key_browser_read_only_neither_creates_nor_deletes() {
+    let mut h = browser(sample(), false);
+    h.state_mut().read_only = Some("The session is read-only");
+    h.get_by_label("plain").click();
+    h.run_steps(2);
+    assert!(h.query_by_label("Delete 1 key").is_none());
+    h.get_by_label("New key").click();
+    h.key_press(Key::Delete);
+    h.run_steps(2);
+    assert_eq!(
+        h.state().actions,
+        vec![KeyBrowserAction::Open(b"plain".to_vec())]
+    );
+    assert!(h.query_by_label("Delete this key?").is_none());
+}
+
+/// The value view shows a key opened elsewhere (the explorer, a new key): the browser no
+/// longer offers to delete the one clicked before.
+#[test]
+fn key_browser_selects_the_key_shown_and_no_other() {
+    let mut h = browser(sample(), false);
+    h.get_by_label("plain").click();
+    h.run_steps(2);
+    h.state_mut().state.show(b"user:1");
+    h.run_steps(2);
+    assert_eq!(
+        h.state().state.selected.iter().collect::<Vec<_>>(),
+        [b"user:1"]
+    );
+}
+
+#[test]
 fn key_browser_without_more_has_no_load_more() {
     let h = browser(sample(), false);
     assert!(h.query_by_label("Load more").is_none());
@@ -210,6 +301,7 @@ struct View {
     state: KvViewState,
     key: KeyInfo,
     page: Option<KvPage>,
+    read_only: Option<&'static str>,
     actions: Vec<KvViewAction>,
 }
 
@@ -218,6 +310,7 @@ fn view(key: KeyInfo, page: Option<KvPage>) -> Harness<'static, View> {
         state: KvViewState::default(),
         key,
         page,
+        read_only: None,
         actions: Vec::new(),
     };
     let mut h = Harness::builder()
@@ -226,7 +319,8 @@ fn view(key: KeyInfo, page: Option<KvPage>) -> Harness<'static, View> {
         .build_ui_state(
             |ui, app: &mut View| {
                 theme_apply(ui.ctx());
-                if let Some(a) = key_value_view(ui, &mut app.state, &app.key, app.page.as_ref()) {
+                let page = app.page.as_ref();
+                if let Some(a) = key_value_view(ui, &mut app.state, &app.key, page, app.read_only) {
                     app.actions.push(a);
                 }
             },
@@ -268,6 +362,137 @@ fn value_view_hash_edit_emits_action() {
             b"22".to_vec()
         ))]
     );
+}
+
+fn edit_a(h: &mut Harness<'static, View>, text: &str) {
+    h.get_by_label("Edit a").click();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.event(Event::Text(text.into()));
+    h.run_steps(2);
+}
+
+fn fields(pairs: &[(&str, &str)]) -> KvPage {
+    KvPage::Hash {
+        fields: pairs
+            .iter()
+            .map(|(f, v)| (f.as_bytes().to_vec(), v.as_bytes().to_vec()))
+            .collect(),
+        cursor: 0,
+    }
+}
+
+#[test]
+fn value_view_keeps_the_editor_until_the_value_is_saved() {
+    let mut h = hash_view();
+    edit_a(&mut h, "22");
+    assert!(h.state().state.has_unsaved_edit());
+    h.get_by_label("Save").click();
+    h.run_steps(2);
+    // Not saved yet (or refused by the server): what was typed is still there.
+    h.get_by_label("Save");
+    assert!(h.state().state.has_unsaved_edit());
+    h.state_mut().page = Some(fields(&[("a", "22"), ("b", "2")]));
+    h.run_steps(2);
+    assert!(h.query_by_label("Save").is_none());
+    assert!(!h.state().state.has_unsaved_edit());
+    // An unchanged value is not written.
+    h.get_by_label("Edit a").click();
+    h.run_steps(2);
+    assert!(!h.state().state.has_unsaved_edit());
+    h.get_by_label("Save").click();
+    h.run_steps(2);
+    assert_eq!(h.state().actions.len(), 1);
+    assert!(h.query_by_label("Save").is_none());
+}
+
+/// A reload while an element is edited may bring its field in another row: the edit goes to
+/// the field, not to the row.
+#[test]
+fn value_view_edit_follows_its_field_through_a_reload() {
+    let mut h = hash_view();
+    edit_a(&mut h, "22");
+    h.state_mut().page = Some(fields(&[("0", "x"), ("b", "2"), ("a", "1")]));
+    h.run_steps(2);
+    h.get_by_label("Save").click();
+    h.run_steps(2);
+    assert_eq!(
+        h.state().actions,
+        vec![KvViewAction::Edit(KvEdit::HashSet(
+            b"a".to_vec(),
+            b"22".to_vec()
+        ))]
+    );
+    // The field is gone: the edit does not land on another one.
+    let mut h = hash_view();
+    edit_a(&mut h, "22");
+    h.state_mut().page = Some(fields(&[("b", "2")]));
+    h.run_steps(2);
+    assert!(h.query_by_label("Save").is_none());
+    h.get_by_label_contains("your edit was dropped");
+}
+
+#[test]
+fn value_view_read_only_changes_nothing_and_says_so() {
+    let mut h = hash_view();
+    h.state_mut().read_only = Some("The session is read-only");
+    h.run_steps(2);
+    h.get_by_label("The session is read-only");
+    for label in [
+        "Edit a",
+        "Remove a",
+        "Add",
+        "Rename",
+        "Delete key",
+        "Set TTL",
+    ] {
+        assert!(h.query_by_label(label).is_none(), "{label}");
+    }
+}
+
+#[test]
+fn value_view_a_wrong_score_keeps_what_was_typed() {
+    let mut h = view(
+        key("z", KeyType::ZSet),
+        Some(KvPage::ZSet {
+            members: vec![(b"m".to_vec(), 1.5)],
+            start: 0,
+            total: 1,
+        }),
+    );
+    for (label, text) in [("New member", "n"), ("New score", "high")] {
+        h.get_by_role_and_label(Role::TextInput, label).focus();
+        h.run_steps(2);
+        h.get_by_role_and_label(Role::TextInput, label)
+            .type_text(text);
+        h.run_steps(2);
+    }
+    // Enter in the last field adds, as the button does.
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    h.get_by_label("The score must be a number");
+    assert!(h.state().actions.is_empty());
+    let member = h.get_by_role_and_label(Role::TextInput, "New member");
+    let member = member.accesskit_node();
+    assert_eq!(member.value().as_deref(), Some("n"));
+}
+
+/// The field opens with the name as it is, ready to be typed over.
+#[test]
+fn value_view_rename_starts_with_the_plain_name() {
+    let mut h = view(key("user:1", KeyType::Hash), None);
+    h.get_by_label("Rename").click();
+    h.run_steps(2);
+    let name = h.get_by_role_and_label(Role::TextInput, "New name");
+    let name = name.accesskit_node();
+    assert_eq!(name.value().as_deref(), Some("user:1"));
+    assert!(name.is_focused());
+    let mut h = view(key("two words", KeyType::Hash), None);
+    h.get_by_label("Rename").click();
+    h.run_steps(2);
+    let name = h.get_by_role_and_label(Role::TextInput, "New name");
+    let name = name.accesskit_node();
+    assert_eq!(name.value().as_deref(), Some("\"two words\""));
 }
 
 #[test]

@@ -13,13 +13,14 @@ use sqlr_core::{
 use sqlr_engine::{Engine, SessionStatus};
 use sqlr_ui::theme::{self, Spacing, icons};
 use sqlr_ui::{
-    ConsoleState, KeyBrowserAction, KeyBrowserState, KvViewAction, KvViewState, NewKeyDraft,
-    console, key_browser, key_value_view, new_key_dialog,
+    ConsoleState, KeyBrowserAction, KeyBrowserState, KeyList, KvViewAction, KvViewState,
+    NewKeyDraft, console, key_browser, key_value_view, new_key_dialog,
 };
 
 use super::RedisCommand;
 use crate::app::SqlrApp;
-use crate::confirm::{PendingKind, PendingRun, confirmation_for};
+use crate::closed_tabs::ClosedTab;
+use crate::confirm::{ConfirmSpec, PendingKind, PendingRun, confirm_modal, confirmation_for};
 use crate::tabs::TabCommand;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +37,8 @@ pub(crate) struct RedisTab {
     pattern: String,
     /// The key the value view shows.
     selected: Option<Vec<u8>>,
+    /// The key to show once the user gives up the unsaved edit of the selected one.
+    leaving: Option<Vec<u8>>,
     value: KvViewState,
     new_key: Option<NewKeyDraft>,
     console: ConsoleState,
@@ -50,6 +53,7 @@ impl RedisTab {
             browser: KeyBrowserState::default(),
             pattern: String::new(),
             selected: None,
+            leaving: None,
             value: KvViewState::default(),
             new_key: None,
             console: ConsoleState::default(),
@@ -61,11 +65,63 @@ impl RedisTab {
         self.db
     }
 
-    /// Shows `key` in the value view (and highlights it in the browser).
+    /// Shows `key` in the value view (and highlights it in the browser). When the key shown
+    /// now holds an unsaved edit, the user is asked first.
     pub(crate) fn select(&mut self, key: Vec<u8>) {
         self.mode = Mode::Keys;
-        self.browser.current = Some(key.clone());
+        if let Some(shown) = &self.selected
+            && *shown != key
+            && self.value.has_unsaved_edit()
+        {
+            self.browser.show(shown);
+            self.leaving = Some(key);
+            return;
+        }
+        self.browser.show(&key);
         self.selected = Some(key);
+    }
+
+    /// The key shown was renamed: what is typed for it stays.
+    fn renamed(&mut self, new: Vec<u8>) {
+        self.value.renamed(&new);
+        self.browser.show(&new);
+        self.selected = Some(new);
+    }
+
+    /// "Discard changes", when another key was picked over an unsaved edit.
+    fn leaving_ui(&mut self, ctx: &egui::Context) {
+        if self.leaving.is_none() {
+            return;
+        }
+        let shown = self.selected.as_deref().map(display_key);
+        let spec = ConfirmSpec::new(
+            egui::Id::new("redis_discard"),
+            icons::DATABASE,
+            "Discard changes",
+            "Discard",
+        )
+        .dismiss("Keep editing");
+        let answer = confirm_modal(
+            ctx,
+            spec,
+            |ui| {
+                ui.label(format!(
+                    "What you typed for {} is not saved.",
+                    shown.unwrap_or_default()
+                ));
+            },
+            |_| {},
+        );
+        match answer {
+            None => {}
+            Some(false) => self.leaving = None,
+            Some(true) => {
+                self.value.discard_edit();
+                if let Some(key) = self.leaving.take() {
+                    self.select(key);
+                }
+            }
+        }
     }
 
     /// Shows the console with `line` in its input, not run.
@@ -194,6 +250,11 @@ pub(crate) fn redis_ui(
     }
 }
 
+/// Why the values of `conn` cannot be changed, when they cannot.
+fn read_only(engine: &Engine, conn: &str) -> Option<&'static str> {
+    crate::objects::menus::read_only(engine, conn).then_some("The session is read-only")
+}
+
 fn keys_ui(
     ui: &mut egui::Ui,
     tab: u64,
@@ -211,6 +272,7 @@ fn keys_ui(
             engine.kv_keys(conn, r.db, &r.pattern).unwrap_or_default()
         }
     };
+    let read_only = read_only(engine, conn);
     let mut browser_action = None;
     egui::Panel::left(egui::Id::new(("redis_keys", tab)))
         .resizable(true)
@@ -223,14 +285,15 @@ fn keys_ui(
         )
         .show(ui, |ui| {
             if let Some(e) = &keys.error {
-                ui.colored_label(p.error, &e.message);
-            } else if keys.loading {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    theme::hint(ui, "Scanning…");
-                });
+                ui.add(egui::Label::new(RichText::new(&e.message).color(p.error)).wrap());
             }
-            browser_action = key_browser(ui, &mut r.browser, &keys.keys, keys.more, &r.separator);
+            let list = KeyList {
+                keys: &keys.keys,
+                more: keys.more,
+                loading: keys.loading,
+                read_only,
+            };
+            browser_action = key_browser(ui, &mut r.browser, list, &r.separator);
         });
     match browser_action {
         Some(KeyBrowserAction::Open(key)) => r.select(key),
@@ -267,6 +330,7 @@ fn keys_ui(
             },
         });
     }
+    r.leaving_ui(ui.ctx());
     egui::Frame::NONE
         .inner_margin(Margin::same(16))
         .show(ui, |ui| value_ui(ui, tab, conn, r, engine, commands));
@@ -292,13 +356,19 @@ fn value_ui(
     };
     if let Some(new) = value.renamed_to {
         // The engine already loads the new name.
-        r.select(new);
+        r.renamed(new);
         return;
     }
     if let Some(e) = &value.error {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.colored_label(p.error, &e.message);
-            if ui.button("Retry").clicked() {
+            // A refused edit left the value as it was.
+            let again = if value.info.is_some() {
+                "Reload"
+            } else {
+                "Retry"
+            };
+            if ui.button(again).clicked() {
                 engine.kv_open(conn, r.db, &key);
             }
         });
@@ -322,7 +392,8 @@ fn value_ui(
     if value.loading {
         ui.spinner();
     }
-    match key_value_view(ui, &mut r.value, info, value.page.as_deref()) {
+    let read_only = read_only(engine, conn);
+    match key_value_view(ui, &mut r.value, info, value.page.as_deref(), read_only) {
         Some(KvViewAction::LoadMore) => {
             engine.kv_load_more(conn, r.db, &key);
         }
@@ -463,6 +534,12 @@ impl SqlrApp {
     /// Opens the Redis browser on database `db` of `conn`, showing `key` when given. A tab
     /// that is already open for the database is focused instead.
     pub(crate) fn open_redis(&mut self, conn: &str, db: u32, key: Option<Vec<u8>>) {
+        // A tab of the last session stands for this browser: it opens in its place.
+        if self.wake_restored(
+            |t| matches!(t, ClosedTab::Redis { conn: c, db: d, .. } if c == conn && *d == db),
+        ) {
+            return;
+        }
         if let Some(tab_key) = self.find_redis_tab(conn, db) {
             self.focus_tab(tab_key);
             if let (Some(key), Some(r)) = (key, self.tab(tab_key).and_then(|t| t.redis.as_mut())) {

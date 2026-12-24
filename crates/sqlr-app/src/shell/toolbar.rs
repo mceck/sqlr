@@ -294,7 +294,11 @@ impl SqlrApp {
     fn session_controls(&mut self, ui: &mut egui::Ui, running: bool, tx_inline: bool, tx_id: Id) {
         let palette = theme::palette(ui.ctx());
         icons::toolbar_divider(ui);
-        let run = icons::toolbar_button(ui, true, icons::RUN, Some(palette.success), false, "Run");
+        // An object, a DDL or a Redis tab has no editor: nothing for Run to run.
+        let runs = self
+            .active_tab()
+            .is_some_and(|t| t.doc.is_some() || t.is_sql_editor());
+        let run = icons::toolbar_button(ui, runs, icons::RUN, Some(palette.success), false, "Run");
         let run = theme::tooltip_for(
             run,
             "Run statement",
@@ -304,7 +308,7 @@ impl SqlrApp {
         if run.clicked() {
             self.run_active();
         }
-        let script = icons::toolbar_button(ui, true, icons::RUN_SCRIPT, None, false, "Run script");
+        let script = icons::toolbar_button(ui, runs, icons::RUN_SCRIPT, None, false, "Run script");
         let script = theme::tooltip_for(
             script,
             "Run script",
@@ -638,7 +642,6 @@ mod tests {
         h.get_by_label("A shell in the bottom panel");
         hover(&mut h, "Toggle agent access (MCP)");
         h.get_by_label_contains("Let AI assistants on this computer query");
-        // Disabled buttons still explain themselves, with the user's own keys.
         hover(&mut h, "Run script");
         h.get_by_label("F6");
     }

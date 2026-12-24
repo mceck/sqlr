@@ -148,6 +148,15 @@ fn count_label(n: u64) -> String {
     }
 }
 
+/// The keys counted in a group: a lower bound when the scan stopped early.
+fn group_label(n: u64, complete: bool) -> String {
+    if complete {
+        count_label(n)
+    } else {
+        format!("{n}+ keys")
+    }
+}
+
 /// What lies directly under `prefix`: groups (name, keys inside) and leaf keys.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Level {
@@ -269,7 +278,7 @@ async fn browse_prefix(
             },
             kind: NodeKind::Folder,
             has_children: true,
-            detail: Some(count_label(*count)),
+            detail: Some(group_label(*count, complete)),
         });
     }
     for (key, described) in level.leaves.iter().zip(types) {
@@ -302,6 +311,13 @@ mod tests {
 
     fn keys(list: &[&str]) -> Vec<Vec<u8>> {
         list.iter().map(|k| k.as_bytes().to_vec()).collect()
+    }
+
+    #[test]
+    fn a_count_cut_short_says_there_may_be_more() {
+        assert_eq!(group_label(1, true), "1 key");
+        assert_eq!(group_label(12, true), "12 keys");
+        assert_eq!(group_label(10_007, false), "10007+ keys");
     }
 
     #[test]

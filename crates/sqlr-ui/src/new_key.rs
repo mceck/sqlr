@@ -59,6 +59,8 @@ pub struct NewKeyDraft {
     pub first: String,
     pub second: String,
     pub error: Option<String>,
+    /// The name has had the focus the dialog opens with.
+    pub focused: bool,
 }
 
 impl Default for NewKeyDraft {
@@ -69,6 +71,7 @@ impl Default for NewKeyDraft {
             first: String::new(),
             second: String::new(),
             error: None,
+            focused: false,
         }
     }
 }
@@ -149,6 +152,9 @@ pub fn new_key_dialog(
                     TextEdit::singleline(&mut d.name).desired_width(f32::INFINITY),
                 );
                 name_edit(&name, "Key name");
+                if !std::mem::replace(&mut d.focused, true) {
+                    name.request_focus();
+                }
                 theme::field_label(ui, "Type");
                 egui::ComboBox::from_id_salt("kv_new_key_type")
                     .selected_text(d.ty.label())

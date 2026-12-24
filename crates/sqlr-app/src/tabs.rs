@@ -351,6 +351,12 @@ impl QueryTab {
         if let Some(doc) = &self.doc {
             return doc.is_running(engine);
         }
+        if self.redis.is_some() {
+            return self
+                .conn
+                .as_deref()
+                .is_some_and(|conn| engine.kv_console(conn, self.key).running);
+        }
         match &self.run {
             None => false,
             Some(TabRun::Single { q, .. }) => engine
@@ -364,6 +370,12 @@ impl QueryTab {
     pub fn stop(&self, engine: &Engine) {
         if let Some(doc) = &self.doc {
             return doc.stop(engine);
+        }
+        if self.redis.is_some() {
+            if let Some(conn) = &self.conn {
+                engine.kv_cancel_console(conn);
+            }
+            return;
         }
         match &self.run {
             None => {}

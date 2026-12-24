@@ -65,7 +65,11 @@ fn script() -> FakeKvScript {
 }
 
 fn connected(db: Option<Arc<Db>>) -> (Engine, Arc<FakeKvDriver>) {
-    let fake = FakeKvDriver::new(script());
+    connected_to(script(), db)
+}
+
+fn connected_to(script: FakeKvScript, db: Option<Arc<Db>>) -> (Engine, Arc<FakeKvDriver>) {
+    let fake = FakeKvDriver::new(script);
     let mut drivers = DriverRegistry::default();
     drivers.register(fake.clone());
     let engine = match db {
@@ -144,6 +148,32 @@ fn scan_state_per_pattern() {
     // Disconnecting forgets the state.
     engine.disconnect("r");
     assert!(engine.kv_keys("r", 0, "user:*").is_none());
+}
+
+/// `SCAN` walks the whole database and returns what matches: a rare pattern would otherwise
+/// show two keys and ask for "Load more" again and again.
+#[test]
+fn a_scan_goes_on_until_it_has_a_page_of_matching_keys() {
+    let (engine, fake) = connected_to(
+        FakeKvScript {
+            sparse_scan: true,
+            ..script()
+        },
+        None,
+    );
+    engine.set_kv_scan_count(3);
+    // Every other key matches: two calls fill a page of three.
+    engine.kv_scan("r", 0, "order:*", false);
+    assert!(wait_until(TIMEOUT, || idle(&engine, "order:*")));
+    assert_eq!(names(&engine, "order:*"), ["order:0", "order:1", "order:2"]);
+    assert!(engine.kv_keys("r", 0, "order:*").unwrap().more);
+    assert_eq!(fake.scans().len(), 2);
+
+    // The only key that matches is the last of the database.
+    engine.kv_scan("r", 0, "big", false);
+    assert!(wait_until(TIMEOUT, || idle(&engine, "big")));
+    assert_eq!(names(&engine, "big"), ["big"]);
+    assert!(!engine.kv_keys("r", 0, "big").unwrap().more);
 }
 
 #[test]

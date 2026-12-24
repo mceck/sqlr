@@ -45,6 +45,9 @@ fn a_connection_without_a_name_is_named_after_its_database() {
     s.values.insert("path".into(), "/keys/id.pem".into());
     assert!(!s.validate(&m).contains(&"Name is required".to_string()));
     assert_eq!(s.to_config("id".into(), &m).0.name, "shop@localhost");
+    // A numbered database (Redis) is named as the explorer names it.
+    s.values.insert("database".into(), "9".into());
+    assert_eq!(s.suggested_name(&m).as_deref(), Some("db9@localhost"));
     s.name = " mine ".into();
     assert_eq!(s.to_config("id".into(), &m).0.name, "mine");
 

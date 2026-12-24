@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use sqlr_app::{AppDeps, SqlrApp};
 use sqlr_core::{ConnectionConfig, KvNodePath, KvPage, Node, NodeKind, Secrets};
 use sqlr_engine::{DriverRegistry, Engine};
@@ -95,7 +95,7 @@ fn app(
         repo,
         settings: Settings::default(),
         config_dir: dir.to_path_buf(),
-        data_dir: None,
+        data_dir: Some(dir.to_path_buf()),
         startup_notice: None,
         storage_warning: None,
         mcp_token_store: None,
@@ -202,6 +202,8 @@ fn redis_browser_lists_keys_and_loads_a_value() {
     let (mut h, _driver) = app(dir.path(), None);
     h.get_by_label("Expand redis-conn").click();
     wait_for_label(&mut h, "Expand user");
+    // The tab has no editor: the toolbar's Run has nothing to run.
+    assert!(h.get_by_label("Run").accesskit_node().is_disabled());
     // `session` is a key without a separator: a leaf of the browser.
     wait_for_label(&mut h, "session");
     h.get_by_label("session").click();
@@ -442,6 +444,86 @@ fn read_only_switch_on_a_redis_tab_refuses_a_console_write() {
         h.query_by_label_contains("read-only").is_some()
     });
     assert!(driver.commands().is_empty(), "{:?}", driver.commands());
+}
+
+#[test]
+fn a_read_only_redis_tab_offers_no_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = app(dir.path(), None);
+    h.get_by_label("Expand redis-conn").click();
+    wait_for_label(&mut h, "session");
+    h.get_by_label("session").click();
+    wait_for_label(&mut h, "Edit id");
+    h.get_by_label("Read-only").click();
+    step_until(&mut h, "read-only to reach the driver", |_| {
+        driver.read_only()
+    });
+    wait_for_label(&mut h, "The session is read-only");
+    assert!(h.query_by_label("Edit id").is_none());
+    assert!(h.query_by_label("Delete key").is_none());
+}
+
+/// Another key picked over an unsaved edit asks first: typing is never lost by a click.
+#[test]
+fn an_unsaved_value_is_not_left_without_asking() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = app(dir.path(), None);
+    h.get_by_label("Expand redis-conn").click();
+    wait_for_label(&mut h, "session");
+    h.get_by_label("session").click();
+    wait_for_label(&mut h, "Edit id");
+    h.get_by_label("Edit id").click();
+    h.run_steps(3);
+    h.event(egui::Event::Text("7".into()));
+    h.run_steps(2);
+    h.get_by_label("Expand user").click();
+    h.run_steps(3);
+    h.get_by_label("1").click();
+    wait_for_label(&mut h, "What you typed for session is not saved.");
+    h.get_by_label("Keep editing").click();
+    h.run_steps(3);
+    h.get_by_label("Save");
+    h.get_by_label("1").click();
+    wait_for_label(&mut h, "Discard");
+    h.get_by_label("Discard").click();
+    step_until(&mut h, "the other key", |h| {
+        h.query_by_role_and_label(Role::TextInput, "String value")
+            .is_some()
+    });
+}
+
+/// The toolbar's Stop reaches a console command as it reaches a query.
+#[test]
+fn the_toolbar_stops_a_console_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = app(dir.path(), None);
+    h.get_by_label("Expand redis-conn").click();
+    console_input(&mut h);
+    driver.block_commands_matching("BLPOP");
+    run_line(&mut h, "BLPOP nothing 0");
+    wait_for_label(&mut h, "Running…");
+    h.get_by_label("Stop").click();
+    step_until(&mut h, "the end of the command", |h| {
+        h.query_by_label("Running…").is_none()
+    });
+}
+
+/// Connecting opens the browser of the last session in its place, not a second one.
+#[test]
+fn connecting_opens_the_restored_browser_and_no_other() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("open-tabs.json"),
+        r#"{"active":0,"tabs":[
+            {"title":"after","tab":{"Editor":{"title":"after","conn":null,"database":null,"text":"x"}}},
+            {"title":"old","tab":{"Redis":{"conn":"r1","db":0,"key":null}}}
+        ]}"#,
+    )
+    .unwrap();
+    let (mut h, _driver) = app(dir.path(), None);
+    h.get_by_label("Expand redis-conn").click();
+    wait_for_label(&mut h, "Expand user");
+    assert_eq!(h.state().tab_titles(), ["after", "redis-conn (db0)"]);
 }
 
 use crate::visual;

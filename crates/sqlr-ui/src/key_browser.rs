@@ -156,6 +156,25 @@ fn rows(
     }
 }
 
+/// The keys the browser shows, as the engine loaded them.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct KeyList<'a> {
+    pub keys: &'a [KeyInfo],
+    /// The scan has more keys to return.
+    pub more: bool,
+    /// A scan is running.
+    pub loading: bool,
+    /// Why keys can be neither created nor deleted, when they cannot.
+    pub read_only: Option<&'a str>,
+}
+
+/// The line the arrow keys start from.
+#[derive(Clone, Debug, PartialEq)]
+enum Cursor {
+    Group(Vec<u8>),
+    Key(Vec<u8>),
+}
+
 #[derive(Default)]
 pub struct KeyBrowserState {
     /// The pattern field's text.
@@ -166,11 +185,23 @@ pub struct KeyBrowserState {
     pub selected: BTreeSet<Vec<u8>>,
     expanded: HashSet<Vec<u8>>,
     anchor: Option<Vec<u8>>,
+    cursor: Option<Cursor>,
+    /// The last click was on a line: the arrow keys move from it.
+    keyboard: bool,
     confirm: Option<Vec<Vec<u8>>>,
     tree: Option<(Fingerprint, Group)>,
 }
 
 impl KeyBrowserState {
+    /// Marks `key` as the one the value view shows: nothing else stays selected, so that
+    /// Delete is about the key on screen.
+    pub fn show(&mut self, key: &[u8]) {
+        self.current = Some(key.to_vec());
+        self.selected = BTreeSet::from([key.to_vec()]);
+        self.anchor = Some(key.to_vec());
+        self.cursor = Some(Cursor::Key(key.to_vec()));
+    }
+
     /// Opens or closes the group with this prefix (separator included).
     pub fn set_expanded(&mut self, prefix: &[u8], open: bool) {
         if open {
@@ -254,14 +285,19 @@ fn delete_label(n: usize) -> String {
 }
 
 /// Draws the browser into `ui`: the pattern field and buttons, the grouped keys, and the
-/// "Load more" footer. `keys` are the loaded keys, `more` says the scan has more.
+/// "Load more" footer.
 pub fn key_browser(
     ui: &mut egui::Ui,
     state: &mut KeyBrowserState,
-    keys: &[KeyInfo],
-    more: bool,
+    list: KeyList<'_>,
     separator: &str,
 ) -> Option<KeyBrowserAction> {
+    let KeyList {
+        keys,
+        more,
+        loading,
+        read_only,
+    } = list;
     let p = theme::palette(ui.ctx());
     let mut action = None;
     let sep = separator.as_bytes();
@@ -272,8 +308,18 @@ pub fn key_browser(
             if icons::row_button(ui, icons::REFRESH, "Refresh").clicked() {
                 action = Some(KeyBrowserAction::Refresh);
             }
-            if icons::button(ui, true, icons::ADD, Some(p.accent), "New key").clicked() {
+            let new = icons::button(
+                ui,
+                read_only.is_none(),
+                icons::ADD,
+                Some(p.accent),
+                "New key",
+            );
+            if new.clicked() {
                 action = Some(KeyBrowserAction::NewKey);
+            }
+            if let Some(why) = read_only {
+                new.on_disabled_hover_text(why);
             }
         });
     });
@@ -317,16 +363,39 @@ pub fn key_browser(
     let mut visible = Vec::new();
     rows(&tree, &[], sep, 0, &state.expanded, &mut visible);
     state.tree = Some((print, tree));
+    let walked = walk_with_keys(ui, &visible, keys, state, read_only.is_some(), &mut action);
 
     let footer = Spacing::STATUS + Spacing::L;
     let height = (ui.available_height() - footer).max(Spacing::ROW_TREE);
     let mut toggled: Option<(Vec<u8>, bool)> = None;
     let mut clicked: Option<(usize, egui::Modifiers)> = None;
     let mut delete_group: Option<Vec<u8>> = None;
+    let mut on_row = false;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .max_height(height)
         .show_rows(ui, Spacing::ROW_TREE, visible.len(), |ui, range| {
+            if keys.is_empty() && !loading {
+                theme::hint(
+                    ui,
+                    if more {
+                        "No key found so far. Load more goes on searching."
+                    } else if state.pattern.trim().is_empty() {
+                        "This database has no keys."
+                    } else {
+                        "No key matches the filter."
+                    },
+                );
+            }
+            if let Some(row) = walked {
+                let step = Spacing::ROW_TREE + ui.spacing().item_spacing.y;
+                let top = ui.cursor().top() + (row as f32 - range.start as f32) * step;
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(ui.cursor().left(), top),
+                    vec2(1.0, Spacing::ROW_TREE),
+                );
+                ui.scroll_to_rect(rect, None);
+            }
             for i in range {
                 match &visible[i] {
                     Row::Group {
@@ -337,10 +406,19 @@ pub fn key_browser(
                         open,
                     } => {
                         let label = group_name(name);
-                        if group_row(ui, &label, *count, *depth, *open, &p, || {
-                            delete_group = Some(prefix.clone());
-                        }) {
+                        let selected =
+                            matches!(&state.cursor, Some(Cursor::Group(at)) if at == prefix);
+                        let row = GroupRow {
+                            name: &label,
+                            count: *count,
+                            depth: *depth,
+                            open: *open,
+                            selected,
+                            read_only: read_only.is_some(),
+                        };
+                        if group_row(ui, row, &p, || delete_group = Some(prefix.clone())) {
                             toggled = Some((prefix.clone(), !*open));
+                            on_row = true;
                         }
                     }
                     Row::Key { idx, depth, strip } => {
@@ -351,6 +429,7 @@ pub fn key_browser(
                         let response = key_row(ui, key, &leaf, *depth, selected, &p);
                         if response.clicked() {
                             clicked = Some((i, ui.input(|i| i.modifiers)));
+                            on_row = true;
                         }
                         theme::row_context_menu(&response, |ui| {
                             if icons::menu_item(ui, icons::OPEN, "Open").clicked() {
@@ -361,7 +440,9 @@ pub fn key_browser(
                                 ui.ctx().copy_text(display_key(&key.name));
                                 ui.close();
                             }
-                            if icons::menu_item(ui, icons::DELETE, "Delete…").clicked() {
+                            if read_only.is_none()
+                                && icons::menu_item(ui, icons::DELETE, "Delete…").clicked()
+                            {
                                 state.confirm = Some(vec![key.name.clone()]);
                                 ui.close();
                             }
@@ -370,8 +451,13 @@ pub fn key_browser(
                 }
             }
         });
+    if on_row {
+        state.keyboard = true;
+    }
     if let Some((prefix, open)) = toggled {
         state.set_expanded(&prefix, open);
+        state.selected.clear();
+        state.cursor = Some(Cursor::Group(prefix));
     }
     if let Some((i, modifiers)) = clicked
         && let Row::Key { idx, .. } = &visible[i]
@@ -394,12 +480,10 @@ pub fn key_browser(
             if !state.selected.remove(&name) {
                 state.selected.insert(name.clone());
             }
+            state.cursor = Some(Cursor::Key(name.clone()));
             state.anchor = Some(name);
         } else {
-            state.selected.clear();
-            state.selected.insert(name.clone());
-            state.current = Some(name.clone());
-            state.anchor = Some(name.clone());
+            state.show(&name);
             action = Some(KeyBrowserAction::Open(name));
         }
     }
@@ -419,7 +503,9 @@ pub fn key_browser(
     theme::hairline(ui);
     ui.add_space(Spacing::S);
     ui.horizontal_wrapped(|ui| {
-        let loaded = if keys.is_empty() {
+        let loaded = if loading && keys.is_empty() {
+            "Searching…".to_string()
+        } else if keys.is_empty() {
             "No keys".to_string()
         } else if keys.len() == 1 {
             "1 key loaded".to_string()
@@ -427,11 +513,13 @@ pub fn key_browser(
             format!("{} keys loaded", keys.len())
         };
         ui.label(RichText::new(loaded).small().color(p.text_muted));
-        if more && ui.button("Load more").clicked() {
+        if loading {
+            ui.spinner();
+        } else if more && ui.button("Load more").clicked() {
             action = Some(KeyBrowserAction::LoadMore);
         }
         let n = state.selected.len();
-        if n > 0 {
+        if n > 0 && read_only.is_none() {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if icons::button(ui, true, icons::DELETE, Some(p.error), &delete_label(n)).clicked()
                 {
@@ -458,16 +546,116 @@ fn group_name(name: &[u8]) -> String {
     }
 }
 
-/// A group line: arrow, folder, name and key count. `true` when it should toggle.
-fn group_row(
+/// The arrow keys, Home, End, Enter and Delete, after a click on a line: they move from line
+/// to line and show the key they reach, open and close groups, and ask to delete. Returns the
+/// line to scroll to.
+fn walk_with_keys(
     ui: &mut egui::Ui,
-    name: &str,
+    rows: &[Row],
+    keys: &[KeyInfo],
+    state: &mut KeyBrowserState,
+    read_only: bool,
+    action: &mut Option<KeyBrowserAction>,
+) -> Option<usize> {
+    // A press anywhere takes the keys away; the click on a line gives them back.
+    if ui.input(|i| i.pointer.any_pressed()) || ui.memory(|m| m.focused().is_some()) {
+        state.keyboard = false;
+    }
+    let idle = ui.is_enabled()
+        && !egui::Popup::is_any_open(ui.ctx())
+        && ui.memory(|m| m.top_modal_layer().is_none());
+    if !state.keyboard || !idle {
+        return None;
+    }
+    let current = rows.iter().position(|row| match (row, &state.cursor) {
+        (Row::Group { prefix, .. }, Some(Cursor::Group(at))) => prefix == at,
+        (Row::Key { idx, .. }, Some(Cursor::Key(at))) => keys[*idx].name == *at,
+        _ => false,
+    })?;
+    let key = ui.input_mut(|i| {
+        [
+            Key::ArrowDown,
+            Key::ArrowUp,
+            Key::ArrowLeft,
+            Key::ArrowRight,
+            Key::Home,
+            Key::End,
+            Key::Enter,
+            Key::Delete,
+            Key::Backspace,
+        ]
+        .into_iter()
+        .find(|key| i.consume_key(egui::Modifiers::NONE, *key))
+    })?;
+    let depth = |row: &Row| match row {
+        Row::Group { depth, .. } | Row::Key { depth, .. } => *depth,
+    };
+    let toggle = match &rows[current] {
+        Row::Group { prefix, open, .. } => Some((prefix.clone(), *open)),
+        Row::Key { .. } => None,
+    };
+    let last = rows.len() - 1;
+    let target = match (key, toggle) {
+        (Key::ArrowDown, _) => (current < last).then_some(current + 1),
+        (Key::ArrowUp, _) => current.checked_sub(1),
+        (Key::Home, _) => Some(0),
+        (Key::End, _) => Some(last),
+        (Key::Delete | Key::Backspace, _) => {
+            if !read_only && !state.selected.is_empty() {
+                state.confirm = Some(state.selected.iter().cloned().collect());
+            }
+            None
+        }
+        (Key::ArrowLeft, Some((prefix, true))) | (Key::ArrowRight, Some((prefix, false))) => {
+            let open = key == Key::ArrowRight;
+            state.set_expanded(&prefix, open);
+            None
+        }
+        (Key::Enter, Some((prefix, open))) => {
+            state.set_expanded(&prefix, !open);
+            None
+        }
+        (Key::ArrowRight, Some(_)) => (current < last).then_some(current + 1),
+        (Key::ArrowLeft, _) => (0..current)
+            .rev()
+            .find(|i| depth(&rows[*i]) < depth(&rows[current])),
+        (Key::Enter, None) => Some(current),
+        _ => None,
+    }?;
+    match &rows[target] {
+        Row::Group { prefix, .. } => {
+            state.selected.clear();
+            state.cursor = Some(Cursor::Group(prefix.clone()));
+        }
+        Row::Key { idx, .. } => {
+            let name = keys[*idx].name.clone();
+            state.show(&name);
+            *action = Some(KeyBrowserAction::Open(name));
+        }
+    }
+    Some(target)
+}
+
+#[derive(Clone, Copy)]
+struct GroupRow<'a> {
+    name: &'a str,
     count: usize,
     depth: usize,
     open: bool,
-    p: &Palette,
-    mut delete: impl FnMut(),
-) -> bool {
+    selected: bool,
+    read_only: bool,
+}
+
+/// A group line: arrow, folder, name and key count. `true` when it should toggle.
+fn group_row(ui: &mut egui::Ui, row: GroupRow<'_>, p: &Palette, mut delete: impl FnMut()) -> bool {
+    let GroupRow {
+        name,
+        count,
+        depth,
+        open,
+        selected,
+        read_only,
+    } = row;
     let mut toggle = false;
     ui.horizontal(|ui| {
         ui.set_min_height(Spacing::ROW_TREE);
@@ -491,14 +679,16 @@ fn group_row(
         );
         toggle |= arrow.clicked();
         icons::paint(ui, icons::FOLDER, p.icon_schema);
-        let label = ui.selectable_label(false, name);
+        let label = ui.selectable_label(selected, name);
         toggle |= label.clicked();
-        theme::context_menu(&label, |ui| {
-            if icons::menu_item(ui, icons::DELETE, "Delete loaded keys…").clicked() {
-                delete();
-                ui.close();
-            }
-        });
+        if !read_only {
+            theme::context_menu(&label, |ui| {
+                if icons::menu_item(ui, icons::DELETE, "Delete loaded keys…").clicked() {
+                    delete();
+                    ui.close();
+                }
+            });
+        }
         ui.label(
             RichText::new(format!("({count})"))
                 .small()

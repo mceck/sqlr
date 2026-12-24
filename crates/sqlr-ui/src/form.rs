@@ -364,6 +364,10 @@ impl FormState {
                 .map(|s| s.to_string_lossy().into_owned());
         }
         match (value("database"), value("host")) {
+            // A database that has only a number (Redis) is named as the explorer names it.
+            (Some(n), Some(host)) if n.bytes().all(|b| b.is_ascii_digit()) => {
+                Some(format!("db{n}@{host}"))
+            }
             (Some(database), Some(host)) => Some(format!("{database}@{host}")),
             (None, Some(host)) => Some(host.to_string()),
             _ => None,

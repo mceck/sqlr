@@ -51,6 +51,9 @@ pub struct KvValue {
 /// Finished key-value jobs kept for [`Engine::job`].
 const KEPT_JOBS: usize = 64;
 
+/// `SCAN` calls one scan makes at most while it looks for a page of keys that match.
+const SCAN_MAX_CALLS: usize = 400;
+
 /// Patterns of one database a connection keeps scanned keys for, at most; the least recently
 /// used go first.
 const MAX_PATTERNS: usize = 8;
@@ -399,29 +402,62 @@ impl Shared {
         restart: bool,
     ) -> Result<(), DriverError> {
         let count = self.kv.scan_count.load(Ordering::Relaxed);
-        let outcome = async {
-            let connection = self.kv_connection(&conn).await?;
-            let kv = key_value(&connection)?;
-            kv.scan(db, scan_pattern(&pattern).as_bytes(), cursor, count)
-                .await
-        }
-        .await;
-        let result = outcome.as_ref().map(|_| ()).map_err(Clone::clone);
-        self.kv.with(&conn, |c| {
-            let Some(scan) = c.scans.get_mut(&(db, pattern.clone())) else {
-                return;
-            };
-            if scan.generation != generation {
-                return;
+        let (mut cursor, mut loaded) = (cursor, 0);
+        // `SCAN` walks the whole database and returns what matches of each step: go on until
+        // there is a page of keys, showing them as they come.
+        for call in 1.. {
+            let outcome = async {
+                let connection = self.kv_connection(&conn).await?;
+                let kv = key_value(&connection)?;
+                kv.scan(db, scan_pattern(&pattern).as_bytes(), cursor, count)
+                    .await
             }
-            scan.loading = false;
+            .await;
+            let first = restart && call == 1;
+            let more = self.merge_scan(&conn, (db, &pattern), generation, first, outcome)?;
+            self.repaint();
+            let Some((next, found)) = more else {
+                return Ok(());
+            };
+            (cursor, loaded) = (next, loaded + found);
+            if cursor == 0 || loaded >= count || call >= SCAN_MAX_CALLS {
+                break;
+            }
+        }
+        self.kv.with(&conn, |c| {
+            if let Some(scan) = c.scans.get_mut(&(db, pattern))
+                && scan.generation == generation
+            {
+                scan.loading = false;
+            }
+        });
+        self.repaint();
+        Ok(())
+    }
+
+    /// Adds what one `SCAN` call returned to the pattern's keys: the next cursor and the new
+    /// keys. `None` when the scan was started again or let go of in the meantime.
+    fn merge_scan(
+        &self,
+        conn: &str,
+        (db, pattern): (u32, &str),
+        generation: u64,
+        first: bool,
+        outcome: Result<(Vec<KeyInfo>, u64), DriverError>,
+    ) -> Result<Option<(u64, usize)>, DriverError> {
+        let merged = self.kv.with(conn, |c| {
+            let scan = c.scans.get_mut(&(db, pattern.to_string()))?;
+            if scan.generation != generation {
+                return None;
+            }
             match outcome {
                 Ok((found, next)) => {
-                    if restart {
+                    if first {
                         scan.seen.clear();
                         scan.keys = Arc::default();
                     }
                     let keys = Arc::make_mut(&mut scan.keys);
+                    let before = keys.len();
                     for key in found {
                         if scan.seen.insert(key.name.clone()) {
                             keys.push(key);
@@ -429,12 +465,19 @@ impl Shared {
                     }
                     scan.cursor = next;
                     scan.more = next != 0;
+                    Some(Ok((next, keys.len() - before)))
                 }
-                Err(e) => scan.error = Some(e),
+                Err(e) => {
+                    scan.loading = false;
+                    scan.error = Some(e.clone());
+                    Some(Err(e))
+                }
             }
         });
-        self.repaint();
-        result
+        if matches!(merged, Some(Err(_))) {
+            self.repaint();
+        }
+        merged.transpose()
     }
 
     /// Loads a key's info and first page into its value state, if `generation` is still

@@ -100,7 +100,7 @@ The budgets cover retained SQL payload buffers. Chunk metadata, in-flight chunks
 
 ### Cancellation
 
-Stop cancels the tab's running statement or script; the Operations panel cancels any single Operation, and "Cancel all…" asks once before cancelling every running one.
+Stop cancels the tab's running statement, script or Redis console command; the Operations panel cancels any single Operation, and "Cancel all…" asks once before cancelling every running one.
 
 - **Before it starts**, a cancelled statement is skipped and ends Cancelled. Cancelling or closing a queued statement leaves the previous Result available; another viable statement already queued on the same Session still takes the stream at the next chunk boundary.
 - **While it runs**, the engine calls the Driver's cancel handle, which cancels on the server where the Driver declares the server cancel Capability: PostgreSQL's cancel request, MySQL `KILL QUERY` on a side connection, SQL Server `KILL` of the session on a side connection, SQLite's interrupt, MongoDB `killOp` of the operations tagged with the query's comment, Elasticsearch task cancellation by the request's opaque id, Redis `CLIENT KILL` from another connection, Snowflake's query cancel. Oracle has no server cancel: its statement runs to the end and then ends Cancelled, keeping its row count, with the warning "The statement finished before it could be stopped: `N` rows affected" so nobody runs it again thinking it did nothing. The same holds for any statement whose cancel arrives after it finished.

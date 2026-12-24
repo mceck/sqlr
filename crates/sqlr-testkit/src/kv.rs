@@ -18,12 +18,16 @@ pub struct FakeKvScript {
     pub databases: u32,
     /// `browse(path)` returns the nodes whose path is a direct child of `path`, in order.
     pub tree: Vec<Node>,
+    /// `scan` walks every key and returns only those that match, as a server does: a call
+    /// may find nothing while there is more. Without it, a call returns full pages.
+    pub sparse_scan: bool,
 }
 
 type Store = Vec<(u32, Vec<u8>, KvPage)>;
 
 struct Shared {
     tree: Vec<Node>,
+    sparse_scan: bool,
     keys: Mutex<Store>,
     scans: Mutex<Vec<(u32, String, u64)>>,
     edits: Mutex<Vec<(u32, Vec<u8>, KvEdit)>>,
@@ -61,6 +65,7 @@ impl FakeKvDriver {
             },
             shared: Arc::new(Shared {
                 tree: script.tree,
+                sparse_scan: script.sparse_scan,
                 keys: Mutex::new(keys),
                 scans: Mutex::new(Vec::new()),
                 edits: Mutex::new(Vec::new()),
@@ -140,11 +145,14 @@ struct FakeKvConnection {
     shared: Arc<Shared>,
 }
 
-struct NoCancel;
+/// Ends the blocked commands.
+struct Release(Arc<Shared>);
 
 #[async_trait::async_trait]
-impl CancelHandle for NoCancel {
+impl CancelHandle for Release {
     async fn cancel(&self) -> Result<(), DriverError> {
+        *self.0.block.lock() = None;
+        self.0.released.notify_waiters();
         Ok(())
     }
 }
@@ -173,7 +181,7 @@ impl Connection for FakeKvConnection {
     }
 
     fn cancel_handle(&self) -> Arc<dyn CancelHandle> {
-        Arc::new(NoCancel)
+        Arc::new(Release(self.shared.clone()))
     }
 
     fn key_value(&self) -> Option<&dyn KeyValueConn> {
@@ -273,12 +281,13 @@ impl KeyValueConn for FakeKvConnection {
         let keys = self.shared.keys.lock();
         let matching: Vec<&(u32, Vec<u8>, KvPage)> = keys
             .iter()
-            .filter(|(d, n, _)| *d == db && glob(pattern, n))
+            .filter(|(d, n, _)| *d == db && (self.shared.sparse_scan || glob(pattern, n)))
             .collect();
         let from = (cursor as usize).min(matching.len());
         let to = (from + count.max(1)).min(matching.len());
         let found = matching[from..to]
             .iter()
+            .filter(|(_, name, _)| glob(pattern, name))
             .map(|(_, name, page)| KeyInfo::new(name.clone(), type_of(page)))
             .collect();
         Ok((found, if to < matching.len() { to as u64 } else { 0 }))

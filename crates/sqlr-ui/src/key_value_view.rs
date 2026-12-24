@@ -44,7 +44,15 @@ enum StringMode {
 /// An element being edited inline.
 struct Editing {
     row: usize,
+    /// Which element it is: a hash field, a sorted set's member, a list item's value. The
+    /// value may be loaded again meanwhile, with its elements in other rows.
+    id: Vec<u8>,
+    /// The text the editor opened with.
+    original: String,
     buffer: String,
+    /// The text was sent to the server: the editor closes when the value shows it, and
+    /// stays with what was typed when the server refuses it.
+    sent: bool,
     /// Put the caret in the field on its first frame.
     focus: bool,
 }
@@ -82,7 +90,15 @@ impl KvViewState {
     /// Whether an edit is not saved yet: an open inline element editor, or a string value
     /// that differs from the one loaded.
     pub fn has_unsaved_edit(&self) -> bool {
-        self.editing.is_some() || self.text != self.original
+        self.editing
+            .as_ref()
+            .is_some_and(|e| e.buffer != e.original)
+            || self.text != self.original
+    }
+
+    /// The key has another name now: what is typed for it stays.
+    pub fn renamed(&mut self, new: &[u8]) {
+        self.key = new.to_vec();
     }
 
     /// Saves the unsaved edit when the view next draws, as its Save button (or Enter in an
@@ -207,6 +223,14 @@ fn hex_row(bytes: &[u8], row: usize) -> String {
     out
 }
 
+/// A key name as the rename field shows it: quoted only when it must be.
+fn name_to_edit(name: &[u8]) -> String {
+    match std::str::from_utf8(name) {
+        Ok(text) if parse_key_name(text).is_ok_and(|parsed| parsed == name) => text.to_string(),
+        _ => quote_bytes(name),
+    }
+}
+
 /// A single-line field with an accessible name.
 fn field(
     ui: &mut egui::Ui,
@@ -236,16 +260,18 @@ fn unit_of(ty: &KeyType) -> &'static str {
     }
 }
 
-/// Draws the key's header and value. `page` is the part of the value loaded so far.
+/// Draws the key's header and value. `page` is the part of the value loaded so far;
+/// `read_only` says why nothing can be changed, when it cannot.
 pub fn key_value_view(
     ui: &mut egui::Ui,
     state: &mut KvViewState,
     key: &KeyInfo,
     page: Option<&KvPage>,
+    read_only: Option<&str>,
 ) -> Option<KvViewAction> {
     state.focus(&key.name);
     let p = theme::palette(ui.ctx());
-    let mut action = header(ui, state, key, &p);
+    let mut action = header(ui, state, key, &p, read_only);
     ui.add_space(Spacing::S);
     theme::hairline(ui);
     ui.add_space(Spacing::S);
@@ -265,8 +291,7 @@ pub fn key_value_view(
         state.save_requested = false;
         return action;
     };
-    if let Some(edit) = body(ui, state, page, &p, &mut action) {
-        state.editing = None;
+    if let Some(edit) = body(ui, state, page, &p, read_only, &mut action) {
         state.error = None;
         action = Some(KvViewAction::Edit(edit));
     }
@@ -280,8 +305,10 @@ fn header(
     state: &mut KvViewState,
     key: &KeyInfo,
     p: &Palette,
+    read_only: Option<&str>,
 ) -> Option<KvViewAction> {
     let mut action = None;
+    let mut focus_name = false;
     ui.horizontal(|ui| {
         let name = display_key(&key.name);
         left_label(
@@ -327,11 +354,20 @@ fn header(
         ui.label(RichText::new(ttl).small().color(p.text_muted));
     });
     ui.add_space(Spacing::M);
+    if let Some(why) = read_only {
+        theme::hint(ui, why);
+        state.rename = None;
+        state.confirm_delete = false;
+        return action;
+    }
     ui.horizontal(|ui| {
         if icons::button(ui, true, icons::EDIT, None, "Rename").clicked() {
             state.rename = match state.rename {
                 Some(_) => None,
-                None => Some(quote_bytes(&key.name)),
+                None => {
+                    focus_name = true;
+                    Some(name_to_edit(&key.name))
+                }
             };
         }
         if icons::button(ui, true, icons::DELETE, Some(p.error), "Delete key").clicked() {
@@ -357,6 +393,7 @@ fn header(
                     match parse_ttl(&state.ttl) {
                         Some(ms) => {
                             state.error = None;
+                            state.ttl.clear();
                             action = Some(KvViewAction::Edit(KvEdit::Expire(Some(ms))));
                         }
                         None => {
@@ -380,6 +417,12 @@ fn header(
         let mut done = false;
         ui.horizontal(|ui| {
             let response = field(ui, name, "New name", "New key name", 240.0);
+            if focus_name {
+                response.request_focus();
+            }
+            if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                done = true;
+            }
             if ui.button("Rename to").clicked()
                 || (response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
             {
@@ -430,13 +473,16 @@ fn body(
     state: &mut KvViewState,
     page: &KvPage,
     p: &Palette,
+    read_only: Option<&str>,
     action: &mut Option<KvViewAction>,
 ) -> Option<KvEdit> {
     let mut edit = None;
     let mut more = false;
+    let locked = read_only.is_some();
+    settle(state, page);
     match page {
         KvPage::String { bytes, total_len } => {
-            edit = string_body(ui, state, bytes, *total_len, p, &mut more);
+            edit = string_body(ui, state, bytes, *total_len, p, read_only, &mut more);
         }
         KvPage::Hash { fields, .. } => {
             table(
@@ -445,7 +491,7 @@ fn body(
                 "hash",
                 &[("Field", 200.0), ("Value", 0.0)],
                 fields.len(),
-                |ui, i| {
+                |ui, i, line| {
                     let (field, value) = &fields[i];
                     let name = cell_text(field);
                     cell(ui, 200.0, &name);
@@ -457,9 +503,11 @@ fn body(
                     }
                     if state.editing.as_ref().is_none_or(|e| e.row != i) {
                         cell(ui, value_width(ui), &cell_text(value));
-                        let (begin, remove) = row_buttons(ui, &name, editable(value), "Remove");
+                        let copy = [("Copy field", field.as_slice()), ("Copy value", value)];
+                        let can = editable(value).map(|()| locked);
+                        let (begin, remove) = row_actions(ui, line, &name, can, "Remove", &copy);
                         if begin {
-                            begin_edit(&mut state.editing, i, value);
+                            begin_edit(&mut state.editing, i, field, value);
                         }
                         if remove {
                             edit = Some(KvEdit::HashDel(field.clone()));
@@ -468,8 +516,10 @@ fn body(
                 },
             );
             let new = [("New field", "Field"), ("New value", "Value")];
-            if let Some([f, v]) = add_row(ui, state, new, "Add") {
-                edit = Some(KvEdit::HashSet(f.into_bytes(), v.into_bytes()));
+            if let Some(added) = add_row(ui, state, locked, new, "Add", |[f, v]| {
+                Ok(KvEdit::HashSet(f.into_bytes(), v.into_bytes()))
+            }) {
+                edit = Some(added);
             }
         }
         KvPage::List { items, start, .. } => {
@@ -479,7 +529,7 @@ fn body(
                 "list",
                 &[("Index", 70.0), ("Value", 0.0)],
                 items.len(),
-                |ui, i| {
+                |ui, i, line| {
                     let index = *start + i as i64;
                     let value = &items[i];
                     cell(ui, 70.0, &index.to_string());
@@ -491,10 +541,12 @@ fn body(
                     }
                     if state.editing.as_ref().is_none_or(|e| e.row != i) {
                         cell(ui, value_width(ui), &cell_text(value));
-                        let (begin, remove) =
-                            row_buttons(ui, &index.to_string(), editable(value), "Remove");
+                        let copy = [("Copy value", value.as_slice())];
+                        let can = editable(value).map(|()| locked);
+                        let name = index.to_string();
+                        let (begin, remove) = row_actions(ui, line, &name, can, "Remove", &copy);
                         if begin {
-                            begin_edit(&mut state.editing, i, value);
+                            begin_edit(&mut state.editing, i, value, value);
                         }
                         if remove {
                             edit = Some(KvEdit::ListRem {
@@ -505,7 +557,13 @@ fn body(
                     }
                 },
             );
+            if !locked {
+                ui.add_space(Spacing::M);
+            }
             ui.horizontal(|ui| {
+                if locked {
+                    return;
+                }
                 let width = (ui.available_width() - 220.0).max(80.0);
                 field(ui, &mut state.add_a, "New value", "Value", width);
                 let value = state.add_a.clone().into_bytes();
@@ -521,16 +579,21 @@ fn body(
             });
         }
         KvPage::Set { members, .. } => {
-            table(ui, p, "set", &[("Member", 0.0)], members.len(), |ui, i| {
+            let header = [("Member", 0.0)];
+            table(ui, p, "set", &header, members.len(), |ui, i, line| {
                 let member = &members[i];
                 let name = cell_text(member);
                 cell(ui, value_width(ui), &name);
-                if icons::row_button(ui, icons::DELETE, &format!("Remove {name}")).clicked() {
+                let copy = [("Copy member", member.as_slice())];
+                if remove_action(ui, line, &name, locked, "Remove", &copy) {
                     edit = Some(KvEdit::SetRem(member.clone()));
                 }
             });
-            if let Some([m]) = add_row(ui, state, [("New member", "Member")], "Add") {
-                edit = Some(KvEdit::SetAdd(m.into_bytes()));
+            let new = [("New member", "Member")];
+            if let Some(added) = add_row(ui, state, locked, new, "Add", |[m]| {
+                Ok(KvEdit::SetAdd(m.into_bytes()))
+            }) {
+                edit = Some(added);
             }
         }
         KvPage::ZSet { members, .. } => {
@@ -540,30 +603,41 @@ fn body(
                 "zset",
                 &[("Member", 220.0), ("Score", 0.0)],
                 members.len(),
-                |ui, i| {
+                |ui, i, line| {
                     let (member, score) = &members[i];
                     let name = cell_text(member);
                     cell(ui, 220.0, &name);
                     if let Some(text) =
                         edit_field(ui, &mut state.editing, i, "Score", state.save_requested)
                     {
-                        match text.trim().parse::<f64>() {
-                            Ok(score) if !score.is_nan() => {
+                        match parse_score(&text) {
+                            Ok(score) => {
+                                // The editor closes when the value shows this score.
+                                if let Some(e) = &mut state.editing {
+                                    e.buffer = score.to_string();
+                                }
                                 edit = Some(KvEdit::ZAdd(member.clone(), score));
                             }
-                            _ => state.error = Some("The score must be a number".into()),
+                            Err(why) => {
+                                if let Some(e) = &mut state.editing {
+                                    (e.sent, e.focus) = (false, true);
+                                }
+                                state.error = Some(why.into());
+                            }
                         }
                         return;
                     }
                     if state.editing.as_ref().is_none_or(|e| e.row != i) {
                         cell(ui, value_width(ui), &score.to_string());
-                        let (begin, remove) = row_buttons(ui, &name, Ok(()), "Remove");
+                        let shown = score.to_string();
+                        let copy = [
+                            ("Copy member", member.as_slice()),
+                            ("Copy score", shown.as_bytes()),
+                        ];
+                        let (begin, remove) =
+                            row_actions(ui, line, &name, Ok(locked), "Remove", &copy);
                         if begin {
-                            state.editing = Some(Editing {
-                                row: i,
-                                buffer: score.to_string(),
-                                focus: true,
-                            });
+                            begin_edit(&mut state.editing, i, member, shown.as_bytes());
                         }
                         if remove {
                             edit = Some(KvEdit::ZRem(member.clone()));
@@ -572,13 +646,10 @@ fn body(
                 },
             );
             let new = [("New member", "Member"), ("New score", "Score")];
-            if let Some([m, s]) = add_row(ui, state, new, "Add") {
-                match s.trim().parse::<f64>() {
-                    Ok(score) if !score.is_nan() => {
-                        edit = Some(KvEdit::ZAdd(m.into_bytes(), score));
-                    }
-                    _ => state.error = Some("The score must be a number".into()),
-                }
+            if let Some(added) = add_row(ui, state, locked, new, "Add", |[m, s]| {
+                Ok(KvEdit::ZAdd(m.into_bytes(), parse_score(&s)?))
+            }) {
+                edit = Some(added);
             }
         }
         KvPage::Stream { entries, .. } => {
@@ -588,7 +659,7 @@ fn body(
                 "stream",
                 &[("Id", 170.0), ("Fields", 0.0)],
                 entries.len(),
-                |ui, i| {
+                |ui, i, row| {
                     let (id, fields) = &entries[i];
                     cell(ui, 170.0, id);
                     let line = fields
@@ -597,18 +668,20 @@ fn body(
                         .collect::<Vec<_>>()
                         .join(" ");
                     cell(ui, value_width(ui), &line);
-                    if icons::row_button(ui, icons::DELETE, &format!("Delete {id}")).clicked() {
+                    let copy = [("Copy id", id.as_bytes()), ("Copy fields", line.as_bytes())];
+                    if remove_action(ui, row, id, locked, "Delete", &copy) {
                         edit = Some(KvEdit::XDel(id.clone()));
                     }
                 },
             );
             let new = [("New field", "Field"), ("New value", "Value")];
-            if let Some([f, v]) = add_row(ui, state, new, "Add entry") {
+            if let Some(added) = add_row(ui, state, locked, new, "Add entry", |[f, v]| {
                 if f.is_empty() {
-                    state.error = Some("A stream entry needs a field name".into());
-                } else {
-                    edit = Some(KvEdit::XAdd(vec![(f.into_bytes(), v.into_bytes())]));
+                    return Err("A stream entry needs a field name");
                 }
+                Ok(KvEdit::XAdd(vec![(f.into_bytes(), v.into_bytes())]))
+            }) {
+                edit = Some(added);
             }
         }
     }
@@ -627,27 +700,85 @@ fn body(
     edit
 }
 
+/// Finds the row of the element being edited again after the value was loaded anew, and
+/// closes its editor once the value shows what was saved.
+fn settle(state: &mut KvViewState, page: &KvPage) {
+    let Some(e) = &mut state.editing else {
+        return;
+    };
+    // The element's identity in row `i`, and its text now.
+    let at = |i: usize| -> Option<(&[u8], String)> {
+        let text = |raw: &[u8]| String::from_utf8_lossy(raw).into_owned();
+        Some(match page {
+            KvPage::Hash { fields, .. } => {
+                let (field, value) = fields.get(i)?;
+                (field.as_slice(), text(value))
+            }
+            KvPage::List { items, .. } => (items.get(i)?.as_slice(), text(items.get(i)?)),
+            KvPage::ZSet { members, .. } => {
+                let (member, score) = members.get(i)?;
+                (member.as_slice(), score.to_string())
+            }
+            KvPage::String { .. } | KvPage::Set { .. } | KvPage::Stream { .. } => return None,
+        })
+    };
+    let list = matches!(page, KvPage::List { .. });
+    let row = match at(e.row) {
+        Some((id, now)) if id == e.id || (list && e.sent && now == e.buffer) => Some(e.row),
+        // An item is where it is in the list: the same text elsewhere is another item.
+        _ if list => None,
+        _ => (0..page.len()).find(|i| at(*i).is_some_and(|(id, _)| id == e.id)),
+    };
+    match row {
+        Some(row) => {
+            e.row = row;
+            if e.sent && at(row).is_some_and(|(_, now)| now == e.buffer) {
+                state.editing = None;
+            }
+        }
+        // The value was loaded again from its first page, which does not reach this row.
+        None if e.sent => state.editing = None,
+        // It may be further on.
+        None if page.next().is_some() && !(list && at(e.row).is_some()) => {}
+        None => {
+            state.editing = None;
+            state.error = Some(
+                "The element you were editing changed on the server: your edit was dropped".into(),
+            );
+        }
+    }
+}
+
+fn parse_score(text: &str) -> Result<f64, &'static str> {
+    match text.trim().parse::<f64>() {
+        Ok(score) if !score.is_nan() => Ok(score),
+        _ => Err("The score must be a number"),
+    }
+}
+
 /// The width left for a table's value cell.
 fn value_width(ui: &egui::Ui) -> f32 {
     (ui.available_width() - 70.0).max(60.0)
 }
 
-/// A table cell of `width`.
+/// A table cell of `width`. Its text is not selectable: the row has the pointer, and a menu
+/// that copies the whole element.
 fn cell(ui: &mut egui::Ui, width: f32, text: &str) {
-    left_label(
-        ui,
-        vec2(width, Spacing::ROW_GRID),
-        RichText::new(text).monospace(),
-    );
+    let label = egui::Label::new(RichText::new(text).monospace()).selectable(false);
+    left_aligned(ui, vec2(width, Spacing::ROW_GRID), label);
 }
 
 fn left_label(ui: &mut egui::Ui, size: egui::Vec2, text: RichText) -> egui::Response {
+    left_aligned(ui, size, egui::Label::new(text))
+}
+
+fn left_aligned(ui: &mut egui::Ui, size: egui::Vec2, label: egui::Label) -> egui::Response {
     ui.allocate_ui_with_layout(
         size,
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.set_min_size(size);
-            ui.add(egui::Label::new(text).truncate())
+            ui.add(label.truncate())
         },
     )
     .inner
@@ -664,35 +795,97 @@ fn editable(raw: &[u8]) -> Result<(), &'static str> {
     }
 }
 
-fn begin_edit(editing: &mut Option<Editing>, row: usize, raw: &[u8]) {
+fn begin_edit(editing: &mut Option<Editing>, row: usize, id: &[u8], raw: &[u8]) {
+    let text = String::from_utf8_lossy(raw).into_owned();
     *editing = Some(Editing {
         row,
-        buffer: String::from_utf8_lossy(raw).into_owned(),
+        id: id.to_vec(),
+        original: text.clone(),
+        buffer: text,
+        sent: false,
         focus: true,
     });
 }
 
-/// The edit and remove buttons of a row (`name` makes their accessible names); `editable`
-/// says whether the element can be edited and why not.
-fn row_buttons(
+/// The edit and remove buttons of a row (`name` makes their accessible names), a double click
+/// that edits and a menu with both and with `copy` (labels and what they copy). `can` says why
+/// the element cannot be edited, or whether the whole value is read-only. Returns whether to
+/// edit and whether to remove.
+fn row_actions(
     ui: &mut egui::Ui,
+    line: &egui::Response,
     name: &str,
-    editable: Result<(), &'static str>,
+    can: Result<bool, &'static str>,
     remove: &str,
+    copy: &[(&str, &[u8])],
 ) -> (bool, bool) {
-    let begin = match editable {
-        Ok(()) => icons::row_button(ui, icons::EDIT, &format!("Edit {name}")).clicked(),
+    let mut begin = can == Ok(false) && line.double_clicked();
+    match can {
+        // The header says why the value is read-only.
+        Ok(true) => {}
+        Ok(false) => {
+            begin |= icons::row_button(ui, icons::EDIT, &format!("Edit {name}")).clicked();
+        }
         Err(why) => {
             ui.add_enabled_ui(false, |ui| {
                 icons::row_button(ui, icons::EDIT, &format!("Edit {name}"))
             })
             .response
             .on_disabled_hover_text(why);
-            false
         }
-    };
-    let remove = icons::row_button(ui, icons::DELETE, &format!("{remove} {name}")).clicked();
-    (begin, remove)
+    }
+    let locked = can == Ok(true);
+    let mut menu_edit = false;
+    let removed = remove_row(ui, line, name, locked, remove, copy, |ui| {
+        if can == Ok(false) && icons::menu_item(ui, icons::EDIT, "Edit").clicked() {
+            menu_edit = true;
+            ui.close();
+        }
+    });
+    (begin || menu_edit, removed)
+}
+
+/// The remove button of a row whose element cannot be edited, and its menu.
+fn remove_action(
+    ui: &mut egui::Ui,
+    line: &egui::Response,
+    name: &str,
+    locked: bool,
+    remove: &str,
+    copy: &[(&str, &[u8])],
+) -> bool {
+    remove_row(ui, line, name, locked, remove, copy, |_| {})
+}
+
+fn remove_row(
+    ui: &mut egui::Ui,
+    line: &egui::Response,
+    name: &str,
+    locked: bool,
+    remove: &str,
+    copy: &[(&str, &[u8])],
+    edit: impl FnOnce(&mut egui::Ui),
+) -> bool {
+    let mut removed =
+        !locked && icons::row_button(ui, icons::DELETE, &format!("{remove} {name}")).clicked();
+    theme::row_context_menu(line, |ui| {
+        edit(ui);
+        for (label, raw) in copy {
+            if icons::menu_item(ui, icons::COPY, label).clicked() {
+                let text = String::from_utf8(raw.to_vec()).unwrap_or_else(|_| display_key(raw));
+                ui.ctx().copy_text(text);
+                ui.close();
+            }
+        }
+        if !locked {
+            ui.separator();
+            if icons::menu_item(ui, icons::DELETE, remove).clicked() {
+                removed = true;
+                ui.close();
+            }
+        }
+    });
+    removed
 }
 
 /// The inline editor of row `row`, when it is the row being edited: the text once saved
@@ -711,16 +904,18 @@ fn edit_field(
         response.request_focus();
         e.focus = false;
     }
+    if response.changed() {
+        e.sent = false;
+    }
     let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
     let escape = response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape));
     let save = ui.button("Save").clicked() || enter || requested;
     let cancel = ui.button("Cancel").clicked() || escape;
-    if save {
-        let text = e.buffer.clone();
-        *editing = None;
-        return Some(text);
+    if save && e.buffer != e.original {
+        e.sent = true;
+        return Some(e.buffer.clone());
     }
-    if cancel {
+    if save || cancel {
         *editing = None;
     }
     None
@@ -734,7 +929,7 @@ fn table(
     id: &str,
     header: &[(&str, f32)],
     count: usize,
-    mut row: impl FnMut(&mut egui::Ui, usize),
+    mut row: impl FnMut(&mut egui::Ui, usize, &egui::Response),
 ) {
     egui::Frame::NONE
         .fill(p.bg_subtle)
@@ -767,12 +962,15 @@ fn table(
                     ui.cursor().min,
                     vec2(ui.available_width(), Spacing::ROW_GRID),
                 );
-                if i % 2 == 1 {
+                let line = ui.interact(rect, ui.id().with(("kv_row", i)), egui::Sense::click());
+                if line.hovered() || line.contains_pointer() {
+                    ui.painter().rect_filled(rect, 0.0, p.hover);
+                } else if i % 2 == 1 {
                     ui.painter().rect_filled(rect, 0.0, p.bg_subtle);
                 }
                 ui.horizontal(|ui| {
                     ui.set_min_height(Spacing::ROW_GRID);
-                    row(ui, i);
+                    row(ui, i, &line);
                 });
             }
         });
@@ -800,14 +998,21 @@ fn footer(
     });
 }
 
-/// A row of labelled fields and a button; the texts once the button is clicked.
+/// A row of labelled fields and a button that adds an element, nothing when `locked`: the
+/// edit `build` makes of the texts, once the button is clicked or Enter is pressed in the last
+/// field. The texts stay when `build` says what is wrong with them.
 fn add_row<const N: usize>(
     ui: &mut egui::Ui,
     state: &mut KvViewState,
+    locked: bool,
     fields: [(&str, &str); N],
     button: &str,
-) -> Option<[String; N]> {
-    let mut done = None;
+    build: impl FnOnce([String; N]) -> Result<KvEdit, &'static str>,
+) -> Option<KvEdit> {
+    if locked {
+        return None;
+    }
+    let mut done = false;
     ui.add_space(Spacing::M);
     ui.horizontal(|ui| {
         let width = ((ui.available_width() - 90.0) / N as f32 - 8.0).max(60.0);
@@ -817,21 +1022,34 @@ fn add_row<const N: usize>(
             } else {
                 &mut state.add_b
             };
-            field(ui, text, label, hint, width);
+            let response = field(ui, text, label, hint, width);
+            done |= i + 1 == N
+                && response.lost_focus()
+                && ui.input(|input| input.key_pressed(Key::Enter));
         }
-        if ui.button(button).clicked() {
-            let mut out: [String; N] = std::array::from_fn(|_| String::new());
-            for (i, slot) in out.iter_mut().enumerate() {
-                *slot = if i == 0 {
-                    std::mem::take(&mut state.add_a)
-                } else {
-                    std::mem::take(&mut state.add_b)
-                };
-            }
-            done = Some(out);
+        done |= ui.button(button).clicked();
+    });
+    if !done {
+        return None;
+    }
+    let texts = std::array::from_fn(|i| {
+        if i == 0 {
+            state.add_a.clone()
+        } else {
+            state.add_b.clone()
         }
     });
-    done
+    match build(texts) {
+        Ok(edit) => {
+            state.add_a.clear();
+            state.add_b.clear();
+            Some(edit)
+        }
+        Err(why) => {
+            state.error = Some(why.into());
+            None
+        }
+    }
 }
 
 /// A read-only text, cut into visual lines and scrolled by rows.
@@ -853,6 +1071,7 @@ fn string_body(
     bytes: &[u8],
     total_len: u64,
     p: &Palette,
+    read_only: Option<&str>,
     more: &mut bool,
 ) -> Option<KvEdit> {
     let valid = std::str::from_utf8(bytes).is_ok();
@@ -900,7 +1119,7 @@ fn string_body(
         }
     });
     ui.add_space(Spacing::S);
-    let can_edit = valid && !truncated && bytes.len() <= EDIT_MAX;
+    let can_edit = read_only.is_none() && valid && !truncated && bytes.len() <= EDIT_MAX;
     let mut edit = None;
     if std::mem::take(&mut state.save_requested) && can_edit && state.text != state.original {
         edit = Some(KvEdit::SetString(state.text.clone().into_bytes()));
@@ -945,14 +1164,17 @@ fn string_body(
                     .id_salt("kv_text")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let response = crate::text_menu::text_edit(
-                            ui,
-                            TextEdit::multiline(&mut state.text)
-                                .code_editor()
-                                .desired_width(f32::INFINITY)
-                                .desired_rows(8),
-                        );
-                        name_edit(&response, "String value");
+                        // The scroll area would cut the border of the field.
+                        egui::Frame::NONE.inner_margin(2).show(ui, |ui| {
+                            let response = crate::text_menu::text_edit(
+                                ui,
+                                TextEdit::multiline(&mut state.text)
+                                    .code_editor()
+                                    .desired_width(f32::INFINITY)
+                                    .desired_rows(8),
+                            );
+                            name_edit(&response, "String value");
+                        });
                     });
             } else {
                 let print = (print.0, print.1, StringMode::Text);
@@ -968,7 +1190,10 @@ fn string_body(
                 } else {
                     "Read-only: the value is too large to edit here"
                 };
-                theme::hint(ui, why);
+                // The header says it when the whole key is read-only.
+                if read_only.is_none() {
+                    theme::hint(ui, why);
+                }
                 if let Some(r) = &state.rows {
                     text_view(ui, "kv_text_ro", &r.text, &r.rows);
                 }

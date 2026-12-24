@@ -344,7 +344,7 @@ Variables (`const x = 1`), functions, arrow functions, unknown `db.` methods (`d
 - Capabilities: `server_cancel` and `ssh`; no transactions.
 - A driver connection keeps one lazily opened multiplexed connection per logical database and role: browsing never waits behind a console command that blocks (`BLPOP`), and the console's connections can be killed. A connection the server dropped is opened again by the next call, and idempotent reads run once more.
 - Cancel kills the console's connections with `CLIENT KILL ID` from a separate connection.
-- Tree: logical databases → key prefix groups (split at the separator) → keys. A group is listed by scanning for its prefix, bounded at 10,000 keys or 400 `SCAN` calls so a huge keyspace cannot stall the explorer; past the bound the list ends with a note.
+- Tree: logical databases → key prefix groups (split at the separator) → keys. A group is listed by scanning for its prefix, bounded at 10,000 keys or 400 `SCAN` calls so a huge keyspace cannot stall the explorer; past the bound the list ends with a note and the counts of the groups say `10007+ keys`.
 - Values page with `HSCAN`/`SSCAN` (opaque cursor), `LRANGE`/`ZRANGE` (index), `XRANGE` (entry id) and `GETRANGE` for strings. A page never holds more than the requested count (`HSCAN` and `SSCAN` may exceed it by one bucket); nothing loads a whole value. RedisJSON values are shown raw and read-only.
 - Classification: a command is a read only when it is on the driver's list of read commands. `DEL` and `UNLINK` delete; `FLUSHDB`, `FLUSHALL` and `SHUTDOWN` wipe and are destructive; anything not on a list (module commands, scripts) counts as a write.
 

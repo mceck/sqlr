@@ -80,7 +80,8 @@ pub use grid::{
 pub use history::{HistoryAction, HistoryPanelState, format_duration, format_when, history_panel};
 pub use json_view::{DocumentTextError, JsonViewState, json_view};
 pub use key_browser::{
-    KeyBrowserAction, KeyBrowserState, badge_color, badge_text, format_ttl, key_browser, type_badge,
+    KeyBrowserAction, KeyBrowserState, KeyList, badge_color, badge_text, format_ttl, key_browser,
+    type_badge,
 };
 pub use key_value_view::{KvViewAction, KvViewState, format_size, key_value_view, parse_ttl};
 pub use mapping::mapping_table;
