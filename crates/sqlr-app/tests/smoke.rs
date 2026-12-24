@@ -2398,6 +2398,40 @@ fn import_asks_first_when_the_profile_confirms_writes() {
     wait_for_label(&mut h, "Read 2 rows, wrote 2, rejected 0");
 }
 
+/// With many columns the button is far below the place of the message.
+#[test]
+fn a_failed_import_shows_its_message_in_a_scrolled_dialog() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_script(&dir, orders_table_script());
+    let input = dir.path().join("in.csv");
+    let extra: Vec<String> = (0..40).map(|i| format!("extra{i}")).collect();
+    let commas = ",".repeat(extra.len());
+    std::fs::write(
+        &input,
+        format!("id,total,{}\nabc,80{commas}\n", extra.join(",")),
+    )
+    .unwrap();
+    h.state_mut().set_file_dialog_answer(Some(input));
+    expand_to_orders(&mut h);
+    context_menu_sub(&mut h, "orders", "Import/Export", "Import data…");
+    h.get_by_label("Choose file…").click();
+    wait_for_label(&mut h, "abc");
+    h.get_by_label("Skip bad rows and report them")
+        .scroll_to_me();
+    h.run_steps(30);
+    h.get_by_label("Run import").click_accesskit();
+    step_until(&mut h, "the error", |h| {
+        h.query_by_label_contains("nothing was imported").is_some()
+    });
+    h.run_steps(60);
+    let message = h.get_by_label_contains("nothing was imported").rect();
+    let title = h.get_by_label("Import into orders").rect();
+    assert!(
+        message.top() > title.bottom(),
+        "{message:?} under {title:?}"
+    );
+}
+
 #[test]
 fn import_saves_its_rejected_rows() {
     let dir = tempfile::tempdir().unwrap();

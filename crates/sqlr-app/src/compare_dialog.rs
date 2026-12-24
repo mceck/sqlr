@@ -181,7 +181,7 @@ impl CompareDialog {
                     d.footer(|f| {
                         if self.diffs.is_some() {
                             if f.primary("Open migration script", script_blocked) {
-                                event = self.open_script(engine);
+                                event = self.open_script(engine, conns);
                             }
                             f.cancel_as("Close");
                             return;
@@ -317,14 +317,14 @@ impl CompareDialog {
         }
     }
 
-    fn open_script(&mut self, engine: &Engine) -> CompareEvent {
+    fn open_script(&mut self, engine: &Engine, conns: &[ConnChoice]) -> CompareEvent {
         let Some(diffs) = &self.diffs else {
             return CompareEvent::None;
         };
         let header = format!(
             "-- Migration of {} to match {}",
-            self.t_schema.trim(),
-            self.s_schema.trim()
+            Self::side_name(conns, &self.t_conn, &self.t_database, &self.t_schema),
+            Self::side_name(conns, &self.s_conn, &self.s_database, &self.s_schema)
         );
         match engine.migration_script(&self.t_conn, diffs, &self.excluded, &header) {
             Ok(text) => CompareEvent::OpenScript {

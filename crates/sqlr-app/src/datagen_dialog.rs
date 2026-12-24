@@ -362,6 +362,12 @@ impl DatagenDialog {
                                 egui::Grid::new("datagen-preview-grid").striped(true).show(
                                     ui,
                                     |ui| {
+                                        for c in &self.columns {
+                                            if c.generator != Generator::Default {
+                                                ui.strong(&c.column);
+                                            }
+                                        }
+                                        ui.end_row();
                                         for row in rows {
                                             for v in row {
                                                 let text: String =

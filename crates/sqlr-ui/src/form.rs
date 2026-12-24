@@ -954,7 +954,8 @@ pub fn connection_form_status(ui: &mut egui::Ui, test: Option<&TestStatus>) -> b
             });
         }
         Some(TestStatus::Ok(version)) => {
-            ui.colored_label(palette.success, format!("Connected: {version}"));
+            let text = egui::RichText::new(format!("Connected: {version}")).color(palette.success);
+            ui.add(egui::Label::new(text).truncate());
         }
         Some(TestStatus::Failed(message)) => {
             ui.colored_label(palette.error, message);

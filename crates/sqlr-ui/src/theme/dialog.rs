@@ -574,6 +574,18 @@ impl DialogFooter {
         &mut self.right
     }
 
+    /// Status in the room left between the two groups: add it after the buttons.
+    pub fn status(&mut self, add_contents: impl FnOnce(&mut Ui)) {
+        let room = self.right.min_rect().left() - self.left.cursor().left() - Spacing::M;
+        if room > 40.0 {
+            self.left.allocate_ui_with_layout(
+                vec2(room, self.left.available_height()),
+                Layout::left_to_right(Align::Center),
+                add_contents,
+            );
+        }
+    }
+
     fn finish(&mut self, first_frame: bool) {
         if (self.focus_cancel || self.danger && first_frame)
             && let Some(cancel) = self.cancel

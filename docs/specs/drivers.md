@@ -200,12 +200,12 @@ Every Bundled driver is registered at startup. Installed Sidecar drivers are reg
 
 #### SQLite
 
-- Connection form: database file (picker for `.db`, `.sqlite`, `.sqlite3`; required), read-only (off), create the file if missing (on). No secrets, no host or port. URL scheme `sqlite`.
+- Connection form: database file (picker for `.db`, `.sqlite`, `.sqlite3`; required), read-only (off), create if missing (on). No secrets, no host or port. URL scheme `sqlite`.
 - One worker thread per driver connection owns the database handle; the async side sends it commands over a channel, and an open result keeps its prepared statement on that thread between fetches, stepping rows incrementally.
 - Cancel interrupts the running statement.
 - A Result with rows left lets go of the file after 250 ms without a fetch, so it never blocks a write from another tab or program (a statement between two rows holds a lock on the whole file). The next fetch runs the statement again and steps past the rows already read; when the file changed meanwhile, or the last row read is no longer in its place, the fetch fails with "the data changed while the result was waiting" instead of mixing old and new rows. Inside a transaction, and with a write-ahead log, where readers block no one, the statement stays open.
 - Values keep SQLite's dynamic typing: each cell is decoded by its storage class, and declared types give display hints.
-- Schemas are the attached databases (`main`, `temp` and any attached file). Tree: schema → `tables`, `views`, `indexes`, `triggers` → objects → columns (for tables and views).
+- Schemas are the session's databases (`main`, `temp` and any attached file). `ATTACH` holds for the editor tab that ran it: the Explorer has a session of its own and does not list the file. Tree: schema → `tables`, `views`, `indexes`, `triggers` → objects → columns (for tables and views).
 - The DDL of an object is the statement SQLite keeps for it, as written: comments and formatting included. Object definitions are parsed from those statements; column constraints are read as table constraints. A whole schema is read in one statement.
 - Object editing: create and drop tables, views, indexes and triggers; alter tables and views; rename tables; transactional DDL; no comments; column reordering. Table changes `ALTER TABLE` cannot make (a type, nullability, default, key or constraint change; dropping a column something refers to; reordering) go through a **table rebuild** following SQLite's documented procedure:
   1. foreign key enforcement is turned off in a statement that runs alone before the transaction (SQLite ignores the pragma inside one), and turned back on as cleanup; a guard fails the transaction if enforcement is still on;

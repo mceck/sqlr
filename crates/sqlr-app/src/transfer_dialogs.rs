@@ -674,6 +674,8 @@ pub(crate) struct ImportDialog {
     save_job: Option<JobId>,
     saved: Option<Result<String, SaveRejectsError>>,
     error: Option<String>,
+    /// The message just came: bring it into view, the button is far below it.
+    reveal_error: bool,
     /// The complete rejected-rows file the engine wrote for this run (values included),
     /// copied when the user saves it.
     rejected_path: Option<PathBuf>,
@@ -712,6 +714,7 @@ impl ImportDialog {
             save_job: None,
             saved: None,
             error: None,
+            reveal_error: false,
             rejected_path: None,
         }
     }
@@ -869,7 +872,10 @@ impl ImportDialog {
                             self.start_preview(engine);
                         }
                         if let Some(e) = &self.error {
-                            ui.colored_label(theme::palette(ui.ctx()).error, e);
+                            let shown = ui.colored_label(theme::palette(ui.ctx()).error, e);
+                            if std::mem::take(&mut self.reveal_error) {
+                                shown.scroll_to_me(None);
+                            }
                         }
                         if self.preview_job.is_some() {
                             ui.horizontal(|ui| {
@@ -1146,6 +1152,7 @@ impl ImportDialog {
             && let Some(outcome) = engine.job(job).and_then(|j| j.outcome)
         {
             self.run = None;
+            self.reveal_error = true;
             engine.forget_job(job);
             match outcome {
                 JobOutcome::Imported {

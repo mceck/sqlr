@@ -57,7 +57,7 @@ fn base_manifest() -> DriverManifest {
             ),
             field(
                 "create_if_missing",
-                "Create the file if missing",
+                "Create if missing",
                 FieldType::Bool,
                 Some("true"),
                 false,
@@ -81,10 +81,24 @@ fn editing() -> ObjectEditing {
         rename: vec![Table],
         create: creatable,
         transactional_ddl: true,
-        column_types: ["INTEGER", "REAL", "TEXT", "BLOB", "NUMERIC", "ANY"]
-            .iter()
-            .map(|t| t.to_string())
-            .collect(),
+        // The storage classes, then the names people use: SQLite takes any.
+        column_types: [
+            "INTEGER",
+            "REAL",
+            "TEXT",
+            "BLOB",
+            "NUMERIC",
+            "ANY",
+            "BOOLEAN",
+            "DATE",
+            "DATETIME",
+            "DECIMAL(10,2)",
+            "VARCHAR(255)",
+            "JSON",
+        ]
+        .iter()
+        .map(|t| t.to_string())
+        .collect(),
         comments: false,
         column_order: true,
         forms: forms(),

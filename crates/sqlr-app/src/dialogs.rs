@@ -774,12 +774,6 @@ impl ConnDialog {
                     if f.secondary("Test connection", testable && !running) {
                         action = FormAction::Test;
                     }
-                    let status = test
-                        .as_ref()
-                        .filter(|t| !matches!(t, TestStatus::Failed(_)));
-                    if connection_form_status(f.left(), status) {
-                        self.finish(engine);
-                    }
                     // A new connection is made to be used: its primary also opens it.
                     let new = self.editing.is_none();
                     let label = if new { "Save and connect" } else { "Save" };
@@ -792,6 +786,13 @@ impl ConnDialog {
                         self.connect_after = false;
                     }
                     f.cancel();
+                    if !matches!(test, Some(TestStatus::Failed(_))) {
+                        let mut stop = false;
+                        f.status(|ui| stop = connection_form_status(ui, test.as_ref()));
+                        if stop {
+                            self.finish(engine);
+                        }
+                    }
                 });
             });
         if response.closed && action == FormAction::None {

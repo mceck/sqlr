@@ -432,6 +432,10 @@ fn the_types_a_table_already_has_are_no_problem() {
     let problems = state.problems(&types);
     assert_eq!(problems.len(), 1);
     assert!(problems[0].text.contains("intger"), "{problems:?}");
+    // Applied and loaded again, the table has it: nothing to tell any more.
+    let applied = state.after.clone();
+    state.reload(applied);
+    assert!(state.problems(&types).is_empty());
 }
 
 #[test]

@@ -308,6 +308,7 @@ impl ObjectEditorState {
 
     /// The object as now loaded (after Refresh or an apply): no edit is pending.
     pub fn reload(&mut self, def: ObjectDef) {
+        self.problems = None;
         self.before = Some(def.clone());
         self.after = def;
         self.data_requested = false;

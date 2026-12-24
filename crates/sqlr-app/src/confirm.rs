@@ -102,9 +102,16 @@ pub(crate) fn confirmation_for(
                 _ => None,
             })
             .collect();
-        if let Some((_, reason)) = destructive.first() {
+        if !destructive.is_empty() {
+            let mut reasons: Vec<&str> = Vec::new();
+            for (_, reason) in &destructive {
+                if !reasons.contains(&reason.as_str()) {
+                    reasons.push(reason);
+                }
+            }
+            let reasons = reasons.join(" and ");
             let prompt = format!(
-                "This will {reason} on {conn_name} ({} profile).",
+                "This will {reasons} on {conn_name} ({} profile).",
                 profile.name.to_lowercase()
             );
             let listed: Vec<&str> = destructive.iter().map(|(i, _)| statements[*i]).collect();
@@ -335,6 +342,18 @@ mod tests {
             confirmation(&production(), "db", &syntax, &["select 1", "drop table t"]).unwrap();
         assert_eq!(prompt, "This will DROP TABLE on db (production profile).");
         assert_eq!(listed, ["drop table t"]);
+        // Every kind of statement is named, once.
+        let (prompt, _) = confirmation(
+            &production(),
+            "db",
+            &syntax,
+            &["delete from a", "drop table t", "drop table u"],
+        )
+        .unwrap();
+        assert_eq!(
+            prompt,
+            "This will DELETE without WHERE and DROP TABLE on db (production profile)."
+        );
         let (prompt, listed) = confirmation(
             &production(),
             "db",

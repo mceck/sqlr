@@ -446,3 +446,38 @@ fn grid_clipboard_transfers_between_databases_with_mapping_and_new_ids() {
         ]
     );
 }
+
+/// The answer of a connection test: the whole of it, clear of the buttons, and only while the
+/// form holds what was tested.
+#[test]
+fn a_connection_test_answers_for_the_form_it_tried() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(dir.path());
+    h.get_by_label("New connection").click();
+    h.run_steps(3);
+    let missing = dir
+        .path()
+        .join("a folder that is not there and has a long name")
+        .join("another folder with a long name")
+        .join("file.db");
+    let url = |h: &mut Harness<'static, SqlrApp>, text: String| {
+        h.get_by_label("URL").focus();
+        h.run_steps(1);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.event(egui::Event::Text(text));
+        h.run_steps(1);
+        h.key_press(egui::Key::Tab);
+        h.run_steps(3);
+    };
+    url(&mut h, format!("sqlite:{}", missing.display()));
+    h.get_by_label("Test connection").click_accesskit();
+    wait_for_label_containing(&mut h, "unable to open");
+    let message = h.get_by_label_contains("unable to open").rect();
+    let cancel = h.get_by_label("Cancel").rect();
+    assert!(!message.intersects(cancel), "{message:?} {cancel:?}");
+    url(
+        &mut h,
+        format!("sqlite:{}", dir.path().join("a.db").display()),
+    );
+    assert!(h.query_by_label_contains("unable to open").is_none());
+}
