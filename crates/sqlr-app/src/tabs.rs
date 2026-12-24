@@ -1103,11 +1103,13 @@ impl egui_dock::TabViewer for Viewer<'_> {
             return;
         }
         if let Some(doc) = tab.doc.as_deref_mut() {
+            let conn = tab.conn.as_deref().unwrap_or_default();
             let mut cx = crate::nosql::DocCx {
                 tab: tab.key,
                 engine: self.engine,
                 connections: self.connections,
-                conn: tab.conn.as_deref().unwrap_or_default(),
+                conn,
+                link: error_link(self.engine, conn, tab.key),
                 database: tab.database.as_deref(),
                 include_sql: self.include_sql,
                 show_value_panel: self.show_value_panel,
@@ -1856,6 +1858,10 @@ fn result_view(
         hint(ui, "Result closed");
         return;
     }
+    let link = tab
+        .conn
+        .as_deref()
+        .map_or(ErrorLink::None, |id| error_link(engine, id, tab.key));
     // Before the result guard is taken: this may ask the engine for a table description.
     crate::results::refresh_editability(tab, engine, q, cx.editable);
     let Some(result) = engine.result(q) else {
@@ -1871,18 +1877,13 @@ fn result_view(
                 error: e,
                 at,
                 conn: tab.conn.as_deref(),
+                link,
                 database: r.database.as_deref(),
                 text: &r.sql,
                 elapsed_ms: r.elapsed.as_millis() as u64,
             };
-            if failure_ui(
-                ui,
-                &failure,
-                engine,
-                cx.connections,
-                cx.include_sql,
-                cx.commands,
-            ) && let Some((line, column)) = at
+            if failure_ui(ui, &failure, cx.connections, cx.include_sql, cx.commands)
+                && let Some((line, column)) = at
             {
                 tab.go_to(line, column);
             }
@@ -2142,13 +2143,24 @@ impl ErrorDetails<'_> {
 
 /// How the connection of a failed run is doing.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ErrorLink {
+pub(crate) enum ErrorLink {
     /// The error is not about the connection.
     None,
     Down,
     Connecting,
     /// It is up (again).
     Up,
+}
+
+/// How the connection `id` is doing for the tab `key`, whose own session may be gone while
+/// the connection is up. Not to be called while a result is being read.
+pub(crate) fn error_link(engine: &Engine, id: &str, key: u64) -> ErrorLink {
+    let own = engine.session(id, Some(key));
+    match engine.session_status(id) {
+        Some(SessionStatus::Connecting) => ErrorLink::Connecting,
+        Some(SessionStatus::Connected(_)) if !engine.session_failed(&own) => ErrorLink::Up,
+        _ => ErrorLink::Down,
+    }
 }
 
 /// What the user asked for in an error panel.
@@ -2166,6 +2178,8 @@ pub(crate) struct Failure<'a> {
     /// The 1-based line and column of the error position, in the editor's buffer.
     pub at: Option<(usize, usize)>,
     pub conn: Option<&'a str>,
+    /// How that connection is doing, from [`error_link`].
+    pub link: ErrorLink,
     pub database: Option<&'a str>,
     /// The statement.
     pub text: &'a str,
@@ -2177,7 +2191,6 @@ pub(crate) struct Failure<'a> {
 pub(crate) fn failure_ui(
     ui: &mut egui::Ui,
     failure: &Failure<'_>,
-    engine: &Engine,
     connections: &[ConnectionConfig],
     include_sql: bool,
     commands: &mut Vec<TabCommand>,
@@ -2201,13 +2214,10 @@ pub(crate) fn failure_ui(
         elapsed_ms: failure.elapsed_ms,
     };
     let unreachable = matches!(e.kind, ErrorKind::Connection | ErrorKind::Auth);
-    let link = match failure.conn.filter(|_| unreachable) {
-        None => ErrorLink::None,
-        Some(id) => match engine.session_status(id) {
-            Some(SessionStatus::Connected(_)) => ErrorLink::Up,
-            Some(SessionStatus::Connecting) => ErrorLink::Connecting,
-            _ => ErrorLink::Down,
-        },
+    let link = if unreachable {
+        failure.link
+    } else {
+        ErrorLink::None
     };
     let action = error_panel(ui, &details, link);
     if let Some(conn) = failure.conn {

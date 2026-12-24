@@ -1361,3 +1361,20 @@ fn an_object_the_driver_cannot_edit_offers_its_ddl_and_no_editor() {
     h.get_by_label("Drop…");
     assert!(h.query_by_label("Open editor").is_none());
 }
+
+/// The diagram and the comparison read object definitions: they need no dump program.
+#[test]
+fn a_driver_that_edits_objects_has_the_diagram_without_a_dump() {
+    let (mut h, _, _dir) = harness(FakeScript::default());
+    h.get_by_label("Expand fake-conn").click();
+    wait_for_label(&mut h, "Expand s");
+    context_menu(&mut h, "s", None, "ER diagram");
+    step_until(&mut h, "the diagram tab", |h| {
+        h.state().tab_titles().iter().any(|t| t == "ER · s")
+    });
+    h.run_steps(50);
+    h.get_by_label("s").click_secondary();
+    h.run_steps(3);
+    h.get_by_label("Compare with…");
+    assert!(h.query_by_label("Dump database…").is_none());
+}

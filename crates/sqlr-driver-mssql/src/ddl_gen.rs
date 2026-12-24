@@ -233,7 +233,14 @@ impl MsDialect {
             ObjectDef::Table(t) => self.create_table(t)?,
             ObjectDef::View(v) => vec![self.create_view(v, false)?],
             ObjectDef::Index { table, index } => vec![self.create_index(table, index)?],
-            ObjectDef::Schema(s) => vec![format!("CREATE SCHEMA {}", self.q(&s.name))],
+            ObjectDef::Schema(s) => vec![match &s.owner {
+                Some(owner) => format!(
+                    "CREATE SCHEMA {} AUTHORIZATION {}",
+                    self.q(&s.name),
+                    self.q(owner)
+                ),
+                None => format!("CREATE SCHEMA {}", self.q(&s.name)),
+            }],
             ObjectDef::Sequence(s) => vec![self.create_sequence(s)],
             ObjectDef::Routine(r) if !r.body.trim().is_empty() => vec![self.or_alter(&r.body)],
             ObjectDef::Trigger(t) if !t.body.trim().is_empty() => vec![self.or_alter(&t.body)],

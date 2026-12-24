@@ -253,6 +253,114 @@ pub fn parse_connection_url(url: &str) -> Result<ConnectionUrl, UrlError> {
     })
 }
 
+/// A JDBC URL, as Java tools show it, in the form the drivers here take: `jdbc:` goes, the
+/// `;key=value` properties of SQL Server become parameters, and an Oracle service or SID its
+/// path. A password stays a password (`user:password@`), for [`split_url_secrets`] to take.
+/// `None` for anything else, and for a JDBC URL with no such form.
+pub fn from_jdbc_url(url: &str) -> Option<String> {
+    let url = url.trim();
+    let rest = url
+        .get(..5)
+        .filter(|p| p.eq_ignore_ascii_case("jdbc:"))
+        .map(|_| &url[5..])?;
+    let userinfo = |user: &str, password: &str| match (user, password) {
+        ("", "") => String::new(),
+        (user, "") => format!("{}@", percent_encode(user)),
+        (user, password) => format!("{}:{}@", percent_encode(user), percent_encode(password)),
+    };
+    if let Some(rest) = rest.strip_prefix("sqlserver://") {
+        let (server, properties) = rest.split_once(';').unwrap_or((rest, ""));
+        let (mut user, mut password, mut database) = ("", "", "");
+        let mut params = Vec::new();
+        for property in jdbc_properties(properties) {
+            let Some((key, value)) = property.split_once('=') else {
+                continue;
+            };
+            let value = value.trim();
+            let value = value
+                .strip_prefix('{')
+                .and_then(|v| v.strip_suffix('}'))
+                .unwrap_or(value);
+            match key.trim().to_ascii_lowercase().as_str() {
+                "user" | "username" => user = value,
+                "password" => password = value,
+                "database" | "databasename" => database = value,
+                // Without encryption the driver still encrypts the login.
+                "encrypt" => params.push(match value.to_ascii_lowercase().as_str() {
+                    "false" | "optional" => "encryption=off".to_string(),
+                    _ => "encryption=required".to_string(),
+                }),
+                "trustservercertificate" => {
+                    params.push(format!(
+                        "trust_server_certificate={}",
+                        percent_encode(value)
+                    ));
+                }
+                "applicationname" => {
+                    params.push(format!("application_name={}", percent_encode(value)));
+                }
+                _ => {}
+            }
+        }
+        let query = if params.is_empty() {
+            String::new()
+        } else {
+            format!("?{}", params.join("&"))
+        };
+        return Some(format!(
+            "sqlserver://{}{}/{}{query}",
+            userinfo(user, password),
+            server.trim_end_matches('/'),
+            percent_encode(database),
+        ));
+    }
+    if let Some(rest) = rest.strip_prefix("oracle:thin:") {
+        let (login, address) = rest.rsplit_once('@')?;
+        let (user, password) = login.split_once('/').unwrap_or((login, ""));
+        let address = address.split('?').next().unwrap_or_default();
+        let (tls, address) = match address.split_once("://") {
+            Some((protocol, address)) => (protocol.eq_ignore_ascii_case("tcps"), address),
+            None => (false, address.strip_prefix("//").unwrap_or(address)),
+        };
+        // A whole connect descriptor.
+        if address.starts_with('(') {
+            return None;
+        }
+        // `host:port/service`, or `host:port:SID`.
+        let (server, service, by) = match address.split_once('/') {
+            Some((server, service)) => (server, service, "service"),
+            None if address.matches(':').count() == 2 => {
+                let (server, sid) = address.rsplit_once(':')?;
+                (server, sid, "sid")
+            }
+            None => (address, "", "service"),
+        };
+        return Some(format!(
+            "oracle://{}{server}/{}?service_type={by}{}",
+            userinfo(user, password),
+            percent_encode(service),
+            if tls { "&tls=true" } else { "" },
+        ));
+    }
+    // `jdbc:postgresql://…` is a URL of its own.
+    let (scheme, tail) = rest.split_once(':')?;
+    (!scheme.is_empty() && tail.starts_with("//")).then(|| rest.to_string())
+}
+
+/// The `key=value` parts of a SQL Server JDBC URL; a value in braces may hold a `;`.
+fn jdbc_properties(text: &str) -> Vec<&str> {
+    let mut depth = 0usize;
+    text.split(|c| {
+        match c {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        c == ';' && depth == 0
+    })
+    .collect()
+}
+
 /// `url` with any password replaced by `***`: `user:secret@`, password-like parameters
 /// (keys compared percent-decoded), and the whole authority when it may hold a half-typed
 /// `user:password` (no `@` yet, and text after its last `:` that is not a port).
@@ -423,7 +531,9 @@ impl ConnectionUrl {
             set("port", "443");
         }
         if let Some(database) = &self.database {
+            // Oracle's place after the host is its service.
             set("database", database);
+            set("service", database);
         }
         if let Some(user) = &self.user {
             set("user", user);
@@ -505,7 +615,7 @@ pub fn connection_url(
         url.push(':');
         url.push_str(port);
     }
-    if let Some(database) = value("database") {
+    if let Some(database) = value("database").or_else(|| value("service")) {
         url.push('/');
         url.push_str(&percent_encode(database));
     }
@@ -716,6 +826,63 @@ mod tests {
         let parsed = parse_connection_url(&url).unwrap();
         assert_eq!(parsed.user.as_deref(), Some("bob@corp"));
         assert_eq!(parsed.port, Some(6543));
+    }
+
+    #[test]
+    fn jdbc_urls_become_ours() {
+        for (jdbc, ours) in [
+            (
+                "jdbc:sqlserver://db.example:1433;databaseName=shop;user=sa;password={p;w}d};\
+                 encrypt=true;trustServerCertificate=true;loginTimeout=30",
+                "sqlserver://sa:p;w}d@db.example:1433/shop?encryption=required\
+                 &trust_server_certificate=true",
+            ),
+            (
+                "jdbc:sqlserver://db;encrypt=false",
+                "sqlserver://db/?encryption=off",
+            ),
+            (
+                "jdbc:oracle:thin:@//db:1521/FREEPDB1",
+                "oracle://db:1521/FREEPDB1?service_type=service",
+            ),
+            (
+                "jdbc:oracle:thin:scott/tiger@db:1521:ORCL",
+                "oracle://scott:tiger@db:1521/ORCL?service_type=sid",
+            ),
+            (
+                "jdbc:oracle:thin:@tcps://db:2484/svc?wallet_location=/x",
+                "oracle://db:2484/svc?service_type=service&tls=true",
+            ),
+            (
+                "JDBC:postgresql://h:5432/db?user=bob",
+                "postgresql://h:5432/db?user=bob",
+            ),
+        ] {
+            assert_eq!(from_jdbc_url(jdbc).as_deref(), Some(ours), "{jdbc}");
+            let taken = split_url_secrets(ours, &secret_manifest(&["password"]));
+            let bare = taken.map_or_else(|| ours.to_string(), |(url, _)| url);
+            parse_connection_url(&bare).unwrap();
+        }
+        for other in [
+            "postgresql://h/db",
+            "jdbc:h2:mem:x",
+            "jdbc:oracle:thin:@(DESCRIPTION=(ADDRESS=(HOST=h)))",
+            "é",
+        ] {
+            assert_eq!(from_jdbc_url(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn an_oracle_url_names_its_service() {
+        let mut manifest = secret_manifest(&["password"]);
+        manifest.url_schemes = vec!["oracle".into()];
+        manifest.fields.push(field("service", FieldType::Text));
+        let mut values = BTreeMap::new();
+        parse_connection_url("oracle://h/FREEPDB1")
+            .unwrap()
+            .apply(&manifest, &mut values);
+        assert_eq!(values.get("service").map(String::as_str), Some("FREEPDB1"));
     }
 
     fn params(list: &[(&str, &str)]) -> Vec<(String, String)> {

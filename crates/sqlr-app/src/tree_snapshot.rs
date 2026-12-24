@@ -62,7 +62,9 @@ pub(crate) fn database_tools(engine: &Engine, driver: &str) -> DatabaseTools {
         .map(|m| DatabaseTools {
             dump: m.capabilities.dump,
             restore: m.capabilities.dump,
-            schema: m.capabilities.dump && m.family == Family::Relational,
+            // They read object definitions, as the object editors do: no dump program.
+            schema: m.family == sqlr_core::Family::Relational
+                && (m.editing.is_some() || m.capabilities.dump),
         })
         .unwrap_or_default()
 }

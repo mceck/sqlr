@@ -390,11 +390,21 @@ pub(crate) async fn load_object(
             name: object.name.clone(),
             options: Vec::new(),
         })),
-        ObjectKind::Schema => Ok(ObjectDef::Schema(SchemaDef {
-            name: object.name.clone(),
-            owner: None,
-            comment: None,
-        })),
+        ObjectKind::Schema => {
+            let rows = query(
+                client,
+                "SELECT p.name FROM sys.schemas s \
+                 JOIN sys.database_principals p ON p.principal_id = s.principal_id \
+                 WHERE s.name = @P1",
+                &object.name,
+            )
+            .await?;
+            Ok(ObjectDef::Schema(SchemaDef {
+                name: object.name.clone(),
+                owner: rows.first().and_then(|r| opt(r, 0)),
+                comment: None,
+            }))
+        }
         ObjectKind::Table | ObjectKind::View | ObjectKind::Index => {
             let schema = object.schema.as_deref().unwrap_or("dbo");
             let snapshot = load_schema(client, schema).await?;

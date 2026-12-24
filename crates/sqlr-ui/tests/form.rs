@@ -489,6 +489,36 @@ fn form_url_paste_fills_fields() {
         h.state_mut().state.take_other_url().as_deref(),
         Some("mysql://h/db")
     );
+    // The way Java tools write it, whatever the driver of the form.
+    let mut h = rich_harness();
+    h.state_mut().manifest.fields.push(FieldSpec {
+        secret: true,
+        ..rich_field("password", "Password", FieldType::Password, None, "Main")
+    });
+    h.run_steps(1);
+    paste_url(
+        &mut h,
+        "jdbc:postgresql://db.example/shop?user=bob&password=hush",
+    );
+    assert_eq!(h.state().state.values["host"], "db.example");
+    assert_eq!(h.state().state.values["user"], "bob");
+    assert_eq!(h.state().state.secrets["password"], "hush");
+    let mut h = rich_harness();
+    paste_url(
+        &mut h,
+        "jdbc:sqlserver://db;databaseName=shop;user=sa;password=hush",
+    );
+    assert_eq!(
+        h.state().last,
+        FormAction::OtherDriver {
+            scheme: "sqlserver".into()
+        }
+    );
+    assert!(!h.state().state.url.contains("hush"));
+    assert_eq!(
+        h.state_mut().state.take_other_url().as_deref(),
+        Some("sqlserver://sa:hush@db/shop")
+    );
     // The fake driver declares no URL schemes, so its form has no URL box.
     let h = harness("db");
     assert!(h.query_by_label("URL").is_none());

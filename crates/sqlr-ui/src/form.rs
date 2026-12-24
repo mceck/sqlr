@@ -5,7 +5,7 @@ use std::fmt;
 
 use egui::{Color32, Sense, TextEdit, vec2};
 use sqlr_core::{
-    ConnectionConfig, DriverManifest, FieldSpec, FieldType, Secrets, UrlError,
+    ConnectionConfig, DriverManifest, FieldSpec, FieldType, Secrets, UrlError, from_jdbc_url,
     parse_connection_url, redact_url, split_url_secrets,
 };
 
@@ -460,6 +460,14 @@ impl FormState {
         let mut text = self.url.trim().to_string();
         if text.is_empty() {
             return None;
+        }
+        // Only whole: while one is typed its password would not be complete.
+        if pasted
+            && !manifest.url_schemes.iter().any(|s| s == "jdbc")
+            && let Some(url) = from_jdbc_url(&text)
+        {
+            text = url;
+            self.url.clone_from(&text);
         }
         let scheme = text.split_once(':').map(|(s, _)| s.to_ascii_lowercase());
         if let Some(scheme) = scheme.filter(|s| {

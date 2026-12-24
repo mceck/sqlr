@@ -591,3 +591,30 @@ async fn routines_triggers_and_sequences_have_their_ddl() {
     let nope = object(ObjectKind::Function, Some("shop"), "nope", None);
     assert!(intro.load_object(&nope).await.is_err());
 }
+
+/// The owner typed for a new schema is given to it, and read back.
+#[tokio::test]
+async fn a_schema_is_created_for_its_owner() {
+    sqlr_testkit::skip_container_tests!();
+    let (_c, conn) = server().await;
+    let rel = conn.relational().unwrap();
+    let def = ObjectDef::Schema(sqlr_core::SchemaDef {
+        name: "stock".into(),
+        owner: Some("guest".into()),
+        comment: None,
+    });
+    let ddl = rel.dialect().ddl_gen().unwrap();
+    for sql in ddl
+        .ddl(&[sqlr_core::SchemaChange::Create(def.clone())])
+        .unwrap()
+    {
+        run(&conn, &sql).await;
+    }
+    let read = rel
+        .introspect()
+        .unwrap()
+        .load_object(&object(ObjectKind::Schema, None, "stock", None))
+        .await
+        .unwrap();
+    assert_eq!(read, def);
+}

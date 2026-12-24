@@ -188,8 +188,9 @@ fn url_into(c: &mut ConnectionConfig, raw: &str) -> Result<(), ImportError> {
                 "encrypt" => put(
                     c,
                     "encryption",
+                    // Without it the login alone is encrypted.
                     if v.eq_ignore_ascii_case("false") {
-                        "disabled"
+                        "off"
                     } else {
                         "required"
                     },

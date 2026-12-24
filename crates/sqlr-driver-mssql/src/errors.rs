@@ -32,6 +32,10 @@ pub(crate) fn map_error(error: impl Into<Error>) -> DriverError {
         Error::Tls(message) => tls_error(&message),
         // I/O and protocol errors (a reset, a broken pipe, the end of the stream after
         // `KILL`) leave the client unusable: the session must reconnect.
+        // The library says of a server that just went away how TLS should have ended.
+        Error::Io { message, .. } if message.contains("close_notify") => {
+            DriverError::new(ErrorKind::Connection, "The server closed the connection")
+        }
         Error::Io { message, .. } => DriverError::new(ErrorKind::Connection, message),
         e @ Error::Protocol(_) => DriverError::new(ErrorKind::Connection, e.to_string()),
         e => DriverError::new(ErrorKind::Other, e.to_string()),
@@ -255,6 +259,13 @@ mod tests {
         ] {
             assert_eq!(map_error(error).kind, ErrorKind::Connection);
         }
+        let gone = map_error(Error::Io {
+            kind: std::io::ErrorKind::UnexpectedEof,
+            message: "peer closed connection without sending TLS close_notify: https://docs.rs"
+                .into(),
+        });
+        assert_eq!(gone.kind, ErrorKind::Connection);
+        assert_eq!(gone.message, "The server closed the connection");
         let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
         assert_eq!(map_error(refused).message, "connection refused");
     }

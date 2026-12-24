@@ -184,6 +184,8 @@ pub struct FakeScript {
     /// Rows returned by any query; column "n" Int, values 0..rows.
     pub rows: usize,
     pub connect_error: Option<DriverError>,
+    /// How many connects succeed before `connect_error`: a server that goes away.
+    pub connects_before_error: usize,
     /// Parks the connect future until it is dropped.
     pub block_on_connect: bool,
     /// Waits before answering `connect`, so a test can act while the session is Connecting.
@@ -887,7 +889,9 @@ impl Driver for FakeDriver {
                 "password authentication failed",
             ));
         }
-        if let Some(e) = &self.shared.script.connect_error {
+        if let Some(e) = &self.shared.script.connect_error
+            && self.connects().len() > self.shared.script.connects_before_error
+        {
             return Err(e.clone());
         }
         let echo = match self.shared.script.tcp_echo {

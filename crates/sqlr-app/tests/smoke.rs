@@ -4627,6 +4627,37 @@ fn a_run_on_an_unreachable_server_offers_the_way_out() {
     wait_for_label(&mut h, "Edit connection");
 }
 
+/// The explorer connected before the server went away and has not noticed yet: the tab's own
+/// session decides what its error says.
+#[test]
+fn a_run_on_a_server_that_went_away_does_not_say_the_connection_is_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = harness_with_script(
+        &dir,
+        FakeScript {
+            connect_error: Some(DriverError::new(
+                ErrorKind::Connection,
+                "connection refused",
+            )),
+            connects_before_error: 1,
+            ..Default::default()
+        },
+    );
+    h.get_by_label("Expand fake-conn").click();
+    step_until(&mut h, "the explorer's connect", |_| {
+        driver.connects().len() == 1
+    });
+    h.run_steps(5);
+    replace_text(&mut h, "select 1");
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    wait_for_label(&mut h, "Query failed");
+    h.get_by_label("Reconnect");
+    assert!(
+        h.query_by_label("The connection is up: run the statement again")
+            .is_none()
+    );
+}
+
 #[test]
 fn a_failed_apply_stays_above_the_grid() {
     let dir = tempfile::tempdir().unwrap();

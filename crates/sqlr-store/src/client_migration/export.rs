@@ -43,17 +43,18 @@ fn jdbc_url(c: &ConnectionConfig) -> Result<String, ExportError> {
         if db.contains([';', '{', '}']) {
             return Err(ExportError::SqlServerJdbc);
         }
-        let encryption = if val(c, "encryption") == "disabled" {
-            "false"
-        } else {
-            "true"
-        };
+        let encryption = encrypts(c);
         return Ok(format!(
             "jdbc:sqlserver://{authority};databaseName={db};encrypt={encryption};trustServerCertificate={}",
             val(c, "trust_server_certificate") == "true"
         ));
     }
     Ok(format!("jdbc:{u}"))
+}
+
+/// Whether a SQL Server connection encrypts more than its login.
+fn encrypts(c: &ConnectionConfig) -> bool {
+    !matches!(val(c, "encryption"), "off" | "not_supported")
 }
 
 fn connection_url(c: &ConnectionConfig, tableplus: bool) -> Result<String, ExportError> {
@@ -251,7 +252,7 @@ fn encode_inner(
                     );
                 }
                 if c.driver == "sqlserver" {
-                    properties.insert("encrypt".into(), json!(val(c, "encryption") != "disabled"));
+                    properties.insert("encrypt".into(), json!(encrypts(c)));
                     properties.insert(
                         "trustServerCertificate".into(),
                         json!(val(c, "trust_server_certificate") == "true"),

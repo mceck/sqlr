@@ -249,6 +249,14 @@ fn datagrip_export_uses_native_jdbc_syntax_without_userinfo() {
     );
     let b = decode(ClientFormat::Datagrip, doc.contents.as_bytes()).unwrap();
     assert_eq!(b.connections[0].values["database"], "sales");
+    assert_eq!(b.connections[0].values["encryption"], "required");
+    // Only the login is encrypted: a choice of the connection form, both ways.
+    let mut plain = b.connections[0].clone();
+    plain.values.insert("encryption".into(), "off".into());
+    let doc = encode(ClientFormat::Datagrip, &[plain]).unwrap();
+    assert!(doc.contents.contains("encrypt=false"));
+    let b = decode(ClientFormat::Datagrip, doc.contents.as_bytes()).unwrap();
+    assert_eq!(b.connections[0].values["encryption"], "off");
 }
 
 #[test]

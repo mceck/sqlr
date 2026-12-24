@@ -20,7 +20,7 @@ use sqlr_ui::{
 
 use super::DocCommand;
 use crate::messages::messages_view;
-use crate::tabs::{Failure, TabCommand, failure_ui};
+use crate::tabs::{ErrorLink, Failure, TabCommand, failure_ui};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum DocView {
@@ -411,6 +411,8 @@ pub(crate) struct DocCx<'a> {
     /// Saved connections, for the names the error details carry.
     pub connections: &'a [ConnectionConfig],
     pub conn: &'a str,
+    /// How the connection is doing, read before any result is.
+    pub link: ErrorLink,
     pub database: Option<&'a str>,
     /// Whether failed statements are copied with their details.
     pub include_sql: bool,
@@ -912,18 +914,13 @@ fn failed_ui(
         error,
         at,
         conn: Some(&conn),
+        link: cx.link,
         database: cx.database,
         text,
         elapsed_ms: elapsed.as_millis() as u64,
     };
-    if failure_ui(
-        ui,
-        &failure,
-        cx.engine,
-        cx.connections,
-        cx.include_sql,
-        cx.commands,
-    ) && let Some((line, column)) = at
+    if failure_ui(ui, &failure, cx.connections, cx.include_sql, cx.commands)
+        && let Some((line, column)) = at
     {
         after.push(After::GoTo(line, column));
     }
