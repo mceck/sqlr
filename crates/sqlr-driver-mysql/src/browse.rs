@@ -16,7 +16,15 @@ pub(crate) const SYSTEM_FOLDER: &str = "\u{0}system";
 
 const SYSTEM_SCHEMAS: [&str; 4] = ["information_schema", "mysql", "performance_schema", "sys"];
 
-const FOLDERS: [&str; 5] = ["tables", "views", "functions", "procedures", "triggers"];
+/// A database's folders. Only MariaDB has sequences.
+const FOLDERS: [&str; 6] = [
+    "tables",
+    "views",
+    "functions",
+    "procedures",
+    "triggers",
+    "sequences",
+];
 
 fn is_system(schema: &str) -> bool {
     SYSTEM_SCHEMAS
@@ -55,23 +63,25 @@ fn unsupported(path: &NodePath) -> DriverError {
 }
 
 /// `current` is the connection's database; without `show_all` only it (and the System
-/// folder) is listed at the root.
+/// folder) is listed at the root. MariaDB also has a folder of sequences.
 pub(crate) async fn browse(
     conn: &mut Conn,
     path: &NodePath,
     current: Option<&str>,
     show_all: bool,
+    mariadb: bool,
 ) -> Result<Vec<Node>, DriverError> {
     let segs: Vec<&str> = path.segments().iter().map(String::as_str).collect();
     match segs.as_slice() {
         [] => root(conn, current, show_all).await,
         [SYSTEM_FOLDER] => system(conn).await,
-        [_] => Ok(folders(path, &FOLDERS)),
+        [_] => Ok(folders(path, &FOLDERS[..if mariadb { 6 } else { 5 }])),
         [db, "tables"] => tables(conn, path, db).await,
         [db, "views"] => views(conn, path, db).await,
         [db, "functions"] => routines(conn, path, db, "FUNCTION", NodeKind::Function).await,
         [db, "procedures"] => routines(conn, path, db, "PROCEDURE", NodeKind::Procedure).await,
         [db, "triggers"] => triggers(conn, path, db).await,
+        [db, "sequences"] => sequences(conn, path, db).await,
         [_, "tables", _] => Ok(folders(path, &["columns", "indexes"])),
         [db, "tables", t, "columns"] | [db, "views", t] => columns(conn, path, db, t).await,
         [db, "tables", t, "indexes"] => indexes(conn, path, db, t).await,
@@ -132,7 +142,7 @@ async fn tables(conn: &mut Conn, path: &NodePath, db: &str) -> Result<Vec<Node>,
     let rows = rows(
         conn,
         "SELECT TABLE_NAME, TABLE_ROWS FROM information_schema.TABLES \
-         WHERE TABLE_SCHEMA = ? AND TABLE_TYPE NOT IN ('VIEW', 'SYSTEM VIEW') \
+         WHERE TABLE_SCHEMA = ? AND TABLE_TYPE NOT IN ('VIEW', 'SYSTEM VIEW', 'SEQUENCE') \
          ORDER BY TABLE_NAME",
         &[db],
     )
@@ -157,6 +167,20 @@ async fn views(conn: &mut Conn, path: &NodePath, db: &str) -> Result<Vec<Node>, 
     Ok(rows
         .iter()
         .map(|r| node(path, string(r, 0), NodeKind::View, true, None))
+        .collect())
+}
+
+async fn sequences(conn: &mut Conn, path: &NodePath, db: &str) -> Result<Vec<Node>, DriverError> {
+    let rows = rows(
+        conn,
+        "SELECT TABLE_NAME FROM information_schema.TABLES \
+         WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'SEQUENCE' ORDER BY TABLE_NAME",
+        &[db],
+    )
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| node(path, string(r, 0), NodeKind::Sequence, false, None))
         .collect())
 }
 

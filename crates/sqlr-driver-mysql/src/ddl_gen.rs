@@ -4,8 +4,8 @@
 
 use sqlr_core::{
     ColumnDef, ConstraintDef, DatabaseDef, DdlGen, Dialect, DriverError, ErrorKind, FkAction,
-    IndexDef, ObjectDef, ObjectKind, ObjectRef, RoutineDef, SchemaChange, TableDef, TableRef,
-    TriggerDef, ViewDef, diff_table, natural_column_order, script,
+    IndexDef, ObjectDef, ObjectKind, ObjectRef, RoutineDef, SchemaChange, SequenceDef, TableDef,
+    TableRef, TriggerDef, ViewDef, diff_table, natural_column_order, script,
 };
 
 use crate::dialect::MyDialect;
@@ -251,6 +251,9 @@ impl MyDialect {
         if let Some(collation) = option(options, "collation") {
             out.push_str(&format!(" COLLATE={}", word(collation)?));
         }
+        if self.mariadb && option(options, "system_versioning") == Some("true") {
+            out.push_str(" WITH SYSTEM VERSIONING");
+        }
         Ok(out)
     }
 
@@ -288,6 +291,9 @@ impl MyDialect {
         );
         if let Some(comment) = &t.comment {
             create.push_str(&format!(" COMMENT={}", self.comment_literal(comment)));
+        }
+        if let Some(partitions) = option(&t.options, "partitions") {
+            create.push_str(&format!("\n{partitions}"));
         }
         if !t.partitions.is_empty() {
             return Err(unsupported("MySQL partitions are not supported"));
@@ -381,6 +387,30 @@ impl MyDialect {
         Ok(out)
     }
 
+    /// A sequence of MariaDB.
+    fn create_sequence(&self, s: &SequenceDef) -> String {
+        let mut out = format!("CREATE SEQUENCE {}", self.qualified(&s.sequence));
+        let parts = [
+            ("START WITH", s.start),
+            ("MINVALUE", s.min_value),
+            ("MAXVALUE", s.max_value),
+            ("INCREMENT BY", s.increment),
+            ("CACHE", s.cache),
+        ];
+        for (word, value) in parts {
+            if let Some(value) = value {
+                out.push_str(&format!(" {word} {value}"));
+            }
+        }
+        if s.cycle {
+            out.push_str(" CYCLE");
+        }
+        if let Some(comment) = &s.comment {
+            out.push_str(&format!(" COMMENT = {}", self.comment_literal(comment)));
+        }
+        out
+    }
+
     fn create(&self, def: &ObjectDef) -> Result<Vec<String>, DriverError> {
         Ok(match def {
             ObjectDef::Database(d) => vec![self.create_database(d)?],
@@ -389,6 +419,7 @@ impl MyDialect {
             ObjectDef::Routine(r) => vec![self.create_routine(r)?],
             ObjectDef::Trigger(t) => vec![self.create_trigger(t)?],
             ObjectDef::Index { table, index } => vec![self.create_index(table, index)?],
+            ObjectDef::Sequence(s) if self.mariadb => vec![self.create_sequence(s)],
             ObjectDef::Schema(_) | ObjectDef::Sequence(_) | ObjectDef::Role(_) => {
                 return Err(unsupported(format!(
                     "cannot create a {} here",
@@ -411,6 +442,22 @@ impl MyDialect {
     ) -> Result<Vec<String>, DriverError> {
         let mut out = Vec::new();
         for (key, value) in options {
+            if self.mariadb && key == "system_versioning" && object.kind == ObjectKind::Table {
+                let verb = if value.is_some() { "ADD" } else { "DROP" };
+                out.push(format!(
+                    "ALTER TABLE {} {verb} SYSTEM VERSIONING",
+                    self.qualified(&object.table_ref())
+                ));
+                continue;
+            }
+            if key == "partitions" && object.kind == ObjectKind::Table {
+                out.push(format!(
+                    "ALTER TABLE {} {}",
+                    self.qualified(&object.table_ref()),
+                    value.as_deref().unwrap_or("REMOVE PARTITIONING")
+                ));
+                continue;
+            }
             let value = value
                 .as_deref()
                 .ok_or_else(|| unsupported(format!("option `{key}` cannot be reset")))?;
@@ -469,6 +516,7 @@ impl MyDialect {
                 | ObjectKind::View
                 | ObjectKind::Function
                 | ObjectKind::Procedure
+                | ObjectKind::Sequence
                 | ObjectKind::Trigger => format!(
                     "DROP {} {}",
                     object.kind.keyword(),
@@ -482,7 +530,7 @@ impl MyDialect {
                 }
             }],
             SchemaChange::Rename { object, to } => vec![match object.kind {
-                ObjectKind::Table | ObjectKind::View => format!(
+                ObjectKind::Table | ObjectKind::View | ObjectKind::Sequence => format!(
                     "RENAME TABLE {} TO {}",
                     self.qualified(&object.table_ref()),
                     self.qualified(&TableRef {
@@ -546,7 +594,7 @@ impl MyDialect {
                 object,
                 column: None,
                 comment,
-            } if object.kind == ObjectKind::Table => vec![format!(
+            } if matches!(object.kind, ObjectKind::Table | ObjectKind::Sequence) => vec![format!(
                 "ALTER TABLE {} COMMENT = {}",
                 self.qualified(&object.table_ref()),
                 self.comment_literal(comment.as_deref().unwrap_or(""))

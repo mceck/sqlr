@@ -15,7 +15,8 @@ use crate::catalog::{rows, string, text};
 use crate::dialect::MyDialect;
 use crate::introspect::{
     COLUMNS_SQL, FOREIGN_KEYS_SQL, RawIndex, charset_of, column_from_row, index_expression,
-    push_fk_row, push_index_row, sort_indexes, table_ref, trigger_from_row,
+    partitions, push_fk_row, push_index_row, sequence, sort_indexes, table_ref, trigger_from_row,
+    versioning,
 };
 
 fn columns_sql() -> String {
@@ -50,7 +51,8 @@ pub(crate) async fn load_schema(
     // 1. Tables and views.
     let relations = rows(
         conn,
-        "SELECT TABLE_NAME, TABLE_TYPE, TABLE_COLLATION, TABLE_COMMENT, ENGINE \
+        "SELECT TABLE_NAME, TABLE_TYPE, TABLE_COLLATION, TABLE_COMMENT, ENGINE, \
+                CREATE_OPTIONS \
          FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME",
         &[db],
     )
@@ -136,7 +138,7 @@ pub(crate) async fn load_schema(
     for rel in &relations {
         let name = string(rel, 0);
         match string(rel, 1).as_str() {
-            "BASE TABLE" => {
+            table_type @ ("BASE TABLE" | "SYSTEM VERSIONED") => {
                 let collation = string(rel, 2);
                 let mut def = TableDef::new(table_ref(db, &name));
                 def.columns = columns
@@ -160,8 +162,14 @@ pub(crate) async fn load_schema(
                 def.options
                     .push(("charset".into(), charset_of(&collation).to_string()));
                 def.options.push(("collation".into(), collation));
+                def.options.extend(versioning(table_type));
+                def.options
+                    .extend(partitions(conn, &def.table, &string(rel, 5)).await?);
                 objects.push(ObjectDef::Table(def));
             }
+            "SEQUENCE" => objects.push(ObjectDef::Sequence(
+                sequence(conn, db, &name, text(rel, 3)).await?,
+            )),
             "VIEW" => {
                 let (query, check, security) = views.remove(&name).unwrap_or_default();
                 if query.is_empty() {

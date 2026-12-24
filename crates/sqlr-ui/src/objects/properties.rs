@@ -104,7 +104,10 @@ fn known_options(
             ui.end_row();
         }
         for (key, value) in &others {
-            caption(ui, key);
+            let words = key.replace('_', " ");
+            let first = words.chars().next().map(|c| c.to_ascii_uppercase());
+            let name: String = first.into_iter().chain(words.chars().skip(1)).collect();
+            caption(ui, &name);
             ui.label(value);
             ui.end_row();
         }

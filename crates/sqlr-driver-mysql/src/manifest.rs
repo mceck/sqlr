@@ -121,10 +121,13 @@ fn base_manifest() -> DriverManifest {
 fn editing() -> ObjectEditing {
     use ObjectKind::*;
     let creatable = vec![Database, Table, View, Index, Function, Procedure, Trigger];
+    // Only MariaDB shows sequences. It cannot be told from MySQL here, so none is created.
+    let mut drop = creatable.clone();
+    drop.push(Sequence);
     ObjectEditing {
         alter: vec![Database, Table, View, Function, Procedure],
-        drop: creatable.clone(),
-        rename: vec![Table, View, Index],
+        drop,
+        rename: vec![Table, View, Index, Sequence],
         create: creatable,
         transactional_ddl: false,
         column_types: [

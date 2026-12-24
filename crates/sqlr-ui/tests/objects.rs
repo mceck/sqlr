@@ -226,7 +226,7 @@ fn properties_offer_the_options_the_driver_declares() {
         ObjectOption::new(&[ObjectKind::View], "check", "Check option", "", &["LOCAL"]),
     ]);
     let mut def = orders(&["id"]);
-    def.options = vec![("odd".into(), "kept".into())];
+    def.options = vec![("Odd".into(), "kept".into())];
     let mut h = harness(def, editing);
     h.get_by_label("Properties").click();
     h.run_steps(2);
@@ -236,7 +236,7 @@ fn properties_offer_the_options_the_driver_declares() {
         "a view's option"
     );
     // One the driver does not declare stays, and shows.
-    h.get_by_label("odd");
+    h.get_by_label("Odd");
     h.get_by_label("kept");
     let parts = h.get(By::new().role(Role::TextInput).label("Partition by"));
     assert!(parts.accesskit_node().is_disabled());

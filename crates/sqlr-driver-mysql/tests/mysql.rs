@@ -245,10 +245,11 @@ async fn browse_tree_with_system_folder(server: Server) {
     assert!(!mysql_tables.is_empty());
 
     let folders = conn.browse(&path(&["shop"])).await.unwrap();
-    assert_eq!(
-        names(&folders),
-        ["tables", "views", "functions", "procedures", "triggers"]
-    );
+    let mut expected = vec!["tables", "views", "functions", "procedures", "triggers"];
+    if server == Server::MariaDb {
+        expected.push("sequences");
+    }
+    assert_eq!(names(&folders), expected);
     let tables = conn.browse(&path(&["shop", "tables"])).await.unwrap();
     assert_eq!(names(&tables), ["orders"]);
     assert_eq!(tables[0].kind, NodeKind::Table);

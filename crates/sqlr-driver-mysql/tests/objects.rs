@@ -42,6 +42,7 @@ suite!(
     mysql_options_engine_charset,
     functions_procedures_triggers_round_trip,
     on_update_without_default_round_trips,
+    a_partitioned_table_keeps_its_partitions,
 );
 
 struct Env {
@@ -659,4 +660,102 @@ async fn on_update_without_default_round_trips(server: Server) {
     env.run(&["DROP TABLE shop.t"]).await;
     env.run(&statements).await;
     assert_eq!(env.table("t").await, before, "{statements:#?}");
+}
+
+/// The DDL of a partitioned table says how it is partitioned.
+async fn a_partitioned_table_keeps_its_partitions(server: Server) {
+    let env = Env::new(
+        server,
+        &[
+            "CREATE DATABASE shop",
+            "CREATE TABLE shop.parts (id INT, y INT COMMENT 'PARTITION BY x') COMMENT='by year' \
+             PARTITION BY RANGE (y) (PARTITION p0 VALUES LESS THAN (2020), \
+             PARTITION p1 VALUES LESS THAN MAXVALUE)",
+        ],
+    )
+    .await;
+    let object = obj(ObjectKind::Table, "shop", "parts");
+    let before = env.table("parts").await;
+    let partitions = before.option("partitions").unwrap();
+    assert!(
+        partitions.starts_with("PARTITION BY RANGE (`y`)") && partitions.ends_with(')'),
+        "{partitions}"
+    );
+    let def = ObjectDef::Table(before.clone());
+    let snapshot = env.introspect().load_schema(None, "shop").await.unwrap();
+    assert_eq!(snapshot.objects, std::slice::from_ref(&def));
+    let drop = SchemaChange::Drop {
+        object: object.clone(),
+        cascade: false,
+    };
+    env.apply(&[drop, SchemaChange::Create(def)]).await;
+    assert_eq!(env.table("parts").await, before);
+
+    let mut plain = before.clone();
+    plain.options.retain(|(key, _)| key != "partitions");
+    env.apply(&diff_table(&before, &plain)).await;
+    assert_eq!(env.table("parts").await, plain);
+    env.apply(&diff_table(&plain, &before)).await;
+    assert_eq!(env.table("parts").await, before);
+}
+
+/// MariaDB lists a sequence and a system-versioned table among its tables: the sequence has
+/// its own folder and editor, and the table keeps its versioning.
+#[tokio::test(flavor = "multi_thread")]
+async fn mariadb_sequences_and_versioned_tables() {
+    sqlr_testkit::skip_container_tests!("MARIADB");
+    let env = Env::new(
+        Server::MariaDb,
+        &[
+            "CREATE DATABASE shop",
+            "CREATE SEQUENCE shop.numbers START WITH 5 MINVALUE 1 MAXVALUE 99 INCREMENT BY 2 \
+             CACHE 10 CYCLE COMMENT = 'it''s'",
+            "CREATE TABLE shop.history (a INT PRIMARY KEY) WITH SYSTEM VERSIONING",
+        ],
+    )
+    .await;
+    let names = |folder: &'static str| {
+        let conn = &env.conn;
+        async move {
+            let path = sqlr_core::NodePath::root().child("shop").child(folder);
+            let nodes = conn.browse(&path).await.unwrap();
+            nodes.into_iter().map(|n| n.name).collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(names("tables").await, ["history"]);
+    assert_eq!(names("sequences").await, ["numbers"]);
+
+    let sequence = obj(ObjectKind::Sequence, "shop", "numbers");
+    let history = obj(ObjectKind::Table, "shop", "history");
+    let before = [env.load(&sequence).await, env.load(&history).await];
+    let snapshot = env.introspect().load_schema(None, "shop").await.unwrap();
+    for def in &before {
+        assert!(snapshot.objects.contains(def), "{def:?}");
+    }
+    for (object, def) in [&sequence, &history].into_iter().zip(&before) {
+        let drop = SchemaChange::Drop {
+            object: object.clone(),
+            cascade: false,
+        };
+        env.apply(&[drop, SchemaChange::Create(def.clone())]).await;
+        assert_eq!(&env.load(object).await, def);
+    }
+    let ObjectDef::Table(table) = &before[1] else {
+        panic!("{before:?}")
+    };
+    assert_eq!(table.option("system_versioning"), Some("true"));
+
+    env.apply(&[
+        SchemaChange::SetComment {
+            object: sequence.clone(),
+            column: None,
+            comment: None,
+        },
+        SchemaChange::Rename {
+            object: sequence,
+            to: "counter".into(),
+        },
+    ])
+    .await;
+    assert_eq!(names("sequences").await, ["counter"]);
 }

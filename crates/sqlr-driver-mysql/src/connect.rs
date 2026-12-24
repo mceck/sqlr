@@ -397,7 +397,7 @@ impl Connection for MyConnection {
         let mut meta = self.meta.lock().await;
         let current = self.database.as_deref();
         let show_all = self.show_all_databases || current.is_none();
-        browse::browse(&mut meta, path, current, show_all).await
+        browse::browse(&mut meta, path, current, show_all, self.dialect.mariadb).await
     }
 
     fn cancel_handle(&self) -> Arc<dyn CancelHandle> {
@@ -486,6 +486,7 @@ impl RelationalConn for MyConnection {
             (NodeKind::Function, [_, "functions", _]) => ObjectKind::Function,
             (NodeKind::Procedure, [_, "procedures", _]) => ObjectKind::Procedure,
             (NodeKind::Trigger, [_, "triggers", _]) => ObjectKind::Trigger,
+            (NodeKind::Sequence, [_, "sequences", _]) => ObjectKind::Sequence,
             _ => return None,
         };
         Some(object(kind, segs[0], segs[2], None))

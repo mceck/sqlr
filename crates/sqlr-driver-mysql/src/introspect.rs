@@ -4,8 +4,8 @@
 use mysql_async::{Conn, Row};
 use sqlr_core::{
     ColumnDef, ConstraintDef, DatabaseDef, Dialect, DriverError, ErrorKind, FkAction, Identity,
-    IndexColumn, IndexDef, ObjectDef, ObjectKind, ObjectRef, RoutineDef, TableDef, TableRef,
-    TriggerDef, ViewDef,
+    IndexColumn, IndexDef, ObjectDef, ObjectKind, ObjectRef, RoutineDef, SequenceDef, TableDef,
+    TableRef, TriggerDef, ViewDef,
 };
 
 use crate::catalog::{int, rows, string, text};
@@ -50,6 +50,19 @@ pub(crate) async fn load_object(
     match object.kind {
         ObjectKind::Table => Ok(ObjectDef::Table(table(conn, db, name, mariadb).await?)),
         ObjectKind::View => view(conn, db, name).await,
+        ObjectKind::Sequence => {
+            let found = rows(
+                conn,
+                "SELECT TABLE_COMMENT FROM information_schema.TABLES \
+                 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND TABLE_TYPE = 'SEQUENCE'",
+                &[db, name],
+            )
+            .await?;
+            let row = found.first().ok_or_else(|| not_found("sequence", name))?;
+            sequence(conn, db, name, text(row, 0))
+                .await
+                .map(ObjectDef::Sequence)
+        }
         ObjectKind::Index => {
             let parent = object.parent.as_deref().ok_or_else(|| {
                 DriverError::new(ErrorKind::Other, "an index is named with its table")
@@ -407,8 +420,9 @@ pub(crate) async fn table(
 ) -> Result<TableDef, DriverError> {
     let row = rows(
         conn,
-        "SELECT ENGINE, TABLE_COLLATION, TABLE_COMMENT FROM information_schema.TABLES \
-         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND TABLE_TYPE = 'BASE TABLE'",
+        "SELECT ENGINE, TABLE_COLLATION, TABLE_COMMENT, TABLE_TYPE, CREATE_OPTIONS \
+         FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
+         AND TABLE_TYPE IN ('BASE TABLE', 'SYSTEM VERSIONED')",
         &[db, name],
     )
     .await?
@@ -430,7 +444,71 @@ pub(crate) async fn table(
     def.options
         .push(("charset".into(), charset_of(&collation).to_string()));
     def.options.push(("collation".into(), collation));
+    def.options.extend(versioning(&string(&row, 3)));
+    def.options
+        .extend(partitions(conn, &def.table, &string(&row, 4)).await?);
     Ok(def)
+}
+
+/// The option of a table that keeps the history of its rows (MariaDB), from its
+/// `TABLE_TYPE`.
+pub(crate) fn versioning(table_type: &str) -> Option<(String, String)> {
+    (table_type == "SYSTEM VERSIONED").then(|| ("system_versioning".into(), "true".into()))
+}
+
+/// How a partitioned table (its `CREATE_OPTIONS` say so) is partitioned, as the server
+/// writes it at the end of the table's statement. MySQL puts it in a version comment.
+pub(crate) async fn partitions(
+    conn: &mut Conn,
+    table: &TableRef,
+    create_options: &str,
+) -> Result<Option<(String, String)>, DriverError> {
+    if !create_options.contains("partitioned") {
+        return Ok(None);
+    }
+    let sql = format!(
+        "SHOW CREATE TABLE {}",
+        MyDialect::default().qualified(table)
+    );
+    let found = rows(conn, &sql, &[]).await?;
+    let create = found.first().map(|r| string(r, 1)).unwrap_or_default();
+    Ok(partition_clause(&create).map(|clause| ("partitions".into(), clause)))
+}
+
+fn partition_clause(create: &str) -> Option<String> {
+    // After the last line of the columns: a comment could hold the same words.
+    let options = &create[create.rfind("\n) ")?..];
+    let clause = &options[options.find("PARTITION BY")?..];
+    let clause = clause.trim_end().trim_end_matches("*/").trim_end();
+    Some(clause.to_string())
+}
+
+/// A MariaDB sequence: a one-row table that holds its settings.
+pub(crate) async fn sequence(
+    conn: &mut Conn,
+    db: &str,
+    name: &str,
+    comment: Option<String>,
+) -> Result<SequenceDef, DriverError> {
+    let sequence = table_ref(db, name);
+    let sql = format!(
+        "SELECT start_value, increment, minimum_value, maximum_value, cache_size, cycle_option \
+         FROM {}",
+        MyDialect::default().qualified(&sequence)
+    );
+    let row = rows(conn, &sql, &[]).await?.into_iter().next();
+    let row = row.ok_or_else(|| not_found("sequence", name))?;
+    Ok(SequenceDef {
+        sequence,
+        data_type: None,
+        start: int(&row, 0),
+        increment: int(&row, 1),
+        min_value: int(&row, 2),
+        max_value: int(&row, 3),
+        cache: int(&row, 4),
+        cycle: int(&row, 5) == Some(1),
+        comment: comment.filter(|c| !c.is_empty()),
+    })
 }
 
 /// Triggers of `table`, or the one named `name`, in firing order.
