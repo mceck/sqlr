@@ -108,6 +108,7 @@ Stop cancels the tab's running statement or script; the Operations panel cancels
 - A failed cancel leaves the statement running; there is nobody to report it to.
 - **Connect cancellation** drops the attempt, with any SSH tunnel or sidecar start it owned; the Session ends Failed with Cancelled.
 - **Rollback** cancels the Session's running statement first.
+- **Rows a rollback undid.** A Result read after a write of a transaction that is then rolled back (in full, to a savepoint, or because the connection was lost) may show values that never came to be. A table's rows without pending edits are read again at once, without opening a transaction; any other Result says "Rolled back" above its grid and offers **Refresh**.
 
 ### Operations and Jobs
 

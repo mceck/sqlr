@@ -2234,6 +2234,64 @@ fn a_failed_filter_leaves_the_caret_in_the_field() {
     assert!(h.query_all_by_value("booms").next().is_some());
 }
 
+/// PostgreSQL returns an updated row after the others: on a large table it would leave the
+/// page the user is on.
+#[test]
+fn a_changed_row_stays_in_place_after_apply() {
+    for (moves, sql) in [
+        (
+            true,
+            "SELECT * FROM (\nselect * from \"orders\"\n) sqlr_q ORDER BY \"id\" NULLS LAST",
+        ),
+        (false, "select * from \"orders\""),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut h, driver) = harness_with_script(
+            &dir,
+            FakeScript {
+                updates_move_rows: moves,
+                ..orders_table_script()
+            },
+        );
+        type_total(&mut h, true);
+        let before = selects(&driver);
+        h.get_by_label("Apply").click();
+        step_until(&mut h, "the rerun", |_| selects(&driver) > before);
+        let last = driver
+            .executed()
+            .into_iter()
+            .rfind(|s| s.to_lowercase().starts_with("select"));
+        assert_eq!(last.unwrap().to_lowercase(), sql.to_lowercase());
+        wait_for_label(&mut h, "No pending changes");
+    }
+}
+
+/// The grid must not go on showing a value the rollback undid.
+#[test]
+fn a_rollback_reads_the_changed_table_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = harness_with_script(&dir, orders_table_script());
+    type_total(&mut h, true);
+    h.get_by_value("Auto-commit").click();
+    h.run_steps(5);
+    h.get_by_label_contains("Manual commit").click();
+    h.run_steps(5);
+    let before = selects(&driver);
+    h.get_by_label("Apply").click();
+    step_until(&mut h, "the rerun", |_| selects(&driver) > before);
+    wait_for_label(&mut h, "No pending changes");
+    let before = selects(&driver);
+    h.get_by_label("Rollback").click();
+    step_until(&mut h, "the rows read again", |_| selects(&driver) > before);
+    h.run_steps(20);
+    assert_eq!(selects(&driver), before + 1, "once");
+    assert!(
+        is_disabled(&h, "Commit"),
+        "no transaction was opened for it"
+    );
+    assert!(h.query_by_label("Rolled back").is_none());
+}
+
 #[test]
 fn undoing_the_edit_that_failed_drops_its_error() {
     // The button gives the keyboard back to the grid.

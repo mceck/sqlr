@@ -435,7 +435,8 @@ impl SqlrApp {
                             ToastKind::Success,
                             format!("Applied {} {noun}", report.applied),
                         );
-                        self.rerun_result(tab, q);
+                        let order = self.key_order(tab, q);
+                        self.rerun_ordered(tab, q, order, false);
                     }
                     Some((row, mut e)) => {
                         if !e.message.contains(&row) {
@@ -449,6 +450,20 @@ impl SqlrApp {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Reads again the tables whose rows a rollback undid, so no grid goes on showing (and
+    /// editing) values that never came to be.
+    pub(crate) fn reread_undone(&mut self) {
+        let engine = &self.engine;
+        let undone: Vec<_> = self
+            .dock
+            .iter_all_tabs()
+            .filter_map(|(_, t)| Some((t.key, t.undone_rows(engine)?)))
+            .collect();
+        for (tab, q) in undone {
+            self.rerun_ordered(tab, q, None, true);
         }
     }
 
@@ -466,6 +481,43 @@ impl SqlrApp {
     /// Runs the result's statement again as the tab's run, keeping its server sort and
     /// filter and the grid's local ones.
     pub(crate) fn rerun_result(&mut self, tab: u64, q: QueryId) {
+        self.rerun_ordered(tab, q, None, false);
+    }
+
+    /// The row key as a server order, for the rerun after an apply: where an update moves
+    /// its row, a changed row stays where the user left it instead of going past the loaded
+    /// page. `None` unless the rows on screen came in that order without being asked to.
+    fn key_order(&mut self, tab: u64, q: QueryId) -> Option<Vec<(usize, String, bool)>> {
+        let t = tab_mut(&mut self.dock, tab)?;
+        let dialect = self.dialects.get(t.conn.as_deref()?)?;
+        if !dialect.updates_move_rows() || !matches!(t.run, Some(TabRun::Single { .. })) {
+            return None;
+        }
+        let grid = t.grids.get(&q)?;
+        if !grid.sort.is_empty() || t.server.as_ref().is_some_and(|s| !s.order.is_empty()) {
+            return None;
+        }
+        let keys = grid.edits.as_ref()?.key_columns();
+        let result = self.engine.result(q)?;
+        let result = result.read();
+        if has_order_by(&result.sql) || !in_key_order(&result.rows, keys) {
+            return None;
+        }
+        let columns = result.rows.columns();
+        keys.iter()
+            .map(|c| Some((*c, columns.get(*c)?.name.clone(), false)))
+            .collect()
+    }
+
+    /// [`Self::rerun_result`], sorted by `order` when given; `outside_tx` opens no Manual
+    /// transaction for it.
+    fn rerun_ordered(
+        &mut self,
+        tab: u64,
+        q: QueryId,
+        order: Option<Vec<(usize, String, bool)>>,
+        outside_tx: bool,
+    ) {
         let engine = &self.engine;
         let Some(t) = tab_mut(&mut self.dock, tab) else {
             return;
@@ -473,7 +525,7 @@ impl SqlrApp {
         let Some(conn) = t.conn.clone() else {
             return;
         };
-        let Some(sql) = engine.result(q).map(|r| r.read().sql.clone()) else {
+        let Some(mut sql) = engine.result(q).map(|r| r.read().sql.clone()) else {
             return;
         };
         let origin = match &t.run {
@@ -481,15 +533,32 @@ impl SqlrApp {
             _ => None,
         };
         let old = t.grids.remove(&q);
-        let server = t.server.clone();
+        let mut server = t.server.clone();
+        let sort = order
+            .as_ref()
+            .map(|o| o.iter().map(|(c, _, desc)| (*c, *desc)).collect());
+        if let Some(order) = order
+            && let Some(dialect) = self.dialects.get(&conn)
+        {
+            let view = server.get_or_insert_with(|| ServerView {
+                base: sql.clone(),
+                ..ServerView::default()
+            });
+            view.order = order;
+            sql = view.sql(&**dialect);
+        }
         let pane = t.pane;
-        let new = t.run_sql(engine, &conn, sql, origin);
+        let new = if outside_tx {
+            t.run_page(engine, &conn, sql)
+        } else {
+            t.run_sql(engine, &conn, sql, origin)
+        };
         t.server = server;
         t.pane = pane;
         if let Some(mut old) = old {
             let grid = t.grids.entry(new).or_default();
             grid.continue_from(&mut old, true);
-            grid.sort = old.sort;
+            grid.sort = sort.unwrap_or(old.sort);
             grid.where_filter = old.where_filter;
         }
     }
@@ -594,15 +663,7 @@ impl SqlrApp {
                 .filter_map(|(c, desc)| Some((*c, names.get(*c)?.clone(), *desc)))
                 .collect();
         }
-        let mut sql = view.base.clone();
-        if !view.filter.is_empty() {
-            sql = dialect.wrap_where(&sql, &view.filter);
-        }
-        if !view.order.is_empty() {
-            let order: Vec<(String, bool)> =
-                view.order.iter().map(|(_, n, d)| (n.clone(), *d)).collect();
-            sql = dialect.wrap_order(&sql, &order);
-        }
+        let sql = view.sql(&*dialect);
         t.start_rerun(engine, &conn, sql, view, typed);
     }
 
@@ -832,6 +893,39 @@ impl SqlrApp {
     }
 }
 
+/// Whether `sql` may set an order of its own (also in a subquery or a string: a wrong yes
+/// only leaves the statement as it is).
+fn has_order_by(sql: &str) -> bool {
+    let words: Vec<&str> = sql.split_whitespace().collect();
+    words
+        .windows(2)
+        .any(|w| w[0].eq_ignore_ascii_case("order") && w[1].eq_ignore_ascii_case("by"))
+}
+
+/// The first rows say in which order the server returned them.
+const ORDER_SAMPLE: usize = 10_000;
+
+/// Whether the rows came sorted by the whole-number columns `keys`. Text keys say no: the
+/// server sorts them by a collation unknown here.
+fn in_key_order(rows: &sqlr_core::RowBuffer, keys: &[usize]) -> bool {
+    let key = |row: usize| -> Option<Vec<i64>> {
+        keys.iter()
+            .map(|c| match rows.cell(row, *c) {
+                Some(sqlr_core::Cell::Int(i)) => Some(i),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut last = None;
+    !keys.is_empty()
+        && (0..rows.row_count().min(ORDER_SAMPLE)).all(|row| {
+            let next = key(row);
+            let ordered = next.is_some() && last <= next;
+            last = next;
+            ordered
+        })
+}
+
 #[cfg(test)]
 mod changeset_error_tests {
     use super::*;
@@ -907,5 +1001,43 @@ mod changeset_error_tests {
         }
         assert!(!takes_a_key(&engine, "c", &table("v")));
         assert!(!takes_a_key(&engine, "c", &table("mv")));
+    }
+}
+
+#[cfg(test)]
+mod key_order_tests {
+    use super::*;
+    use sqlr_core::{ChunkBuilder, ColumnKind, ColumnMeta, DisplayHint, RowBuffer};
+
+    #[test]
+    fn an_order_in_the_statement_is_found_on_any_line() {
+        assert!(has_order_by("select * from t\nORDER\n  by id"));
+        assert!(!has_order_by("select * from orders"));
+    }
+
+    fn rows(ids: &[Option<i64>]) -> RowBuffer {
+        let columns: std::sync::Arc<[ColumnMeta]> = vec![ColumnMeta::new(
+            "id",
+            "int8",
+            ColumnKind::Int,
+            DisplayHint::Number,
+        )]
+        .into();
+        let mut b = ChunkBuilder::new(columns.clone());
+        for id in ids {
+            let cell = id.map_or(sqlr_core::Cell::Null, sqlr_core::Cell::Int);
+            b.push_row(&[cell]).unwrap();
+        }
+        let mut rows = RowBuffer::new(columns);
+        rows.push_chunk(b.finish());
+        rows
+    }
+
+    #[test]
+    fn rows_are_in_key_order_only_when_every_key_grows() {
+        assert!(in_key_order(&rows(&[Some(1), Some(2), Some(9)]), &[0]));
+        assert!(!in_key_order(&rows(&[Some(2), Some(1)]), &[0]));
+        assert!(!in_key_order(&rows(&[Some(1), None]), &[0]));
+        assert!(!in_key_order(&rows(&[Some(1)]), &[]));
     }
 }

@@ -575,6 +575,7 @@ impl SqlrApp {
             self.notify(notice);
         }
         self.poll_applies();
+        self.reread_undone();
         self.guard_quit(ui.ctx());
         self.end_prompts(ui.ctx(), failed);
         self.auto_connect_tabs();

@@ -48,6 +48,13 @@ pub struct TxState {
     pub autocommit_off: bool,
 }
 
+/// What became of the writes of a transaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WritesEnded {
+    Kept,
+    Undone,
+}
+
 /// The savepoint the engine sets around each user statement where an error aborts the
 /// transaction.
 pub(crate) const STMT_SAVEPOINT: &str = "sqlr_stmt";
@@ -265,6 +272,27 @@ impl TxState {
                     | StatementClass::Destructive(_)
                     | StatementClass::Transaction(TxVerb::Savepoint(_))
             ),
+        }
+    }
+
+    /// What the typed statement `stmt`, which took the transaction from `before` to here,
+    /// did to what the transaction had written; `None` while that is still open.
+    pub(crate) fn ended_since(&self, before: &Self, stmt: &Stmt, ok: bool) -> Option<WritesEnded> {
+        if !before.is_open() {
+            return None;
+        }
+        match &stmt.class {
+            StatementClass::Transaction(TxVerb::Rollback | TxVerb::RollbackTo(_)) if ok => {
+                Some(WritesEnded::Undone)
+            }
+            StatementClass::Transaction(TxVerb::Commit) if ok && before.depth <= 1 => {
+                Some(if before.phase == TxPhase::Failed {
+                    WritesEnded::Undone
+                } else {
+                    WritesEnded::Kept
+                })
+            }
+            _ => (!self.is_open()).then_some(WritesEnded::Kept),
         }
     }
 
@@ -606,6 +634,15 @@ impl Shared {
             }
             _ => run_sql(&conn, &dialect_sql).await,
         };
+        let ended = match &op {
+            // PostgreSQL turns the COMMIT of an aborted transaction into a rollback.
+            TxOp::Commit if tx.phase == TxPhase::Failed => Some(WritesEnded::Undone),
+            TxOp::Commit if outcome.is_ok() => (tx.depth <= 1).then_some(WritesEnded::Kept),
+            TxOp::Commit => rules.error_aborts.then_some(WritesEnded::Undone),
+            TxOp::Rollback => Some(WritesEnded::Undone),
+            TxOp::RollbackTo(_) => outcome.is_ok().then_some(WritesEnded::Undone),
+            TxOp::Savepoint(_) | TxOp::SetReadOnly(_) => None,
+        };
         match outcome {
             Ok(()) => {
                 {
@@ -686,6 +723,9 @@ impl Shared {
                 let name = self.conn_name(&key.conn);
                 self.notice(format!("{what} failed on {name}: {}", e.message));
             }
+        }
+        if let Some(ended) = ended {
+            self.writes_ended(&key, ended);
         }
         self.repaint();
     }

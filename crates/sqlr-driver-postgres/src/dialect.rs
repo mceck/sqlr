@@ -38,6 +38,10 @@ impl Dialect for PgDialect {
         pg_syntax()
     }
 
+    fn updates_move_rows(&self) -> bool {
+        true
+    }
+
     fn default_schemas(&self) -> Vec<String> {
         vec!["public".to_string()]
     }

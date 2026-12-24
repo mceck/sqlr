@@ -148,6 +148,10 @@ pub struct StatusBarState {
 /// The widest a text segment of the left group grows before its ellipsis.
 const SEGMENT_MAX: f32 = 260.0;
 
+/// Room for the page size's combo, and for "Load all rows" or "Run again" after it.
+const FETCH_WIDTH: f32 = 140.0;
+const AGAIN_WIDTH: f32 = 105.0;
+
 /// Room for a control of about `width` points: a control that does not fit is left out
 /// rather than drawn past the bar's right group.
 fn fits(ui: &egui::Ui, width: f32) -> bool {
@@ -178,10 +182,21 @@ fn left_group(
 ) {
     // Priority: the state word, the row count, the transaction line, then the connection's
     // name. The earlier segments leave room for the more important later ones.
-    let reserve = if view.info.is_some() { 130.0 } else { 0.0 };
-    let tx_reserve = reserve
+    let reserve = if view.info.is_some() { 230.0 } else { 0.0 };
+    // Paging only means something for a result that returned rows.
+    let rows_result = view
+        .info
+        .is_some_and(|i| i.affected.is_none() && !matches!(i.status, QueryStatus::Failed(_)));
+    let again = rows_result && view.info.is_some_and(|i| i.more_available() || i.cut_short);
+    let paging = match (view.page_size, rows_result) {
+        (Some(_), true) => FETCH_WIDTH + if again { AGAIN_WIDTH } else { 0.0 },
+        _ => 0.0,
+    };
+    // The connection's name, which the toolbar has too, gives way to everything else.
+    let name_reserve = reserve
+        + paging
         + if view.transaction.is_some() {
-            140.0
+            290.0
         } else {
             0.0
         };
@@ -197,7 +212,7 @@ fn left_group(
             ui,
             &format!("· {} · {}", conn.name, conn.driver),
             None,
-            tx_reserve,
+            name_reserve,
         );
     }
     if let Some(tx) = &view.transaction
@@ -229,12 +244,8 @@ fn left_group(
         ui.separator();
         segment(ui, selection, Some(palette.text));
     }
-    // Paging only means something for a result that returned rows.
-    let rows_result = view
-        .info
-        .is_some_and(|i| i.affected.is_none() && !matches!(i.status, QueryStatus::Failed(_)));
     if let Some(page_size) = view.page_size.filter(|_| rows_result)
-        && fits(ui, 180.0)
+        && fits(ui, FETCH_WIDTH)
     {
         ui.separator();
         ComboBox::from_id_salt("fetch_page_size")
@@ -255,7 +266,7 @@ fn left_group(
                 "Rows loaded at a time; scrolling to the end loads the next page. \
                  Sorting and filtering re-run the query on the server.",
             );
-        if view.info.is_some_and(ResultInfo::more_available) {
+        if view.info.is_some_and(ResultInfo::more_available) && fits(ui, AGAIN_WIDTH) {
             let all = ui
                 .button("Load all rows")
                 .on_hover_text(format!("Only the first {page_size} rows are loaded so far"));
@@ -264,6 +275,7 @@ fn left_group(
             }
         }
         if view.info.is_some_and(|i| i.cut_short)
+            && fits(ui, AGAIN_WIDTH)
             && ui
                 .button("Run again")
                 .on_hover_text(
@@ -503,6 +515,48 @@ mod tests {
         assert_eq!(info(failed, 0, None).summary(), "Failed · 42 ms");
         assert!(info(ready(true), 1, None).more_available());
         assert!(!info(QueryStatus::Running, 1, None).more_available());
+    }
+
+    /// The left group never runs under the right one, whatever it has to say.
+    #[test]
+    fn the_paging_buttons_stop_before_the_terminal() {
+        use egui_kittest::kittest::Queryable;
+        for width in (600..1500).step_by(50) {
+            let result = ResultInfo {
+                elapsed: Duration::from_millis(1234),
+                ..info(QueryStatus::Ready { more: true }, 200, None)
+            };
+            let mut state = StatusBarState::default();
+            let mut h = egui_kittest::Harness::builder()
+                .with_size((width as f32, 40.0))
+                .build_ui(|ui| {
+                    let view = StatusView {
+                        conn: Some(ConnInfo {
+                            name: "uxtour@localhost".into(),
+                            driver: "PostgreSQL".into(),
+                            status: None,
+                        }),
+                        transaction: Some(TxLine {
+                            text: "Transaction: 2 statements · since 20:19".into(),
+                            failed: false,
+                        }),
+                        page_size: Some(200),
+                        info: Some(&result),
+                        ..StatusView::default()
+                    };
+                    status_bar(ui, &mut state, &view);
+                });
+            h.run_steps(4);
+            let terminal = h.get_by_label("Terminal").rect().left();
+            for label in ["Load all rows", "200 rows (more available)"] {
+                if let Some(node) = h.query_by_label(label) {
+                    assert!(node.rect().right() <= terminal, "{label} at {width}");
+                }
+            }
+            if width >= 1250 {
+                h.get_by_label("Load all rows");
+            }
+        }
     }
 
     #[test]

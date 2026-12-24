@@ -151,6 +151,11 @@ impl EditBuffer {
         }
     }
 
+    /// The result columns of the row key, in key order.
+    pub fn key_columns(&self) -> &[usize] {
+        &self.key_cols
+    }
+
     /// The edit buffer for a result read from `info`'s table, or why its rows cannot be
     /// edited: `computed columns`, `columns from several tables`, `no primary or unique key
     /// on <table>`, `the key of <table> is not in the result`.

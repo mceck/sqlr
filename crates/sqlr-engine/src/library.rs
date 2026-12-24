@@ -503,6 +503,7 @@ mod tests {
             elapsed: Duration::from_millis(3),
             page_size: 100,
             cut_short: false,
+            undone: false,
             messages: Vec::new(),
         };
         let e = history_entry("c".into(), 1, &r).expect("an entry");
@@ -534,6 +535,7 @@ mod tests {
                 elapsed: Duration::from_millis(1),
                 page_size: 100,
                 cut_short: false,
+                undone: false,
                 messages: Vec::new(),
             };
             assert!(history_entry("c".into(), 1, &r).is_none(), "recorded {sql}");

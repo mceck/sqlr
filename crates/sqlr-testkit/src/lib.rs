@@ -258,6 +258,8 @@ pub struct FakeScript {
     /// The dialect's `error_aborts_transaction()` (PostgreSQL-like); the dialect then also
     /// refuses PostgreSQL's statements that cannot run inside a transaction.
     pub error_aborts_transaction: bool,
+    /// The dialect's `updates_move_rows`, as on PostgreSQL.
+    pub updates_move_rows: bool,
     /// The dialect's `read_only_sql` returns `SET READ ONLY` / `SET READ WRITE`.
     pub read_only_sql: bool,
     /// The dialect's `release_savepoint_sql` returns `None` (SQL Server, Oracle): a
@@ -809,6 +811,7 @@ impl FakeDriver {
             database_is_schema: script.database_is_schema,
             ddl_commits_transaction: script.ddl_commits_transaction,
             error_aborts_transaction: script.error_aborts_transaction,
+            updates_move_rows: script.updates_move_rows,
             read_only_sql: script.read_only_sql,
             savepoints_never_released: script.savepoints_never_released,
             begin_is_plsql: script.begin_is_plsql,
@@ -1604,6 +1607,7 @@ struct FakeDialect {
     database_is_schema: bool,
     ddl_commits_transaction: bool,
     error_aborts_transaction: bool,
+    updates_move_rows: bool,
     read_only_sql: bool,
     savepoints_never_released: bool,
     begin_is_plsql: bool,
@@ -1631,6 +1635,10 @@ impl Dialect for FakeDialect {
 
     fn begin_is_plsql(&self) -> bool {
         self.begin_is_plsql
+    }
+
+    fn updates_move_rows(&self) -> bool {
+        self.updates_move_rows
     }
 
     fn read_only_sql(&self, on: bool) -> Option<String> {

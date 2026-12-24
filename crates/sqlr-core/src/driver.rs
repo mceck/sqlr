@@ -327,6 +327,11 @@ pub trait Dialect: Send + Sync {
     fn read_only_sql(&self, _on: bool) -> Option<String> {
         None
     }
+    /// An unordered read returns an updated row in another place (PostgreSQL writes a new
+    /// version of it, usually after the others).
+    fn updates_move_rows(&self) -> bool {
+        false
+    }
     /// `sql` re-run sorted by `order` (`(column, descending)`), NULLs last.
     fn wrap_order(&self, sql: &str, order: &[(String, bool)]) -> String {
         let keys: Vec<String> = order

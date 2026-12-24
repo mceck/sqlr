@@ -917,6 +917,43 @@ fn a_failed_savepoint_rollback_leaves_only_rollback() {
     wait_phase(&engine, &key, &TxPhase::Idle);
 }
 
+/// Whether the result of `sql`, run now, is later marked as read from undone writes.
+fn read(engine: &Engine, key: &SessionKey, sql: &str) -> QueryId {
+    let q = engine.execute_in(key, None, sql.into(), 10);
+    assert!(wait_until(TIMEOUT, || matches!(
+        engine.result(q).unwrap().read().status,
+        QueryStatus::Ready { .. }
+    )));
+    q
+}
+
+fn undone(engine: &Engine, q: QueryId) -> bool {
+    engine.result(q).unwrap().read().undone
+}
+
+#[test]
+fn rows_read_after_a_write_are_marked_when_it_is_rolled_back() {
+    let (engine, _, key) = setup(writes(), profile(CommitMode::Manual));
+    let before = read(&engine, &key, "select 1");
+    ok(&engine, &key, "insert into t values (1)");
+    let after = read(&engine, &key, "select 2");
+    engine.rollback(&key);
+    wait_phase(&engine, &key, &TxPhase::Idle);
+    assert!(wait_until(TIMEOUT, || undone(&engine, after)));
+    assert!(!undone(&engine, before), "read before the write");
+
+    // What a commit kept is not touched by the next rollback.
+    ok(&engine, &key, "insert into t values (1)");
+    let kept = read(&engine, &key, "select 3");
+    engine.commit(&key);
+    wait_phase(&engine, &key, &TxPhase::Idle);
+    ok(&engine, &key, "insert into t values (1)");
+    let typed = read(&engine, &key, "select 4");
+    ok(&engine, &key, "rollback");
+    assert!(wait_until(TIMEOUT, || undone(&engine, typed)));
+    assert!(!undone(&engine, kept));
+}
+
 #[test]
 fn commit_of_a_failed_transaction_reports_the_rollback() {
     let script = FakeScript {

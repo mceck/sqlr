@@ -37,6 +37,9 @@ pub struct QueryResult {
     /// over or it was closed under this result (disconnect, lost connection). The status is
     /// then `Ready { more: false }` although the query may have had more rows.
     pub cut_short: bool,
+    /// The rows were read after a write of the same transaction, which was then rolled
+    /// back (or lost with the connection): they may show values that never came to be.
+    pub undone: bool,
     /// The statement's outcome, server notices and transaction notes, oldest first.
     pub messages: Vec<RunMessage>,
     // Chunk-owned leases retain this accounting through snapshots after result close.

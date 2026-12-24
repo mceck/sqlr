@@ -33,7 +33,8 @@ use crate::store::{ProfilesState, SharedSecretStore};
 use crate::transfer::{ExportSource, ImportOptions, TransferRun, Work};
 use crate::tx::{
     CLEAN_ROLLBACK_NOTE, FAILED_COMMIT_NOTE, MessageLevel, OUTSIDE_NOTE, OUTSIDE_REFUSED,
-    READ_ONLY, RunMessage, STMT_SAVEPOINT, Stmt, TxOp, TxPhase, TxRules, TxState, run_sql,
+    READ_ONLY, RunMessage, STMT_SAVEPOINT, Stmt, TxOp, TxPhase, TxRules, TxState, WritesEnded,
+    run_sql,
 };
 
 pub type Repaint = Arc<dyn Fn() + Send + Sync>;
@@ -1680,6 +1681,8 @@ struct ResultEntry {
     settled: Arc<Notify>,
     /// A read that opens no Manual transaction ([`Engine::read_in`]).
     outside_tx: bool,
+    /// The open transaction had written when the statement ran.
+    saw_writes: bool,
     /// The query was already run again on a fresh connection after a connection error.
     retried: bool,
     /// The session was replaced under the queued query and it was moved to the new one.
@@ -2175,6 +2178,7 @@ impl Shared {
             elapsed: Duration::ZERO,
             page_size: page_size.max(1),
             cut_short: false,
+            undone: false,
             messages: Vec::new(),
         };
         {
@@ -2192,6 +2196,7 @@ impl Shared {
                     recorded: false,
                     settled: Arc::new(Notify::new()),
                     outside_tx: false,
+                    saw_writes: false,
                     retried: false,
                     rebounded: false,
                     ran_on: None,
@@ -2307,6 +2312,7 @@ impl Shared {
                 elapsed: Duration::ZERO,
                 page_size: page_size.max(1),
                 cut_short: false,
+                undone: false,
                 messages: Vec::new(),
             };
             let connected = io.is_some();
@@ -2339,6 +2345,7 @@ impl Shared {
                     recorded: false,
                     settled: settled.clone(),
                     outside_tx,
+                    saw_writes: false,
                     retried: false,
                     rebounded: false,
                     ran_on: None,
@@ -3344,9 +3351,12 @@ impl Shared {
             }
             _ => false,
         };
+        let mut ended = None;
         {
             let mut inner = self.inner.lock();
+            let mut saw_writes = false;
             if let Some(s) = inner.session(key, io) {
+                let before = s.tx.clone();
                 let note = match &outcome {
                     Ok(_) => s.tx.after_success(&stmt, rules, now_ms()),
                     Err(e) if e.kind == ErrorKind::Connection => None,
@@ -3366,12 +3376,20 @@ impl Shared {
                     ),
                 };
                 notes.extend(note);
+                ended = s.tx.ended_since(&before, &stmt, outcome.is_ok());
+                saw_writes = s.tx.is_open() && s.tx.wrote;
                 if !s.tx.is_open() {
                     s.tx_conn = None;
                 } else if s.tx_conn.is_none() {
                     s.tx_conn = Some(conn.clone());
                 }
             }
+            if let Some(entry) = inner.results.get_mut(&q) {
+                entry.saw_writes = saw_writes;
+            }
+        }
+        if let Some(ended) = ended {
+            self.writes_ended(key, ended);
         }
         // Rows are produced as they are read: `fetch_pages` takes their notices.
         if !matches!(outcome, Ok(Execution::Rows(_))) {
@@ -3984,6 +4002,7 @@ impl Shared {
             (session.tx.lost(&e.message, now_ms()), driver, database)
         };
         if lost.is_some() {
+            self.writes_ended(key, WritesEnded::Undone);
             io.mark_lost_transaction();
         }
         // An expected failure (architecture spec: Connection logs at warn), not an incident.
@@ -4003,6 +4022,26 @@ impl Shared {
         tokio::spawn(async move { this.close_stream(io, None).await });
         self.repaint();
         lost
+    }
+
+    /// What the session's transaction wrote was kept or undone: the results that were read
+    /// after those writes are marked when they show values that are gone.
+    pub(crate) fn writes_ended(&self, key: &SessionKey, ended: WritesEnded) {
+        let read: Vec<_> = {
+            let mut inner = self.inner.lock();
+            inner
+                .results
+                .values_mut()
+                .filter_map(|e| {
+                    (e.key == *key && std::mem::take(&mut e.saw_writes)).then(|| e.result.clone())
+                })
+                .collect()
+        };
+        if ended == WritesEnded::Undone {
+            for result in read {
+                result.write().undone = true;
+            }
+        }
     }
 
     pub(crate) fn add_message(&self, q: QueryId, message: RunMessage) {

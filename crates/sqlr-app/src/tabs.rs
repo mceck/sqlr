@@ -204,6 +204,22 @@ pub struct ServerView {
     pub filter: String,
 }
 
+impl ServerView {
+    /// The statement wrapped with the filter and the order.
+    pub fn sql(&self, dialect: &dyn Dialect) -> String {
+        let mut sql = self.base.clone();
+        if !self.filter.is_empty() {
+            sql = dialect.wrap_where(&sql, &self.filter);
+        }
+        if !self.order.is_empty() {
+            let order: Vec<(String, bool)> =
+                self.order.iter().map(|(_, n, d)| (n.clone(), *d)).collect();
+            sql = dialect.wrap_order(&sql, &order);
+        }
+        sql
+    }
+}
+
 /// A server-side sort or filter running while the previous Result stays on screen: it
 /// replaces the Result when it succeeds, and reports its error under the filter bar when it
 /// fails.
@@ -526,6 +542,23 @@ impl QueryTab {
         let q = engine.execute_in(&key, self.database.as_deref(), sql, self.page_size);
         self.run = Some(TabRun::Single { q, origin });
         q
+    }
+
+    /// The single result whose rows a rollback undid and that can be read again unasked: a
+    /// table's rows, with no edit pending.
+    pub fn undone_rows(&self, engine: &Engine) -> Option<QueryId> {
+        let Some(TabRun::Single { q, .. }) = self.run else {
+            return None;
+        };
+        let edits = self.grids.get(&q)?.edits.as_ref()?;
+        let applying = self.edits.get(&q).is_some_and(|e| e.applying.is_some());
+        if edits.pending() > 0 || applying || self.rerun.is_some() {
+            return None;
+        }
+        let result = engine.result(q)?;
+        let result = result.read();
+        (result.undone && self.editor.syntax().classify_script(&result.sql) == StatementClass::Read)
+            .then_some(q)
     }
 
     /// Runs a server-side sort or filter (`sql`) while the current Result stays shown.
@@ -1912,6 +1945,9 @@ fn result_view(
                 if let Some(failure) = edit.failed.as_ref().filter(|_| pending) {
                     apply_failure_strip(ui, tab, cx, q, failure);
                 }
+                if r.undone {
+                    undone_strip(ui, tab, cx, q, &r.sql);
+                }
                 let grid = tab.grids.entry(q).or_default();
                 let applying = edit.applying.is_some();
                 let view = ResultBarView {
@@ -2041,6 +2077,25 @@ fn apply_failure_strip(
     if dismiss && let Some(edit) = tab.edits.get_mut(&q) {
         edit.failed = None;
     }
+}
+
+/// Above the grid: the rows on screen come from a transaction that was rolled back.
+fn undone_strip(ui: &mut egui::Ui, tab: &QueryTab, cx: &mut ViewCx<'_>, q: QueryId, sql: &str) {
+    let p = theme::palette(ui.ctx());
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(Spacing::M);
+        icons::paint(ui, icons::WARNING, p.warning);
+        ui.label(RichText::new("Rolled back").strong().color(p.warning));
+        ui.label("These rows were read before the rollback and may show undone changes.");
+        if tab.editor.syntax().classify_script(sql) == StatementClass::Read
+            && ui
+                .button("Refresh")
+                .on_hover_text("Read the rows again")
+                .clicked()
+        {
+            cx.commands.push(TabCommand::Refresh { tab: tab.key, q });
+        }
+    });
 }
 
 /// The error with everything needed to copy a useful report.

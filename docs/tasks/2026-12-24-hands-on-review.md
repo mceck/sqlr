@@ -305,3 +305,6 @@ Ticked when fixed.
 - [x] A table could only be chosen in the object's own schema and without a filter, also among thousands; a schema without tables said "Loading tables…" for ever, and one that failed was read again on every frame.
 - [x] With Read-only switched on in the toolbar, a table editor, its Permissions and the administration tabs still changed the server: the switch was about the tab's session, the apply ran on the explorer's.
 - [x] The status bar spoke of rows and pages on every page of a table editor; the DDL page used half of its height with nothing pending.
+- [x] After Rollback the grid went on showing (and would have edited) the values that were undone.
+- [x] PostgreSQL: a row changed in a large table left the page after Apply, because the rows were read again without an order.
+- [x] The status bar's "Load all rows" was drawn over "Terminal" while a transaction was open.
