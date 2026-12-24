@@ -847,7 +847,11 @@ impl SqlrApp {
                     entered.0.remove(key);
                 } else {
                     entered.0.insert(key.clone(), value.clone());
+                    self.entered_with_edit.insert(id.clone());
                 }
+            }
+            if entered.0.is_empty() {
+                self.entered_secrets.remove(&id);
             }
         }
         let name = write.config.name.clone();

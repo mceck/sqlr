@@ -2,7 +2,7 @@
 //! and status bar.
 
 use sqlr_ui::ToastKind;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -266,6 +266,9 @@ pub struct SqlrApp {
     /// Secrets entered in the prompt, kept for the app's lifetime: of connections that do not
     /// save them, and of those whose saved ones the server refused.
     pub(crate) entered_secrets: HashMap<String, Secrets>,
+    /// Edited connections whose entered secrets came with the edit: they are for the login
+    /// it leaves, not for the one before.
+    pub(crate) entered_with_edit: HashSet<String>,
     /// The connects the user asked for that the server has not answered yet.
     pub(crate) logins: crate::login::Logins,
     /// Object editors' dialogs and explorer jobs.
@@ -336,6 +339,18 @@ pub struct SqlrApp {
     pub(crate) update_state_dirty: bool,
     /// What a running install replaces, kept for **Restart now**.
     pub(crate) update_target: Option<crate::updates::Target>,
+}
+
+/// Whether two versions of a connection send their secrets to the same server for the same
+/// user. A setting not known to be about something else counts as another login.
+fn same_login(a: &ConnectionConfig, b: &ConnectionConfig) -> bool {
+    fn login(c: &ConnectionConfig) -> impl Iterator<Item = (&String, &String)> {
+        c.values.iter().filter(|(key, value)| {
+            !value.is_empty()
+                && !matches!(key.as_str(), "database" | "show_all_databases" | "schema")
+        })
+    }
+    a.driver == b.driver && login(a).eq(login(b))
 }
 
 impl SqlrApp {
@@ -442,6 +457,7 @@ impl SqlrApp {
             client_migration: None,
             secret_prompt: None,
             entered_secrets: HashMap::new(),
+            entered_with_edit: HashSet::new(),
             logins: Default::default(),
             objects: Default::default(),
             admin: Default::default(),
@@ -1535,10 +1551,26 @@ impl SqlrApp {
         self.store.send(StoreOp::List);
     }
 
+    /// Drops the entered secrets of the connections that log in elsewhere, or as somebody
+    /// else, than `before`: they are asked for again. Any other edit keeps them.
+    fn forget_secrets_of_changed_logins(&mut self, before: &[ConnectionConfig]) {
+        for old in before {
+            let changed = self
+                .connection(&old.id)
+                .is_some_and(|new| !same_login(old, new));
+            if changed && !self.entered_with_edit.contains(&old.id) {
+                self.entered_secrets.remove(&old.id);
+            }
+        }
+    }
+
     /// Adopts the saved connections and folders as the store read them.
     pub(crate) fn apply_listing(&mut self, listing: Listing) {
         match listing.connections {
-            Ok(list) => self.connections = list,
+            Ok(list) => {
+                let before = std::mem::replace(&mut self.connections, list);
+                self.forget_secrets_of_changed_logins(&before);
+            }
             Err(e) => {
                 tracing::warn!(error = %e, "reading saved connections failed");
                 self.notify(format!("Could not read connections: {e}"));
@@ -1558,6 +1590,7 @@ impl SqlrApp {
             .filter_map(|c| Some((c.id.clone(), drivers.get(&c.driver)?.dialect_for(c)?)))
             .collect();
         for id in std::mem::take(&mut self.reconnect_on_listing) {
+            self.entered_with_edit.remove(&id);
             if self.is_live(&id) {
                 self.request_reconnect(&id);
             }
@@ -1926,8 +1959,6 @@ impl SqlrApp {
     /// Adopts a saved connection edit. A live connection reconnects at once; with open
     /// transactions, [`SqlrApp::request_reconnect`] asks first.
     pub(crate) fn connection_saved(&mut self, id: &str) {
-        // An edited connection asks for its unsaved secrets again.
-        self.entered_secrets.remove(id);
         // It reconnects with the config as saved, once the store listed it.
         self.reconnect_on_listing.push(id.to_string());
         self.reload_connections();
@@ -2457,6 +2488,49 @@ mod tests {
                 Some(SessionStatus::Connected(_))
             )
         });
+    }
+
+    /// Saves `c1` with `change` made to it, as the connection dialog does.
+    fn edit_c1(
+        app: &mut SqlrApp,
+        dir: &tempfile::TempDir,
+        change: impl FnOnce(&mut ConnectionConfig),
+    ) {
+        let mut cfg = app.connection("c1").unwrap().clone();
+        change(&mut cfg);
+        saved_repo(dir).save(&cfg, &Secrets::default()).unwrap();
+        app.connection_saved("c1");
+        wait("the listing", || {
+            app.poll_store();
+            app.connection("c1") == Some(&cfg)
+        });
+    }
+
+    #[test]
+    fn an_edit_forgets_the_entered_password_only_for_another_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app_asking_secrets(&dir, FakeScript::default());
+        settle(&mut app);
+        app.entered_secrets.insert("c1".into(), entered("pw"));
+        edit_c1(&mut app, &dir, |c| {
+            c.color = Some([1, 2, 3]);
+            c.values.insert("show_all_databases".into(), "true".into());
+        });
+        assert!(app.entered_secrets.contains_key("c1"));
+        assert!(app.connect("c1"));
+        // The password of one server is not sent to another.
+        edit_c1(&mut app, &dir, |c| {
+            c.values.insert("host".into(), "elsewhere".into());
+        });
+        assert!(!app.entered_secrets.contains_key("c1"));
+        // One that came with the edit is for the new server.
+        app.entered_with_edit.insert("c1".into());
+        app.entered_secrets.insert("c1".into(), entered("new"));
+        edit_c1(&mut app, &dir, |c| {
+            c.values.insert("host".into(), "third".into());
+        });
+        assert!(app.entered_secrets.contains_key("c1"));
+        assert!(app.entered_with_edit.is_empty());
     }
 
     #[test]

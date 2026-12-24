@@ -612,6 +612,8 @@ fn field_edit(
             let mut checked = value == "true";
             let before = checked;
             let label = form_row(ui, &caption, |ui| {
+                // As wide as its box, which would otherwise be centred past the fields' edge.
+                ui.spacing_mut().interact_size.y = ui.spacing().icon_width;
                 let check = ui.add(egui::Checkbox::without_text(&mut checked));
                 let on = checked;
                 check.widget_info(|| {

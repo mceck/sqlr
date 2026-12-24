@@ -482,11 +482,13 @@ impl ConnDialog {
     /// The new connection waiting for its save is to be connected, with these secrets if
     /// they are not kept in the vault.
     fn connect_after_save(&self) -> Option<Option<Secrets>> {
-        self.connect_after.then(|| {
-            let typed = self.form.secrets.iter().filter(|(_, v)| !v.is_empty());
-            (!self.form.save_secrets)
-                .then(|| Secrets(typed.map(|(k, v)| (k.clone(), v.clone())).collect()))
-        })
+        self.connect_after
+            .then(|| (!self.form.save_secrets).then(|| self.typed_secrets()))
+    }
+
+    fn typed_secrets(&self) -> Secrets {
+        let typed = self.form.secrets.iter().filter(|(_, v)| !v.is_empty());
+        Secrets(typed.map(|(k, v)| (k.clone(), v.clone())).collect())
     }
 
     /// The form or a draft of the list differs from what is saved.
@@ -1554,6 +1556,12 @@ impl SqlrApp {
                     let connect = dialog.connect_after_save();
                     if !editing || connect.is_some() {
                         saved = Some(connect);
+                    }
+                    let typed = dialog.typed_secrets();
+                    if editing && !dialog.form.save_secrets && !typed.0.is_empty() {
+                        // For the reconnect, which would ask for them.
+                        self.entered_secrets.insert(id.to_string(), typed);
+                        self.entered_with_edit.insert(id.to_string());
                     }
                     // The drafts of other connections are not lost with the dialog.
                     if dialog.next_unsaved_draft() {

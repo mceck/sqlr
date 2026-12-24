@@ -349,6 +349,18 @@ fn rich_harness() -> Harness<'static, App> {
     h
 }
 
+/// The box of a yes or no starts where the fields above and below it do.
+#[test]
+fn a_checkbox_lines_up_with_the_fields() {
+    use egui::accesskit::Role;
+    let mut h = rich_harness();
+    h.get_by_label("SSH").click();
+    h.run_steps(2);
+    let check = h.get_by_role_and_label(Role::CheckBox, "Use SSH tunnel");
+    let width = check.rect().width();
+    assert!(width <= 16.0, "the box is centred in {width} points");
+}
+
 #[test]
 fn form_groups_as_tabs() {
     let mut h = rich_harness();
