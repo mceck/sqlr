@@ -306,6 +306,8 @@ fn hands_on() {
         .with_step_dt(0.016)
         .build_ui_state(|ui, app: &mut SqlrApp| app.ui(ui), app(&profile));
     sqlr_ui::theme::install_fonts(&h.ctx, &[]);
+    // The app installed them in the context it was built with, not in this one.
+    egui_extras::install_image_loaders(&h.ctx);
     let mut idle = String::new();
     loop {
         frames(&mut h, 30, &mut idle);

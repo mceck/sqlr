@@ -65,20 +65,37 @@ pub fn value_panel(ui: &mut egui::Ui, value: Option<(&ColumnMeta, Cell<'_>)>) {
         panel_text(meta, cell, per_line)
     });
     let image = match cell {
-        Cell::Bytes(bytes) => image_format(bytes).map(|ext| image_uri(ui.ctx(), key, ext, bytes)),
+        Cell::Bytes(bytes) => {
+            image_format(bytes).map(|ext| (ext, image_uri(ui.ctx(), key, ext, bytes)))
+        }
         _ => None,
     };
     egui::ScrollArea::vertical()
         .id_salt("value_panel_scroll")
         .auto_shrink(false)
         .show(ui, |ui| {
-            if let Some(uri) = image {
-                ui.add(
-                    egui::Image::new(uri)
-                        .max_width(ui.available_width())
-                        .max_height(320.0)
-                        .fit_to_original_size(1.0),
-                );
+            if let Some((ext, uri)) = image {
+                let image = egui::Image::new(uri)
+                    .max_width(ui.available_width())
+                    .max_height(320.0)
+                    .fit_to_original_size(1.0);
+                // A damaged image would be a red triangle and nothing else.
+                match image.load_for_size(ui.ctx(), ui.available_size()) {
+                    Ok(_) => {
+                        ui.add(image);
+                    }
+                    Err(_) => {
+                        let ext = if ext == "webp" {
+                            "WebP".into()
+                        } else {
+                            ext.to_uppercase()
+                        };
+                        theme::hint(
+                            ui,
+                            &format!("These bytes look like a {ext} image, but it cannot be shown"),
+                        );
+                    }
+                }
                 ui.separator();
             }
             // `&str` as `TextBuffer` is read-only but still selectable.
@@ -721,5 +738,19 @@ mod tests {
             "[1, 2"
         );
         assert_eq!(panel_text(&m, Cell::Null, 16), "NULL");
+    }
+
+    /// Here no image loader is installed; a damaged image fails the same way in the app.
+    #[test]
+    fn an_image_that_cannot_be_shown_says_so() {
+        let meta = ColumnMeta::new("img", "bytea", ColumnKind::Bytes, DisplayHint::Plain);
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(400.0, 300.0))
+            .build_ui(move |ui| {
+                value_panel(ui, Some((&meta, Cell::Bytes(b"\x89PNG\r\n\x1a\nrest"))));
+            });
+        h.run_steps(3);
+        use egui_kittest::kittest::Queryable;
+        h.get_by_label("These bytes look like a PNG image, but it cannot be shown");
     }
 }

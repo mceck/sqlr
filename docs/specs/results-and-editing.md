@@ -8,7 +8,7 @@ Results are what a run leaves behind: the panes below an Editor tab, the grid th
 - A **Result grid** is the virtualized table widget that shows a Result's rows and columns.
 - A **Changeset** is the pending edits to a Result's data: modified cells, inserted rows and deleted rows, until they are applied or discarded.
 - A **row key** is the primary key, or a unique key over `NOT NULL` columns, that identifies a row for editing. A Result without one is read-only.
-- A **Value panel** is the side panel that shows and edits the selected cell, document or key value in full. An object or array of JSON kept in a text column is shown formatted, like a JSON column's.
+- A **Value panel** is the side panel that shows and edits the selected cell, document or key value in full. An object or array of JSON kept in a text column is shown formatted, like a JSON column's. Bytes that start like a PNG, JPEG, GIF or WebP image are shown as the image above their hex dump, and a damaged one says that it cannot be shown.
 - **Table**, **Tree** and **JSON** are the three views of a document Result. Table shows the documents flattened into rows; Tree shows each document as an expandable value tree; JSON shows one document as relaxed Extended JSON, optionally editable.
 - A **Key browser** is the Redis view that lists keys grouped by prefix with their types and TTLs.
 - A **Key value view** shows one Redis key's type, size, TTL and value, per type, with editing.
