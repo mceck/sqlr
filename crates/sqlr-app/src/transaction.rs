@@ -52,6 +52,19 @@ pub(crate) struct PendingEnd {
 }
 
 impl EndTarget {
+    /// Why the transaction has to end now.
+    fn reason(&self) -> &'static str {
+        match self {
+            Self::CloseTab(_) => "Closing the tab ends it",
+            Self::Disconnect(_) => "Disconnecting ends it",
+            Self::Reconnect(_) => "The connection has to reconnect, which ends it",
+            Self::Quit => "Quitting ends it",
+            Self::SwitchConnection { .. } => "Moving the tab to another connection ends it",
+            Self::AutoCommit(_) => "Commit or roll back to go on",
+            Self::Idle(_) => "It keeps its locks on the server until it ends",
+        }
+    }
+
     /// Whether the target forces through when its transactions do not end in time.
     fn force_on_timeout(&self) -> bool {
         matches!(self, Self::Disconnect(_) | Self::Reconnect(_))
@@ -794,7 +807,7 @@ impl SqlrApp {
         };
         let response =
             theme::Dialog::new("end_transactions", theme::icons::COMMIT, "Open transaction")
-                .subtitle("Commit or roll back before continuing")
+                .subtitle(pending.target.reason())
                 .width(480.0)
                 .show(ctx, |d| {
                     d.body(|ui| {

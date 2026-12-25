@@ -1022,8 +1022,7 @@ impl egui_dock::TabViewer for Viewer<'_> {
         Id::new(("query_tab", tab.key))
     }
 
-    /// A stripe in the profile's color (when it has one), a database icon in the connection's
-    /// color, then the title (underlined in the accent on the active tab; the tab's text
+    /// A database icon in the connection's color, or else its profile's, then the title (underlined in the accent on the active tab; the tab's text
     /// color applies to it).
     fn title(&mut self, tab: &mut QueryTab) -> WidgetText {
         let p = self.palette;
@@ -1033,8 +1032,9 @@ impl egui_dock::TabViewer for Viewer<'_> {
             .and_then(|id| self.connections.iter().find(|c| &c.id == id));
         let tint = tab.conn.as_ref().and_then(|id| self.tints.get(id)).copied();
         let icon_color = match conn {
-            Some(c) => tint
-                .or(c.color)
+            Some(c) => c
+                .color
+                .or(tint)
                 .map_or(p.icon_table, |[r, g, b]| Color32::from_rgb(r, g, b)),
             None => p.text_disabled,
         };
@@ -1081,13 +1081,6 @@ impl egui_dock::TabViewer for Viewer<'_> {
             },
         };
         let mut job = LayoutJob::default();
-        if let Some([r, g, b]) = tint {
-            job.append(
-                "▍",
-                0.0,
-                TextFormat::simple(font.clone(), Color32::from_rgb(r, g, b)),
-            );
-        }
         job.append(
             icon,
             0.0,
@@ -1125,6 +1118,19 @@ impl egui_dock::TabViewer for Viewer<'_> {
                 format!("Tab: {}{pending}", tab.title),
             )
         });
+        // The color of the profile, on tabs whose icon has one of its own too.
+        if let Some([r, g, b]) = tab.conn.as_ref().and_then(|id| self.tints.get(id)) {
+            let rect = response.rect;
+            let stripe = egui::Rect::from_center_size(
+                egui::pos2(rect.left() + 4.0, rect.center().y),
+                egui::vec2(3.0, 14.0),
+            );
+            response
+                .ctx
+                .layer_painter(response.layer_id)
+                .with_clip_rect(response.interact_rect)
+                .rect_filled(stripe, 1.5, Color32::from_rgb(*r, *g, *b));
+        }
         if active {
             let rect = response.rect;
             self.title_rects.insert(tab.key, rect);

@@ -124,4 +124,48 @@ mod tests {
             assert_eq!(&bytes[..4], &[0, 1, 0, 0], "a TrueType sfnt header");
         }
     }
+
+    /// A character no bundled font has is drawn as an empty box.
+    #[test]
+    fn every_symbol_of_the_interface_is_in_the_bundled_fonts() {
+        fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    sources(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut files = Vec::new();
+        for name in ["sqlr-ui", "sqlr-app", "sqlr-terminal"] {
+            sources(&crates.join(name).join("src"), &mut files);
+        }
+        let ctx = egui::Context::default();
+        install_fonts(&ctx, &[]);
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(Default::default(), |_| {});
+            out.textures_delta.clear();
+        }
+        let font = egui::FontId::proportional(13.0);
+        let mut missing = std::collections::BTreeSet::new();
+        // Its table of line-break rules is never drawn.
+        files.retain(|f| !f.ends_with("editor/wrap.rs"));
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            // The unit tests at the end write what they like.
+            let code = text.split("#[cfg(test)]\nmod ").next().unwrap_or_default();
+            for (n, line) in code.lines().enumerate() {
+                let line = line.split("//").next().unwrap_or_default();
+                for c in line.chars().filter(|c| !c.is_ascii()) {
+                    if !ctx.fonts_mut(|f| f.has_glyph(&font, c)) {
+                        missing.insert(format!("{c:?} {}:{}", file.display(), n + 1));
+                    }
+                }
+            }
+        }
+        assert!(missing.is_empty(), "{missing:#?}");
+    }
 }
