@@ -11,7 +11,7 @@ use crate::chunk::{Cell, ColumnKind, ColumnMeta, DisplayHint, hex_bytes};
 use crate::driver::Dialect;
 use crate::formats::DataFormats;
 use crate::read::ReadError;
-use crate::table::{TableColumn, TableInfo};
+use crate::table::{TableColumn, TableInfo, TableRef};
 use crate::value::Value;
 
 /// Settings of the CSV and TSV text format.
@@ -74,9 +74,10 @@ pub enum TextFormat {
     Json,
     /// One object per line.
     JsonLines,
-    /// One `INSERT` per row into `table` (quoted as one identifier).
+    /// One `INSERT` per row into `table`.
     SqlInsert {
-        /// The target table name.
+        /// The target table name: one identifier, or `schema.table` when `source` has a
+        /// schema (see [`insert_target`]).
         table: String,
         /// The table the rows were read from, when it is known. While `table` still names it,
         /// the columns the server fills by itself are written so that the script runs.
@@ -244,14 +245,34 @@ impl InsertShape {
             Some(d) => d.quote_ident(ident),
             None => quote_ansi(ident),
         };
-        let target = quote(table);
+        let own = source.filter(|info| names_insert_target(table, &info.table));
+        let target = match source.map(|info| &info.table) {
+            Some(t) if table == t.name => quote(table),
+            Some(t) if own.is_some() => match dialect {
+                Some(d) => d.qualified(&TableRef {
+                    database: None,
+                    ..t.clone()
+                }),
+                None => format!(
+                    "{}.{}",
+                    quote(t.schema.as_deref().unwrap_or_default()),
+                    quote(&t.name)
+                ),
+            },
+            // Written as the own name is: another schema's table.
+            Some(t) if t.schema.is_some() => match table.split_once('.') {
+                Some((schema, name)) => format!("{}.{}", quote(schema), quote(name)),
+                None => quote(table),
+            },
+            _ => quote(table),
+        };
         // The column of the table written to that each result column was read from.
         let read_from: Vec<Option<&TableColumn>> = columns
             .iter()
             .map(|c| {
-                let info = source.filter(|info| info.table.name == table)?;
+                let info = own?;
                 let origin = c.origin.as_ref()?;
-                (origin.table.name == table)
+                (origin.table.name == info.table.name)
                     .then(|| info.column(&origin.column))
                     .flatten()
             })
@@ -292,6 +313,19 @@ impl InsertShape {
             around: around.unwrap_or_default(),
         }
     }
+}
+
+/// `table` as an `INSERT` export names it: with its schema, as people write it.
+pub fn insert_target(table: &TableRef) -> String {
+    match &table.schema {
+        Some(schema) => format!("{schema}.{}", table.name),
+        None => table.name.clone(),
+    }
+}
+
+/// Whether `text` names `table`, with its schema or alone.
+pub fn names_insert_target(text: &str, table: &TableRef) -> bool {
+    text == table.name || text == insert_target(table)
 }
 
 /// The columns of `columns`, read from `source`, that an `INSERT` into it leaves out.
@@ -921,6 +955,16 @@ mod tests {
             script("orders", &columns[1..], Some(&Numbers)),
             "INSERT INTO \"orders\" (\"qty\") VALUES (1);\n",
             "no identity in the rows, nothing around them"
+        );
+        // The table as the export names it, with its schema.
+        assert_eq!(insert_target(&info.table), "s.orders");
+        assert_eq!(
+            script("s.orders", &columns, Some(&Overrides)),
+            "INSERT INTO \"s\".\"orders\" (\"id\", \"qty\") OVERRIDING VALUES (1, 2);\n"
+        );
+        assert_eq!(
+            script("other.archive", &columns[1..2], None),
+            "INSERT INTO \"other\".\"archive\" (\"n\") VALUES (1);\n"
         );
         // Another table is not known to compute anything, and gets the names as shown.
         assert_eq!(

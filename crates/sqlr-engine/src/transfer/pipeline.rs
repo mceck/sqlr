@@ -333,7 +333,9 @@ impl Shared {
             },
         ) = (&source, &mut target)
         {
-            *info = self.described(conn, table).await.map(Box::new);
+            let described = self.described(conn, table).await;
+            let known = described.unwrap_or_else(|| sqlr_core::TableInfo::unknown(table.clone()));
+            *info = Some(Box::new(known));
         }
         let records = match self
             .open_source(job, &source, target.conn(), docs_wanted, &options)

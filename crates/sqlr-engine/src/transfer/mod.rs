@@ -22,6 +22,7 @@ mod xlsx;
 
 pub(crate) use write_table::create_ddl;
 
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,7 +30,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use sqlr_core::{
     Cell, ColumnKind, ColumnMeta, Connection, Dialect, DisplayHint, DriverError, Encoder,
     ErrorKind, Execution, RowStream, StatementClass, TableInfo, TableRef, TextFormat, Transform,
-    Value, read_rows,
+    Value, read_ragged_rows,
 };
 
 use sqlr_core::ColumnMapping;
@@ -878,6 +879,54 @@ impl Shared {
                 }
             };
         }
+        // Many rows in one statement: a trip to the server for each group instead of each row.
+        // A refused group is undone, then written row by row to name the bad ones.
+        let mut group = match dialect.many_rows_params() {
+            Some(params) if dialect.has_savepoints() => {
+                (params / columns.len()).clamp(1, GROUP_ROWS)
+            }
+            _ => 1,
+        };
+        if group > 1
+            && let Some((sql, params)) = dialect.undoes_statements_sql(local)
+            && !returns_a_row(rel, &sql, &params).await
+        {
+            group = 1;
+        }
+        let tuples = |rows: usize| {
+            (0..rows)
+                .map(|row| {
+                    let first = row * columns.len() + 1;
+                    let row: Vec<String> = (first..first + columns.len())
+                        .map(|i| dialect.placeholder(i))
+                        .collect();
+                    format!("({})", row.join(", "))
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let update: Vec<String> = columns
+            .iter()
+            .filter(|c| {
+                options
+                    .upsert_key
+                    .iter()
+                    .flatten()
+                    .all(|k| !k.eq_ignore_ascii_case(&c.name))
+            })
+            .map(|c| c.name.clone())
+            .collect();
+        let insert_many = |rows: usize| {
+            let insert = format!(
+                "INSERT INTO {table} ({}){clause} VALUES {}",
+                names.join(", "),
+                tuples(rows)
+            );
+            match &options.upsert_key {
+                Some(key) => dialect.upsert_sql(&insert, key, &update),
+                None => Some(insert),
+            }
+        };
         let toggle = if options.disable_constraints {
             match dialect.constraints_toggle_sql() {
                 Some(toggle) => Some(toggle),
@@ -929,6 +978,8 @@ impl Shared {
             table: &table,
             columns: &columns,
             insert: &insert,
+            group,
+            insert_many: &insert_many,
             options,
             source: source_columns,
             kind,
@@ -1033,6 +1084,22 @@ impl Shared {
             Err(e) => JobOutcome::Failed(DriverError::new(ErrorKind::Other, e.to_string())),
         }
     }
+}
+
+/// The most rows of one `INSERT`: more save little, and are written again when one is bad.
+const GROUP_ROWS: usize = 100;
+/// The most bytes of one `INSERT`, unless one row alone holds more: a server closes the
+/// connection on a statement over its limit.
+const GROUP_BYTES: usize = 1024 * 1024;
+
+/// Whether `sql` returns a row; not when it fails.
+async fn returns_a_row(rel: &dyn sqlr_core::RelationalConn, sql: &str, params: &[Value]) -> bool {
+    let Ok(Execution::Rows(mut rows)) = rel.execute_with(sql, params).await else {
+        return false;
+    };
+    let chunk = rows.next_chunk(1).await;
+    let _ = rows.close().await;
+    matches!(chunk, Ok(Some(chunk)) if !chunk.is_empty())
 }
 
 /// Moves the server's own counter of `column` past the numbers the load wrote, so that the
@@ -1165,7 +1232,12 @@ struct Load<'a> {
     conn: &'a Arc<dyn Connection>,
     table: &'a str,
     columns: &'a [MappedColumn],
+    /// Inserts one row.
     insert: &'a str,
+    /// The most rows of one statement.
+    group: usize,
+    /// Inserts this many rows.
+    insert_many: &'a (dyn Fn(usize) -> Option<String> + Sync),
     options: &'a ImportOptions,
     source: Option<&'a [ColumnMeta]>,
     kind: RowKind,
@@ -1201,32 +1273,22 @@ impl Load<'_> {
         rejects: &mut Option<RejectedFile>,
     ) -> JobOutcome {
         let Self {
-            shared,
             job,
-            key,
-            io,
             conn,
             table,
-            columns,
-            insert,
             options,
-            kind,
             ..
         } = *self;
         let Some(rel) = conn.relational() else {
             return JobOutcome::Failed(not_connected());
         };
-        let dialect = rel.dialect();
-        let savepoint = dialect.savepoint_sql("sqlr_row");
-        let rollback_to = dialect.rollback_to_sql("sqlr_row");
-        let release = dialect.release_savepoint_sql("sqlr_row");
-        let begin = dialect.begin_sql();
+        let begin = rel.dialect().begin_sql();
         job.set_cancel(Some(conn.cancel_handle()));
 
         let mut session = ImportTx {
-            shared,
-            key,
-            io,
+            shared: self.shared,
+            key: self.key,
+            io: self.io,
             conn,
         };
         if let Err(e) = session.run(begin).await {
@@ -1239,182 +1301,86 @@ impl Load<'_> {
             return cancelled_or(job, e);
         }
         let mut read = 0u64;
-        let mut written = 0u64;
-        let mut committed = 0u64;
-        let mut in_batch = 0usize;
-        let mut rejected: Vec<(u64, String)> = Vec::new();
-        let mut rejected_count = 0u64;
+        let mut tally = Tally::default();
+        let mut waiting: Vec<WaitingRow> = Vec::new();
+        let mut waiting_bytes = 0;
         // The engine reads and writes at most 10,000 rows per batch; committing must not
         // wait for more than the dialog asked for or than one batch holds.
         let batch = options.batch.clamp(1, 10_000);
-        let kept_note = |committed: u64| {
-            if committed > 0 {
-                format!(
-                    "; {} committed by earlier batches stay",
-                    sqlr_core::counted(committed, "row")
-                )
-            } else {
-                "; nothing was imported".to_string()
-            }
-        };
         // Rows arrive in batches while the source is read (a file on a blocking thread).
         while let Some(chunk) = reader.recv().await {
             let rows = match chunk {
                 Ok(rows) => rows,
+                Err(TransferFileError::LongRow {
+                    line,
+                    row,
+                    expected,
+                }) if options.skip_bad_rows => {
+                    read += 1;
+                    waiting_bytes = 0;
+                    let written = std::mem::take(&mut waiting);
+                    let mut step = self.write(&mut session, written, &mut tally, rejects).await;
+                    if step.is_continue() {
+                        let reason = format!("{} fields, expected {expected}", row.len());
+                        step = self
+                            .refuse(&mut session, line, &row, reason, &mut tally, rejects)
+                            .await;
+                    }
+                    if let ControlFlow::Break(outcome) = step {
+                        return *outcome;
+                    }
+                    continue;
+                }
                 Err(e) => {
                     session.rollback().await;
                     return JobOutcome::Failed(DriverError::new(
                         ErrorKind::Other,
-                        format!("{e}{}", kept_note(committed)),
+                        format!("{e}{}", tally.kept_note()),
                     ));
                 }
             };
             for (line, row) in rows {
                 read += 1;
                 if job.is_cancelled() {
-                    session.rollback().await;
-                    if committed > 0 {
-                        job.log(format!(
-                            "{} committed by earlier batches stay",
-                            sqlr_core::counted(committed, "row")
-                        ));
-                    }
-                    return JobOutcome::Cancelled;
+                    return self.cancelled(&mut session, &tally).await;
                 }
-                let params: Result<Vec<Value>, ConvertError> = columns
-                    .iter()
-                    .map(|c| {
-                        let mut value = row.get(c.src).cloned().unwrap_or(Value::Null);
-                        if let Some(transform) = &c.transform {
-                            value = apply_transform(value, transform);
-                        }
-                        if c.target == Target::Json && kind.has_json_strings() {
-                            value = json_string(value);
-                        }
-                        if let (Some(ty), Value::Text(text)) = (&c.array, &value)
-                            && let Some(json) = sqlr_core::transfer::array_as_json(ty, text)
-                        {
-                            value = Value::Text(json);
-                        }
-                        convert(&c.name, value, c.target)
-                    })
-                    .collect();
-                let failure = match params {
-                    Err(reason) => Some(reason.to_string()),
+                match self.values_of(&row) {
                     Ok(params) => {
-                        let protected = options.skip_bad_rows && dialect.has_savepoints();
-                        if protected && let Err(e) = session.run(&savepoint).await {
-                            session.rollback().await;
-                            return cancelled_or(job, e);
-                        }
-                        match session.insert(insert, &params).await {
-                            Ok(()) => {
-                                // A server without RELEASE keeps the savepoint until the
-                                // transaction ends: nothing to run.
-                                let released = if protected {
-                                    match &release {
-                                        Some(release) => session.run(release).await,
-                                        None => Ok(()),
-                                    }
-                                } else {
-                                    Ok(())
-                                };
-                                if let Err(e) = released {
-                                    session.rollback().await;
-                                    return cancelled_or(job, e);
-                                }
-                                None
-                            }
-                            Err(e) if e.kind == ErrorKind::Connection || job.is_cancelled() => {
-                                session.rollback().await;
-                                if committed > 0 && job.is_cancelled() {
-                                    job.log(format!(
-                                        "{} committed by earlier batches stay",
-                                        sqlr_core::counted(committed, "row")
-                                    ));
-                                }
-                                return cancelled_or(job, e);
-                            }
-                            Err(e) => {
-                                if protected {
-                                    let undo = match session.run(&rollback_to).await {
-                                        Ok(()) => match &release {
-                                            Some(release) => session.run(release).await,
-                                            None => Ok(()),
-                                        },
-                                        Err(e) => Err(e),
-                                    };
-                                    if let Err(e) = undo {
-                                        session.rollback().await;
-                                        return JobOutcome::Failed(e);
-                                    }
-                                } else if options.skip_bad_rows {
-                                    // The failed row may have ended the transaction, and
-                                    // nothing undoes it alone.
-                                    session.rollback().await;
-                                    return JobOutcome::Failed(DriverError::new(
-                                        e.kind,
-                                        format!(
-                                            "Line {line}: {}; without savepoints this database \
-                                             cannot skip a row it refuses{}",
-                                            e.message.trim_end_matches('.'),
-                                            kept_note(committed)
-                                        ),
-                                    ));
-                                }
-                                Some(e.message)
-                            }
-                        }
+                        waiting_bytes += params.iter().map(value_bytes).sum::<usize>();
+                        waiting.push(WaitingRow { line, row, params });
                     }
-                };
-                match failure {
-                    None => {
-                        written += 1;
-                        in_batch += 1;
-                    }
-                    Some(reason) if options.skip_bad_rows => {
-                        rejected_count += 1;
-                        if rejected.len() < MAX_REJECTED {
-                            rejected.push((line, reason.clone()));
+                    Err(reason) => {
+                        waiting_bytes = 0;
+                        // The rows are written, and refused, in their order.
+                        let written = std::mem::take(&mut waiting);
+                        let mut step = self.write(&mut session, written, &mut tally, rejects).await;
+                        if step.is_continue() {
+                            step = self
+                                .refuse(
+                                    &mut session,
+                                    line,
+                                    &row,
+                                    reason.to_string(),
+                                    &mut tally,
+                                    rejects,
+                                )
+                                .await;
                         }
-                        if let Some(file) = rejects.as_mut()
-                            && let Err(e) = file.add(line, &reason, &row).await
-                        {
-                            session.rollback().await;
-                            return JobOutcome::Failed(e);
+                        if let ControlFlow::Break(outcome) = step {
+                            return *outcome;
                         }
-                        if options
-                            .max_rejected
-                            .is_some_and(|max| rejected_count >= max)
-                        {
-                            session.rollback().await;
-                            let rows = if rejected_count == 1 { "row" } else { "rows" };
-                            return JobOutcome::Failed(DriverError::new(
-                                ErrorKind::Other,
-                                format!(
-                                    "Stopped after {rejected_count} rejected {rows} \
-                                     ({} {line}: {}){}",
-                                    kind.numbers().to_lowercase(),
-                                    reason.trim_end_matches('.'),
-                                    kept_note(committed)
-                                ),
-                            ));
-                        }
-                    }
-                    Some(reason) => {
-                        session.rollback().await;
-                        return JobOutcome::Failed(DriverError::new(
-                            ErrorKind::Other,
-                            format!(
-                                "{} {line}: {}{}",
-                                kind.numbers(),
-                                reason.trim_end_matches('.'),
-                                kept_note(committed)
-                            ),
-                        ));
                     }
                 }
-                if options.commit_per_batch && in_batch >= batch {
+                let full = options.commit_per_batch && tally.in_batch + waiting.len() >= batch;
+                if waiting.len() >= self.group || waiting_bytes >= GROUP_BYTES || full {
+                    waiting_bytes = 0;
+                    let rows = std::mem::take(&mut waiting);
+                    let step = self.write(&mut session, rows, &mut tally, rejects).await;
+                    if let ControlFlow::Break(outcome) = step {
+                        return *outcome;
+                    }
+                }
+                if options.commit_per_batch && tally.in_batch >= batch {
                     let next = match session.run("COMMIT").await {
                         Ok(()) => session.run(begin).await,
                         Err(e) => Err(e),
@@ -1423,9 +1389,9 @@ impl Load<'_> {
                         session.rollback().await;
                         return JobOutcome::Failed(e);
                     }
-                    committed = written;
-                    self.committed.store(written, Ordering::Relaxed);
-                    in_batch = 0;
+                    tally.committed = tally.written;
+                    self.committed.store(tally.written, Ordering::Relaxed);
+                    tally.in_batch = 0;
                 }
                 if read.is_multiple_of(100) {
                     job.progress(JobProgress {
@@ -1434,6 +1400,10 @@ impl Load<'_> {
                     });
                 }
             }
+        }
+        let step = self.write(&mut session, waiting, &mut tally, rejects).await;
+        if let ControlFlow::Break(outcome) = step {
+            return *outcome;
         }
         if let Err(e) = session.run("COMMIT").await {
             session.rollback().await;
@@ -1447,9 +1417,248 @@ impl Load<'_> {
         job.progress(JobProgress { rows: read, bytes });
         JobOutcome::Imported {
             read,
-            written,
-            rejected,
+            written: tally.written,
+            rejected: tally.rejected,
             notes: Vec::new(),
+        }
+    }
+
+    /// The values of a source row, converted to the types of the target's columns.
+    fn values_of(&self, row: &[Value]) -> Result<Vec<Value>, ConvertError> {
+        self.columns
+            .iter()
+            .map(|c| {
+                let mut value = row.get(c.src).cloned().unwrap_or(Value::Null);
+                if let Some(transform) = &c.transform {
+                    value = apply_transform(value, transform);
+                }
+                if c.target == Target::Json && self.kind.has_json_strings() {
+                    value = json_string(value);
+                }
+                if let (Some(ty), Value::Text(text)) = (&c.array, &value)
+                    && let Some(json) = sqlr_core::transfer::array_as_json(ty, text)
+                {
+                    value = Value::Text(json);
+                }
+                convert(&c.name, value, c.target)
+            })
+            .collect()
+    }
+
+    /// Ends a cancelled load.
+    async fn cancelled(&self, session: &mut ImportTx<'_>, tally: &Tally) -> JobOutcome {
+        session.rollback().await;
+        if tally.committed > 0 {
+            self.job.log(format!(
+                "{} committed by earlier batches stay",
+                sqlr_core::counted(tally.committed, "row")
+            ));
+        }
+        JobOutcome::Cancelled
+    }
+
+    /// Writes `rows`: in one statement when they are many, else, or when the server refuses
+    /// it, one by one.
+    async fn write(
+        &self,
+        session: &mut ImportTx<'_>,
+        rows: Vec<WaitingRow>,
+        tally: &mut Tally,
+        rejects: &mut Option<RejectedFile>,
+    ) -> LoadStep {
+        if rows.len() > 1
+            && let Some(sql) = (self.insert_many)(rows.len())
+        {
+            let params: Vec<Value> = rows.iter().flat_map(|r| r.params.clone()).collect();
+            if self
+                .try_insert(session, &sql, &params, true, tally)
+                .await?
+                .is_none()
+            {
+                tally.written += rows.len() as u64;
+                tally.in_batch += rows.len();
+                return ControlFlow::Continue(());
+            }
+        }
+        for WaitingRow { line, row, params } in rows {
+            if self.job.is_cancelled() {
+                return stop(self.cancelled(session, tally).await);
+            }
+            let protected = self.options.skip_bad_rows && self.has_savepoints();
+            let refused = self
+                .try_insert(session, self.insert, &params, protected, tally)
+                .await?;
+            let Some(e) = refused else {
+                tally.written += 1;
+                tally.in_batch += 1;
+                continue;
+            };
+            if self.options.skip_bad_rows && !protected {
+                // The failed row may have ended the transaction, and nothing undoes it alone.
+                session.rollback().await;
+                return stop(JobOutcome::Failed(DriverError::new(
+                    e.kind,
+                    format!(
+                        "Line {line}: {}; without savepoints this database cannot skip a row \
+                         it refuses{}",
+                        e.message.trim_end_matches('.'),
+                        tally.kept_note()
+                    ),
+                )));
+            }
+            self.refuse(session, line, &row, e.message, tally, rejects)
+                .await?;
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn has_savepoints(&self) -> bool {
+        self.conn
+            .relational()
+            .is_some_and(|r| r.dialect().has_savepoints())
+    }
+
+    /// Runs one `INSERT`, inside a savepoint when `protected`, and answers why the server
+    /// refused it: a protected one is undone then. What ends the load breaks.
+    async fn try_insert(
+        &self,
+        session: &mut ImportTx<'_>,
+        sql: &str,
+        params: &[Value],
+        protected: bool,
+        tally: &Tally,
+    ) -> ControlFlow<Box<JobOutcome>, Option<DriverError>> {
+        let Some(rel) = self.conn.relational() else {
+            return stop(JobOutcome::Failed(not_connected()));
+        };
+        let dialect = rel.dialect();
+        if protected && let Err(e) = session.run(&dialect.savepoint_sql("sqlr_row")).await {
+            session.rollback().await;
+            return stop(cancelled_or(self.job, e));
+        }
+        let refused = match session.insert(sql, params).await {
+            Ok(()) => None,
+            Err(_) if self.job.is_cancelled() => {
+                return stop(self.cancelled(session, tally).await);
+            }
+            Err(e) if e.kind == ErrorKind::Connection => {
+                session.rollback().await;
+                return stop(cancelled_or(self.job, e));
+            }
+            Err(e) => Some(e),
+        };
+        if protected {
+            let undone = match &refused {
+                Some(_) => session.run(&dialect.rollback_to_sql("sqlr_row")).await,
+                None => Ok(()),
+            };
+            // A server without RELEASE keeps the savepoint until the transaction ends:
+            // nothing to run.
+            let ended = match (undone, dialect.release_savepoint_sql("sqlr_row")) {
+                (Ok(()), Some(release)) => session.run(&release).await,
+                (undone, _) => undone,
+            };
+            if let Err(e) = ended {
+                session.rollback().await;
+                return stop(cancelled_or(self.job, e));
+            }
+        }
+        ControlFlow::Continue(refused)
+    }
+
+    /// Takes note of a row that cannot be written, or ends the load with it.
+    async fn refuse(
+        &self,
+        session: &mut ImportTx<'_>,
+        line: u64,
+        row: &[Value],
+        reason: String,
+        tally: &mut Tally,
+        rejects: &mut Option<RejectedFile>,
+    ) -> LoadStep {
+        let said = reason.trim_end_matches('.').to_string();
+        if !self.options.skip_bad_rows {
+            session.rollback().await;
+            return stop(JobOutcome::Failed(DriverError::new(
+                ErrorKind::Other,
+                format!(
+                    "{} {line}: {said}{}",
+                    self.kind.numbers(),
+                    tally.kept_note()
+                ),
+            )));
+        }
+        tally.rejected_count += 1;
+        if tally.rejected.len() < MAX_REJECTED {
+            tally.rejected.push((line, reason.clone()));
+        }
+        if let Some(file) = rejects.as_mut()
+            && let Err(e) = file.add(line, &reason, row).await
+        {
+            session.rollback().await;
+            return stop(JobOutcome::Failed(e));
+        }
+        let count = tally.rejected_count;
+        if self.options.max_rejected.is_some_and(|max| count >= max) {
+            session.rollback().await;
+            return stop(JobOutcome::Failed(DriverError::new(
+                ErrorKind::Other,
+                format!(
+                    "Stopped after {count} rejected {} ({} {line}: {said}){}",
+                    if count == 1 { "row" } else { "rows" },
+                    self.kind.numbers().to_lowercase(),
+                    tally.kept_note()
+                ),
+            )));
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+/// A step of a load: `Break` with the outcome that ends it.
+type LoadStep = ControlFlow<Box<JobOutcome>>;
+
+fn stop<T>(outcome: JobOutcome) -> ControlFlow<Box<JobOutcome>, T> {
+    ControlFlow::Break(Box::new(outcome))
+}
+
+/// A row of the source that is converted and not written yet.
+struct WaitingRow {
+    line: u64,
+    /// As read, for the rejected rows.
+    row: Vec<Value>,
+    params: Vec<Value>,
+}
+
+/// About how many bytes `value` takes in a statement.
+fn value_bytes(value: &Value) -> usize {
+    match value {
+        Value::Text(text) => text.len(),
+        Value::Bytes(bytes) => bytes.len(),
+        _ => 16,
+    }
+}
+
+/// What a load did so far.
+#[derive(Default)]
+struct Tally {
+    written: u64,
+    /// The rows that stay whatever happens next.
+    committed: u64,
+    /// Written since the last commit.
+    in_batch: usize,
+    rejected: Vec<(u64, String)>,
+    rejected_count: u64,
+}
+
+impl Tally {
+    fn kept_note(&self) -> String {
+        match self.committed {
+            0 => "; nothing was imported".to_string(),
+            n => format!(
+                "; {} committed by earlier batches stay",
+                sqlr_core::counted(n, "row")
+            ),
         }
     }
 }
@@ -1561,7 +1770,21 @@ pub(crate) fn spawn_reader(
     encoding: Option<String>,
 ) -> mpsc::Receiver<RowBatch> {
     spawn_batches(path, size, encoding, move |file, push| {
-        read_rows(&format, file, |_, line, row| push(line, row)).map(drop)
+        read_ragged_rows(&format, file, |columns, line, row| {
+            let expected = columns.len();
+            push(
+                if row.len() > expected && RowKind::of(&format) == RowKind::Delimited {
+                    Err(TransferFileError::LongRow {
+                        line,
+                        row,
+                        expected,
+                    })
+                } else {
+                    Ok((line, row))
+                },
+            )
+        })
+        .map(drop)
     })
 }
 
@@ -1573,21 +1796,20 @@ pub(crate) fn spawn_doc_reader(
     encoding: Option<String>,
 ) -> mpsc::Receiver<pipeline::DocBatch> {
     spawn_batches(path, size, encoding, move |file, push| {
-        sqlr_core::read_docs(&format, file, push)
+        sqlr_core::read_docs(&format, file, |line, doc| push(Ok((line, doc))))
     })
 }
 
 type TextFile = Box<dyn std::io::BufRead + Send>;
+type Push<'a, T> = dyn FnMut(Result<(u64, T), TransferFileError>) -> bool + 'a;
 
 /// Runs `read` over the file at `path`: every numbered record it pushes is sent in batches
-/// of `size`; pushing answers `false` once nobody listens.
+/// of `size`, and what it cannot read by itself; pushing answers `false` once nobody listens.
 fn spawn_batches<T: Send + 'static>(
     path: PathBuf,
     size: usize,
     encoding: Option<String>,
-    read: impl FnOnce(TextFile, &mut dyn FnMut(u64, T) -> bool) -> Result<(), sqlr_core::ReadError>
-    + Send
-    + 'static,
+    read: impl FnOnce(TextFile, &mut Push<'_, T>) -> Result<(), sqlr_core::ReadError> + Send + 'static,
 ) -> mpsc::Receiver<Result<Vec<(u64, T)>, TransferFileError>> {
     let (tx, rx) = mpsc::channel(2);
     tokio::task::spawn_blocking(move || {
@@ -1602,9 +1824,20 @@ fn spawn_batches<T: Send + 'static>(
             }
         };
         let mut batch = Vec::with_capacity(size);
-        let outcome = read(Box::new(file), &mut |line, record| {
-            batch.push((line, record));
-            batch.len() < size || tx.blocking_send(Ok(std::mem::take(&mut batch))).is_ok()
+        let outcome = read(Box::new(file), &mut |record| {
+            let bad = match record {
+                Ok(record) => {
+                    batch.push(record);
+                    if batch.len() < size {
+                        return true;
+                    }
+                    None
+                }
+                Err(bad) => Some(bad),
+            };
+            // In the order of the file.
+            (batch.is_empty() || tx.blocking_send(Ok(std::mem::take(&mut batch))).is_ok())
+                && bad.is_none_or(|bad| tx.blocking_send(Err(bad)).is_ok())
         });
         if !batch.is_empty() {
             let _ = tx.blocking_send(Ok(batch));
@@ -1628,7 +1861,8 @@ async fn preview(path: &Path, format: &TextFormat, encoding: Option<String>) -> 
             }
         })?;
         let mut rows = Vec::new();
-        let columns = read_rows(&format, file, |_, _, row| {
+        // A row with too many values is cut here, and dealt with when the file is loaded.
+        let columns = read_ragged_rows(&format, file, |_, _, row| {
             rows.push(row);
             rows.len() < PREVIEW_ROWS
         })?;

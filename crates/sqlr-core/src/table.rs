@@ -44,6 +44,16 @@ pub struct TableInfo {
 }
 
 impl TableInfo {
+    /// `table` before, or without, its description: a name and nothing else.
+    pub fn unknown(table: TableRef) -> Self {
+        Self {
+            table,
+            columns: Vec::new(),
+            primary_key: Vec::new(),
+            unique_keys: Vec::new(),
+        }
+    }
+
     /// The column called `name`.
     ///
     /// A server that ignores case names a result column as the statement wrote it, so a name

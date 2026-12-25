@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use sqlr_core::{DdlGen, Dialect, Node, SqlSyntax, TableRef, wrap_subquery};
+use sqlr_core::{DdlGen, Dialect, Node, SqlSyntax, TableRef, Value, wrap_subquery};
 
 use crate::syntax::{mysql_syntax, mysql_syntax_no_backslash_escapes};
 
@@ -79,6 +79,30 @@ impl Dialect for MyDialect {
 
     fn begin_sql(&self) -> &'static str {
         "START TRANSACTION"
+    }
+
+    fn many_rows_params(&self) -> Option<usize> {
+        // The protocol counts them in 16 bits.
+        Some(65_535)
+    }
+
+    fn undoes_statements_sql(&self, table: &TableRef) -> Option<(String, Vec<Value>)> {
+        // MyISAM and the like keep the rows before the refused one. Outside strict mode a
+        // `NULL` for a `NOT NULL` column is refused in one row and bent in many.
+        Some((
+            "SELECT 1 FROM information_schema.TABLES t \
+             JOIN information_schema.ENGINES e ON e.ENGINE = t.ENGINE \
+             WHERE t.TABLE_SCHEMA = COALESCE(?, DATABASE()) AND t.TABLE_NAME = ? \
+             AND e.TRANSACTIONS = 'YES' AND @@SESSION.sql_mode LIKE '%STRICT%'"
+                .into(),
+            vec![
+                match table.schema.as_ref().or(table.database.as_ref()) {
+                    Some(schema) => Value::Text(schema.clone()),
+                    None => Value::Null,
+                },
+                Value::Text(table.name.clone()),
+            ],
+        ))
     }
 
     fn upsert_sql(&self, insert: &str, key: &[String], update: &[String]) -> Option<String> {

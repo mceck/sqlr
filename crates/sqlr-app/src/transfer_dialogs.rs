@@ -372,6 +372,9 @@ impl ExportDialog {
         table: Option<(SessionKey, TableRef)>,
         dialect: Option<std::sync::Arc<dyn sqlr_core::Dialect>>,
     ) -> Self {
+        if let Some((_, table)) = &table {
+            self.table = sqlr_core::insert_target(table);
+        }
         self.of = table;
         self.dialect = dialect;
         self
@@ -400,7 +403,8 @@ impl ExportDialog {
 
     /// The exported columns an `INSERT` into the rows' own table leaves out.
     fn left_out(&self) -> Vec<String> {
-        let Some(info) = self.info.as_ref().filter(|i| i.table.name == self.table) else {
+        let own = |i: &&sqlr_core::TableInfo| sqlr_core::names_insert_target(&self.table, &i.table);
+        let Some(info) = self.info.as_deref().filter(own) else {
             return Vec::new();
         };
         let whole: Vec<ColumnMeta>;
@@ -439,7 +443,11 @@ impl ExportDialog {
             ExportFormat::JsonLines => TextFormat::JsonLines,
             ExportFormat::SqlInsert => TextFormat::SqlInsert {
                 table: self.table.clone(),
-                source: self.info.clone(),
+                source: self.info.clone().or_else(|| {
+                    // Not described: its name at least is known.
+                    let (_, table) = self.of.as_ref()?;
+                    Some(Box::new(sqlr_core::TableInfo::unknown(table.clone())))
+                }),
             },
             ExportFormat::Markdown => TextFormat::Markdown,
         }

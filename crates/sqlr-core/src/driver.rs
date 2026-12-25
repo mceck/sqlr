@@ -481,6 +481,20 @@ pub trait Dialect: Send + Sync {
         None
     }
 
+    /// How many parameters a statement takes on a server whose `INSERT … VALUES (…), (…)`
+    /// writes many rows at once; `None` where a load writes one row at a time. With an
+    /// upsert, what [`Dialect::upsert_sql`] adds has to hold for many rows too.
+    fn many_rows_params(&self) -> Option<usize> {
+        None
+    }
+
+    /// For a server where a refused statement can leave some of its rows behind: the query,
+    /// with its parameters, that returns a row when `table` never keeps them. `None` when no
+    /// table does.
+    fn undoes_statements_sql(&self, _table: &TableRef) -> Option<(String, Vec<Value>)> {
+        None
+    }
+
     /// The statements that explain `sql` (one statement), with `analyze` the server runs it:
     /// a data change is run inside a transaction that is rolled back.
     fn explain_spec(

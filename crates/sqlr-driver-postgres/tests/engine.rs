@@ -286,3 +286,112 @@ fn a_compare_leaves_out_the_partitions_of_another_schema() {
     assert_eq!(compared().0, Vec::new(), "after:\n{script}");
     rt.block_on(async move { drop(container) });
 }
+
+/// A load sends many rows in one statement, and still names each row the server refuses.
+#[test]
+fn a_load_writes_many_rows_at_once_and_names_the_bad_ones() {
+    use sqlr_engine::JobOutcome;
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (container, cfg, sec) = rt.block_on(support::pg());
+    let conn = cfg.id.clone();
+    let engine = connected(cfg, sec);
+    let run = |sql: &str| {
+        let q = engine.execute_in(&SessionKey::meta(&conn), None, sql.into(), 100);
+        assert!(wait(&|| engine
+            .result(q)
+            .is_some_and(|r| r.read().status != QueryStatus::Running)));
+        let result = engine.result(q).unwrap();
+        let result = result.read();
+        assert!(
+            matches!(result.status, QueryStatus::Ready { .. }),
+            "{sql}: {:?}",
+            result.status
+        );
+        result.rows.cell(0, 0).map(Value::from_cell)
+    };
+    run("CREATE TABLE many (id int PRIMARY KEY, name text NOT NULL, at timestamptz, n numeric)");
+    run("CREATE TABLE statements (n int)");
+    run(
+        "CREATE FUNCTION counted() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN INSERT INTO statements VALUES (1); RETURN NULL; END $$",
+    );
+    run("CREATE TRIGGER c AFTER INSERT ON many FOR EACH STATEMENT EXECUTE FUNCTION counted()");
+    let load = |rows: u32, skip_bad_rows: bool, upsert: bool| {
+        let job = engine.transfer(TransferSpec {
+            source: Endpoint::Query {
+                conn: conn.clone(),
+                database: None,
+                // The rows 501 and 777 repeat the id before them.
+                sql: format!(
+                    "SELECT CASE WHEN i IN (501, 777) THEN i - 1 ELSE i END AS id, \
+                     'n' || i AS name, now() AS at, i / 3.0 AS n FROM generate_series(1, {rows}) i"
+                ),
+            },
+            target: Endpoint::Table {
+                conn: conn.clone(),
+                table: TableRef {
+                    database: None,
+                    schema: Some("public".into()),
+                    name: "many".into(),
+                },
+            },
+            mapping: Vec::new(),
+            options: TransferOptions {
+                skip_bad_rows,
+                truncate_first: true,
+                upsert_key: upsert.then(|| vec!["id".into()]),
+                ..TransferOptions::default()
+            },
+        });
+        assert!(wait(&|| engine
+            .job(job)
+            .is_some_and(|j| j.outcome.is_some())));
+        engine.job(job).unwrap().outcome.unwrap()
+    };
+    let count = |sql: &str| match run(sql) {
+        Some(Value::Int(n)) => n,
+        other => panic!("{other:?}"),
+    };
+    // No bad row: a statement for a hundred rows.
+    let outcome = load(450, false, false);
+    assert!(
+        matches!(outcome, JobOutcome::Imported { written: 450, .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(count("SELECT count(*) FROM many"), 450);
+    assert_eq!(count("SELECT count(*) FROM statements"), 5);
+    // The bad rows alone are left out, under their own numbers.
+    let outcome = load(1000, true, false);
+    let JobOutcome::Imported {
+        read,
+        written,
+        rejected,
+        ..
+    } = outcome
+    else {
+        panic!("{outcome:?}")
+    };
+    assert_eq!((read, written), (1000, 998));
+    assert_eq!(
+        rejected.iter().map(|(line, _)| *line).collect::<Vec<_>>(),
+        [501, 777]
+    );
+    assert_eq!(count("SELECT count(*) FROM many"), 998);
+    assert_eq!(count("SELECT count(*) FROM many WHERE name = 'n501'"), 0);
+    // Without skipping, the first one stops the load and is named.
+    let outcome = load(1000, false, false);
+    assert!(
+        matches!(&outcome, JobOutcome::Failed(e) if e.message.starts_with("Row 501: ")),
+        "{outcome:?}"
+    );
+    assert_eq!(count("SELECT count(*) FROM many"), 998);
+    // One statement cannot update a row twice; two can.
+    let outcome = load(1000, false, true);
+    assert!(
+        matches!(outcome, JobOutcome::Imported { written: 1000, .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(count("SELECT count(*) FROM many WHERE name = 'n501'"), 1);
+    rt.block_on(async move { drop(container) });
+}

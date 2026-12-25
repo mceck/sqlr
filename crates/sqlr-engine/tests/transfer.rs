@@ -712,6 +712,74 @@ fn import_reports_rejected_rows() {
     assert!(rows(&engine, "db", "SELECT * FROM p").is_empty());
 }
 
+/// A line with more values than columns is one bad row, not the end of the file.
+#[test]
+fn a_line_with_too_many_values_is_skipped_like_a_bad_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = sqlite_engine(&dir.path().join("t.db"));
+    run(&engine, "db", "CREATE TABLE p (id INTEGER, name TEXT)");
+    let path = dir.path().join("in.csv");
+    std::fs::write(&path, "id,name\n1,a\n2,b,c\n3\n4,d\n").unwrap();
+    let format = TextFormat::Csv(CsvOptions::default());
+    // The preview shows what it can, so the options can be reached.
+    let job = engine.preview_file(path.clone(), format.clone());
+    let JobOutcome::Preview {
+        columns,
+        rows: seen,
+    } = finished(&engine, job)
+    else {
+        panic!("no preview")
+    };
+    assert_eq!((columns.len(), seen.len()), (2, 4));
+    assert!(seen.iter().all(|row| row.len() == 2), "{seen:?}");
+    let rejected_file = dir.path().join("rejected.csv");
+    let import = |skip_bad_rows: bool| {
+        let job = engine.import(
+            &SessionKey::meta("db"),
+            path.clone(),
+            format.clone(),
+            table("p"),
+            vec![(0, Some("id".into())), (1, Some("name".into()))],
+            ImportOptions {
+                skip_bad_rows,
+                truncate_first: false,
+                rejected_file: skip_bad_rows.then(|| rejected_file.clone()),
+                ..options()
+            },
+        );
+        finished(&engine, job)
+    };
+    let JobOutcome::Failed(e) = import(false) else {
+        panic!("the bad row stops the import");
+    };
+    assert_eq!(
+        e.message,
+        "Line 3 has 3 fields, expected 2; nothing was imported"
+    );
+    let outcome = import(true);
+    let JobOutcome::Imported {
+        read,
+        written,
+        rejected,
+        ..
+    } = &outcome
+    else {
+        panic!("{outcome:?}")
+    };
+    assert_eq!((*read, *written), (4, 3));
+    assert_eq!(rejected[..], [(3, "3 fields, expected 2".to_string())]);
+    assert_eq!(
+        std::fs::read_to_string(rejected_file).unwrap(),
+        "line,reason,id,name\n3,\"3 fields, expected 2\",2,b,c\n"
+    );
+    let ids = rows(&engine, "db", "SELECT id FROM p ORDER BY id");
+    assert_eq!(
+        ids,
+        [1, 3, 4].map(|id| vec![Value::Int(id)]).to_vec(),
+        "a short line has its last values empty"
+    );
+}
+
 /// The saved rows are a file to correct and import again.
 #[test]
 fn rejected_rows_keep_the_files_names_and_numbers() {

@@ -508,10 +508,15 @@ impl TransferWizard {
                             FileKind::Json => TextFormat::Json,
                             FileKind::JsonLines => TextFormat::JsonLines,
                             FileKind::SqlInsert => TextFormat::SqlInsert {
-                                table: path.file_stem().map_or_else(
-                                    || "data".into(),
-                                    |s| s.to_string_lossy().into_owned(),
-                                ),
+                                table: match self.source_endpoint() {
+                                    Some(Endpoint::Table { table, .. }) => {
+                                        sqlr_core::insert_target(&table)
+                                    }
+                                    _ => path.file_stem().map_or_else(
+                                        || "data".into(),
+                                        |s| s.to_string_lossy().into_owned(),
+                                    ),
+                                },
                                 source: None,
                             },
                             _ => TextFormat::Csv(CsvOptions::default()),
@@ -1760,8 +1765,11 @@ impl TransferWizard {
                 });
             }
         }
-        // Once the rows are in, the statement has done its part.
-        if self.target_kind == TargetKind::New && !matches!(self.outcome, Some(Ok(_))) {
+        // Once the rows are in, the statement has done its part; while it runs, the log has it.
+        if self.target_kind == TargetKind::New
+            && self.run.is_none()
+            && !matches!(self.outcome, Some(Ok(_)))
+        {
             let key = format!(
                 "{}|{}|{}|{:?}",
                 self.t_conn, self.t_schema, self.t_table, self.mapping
@@ -2507,6 +2515,55 @@ mod tests {
         frame(&mut wizard, &engine, &conns(), None);
         // With no registered dialect the DDL carries the error for the user.
         assert!(wizard.ddl.starts_with("-- "), "{}", wizard.ddl);
+    }
+
+    /// The log of the run holds the statement: once is enough.
+    #[test]
+    fn a_running_transfer_shows_the_new_tables_ddl_in_its_log_alone() {
+        use egui_kittest::kittest::Queryable;
+        let engine = engine();
+        let mut wizard = TransferWizard::new(&conns());
+        wizard.s_conn = "a".into();
+        wizard.s_table = "src".into();
+        wizard.t_conn = "b".into();
+        wizard.t_table = "dst".into();
+        wizard.target_kind = TargetKind::New;
+        wizard.probe = Some((wizard.source_key(), probe()));
+        wizard.step = 4;
+        let mut h = egui_kittest::Harness::builder()
+            .with_size((1200.0, 900.0))
+            .build_ui_state(
+                |ui, wizard: &mut TransferWizard| wizard.review_ui(ui, &engine, &conns()),
+                wizard,
+            );
+        h.run_steps(2);
+        h.get_by_label("New table");
+        h.state_mut().run = Some(JobId(1));
+        h.run_steps(2);
+        assert!(h.query_by_label("New table").is_none());
+    }
+
+    /// The name of the file is no table: the rows say where they come from.
+    #[test]
+    fn the_inserts_of_a_table_name_it_and_not_the_file() {
+        let mut wizard = TransferWizard::new(&conns());
+        wizard.s_conn = "a".into();
+        wizard.s_schema = "sales".into();
+        wizard.s_table = "src".into();
+        wizard.target_kind = TargetKind::File;
+        wizard.t_file = FileKind::SqlInsert;
+        wizard.t_path = "/tmp/dump 2026.sql".into();
+        let table = |wizard: &TransferWizard| match wizard.target_endpoint() {
+            Some(Endpoint::File {
+                format: TextFormat::SqlInsert { table, .. },
+                ..
+            }) => table,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(table(&wizard), "sales.src");
+        wizard.source_kind = SourceKind::Query;
+        wizard.s_sql = "SELECT 1".into();
+        assert_eq!(table(&wizard), "dump 2026");
     }
 
     /// Below a long CREATE TABLE an error would go unseen.

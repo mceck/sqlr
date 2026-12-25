@@ -2694,8 +2694,8 @@ fn inserts_leave_out_a_computed_column() {
     step_until(&mut h, "the export", |_| path.exists());
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
-        "INSERT INTO \"orders\" (\"id\") VALUES (1);\n\
-         INSERT INTO \"orders\" (\"id\") VALUES (2);\n"
+        "INSERT INTO \"s\".\"orders\" (\"id\") VALUES (1);\n\
+         INSERT INTO \"s\".\"orders\" (\"id\") VALUES (2);\n"
     );
 }
 

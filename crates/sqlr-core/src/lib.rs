@@ -107,7 +107,7 @@ pub use plan::{
     parse_sqlite_rows,
 };
 pub use profile::*;
-pub use read::{ReadError, read_docs, read_rows};
+pub use read::{ReadError, read_docs, read_ragged_rows, read_rows};
 pub use rows::*;
 pub use schema::*;
 pub use schema_change::*;

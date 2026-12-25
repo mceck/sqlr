@@ -6,14 +6,17 @@ use std::fs::File;
 use std::path::Path;
 use std::sync::Arc;
 
-use parquet::basic::{Compression, LogicalType, Repetition, Type as Physical, ZstdLevel};
+use parquet::basic::{
+    Compression, ConvertedType, LogicalType, Repetition, Type as Physical, ZstdLevel,
+};
 use parquet::data_type::{BoolType, ByteArray, ByteArrayType, DoubleType, Int64Type};
+use parquet::errors::ParquetError;
 use parquet::file::properties::WriterProperties;
 use parquet::file::reader::{FileReader, SerializedFileReader};
 use parquet::file::writer::SerializedFileWriter;
 use parquet::record::Field;
 use parquet::schema::types::Type;
-use sqlr_core::{ColumnKind, Value};
+use sqlr_core::{ColumnKind, ColumnMeta, DisplayHint, Value};
 
 use super::error::TransferFileError;
 
@@ -28,17 +31,71 @@ fn open(path: &Path) -> Result<SerializedFileReader<File>, TransferFileError> {
     })
 }
 
-/// The top-level column names of a Parquet file.
-pub(super) fn column_names(path: &Path) -> Result<Vec<String>, TransferFileError> {
+/// The top-level columns of a Parquet file, with the types the file declares.
+pub(super) fn columns(path: &Path) -> Result<Vec<ColumnMeta>, TransferFileError> {
     let reader = open(path)?;
-    Ok(reader
-        .metadata()
-        .file_metadata()
-        .schema()
-        .get_fields()
-        .iter()
-        .map(|f| f.name().to_string())
-        .collect())
+    let schema = reader.metadata().file_metadata().schema();
+    schema.get_fields().iter().map(|f| column(f)).collect()
+}
+
+fn column(field: &Type) -> Result<ColumnMeta, TransferFileError> {
+    let name = field.name();
+    let meta = |ty: &str, kind, hint| Ok(ColumnMeta::new(name, ty, kind, hint));
+    let number = |ty: &str| meta(ty, ColumnKind::Int, DisplayHint::Number);
+    let float = |ty: &str| meta(ty, ColumnKind::Float, DisplayHint::Number);
+    let time = |ty: &str| meta(ty, ColumnKind::Text, DisplayHint::Temporal);
+    let info = field.get_basic_info();
+    if !field.is_primitive() || info.repetition() == Repetition::REPEATED {
+        // Lists and structures are read as their text.
+        return meta("text", ColumnKind::Text, DisplayHint::Plain);
+    }
+    // The types follow what [`field_value`] gets, which the converted type decides.
+    match (info.converted_type(), field.get_physical_type()) {
+        (ConvertedType::UTF8 | ConvertedType::ENUM, _) => {
+            meta("text", ColumnKind::Text, DisplayHint::Plain)
+        }
+        (ConvertedType::JSON, _) => meta("json", ColumnKind::Text, DisplayHint::Json),
+        (ConvertedType::DECIMAL, _) => meta(
+            &format!("numeric({},{})", field.get_precision(), field.get_scale()),
+            ColumnKind::Text,
+            DisplayHint::Decimal,
+        ),
+        (ConvertedType::DATE, _) => time("date"),
+        (ConvertedType::TIME_MILLIS | ConvertedType::TIME_MICROS, _) => time("time"),
+        (ConvertedType::TIMESTAMP_MILLIS | ConvertedType::TIMESTAMP_MICROS, _) => {
+            time(match info.logical_type_ref() {
+                Some(LogicalType::Timestamp(t)) if !t.is_adjusted_to_u_t_c => "timestamp",
+                _ => "timestamp with time zone",
+            })
+        }
+        (ConvertedType::INT_8 | ConvertedType::UINT_8 | ConvertedType::INT_16, _) => {
+            number("smallint")
+        }
+        (ConvertedType::UINT_16, _) => number("integer"),
+        (ConvertedType::UINT_32, _) => number("bigint"),
+        // The largest do not fit in a signed number and are read as text.
+        (ConvertedType::UINT_64, _) => {
+            meta("numeric(20,0)", ColumnKind::Mixed, DisplayHint::Number)
+        }
+        (ConvertedType::INTERVAL, _) => Err(TransferFileError::ParquetColumn {
+            column: name.to_string(),
+            source: ParquetError::NYI("intervals cannot be read".into()),
+        }),
+        (_, Physical::BOOLEAN) => meta("boolean", ColumnKind::Bool, DisplayHint::Plain),
+        (_, Physical::INT32) => number("integer"),
+        (_, Physical::INT64) => number("bigint"),
+        (_, Physical::INT96) => time("timestamp with time zone"),
+        (_, Physical::FLOAT) => float("real"),
+        (_, Physical::DOUBLE) => float("double"),
+        (_, Physical::FIXED_LEN_BYTE_ARRAY)
+            if info.logical_type_ref() == Some(&LogicalType::Float16) =>
+        {
+            float("real")
+        }
+        (_, Physical::BYTE_ARRAY | Physical::FIXED_LEN_BYTE_ARRAY) => {
+            meta("blob", ColumnKind::Bytes, DisplayHint::Binary)
+        }
+    }
 }
 
 /// Calls `on_row(line, row)` for every row (line = 1-based row number), until it returns

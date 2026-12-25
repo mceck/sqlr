@@ -61,6 +61,11 @@ impl Dialect for PgDialect {
 
     /// Identities and `serial` columns keep their own count: rows that bring their numbers do
     /// not move it, and the next `INSERT` would repeat one.
+    fn many_rows_params(&self) -> Option<usize> {
+        // The protocol counts them in 16 bits.
+        Some(65_535)
+    }
+
     fn move_counter_sql(&self, table: &str, column: &str) -> Option<(String, Vec<Value>)> {
         let name = self.quote_ident(column);
         let sql = format!(

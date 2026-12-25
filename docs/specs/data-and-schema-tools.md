@@ -175,7 +175,7 @@ When the target is an existing table, the target columns and their types come fr
 
 #### New tables and type mapping
 
-A table source gives its declared types, with their length and precision. A query gives the types of its result, which on SQL Server and MySQL have no length: those become the unbounded text, binary or decimal-as-text type, never the server's default of one character or no decimals.
+A table source gives its declared types, with their length and precision. A query gives the types of its result, which on SQL Server and MySQL have no length: those become the unbounded text, binary or decimal-as-text type, never the server's default of one character or no decimals. A Parquet file gives the types it declares; lists and structures are text, and a file with an interval column is refused, because it cannot be read. The columns of the other files are text.
 
 A Driver without object editing (DuckDB) gets a plain `CREATE TABLE`: the columns with their types.
 
@@ -218,6 +218,8 @@ A value that cannot be converted rejects its row, naming the column, the value a
 
 For a table target the engine requires a connection that supports transactions, that is not read-only, and that has no transaction already open; otherwise the transfer is refused with the reason. A Driver without transactions (ClickHouse, Snowflake) is not offered: its tables have no Import data and Generate data, and the transfer wizard leaves its Connections out of the targets and says so.
 
+On PostgreSQL, MySQL and MariaDB one `INSERT` carries up to 100 rows (and about 1 MiB), so a load does not pay a trip to the server for each row. A group the server refuses is undone to its savepoint and written again row by row: the rows left out, their numbers and their reasons are the same as if every row had been sent alone. A MySQL table that cannot undo a statement (MyISAM) and a session outside strict mode, where a group accepts what a single row does not, get one row at a time.
+
 Writes are grouped into batches and flushed to the Driver in pieces of up to 256 KiB. A loaded Result used as a source is read in pieces of up to 1,000 rows; a file or collection export uses chunks of up to 500 rows. Memory stays bounded whatever the size of the data set.
 
 The transfer takes its turn on the target Session as any other Operation does.
@@ -225,6 +227,8 @@ The transfer takes its turn on the target Session as any other Operation does.
 #### Rejected rows
 
 With Skip bad rows on, a rejected row is written to the chosen CSV file with a header and one line per rejection holding the line number, the reason and the source values under their own column names, quoted for a spreadsheet. The transfer stops once 1,000 rows have been rejected, with a summary saying so. The first 100 rejections are also listed, with their reasons, in the import dialog and in the wizard while the transfer runs.
+
+A line of a CSV or TSV file with more values than the file has columns is a bad row too, and the reading goes on after it: "Line 3: 3 fields, expected 2". Its values are saved whole. A line with fewer values has the last ones empty. The preview cuts the long line.
 
 On a database without savepoints (DuckDB) only the rows whose values do not convert are skipped. A row the server refuses cannot be undone alone: it stops the load, and the message says why.
 
@@ -240,7 +244,7 @@ Export is offered from a result's status bar, from a table or view in the Explor
 
 - CSV and TSV: delimiter, quote character, header row, the text used for NULL, and CRLF line endings. A text that a spreadsheet would run as a formula (it starts with `=`, `+`, `-`, `@`, a tab or a line break) gets an apostrophe in front; numbers, decimals, dates, times and intervals are written as they are.
 - JSON array and JSON Lines write one object per row with the column names as keys.
-- SQL INSERT writes one insert per row for the chosen table name. As long as that is the name of the table the rows come from, and sqlr could read its description, the script is written so that it runs:
+- SQL INSERT writes one insert per row for the chosen table name. For rows of a table the name offered is `schema.table`; without the schema the script goes to whatever schema is current where it runs. As long as either is the name of the table the rows come from, and sqlr could read its description, the script is written so that it runs:
   - a computed column is left out, since every server refuses a value for it;
   - an identity column the server always numbers keeps its values, because other tables point at them: PostgreSQL gets `OVERRIDING SYSTEM VALUE` in each statement, SQL Server a `SET IDENTITY_INSERT … ON` before the rows and an `OFF` after them. Where the server has no such way in (Oracle), the column is left out and the rows get new numbers;
   - an identity column that accepts values (`BY DEFAULT`, `AUTO_INCREMENT`) is a column like the others;
@@ -259,7 +263,7 @@ Import is offered from a table or view in the Explorer and from a document colle
 
 The wizard runs in five steps: Source, Target, Mapping, Options and Review. Mapping appears for a table target. The defaults are the Explorer's current schema on each side (`public` for PostgreSQL, `main` for SQLite), the same table name on the target, and another connected Connection as the target when one exists. A new table keeps its name when the target connection changes; an existing one goes back to the source's name there. "Update rows that exist, by key" starts from the primary key of the target, or else its first unique key; Options is not complete while no key column is chosen. Steps are shown as a row of five, each marked complete or missing something; Next is enabled only when the current step is complete, and Back keeps every choice. The Review step lists both Endpoints, the mapped column count, the row estimate, the batch count, whether it is an upsert, the bad-row handling, the rejected rows file, the source encoding, and the DDL of a new table with its warnings. A file target has no batches. A path typed by hand, or used again, asks before the file there is replaced; the system asks for a path chosen in its save dialog. A transfer run from elsewhere replaces the file. SQL INSERT files are written with the literals of the source's own dialect. The rows a run refused are listed below its outcome with their reasons. After a run, Back returns to the choices; a transfer that failed can also run again as it is.
 
-Truncate and disabling constraints are marked as risky and ask for confirmation before the transfer starts. A running transfer shows its log, a progress line and a Stop action, and ends with the same summary as the Import preset.
+Truncate and disabling constraints are marked as risky and ask for confirmation before the transfer starts. A running transfer shows its log, which holds the statement of a new table in place of its editor, a progress line and a Stop action, and ends with the same summary as the Import preset.
 
 ### Test-data generator
 
@@ -431,7 +435,7 @@ The Drivers supply what differs per database: whether databases can be dumped an
 - **Transfers through sqlr's own drivers instead of the native tools.** The native loaders understand only their own server and file formats. The driver-based engine crosses databases, file formats, collections and key-value sources with one mapping model, shows a preview and rejects rows individually.
 - **Import and Export as presets of the transfer engine.** One write path means one place for batching, conversions, cancellation and rejected rows; the small dialogs only fix the Endpoints the user already chose.
 - **Type mapping with warnings instead of a refusal.** Some pairs of types have no exact equivalent across databases. Mapping to the nearest type and reporting the loss lets a transfer proceed while the user sees what changed; the DDL stays editable for the cases where the user knows better.
-- **Row-by-row savepoints only when bad rows are skipped.** Savepoints per row cost a round trip each, so they are paid only when the user asked for a transfer that survives individual failures.
+- **Row-by-row savepoints only when bad rows are skipped.** Savepoints per row cost a round trip each, so a group of rows has one, and rows get their own only where one of a group was refused and the user asked for a transfer that survives individual failures.
 - **A rejected rows CSV with the source values.** The user can fix the file and import it again, which a summary count alone would not allow.
 - **Snapshots and a pure diff for Schema compare.** Reading both schemas once and comparing data structures keeps the comparison fast, deterministic and independent of either server's current state, and guarantees that comparing writes nothing.
 - **The migration script targets the target schema.** Generating the SQL that turns the target into the source matches the direction the user picked and can be reviewed before it runs.

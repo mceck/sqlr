@@ -19,6 +19,14 @@ pub(crate) enum TransferFileError {
     /// The rows of a text file could not be decoded.
     #[error(transparent)]
     Read(#[from] ReadError),
+    /// A row of a delimited file has more values than the file has columns; the rows after
+    /// it can still be read.
+    #[error("Line {line} has {} fields, expected {expected}", row.len())]
+    LongRow {
+        line: u64,
+        row: Vec<sqlr_core::Value>,
+        expected: usize,
+    },
     /// The test-data generator failed.
     #[error(transparent)]
     Datagen(#[from] DatagenError),

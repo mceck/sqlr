@@ -53,7 +53,7 @@ pub(super) async fn workbook_rows(
 /// The rows of a Parquet file, streamed in batches of `batch`.
 pub(super) async fn parquet_rows(path: PathBuf, batch: usize) -> Result<Records, DriverError> {
     let probe = path.clone();
-    let names = tokio::task::spawn_blocking(move || parquet::column_names(&probe))
+    let columns = tokio::task::spawn_blocking(move || parquet::columns(&probe))
         .await
         .map_err(|e| failed(e.to_string()))?
         .map_err(|e| failed(e.to_string()))?;
@@ -72,7 +72,7 @@ pub(super) async fn parquet_rows(path: PathBuf, batch: usize) -> Result<Records,
         }
     });
     Ok(Records::Rows {
-        columns: text_columns(&names),
+        columns,
         reader: rx,
         kind: super::RowKind::Rows,
     })
@@ -272,6 +272,75 @@ mod tests {
         }
         fn finish(self: Box<Self>) -> Result<(), TransferFileError> {
             Ok(())
+        }
+    }
+
+    /// The Mapping and a new table take their types from the file.
+    #[tokio::test]
+    async fn a_parquet_file_says_the_types_of_its_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.parquet");
+        let schema = ::parquet::schema::parser::parse_message_type(
+            "message schema {
+                optional boolean ok;
+                optional int32 small (INTEGER(16, true));
+                optional int32 n;
+                required int64 id;
+                optional int64 big (INTEGER(64, false));
+                optional float f;
+                optional double d;
+                optional int64 price (DECIMAL(12, 2));
+                optional int32 day (DATE);
+                optional int64 at (TIMESTAMP(MICROS, false));
+                optional int64 instant (TIMESTAMP(MILLIS, true));
+                optional binary name (STRING);
+                optional binary doc (JSON);
+                optional binary raw;
+                optional int64 clock (TIME(MICROS, false));
+                optional group tags (LIST) { repeated group list { optional binary element (STRING); } }
+            }",
+        )
+        .unwrap();
+        let file = std::fs::File::create(&path).unwrap();
+        ::parquet::file::writer::SerializedFileWriter::new(
+            file,
+            std::sync::Arc::new(schema),
+            Default::default(),
+        )
+        .unwrap()
+        .close()
+        .unwrap();
+        let Records::Rows { columns, .. } = parquet_rows(path, 10).await.unwrap() else {
+            panic!("not rows")
+        };
+        let types: Vec<(&str, &str)> = columns
+            .iter()
+            .map(|c| (c.name.as_str(), c.type_name.as_str()))
+            .collect();
+        assert_eq!(
+            types,
+            [
+                ("ok", "boolean"),
+                ("small", "smallint"),
+                ("n", "integer"),
+                ("id", "bigint"),
+                ("big", "numeric(20,0)"),
+                ("f", "real"),
+                ("d", "double"),
+                ("price", "numeric(12,2)"),
+                ("day", "date"),
+                ("at", "timestamp"),
+                ("instant", "timestamp with time zone"),
+                ("name", "text"),
+                ("doc", "json"),
+                ("raw", "blob"),
+                ("clock", "time"),
+                ("tags", "text"),
+            ]
+        );
+        for (name, ty) in types {
+            let (_, warning) = sqlr_core::map_type("file", ty, "postgres");
+            assert_eq!(warning, None, "{name}");
         }
     }
 

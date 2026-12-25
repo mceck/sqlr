@@ -106,10 +106,29 @@ pub fn read_rows<R: BufRead>(
     reader: R,
     on_row: impl FnMut(&[String], u64, Vec<Value>) -> bool,
 ) -> Result<Vec<String>, ReadError> {
+    read(format, reader, on_row, false)
+}
+
+/// As [`read_rows`], but a CSV or TSV row with more values than `columns` is handed over
+/// whole instead of ending the read: the caller decides what becomes of it.
+pub fn read_ragged_rows<R: BufRead>(
+    format: &TextFormat,
+    reader: R,
+    on_row: impl FnMut(&[String], u64, Vec<Value>) -> bool,
+) -> Result<Vec<String>, ReadError> {
+    read(format, reader, on_row, true)
+}
+
+fn read<R: BufRead>(
+    format: &TextFormat,
+    reader: R,
+    on_row: impl FnMut(&[String], u64, Vec<Value>) -> bool,
+    keep_long: bool,
+) -> Result<Vec<String>, ReadError> {
     let reader = skip_bom(reader)?;
     match format {
-        TextFormat::Csv(o) => read_delimited(o, reader, on_row),
-        TextFormat::Tsv => read_delimited(&CsvOptions::tsv(), reader, on_row),
+        TextFormat::Csv(o) => read_delimited(o, reader, on_row, keep_long),
+        TextFormat::Tsv => read_delimited(&CsvOptions::tsv(), reader, on_row, keep_long),
         TextFormat::JsonLines => {
             let mut rows = ObjectRows::new(on_row);
             read_json_lines(reader, |line, object| rows.push(line, object))?;
@@ -299,6 +318,7 @@ fn read_delimited<R: BufRead>(
     o: &CsvOptions,
     reader: R,
     mut on_row: impl FnMut(&[String], u64, Vec<Value>) -> bool,
+    keep_long: bool,
 ) -> Result<Vec<String>, ReadError> {
     let mut chars = Chars::new(reader);
     let mut line = 1;
@@ -350,7 +370,7 @@ fn read_delimited<R: BufRead>(
             continue;
         }
         // A short row is padded with NULLs; a long one has fields nothing names.
-        if record.len() > width {
+        if record.len() > width && !keep_long {
             return Err(ReadError::TooManyFields {
                 line: start,
                 found: record.len(),
@@ -361,7 +381,9 @@ fn read_delimited<R: BufRead>(
             .into_iter()
             .map(|f| field_value(o, null_quoted, f))
             .collect();
-        row.resize(width, Value::Null);
+        if row.len() < width {
+            row.resize(width, Value::Null);
+        }
         if !on_row(&names, start as u64, row) {
             break;
         }
