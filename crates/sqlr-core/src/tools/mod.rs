@@ -177,6 +177,9 @@ pub struct DumpOptions {
     pub extra_args: String,
     /// An explicit tool binary; empty searches `PATH` and the usual install locations.
     pub executable: String,
+    /// Replace a file that is already there. Without it the dump stops and says so.
+    #[serde(default)]
+    pub replace: bool,
 }
 
 impl Default for DumpOptions {
@@ -200,6 +203,7 @@ impl Default for DumpOptions {
             mongo_gzip: true,
             extra_args: String::new(),
             executable: String::new(),
+            replace: false,
         }
     }
 }

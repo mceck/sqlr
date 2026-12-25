@@ -146,6 +146,10 @@ impl Shared {
                 }
             } else if meta.is_dir() {
                 return JobOutcome::Failed(config_error("The dump's target is a directory"));
+            } else if !opts.replace {
+                return JobOutcome::TargetExists {
+                    path: target.to_path_buf(),
+                };
             }
         }
         if let Some(parent) = target.parent()

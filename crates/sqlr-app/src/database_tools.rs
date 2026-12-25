@@ -268,7 +268,10 @@ impl ToolDialog {
                 ui.colored_label(theme::palette(ui.ctx()).success, message);
             }
             Err(failure) => {
-                ui.colored_label(theme::palette(ui.ctx()).error, failure.to_string());
+                ui.colored_label(
+                    failure.color(&theme::palette(ui.ctx())),
+                    failure.to_string(),
+                );
                 if let JobFailure::Failed(error) = failure
                     && let Some(hint) = &error.hint
                 {
@@ -383,6 +386,10 @@ pub(crate) struct DumpDialog {
     state: ToolDialog,
     options: DumpOptions,
     confirming: bool,
+    /// The dump stopped at a file already there: asks whether to replace it.
+    replacing: bool,
+    /// The path the save dialog returned: the system asked about replacing it.
+    agreed: Option<String>,
 }
 
 impl JobDialog for DumpDialog {
@@ -418,11 +425,22 @@ impl DumpDialog {
                 ..Default::default()
             },
             confirming: false,
+            replacing: false,
+            agreed: None,
         })
     }
 
     /// Returns `false` once the dialog should close.
     pub fn show(&mut self, ctx: &egui::Context, engine: &Engine, answer: Option<&PathBuf>) -> bool {
+        if let Some(id) = self.state.job
+            && let Some(JobOutcome::TargetExists { .. }) = engine.job(id).and_then(|j| j.outcome)
+        {
+            engine.forget_job(id);
+            self.state.job = None;
+            self.replacing = true;
+            // The question needs the dialog, wherever the job was.
+            self.state.background = Background::default();
+        }
         self.state.poll(engine);
         let name = self.name();
         match self.state.background.step(
@@ -442,6 +460,7 @@ impl DumpDialog {
                 Some(Some(path)) => {
                     self.state.ask = None;
                     self.state.path = path.display().to_string();
+                    self.agreed = Some(self.state.path.clone());
                 }
             }
         }
@@ -467,11 +486,36 @@ impl DumpDialog {
                         if self.options.clean {
                             self.confirming = true;
                         } else {
-                            self.start(engine);
+                            self.start(engine, false);
                         }
                     }
                 });
             });
+        if self.replacing {
+            let answer = crate::confirm::confirm_modal(
+                ctx,
+                crate::confirm::ConfirmSpec::new(
+                    egui::Id::new("dump_replaces_file"),
+                    theme::icons::WARNING,
+                    "Replace the file?",
+                    "Replace",
+                ),
+                |ui| {
+                    ui.label(format!("{} already exists.", self.state.path.trim()));
+                    ui.colored_label(
+                        theme::palette(ui.ctx()).error,
+                        "The dump replaces it, and what it holds now is lost.",
+                    );
+                },
+                |_| {},
+            );
+            if let Some(confirmed) = answer {
+                self.replacing = false;
+                if confirmed {
+                    self.start(engine, true);
+                }
+            }
+        }
         if self.confirming {
             let answer = confirm_tool(
                 ctx,
@@ -482,7 +526,7 @@ impl DumpDialog {
             if let Some(confirmed) = answer {
                 self.confirming = false;
                 if confirmed {
-                    self.start(engine);
+                    self.start(engine, false);
                 }
             }
         }
@@ -498,12 +542,18 @@ impl DumpDialog {
         }
     }
 
-    fn start(&mut self, engine: &Engine) {
+    /// `replace`: the person agreed to lose the file at the target.
+    fn start(&mut self, engine: &Engine, replace: bool) {
         let path = PathBuf::from(self.state.path.trim());
+        // What the save dialog asked holds for one dump: the next one finds its result.
+        let agreed = self.agreed.take().is_some_and(|p| p == self.state.path);
         let id = engine.run_dump(
             &self.state.conn,
             &self.state.database,
-            self.options.clone(),
+            DumpOptions {
+                replace: replace || agreed,
+                ..self.options.clone()
+            },
             path,
         );
         self.state.job = Some(id);
@@ -1406,6 +1456,65 @@ mod tests {
             "no restore starts before confirmation"
         );
         h.get_by_label("Confirm restore");
+    }
+
+    #[test]
+    fn a_dump_asks_before_it_replaces_a_file() {
+        use egui_kittest::kittest::Queryable;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut drivers = sqlr_engine::DriverRegistry::default();
+        drivers.register(sqlr_driver_sqlite::SqliteDriver::new());
+        let engine = Engine::new(drivers, std::sync::Arc::new(|| {}));
+        let path = dir.path().join("app.db").display().to_string();
+        let cfg = sqlr_core::ConnectionConfig {
+            id: "s".into(),
+            name: "s".into(),
+            driver: "sqlite".into(),
+            group: None,
+            color: None,
+            values: [("path".to_string(), path)].into(),
+            profile: None,
+            save_secrets: false,
+            agent_access: Default::default(),
+        };
+        let profile = sqlr_core::ConnectionProfile::builtins().remove(0);
+        engine.connect(cfg, sqlr_core::Secrets::default(), profile);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !matches!(
+            engine.session_status("s"),
+            Some(sqlr_engine::SessionStatus::Connected(_))
+        ) {
+            assert!(std::time::Instant::now() < deadline, "not connected");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let target = dir.path().join("out.sql");
+        std::fs::write(&target, "precious").unwrap();
+        let mut dump = DumpDialog::new("s", "s", "main", "sqlite").unwrap();
+        dump.state.path = target.display().to_string();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size((900.0, 700.0))
+            .build_ui_state(
+                |ui, dialog: &mut DumpDialog| {
+                    dialog.show(ui.ctx(), &engine, None);
+                },
+                dump,
+            );
+        let wait = |h: &mut egui_kittest::Harness<'_, DumpDialog>, text: &str| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while h.query_by_label_contains(text).is_none() {
+                assert!(std::time::Instant::now() < deadline, "no {text:?}");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                h.step();
+            }
+        };
+        h.run_steps(2);
+        h.get_by_label("Dump").click();
+        wait(&mut h, "already exists");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "precious");
+        h.get_by_label("Replace").click();
+        wait(&mut h, "Dumped to");
+        assert_ne!(std::fs::read_to_string(&target).unwrap(), "precious");
     }
 
     #[test]
