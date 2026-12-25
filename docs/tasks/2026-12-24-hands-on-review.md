@@ -348,3 +348,4 @@ Ticked when fixed.
 - [x] The breadcrumb's list of databases hid the one in use among hundreds and had no filter.
 - [x] A tab moved to another database could not go back to the connection's own: its list left it out.
 - [x] At 800 pixels the menus unfolded and cut the connection's name: they fold before the transaction controls.
+- [x] Settings at a UI scale of 2: the last sections could not be reached, the list ran out of the dialog, and choices stood in a column.

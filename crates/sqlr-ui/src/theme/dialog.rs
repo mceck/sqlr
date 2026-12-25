@@ -376,6 +376,7 @@ impl DialogUi<'_> {
         let fixed = self.body_height;
         let min_h = self.min_body.min(max_h);
         let id = self.id;
+        self.meet_hairline();
         let response = egui::Frame::new().inner_margin(margin).show(self.ui, |ui| {
             ui.set_width(inner_w);
             match fixed {
@@ -399,9 +400,17 @@ impl DialogUi<'_> {
         response.inner
     }
 
+    /// Panels that reach the edges touch the lines above and below them.
+    fn meet_hairline(&mut self) {
+        if self.body_margin == Margin::ZERO {
+            self.ui.add_space(-self.ui.spacing().item_spacing.y);
+        }
+    }
+
     /// The footer: a hairline and one row of actions. See [`DialogFooter`].
     pub fn footer<R>(&mut self, add_contents: impl FnOnce(&mut DialogFooter) -> R) -> R {
         let p = palette(self.ui.ctx());
+        self.meet_hairline();
         hairline(self.ui);
         let keyboard = self.keyboard;
         let first_frame = self.first_frame;

@@ -89,6 +89,27 @@ fn prefs_sections_keep_the_window_width() {
 }
 
 #[test]
+fn a_small_window_reaches_every_section_and_keeps_the_choices_on_a_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = app(dir.path());
+    // A 1280x800 window at a UI scale of 2.
+    h.set_size(egui::vec2(640.0, 400.0));
+    h.run_steps(3);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Comma);
+    h.run_steps(5);
+    h.get_by_label("Appearance").click();
+    h.run_steps(3);
+    let row = |h: &Harness<'static, SqlrApp>, label: &str| h.get_by_label(label).rect().center().y;
+    assert_eq!(row(&h, "System"), row(&h, "Light"));
+    assert_eq!(row(&h, "System"), row(&h, "Dark"));
+    // The last section scrolls into view.
+    h.get_by_label("Drivers").scroll_to_me();
+    h.run_steps(20);
+    let footer = h.get_by_label("Open settings folder").rect().top();
+    assert!(h.get_by_label("Drivers").rect().bottom() < footer);
+}
+
+#[test]
 fn prefs_search_filters_sections() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = app(dir.path());

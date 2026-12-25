@@ -247,32 +247,42 @@ impl PrefsWindow {
                                 search.request_focus();
                             }
                             ui.add_space(Spacing::M);
-                            for section in SECTIONS {
-                                let active =
-                                    self.query.trim().is_empty() && self.section == *section;
-                                let row = nav_item(ui, section_icon(section), section, active);
-                                let key = scopes.resolve_key(&self.scope);
-                                let dirty = setting_defs().iter().any(|def| {
-                                    def.section == *section
-                                        && self.original.get(def.id, key).0
-                                            != live.get(def.id, key).0
-                                }) || (*section == "Keymap"
-                                    && self
-                                        .keymap
-                                        .as_ref()
-                                        .is_some_and(|original| original != keymap));
-                                if dirty {
-                                    ui.painter().circle_filled(
-                                        egui::pos2(row.rect.right() - 8.0, row.rect.center().y),
-                                        3.0,
-                                        p.accent,
-                                    );
-                                }
-                                if row.clicked() {
-                                    self.section = section;
-                                    self.query.clear();
-                                }
-                            }
+                            // At a large UI scale they are taller than the dialog.
+                            egui::ScrollArea::vertical()
+                                .id_salt("prefs_sections_scroll")
+                                .auto_shrink(false)
+                                .show(ui, |ui| {
+                                    for section in SECTIONS {
+                                        let active = self.query.trim().is_empty()
+                                            && self.section == *section;
+                                        let row =
+                                            nav_item(ui, section_icon(section), section, active);
+                                        let key = scopes.resolve_key(&self.scope);
+                                        let dirty = setting_defs().iter().any(|def| {
+                                            def.section == *section
+                                                && self.original.get(def.id, key).0
+                                                    != live.get(def.id, key).0
+                                        }) || (*section == "Keymap"
+                                            && self
+                                                .keymap
+                                                .as_ref()
+                                                .is_some_and(|original| original != keymap));
+                                        if dirty {
+                                            ui.painter().circle_filled(
+                                                egui::pos2(
+                                                    row.rect.right() - 8.0,
+                                                    row.rect.center().y,
+                                                ),
+                                                3.0,
+                                                p.accent,
+                                            );
+                                        }
+                                        if row.clicked() {
+                                            self.section = section;
+                                            self.query.clear();
+                                        }
+                                    }
+                                });
                         });
 
                     egui::CentralPanel::no_frame().show(ui, |ui| {

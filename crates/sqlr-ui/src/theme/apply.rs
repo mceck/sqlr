@@ -150,7 +150,7 @@ fn style_from(style: &mut egui::Style, p: &Palette, mono_size: f32, semibold: bo
         stroke: Stroke::new(1.0, p.focus),
     };
     // Disabled controls fade less, so their outline and label stay legible on white.
-    v.disabled_alpha = 0.5;
+    v.disabled_alpha = if dark { 0.5 } else { 0.6 };
     v.text_cursor.stroke = Stroke::new(2.0, p.accent);
     v.widgets = Widgets {
         // Labels, separators and frames.

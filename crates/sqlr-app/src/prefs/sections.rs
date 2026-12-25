@@ -11,6 +11,9 @@ use super::resolve::Scopes;
 /// Width of the label column of the rows that have one.
 const LABEL_WIDTH: f32 = 230.0;
 
+/// Narrower than this, a row has its label above the control instead of beside it.
+const STACKED_BELOW: f32 = 460.0;
+
 /// What the rows edit: the live settings at one level.
 pub(super) struct Editing<'a> {
     pub live: &'a mut LayeredSettings,
@@ -90,6 +93,14 @@ impl Editing<'_> {
         let mut changed = false;
         let mut reset = false;
         ui.add_space(Spacing::XS);
+        let stacked = def.kind != SettingKind::Bool && ui.available_width() < STACKED_BELOW;
+        if stacked {
+            ui.horizontal(|ui| {
+                ui.add_space(9.0 + 2.0 * Spacing::M);
+                ui.add(egui::Label::new(def.label).truncate())
+                    .on_hover_text(def.label);
+            });
+        }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = Spacing::M;
             if overridden {
@@ -101,7 +112,7 @@ impl Editing<'_> {
             } else {
                 ui.add_space(9.0 + ui.spacing().item_spacing.x);
             }
-            if def.kind != SettingKind::Bool {
+            if def.kind != SettingKind::Bool && !stacked {
                 ui.allocate_ui_with_layout(
                     egui::vec2(LABEL_WIDTH, ui.spacing().interact_size.y),
                     Layout::left_to_right(Align::Center),
