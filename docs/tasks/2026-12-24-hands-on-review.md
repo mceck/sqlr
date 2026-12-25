@@ -444,3 +444,7 @@ Ticked when fixed.
 - [x] MongoDB, Elasticsearch: ⌘T beside such a connection opened a SQL tab with no connection to choose. Elasticsearch: with the server gone the tab showed the HTTP client's text.
 - [ ] Transfer: a saved transfer (preset) does not exist; DuckDB and SAP HANA cannot update rows by key (the sidecar protocol does not carry it).
 - [ ] Not seen: MongoDB dump and restore, since its tools are not on this machine.
+- [x] Elasticsearch: `POST /_query` and `POST /_sql`, as Kibana writes them, showed raw JSON instead of the grid, and the manual did not tell of `ESQL …` and `SQL …`.
+- [x] A cell that cannot be edited said nothing when it was double-clicked; a menu opened with the mouse did not take the arrow keys.
+- [x] Oracle: `VARCHAR2(40 CHAR)` was shown as `VARCHAR2(40)`.
+- [x] A failed SQLite restore did not show the line that stopped it; a stopped restore, load or data generation did not say what it left behind.
