@@ -167,6 +167,8 @@ impl PlanPane {
 #[derive(Clone, Debug, Default)]
 pub struct ResultEdit {
     pub table: Option<sqlr_core::TableRef>,
+    /// The table's columns, once they were read, whether the rows can be edited or not.
+    pub info: Option<std::sync::Arc<sqlr_core::TableInfo>>,
     /// Why the rows cannot be edited; `None` while editable or still being worked out.
     pub read_only: Option<String>,
     /// They cannot because the table has no key.
@@ -2046,6 +2048,7 @@ fn result_view(
                         || matches!(status, QueryStatus::Running | QueryStatus::Cancelled),
                     dialect: cx.dialect,
                     table,
+                    table_info: edit.info.as_deref(),
                 };
                 let output = data_grid(ui, grid, &input);
                 if output.need_more {

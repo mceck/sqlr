@@ -989,6 +989,7 @@ fn rows_ui(
             incomplete: false,
             dialect: None,
             table: None,
+            table_info: None,
         },
     );
     let copy = |a: &GridAction| matches!(a, GridAction::Copy(_));

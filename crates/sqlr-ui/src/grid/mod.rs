@@ -26,7 +26,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use egui::text::{CCursor, CCursorRange, LayoutJob};
 use egui::{Color32, Event, Key, Modifiers, Rect, Sense, Stroke, TextEdit, pos2, vec2};
 use sqlr_core::{
-    ActionId, Cell, ColumnKind, ColumnMeta, DataFormats, Dialect, DisplayHint, RowBuffer, Value,
+    ActionId, Cell, ColumnKind, ColumnMeta, DataFormats, Dialect, DisplayHint, RowBuffer,
+    TableInfo, Value,
 };
 
 pub use clipboard::set_grid_clipboard;
@@ -184,6 +185,8 @@ pub struct GridInput<'a> {
     pub dialect: Option<&'a dyn Dialect>,
     /// The table SQL `INSERT` copies write into (`"result"` without one).
     pub table: Option<&'a str>,
+    /// Its columns, when they are known.
+    pub table_info: Option<&'a TableInfo>,
 }
 
 /// What the grid asks of its caller. Rows are source rows: loaded rows by index, inserted
@@ -909,6 +912,7 @@ pub fn result_grid(
             incomplete: false,
             dialect: None,
             table: None,
+            table_info: None,
         },
     )
 }
@@ -1571,7 +1575,7 @@ fn copy_selection(
         return;
     }
     match source.encode(
-        format.text_format(state.whole_columns(), input.table),
+        format.text_format(state.whole_columns(), input.table, input.table_info),
         input.dialect,
         |_, _| true,
     ) {

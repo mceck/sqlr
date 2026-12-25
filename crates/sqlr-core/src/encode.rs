@@ -11,6 +11,7 @@ use crate::chunk::{Cell, ColumnKind, ColumnMeta, DisplayHint, hex_bytes};
 use crate::driver::Dialect;
 use crate::formats::DataFormats;
 use crate::read::ReadError;
+use crate::table::{TableColumn, TableInfo};
 use crate::value::Value;
 
 /// Settings of the CSV and TSV text format.
@@ -77,6 +78,10 @@ pub enum TextFormat {
     SqlInsert {
         /// The target table name.
         table: String,
+        /// The table the rows were read from, when it is known. While `table` still names it,
+        /// the columns the server fills by itself are written so that the script runs.
+        #[serde(skip)]
+        source: Option<Box<TableInfo>>,
     },
     /// A GitHub-style Markdown table.
     Markdown,
@@ -206,8 +211,7 @@ pub struct Encoder<'d> {
     columns: Vec<(ColumnKind, DisplayHint)>,
     /// Column names; JSON keys made unique.
     names: Vec<String>,
-    /// `INSERT INTO t (a, b) VALUES (` for `SqlInsert`.
-    insert_prefix: String,
+    insert: InsertShape,
     /// Writes SQL literals; ANSI forms without one.
     dialect: Option<&'d dyn Dialect>,
     rows: usize,
@@ -216,6 +220,89 @@ pub struct Encoder<'d> {
     formats: Option<(DataFormats, Vec<ColumnMeta>)>,
     /// Prefix text cells that a spreadsheet would interpret as a formula.
     spreadsheet_safe: bool,
+}
+
+/// How `SqlInsert` writes its rows.
+#[derive(Default)]
+struct InsertShape {
+    /// `INSERT INTO t (a, b) VALUES (`.
+    prefix: String,
+    /// Columns left out, which the server computes or numbers.
+    skipped: Vec<bool>,
+    /// The statements around the rows that let them bring their own identity values.
+    around: (Vec<String>, Vec<String>),
+}
+
+impl InsertShape {
+    fn new(
+        table: &str,
+        source: Option<&TableInfo>,
+        columns: &[ColumnMeta],
+        dialect: Option<&dyn Dialect>,
+    ) -> Self {
+        let quote = |ident: &str| match dialect {
+            Some(d) => d.quote_ident(ident),
+            None => quote_ansi(ident),
+        };
+        let target = quote(table);
+        // The column of the table written to that each result column was read from.
+        let read_from: Vec<Option<&TableColumn>> = columns
+            .iter()
+            .map(|c| {
+                let info = source.filter(|info| info.table.name == table)?;
+                let origin = c.origin.as_ref()?;
+                (origin.table.name == table)
+                    .then(|| info.column(&origin.column))
+                    .flatten()
+            })
+            .collect();
+        let numbered = |c: &Option<&TableColumn>| c.is_some_and(|c| c.generated && c.automatic);
+        let mut clause = "";
+        let mut around = None;
+        if let Some(d) = dialect
+            && read_from.iter().any(numbered)
+        {
+            clause = d.insert_automatic_clause();
+            if clause.is_empty() {
+                around = d.load_automatic_sql(&target);
+            }
+        }
+        let keeps_numbers = !clause.is_empty() || around.is_some();
+        let mut skipped: Vec<bool> = read_from
+            .iter()
+            .map(|c| c.is_some_and(|c| c.generated && !(c.automatic && keeps_numbers)))
+            .collect();
+        if skipped.iter().all(|s| *s) {
+            // Nothing else was asked for: the values are worth more than the statement.
+            skipped.fill(false);
+        }
+        let names: Vec<String> = columns
+            .iter()
+            .zip(&read_from)
+            .zip(&skipped)
+            .filter(|(_, skipped)| !**skipped)
+            .map(|((c, read), _)| quote(read.map_or(&c.name, |read| &read.name)))
+            .collect();
+        Self {
+            prefix: format!(
+                "INSERT INTO {target} ({}){clause} VALUES (",
+                names.join(", ")
+            ),
+            skipped,
+            around: around.unwrap_or_default(),
+        }
+    }
+}
+
+/// The columns of `columns`, read from `source`, that an `INSERT` into it leaves out.
+pub fn insert_leaves_out(
+    source: &TableInfo,
+    columns: &[ColumnMeta],
+    dialect: Option<&dyn Dialect>,
+) -> Vec<String> {
+    let shape = InsertShape::new(&source.table.name, Some(source), columns, dialect);
+    let skipped = columns.iter().zip(&shape.skipped).filter(|(_, s)| **s);
+    skipped.map(|(c, _)| c.name.clone()).collect()
 }
 
 fn quote_ansi(ident: &str) -> String {
@@ -265,20 +352,11 @@ impl<'d> Encoder<'d> {
         columns: &[ColumnMeta],
         dialect: Option<&'d dyn Dialect>,
     ) -> Self {
-        let quote = |ident: &str| match dialect {
-            Some(d) => d.quote_ident(ident),
-            None => quote_ansi(ident),
-        };
-        let insert_prefix = match &format {
-            TextFormat::SqlInsert { table } => {
-                let cols: Vec<String> = columns.iter().map(|c| quote(&c.name)).collect();
-                format!(
-                    "INSERT INTO {} ({}) VALUES (",
-                    quote(table),
-                    cols.join(", ")
-                )
+        let insert = match &format {
+            TextFormat::SqlInsert { table, source } => {
+                InsertShape::new(table, source.as_deref(), columns, dialect)
             }
-            _ => String::new(),
+            _ => InsertShape::default(),
         };
         let names = match format {
             TextFormat::Json | TextFormat::JsonLines => unique_names(columns),
@@ -288,7 +366,7 @@ impl<'d> Encoder<'d> {
             format,
             columns: columns.iter().map(|c| (c.kind, c.hint)).collect(),
             names,
-            insert_prefix,
+            insert,
             dialect,
             rows: 0,
             formats: None,
@@ -317,7 +395,8 @@ impl<'d> Encoder<'d> {
         self
     }
 
-    /// Writes what comes before the first row: the CSV header, the JSON `[`, the Markdown header.
+    /// Writes what comes before the first row: the CSV header, the JSON `[`, the Markdown header,
+    /// the statement that lets SQL rows bring their identity values.
     pub fn header(&self, out: &mut String) {
         if let Some(o) = csv_options(&self.format) {
             if o.header {
@@ -333,6 +412,7 @@ impl<'d> Encoder<'d> {
         }
         match &self.format {
             TextFormat::Json => out.push('['),
+            TextFormat::SqlInsert { .. } => statements(&self.insert.around.0, out),
             TextFormat::Markdown => {
                 out.push('|');
                 for name in &self.names {
@@ -432,8 +512,9 @@ impl<'d> Encoder<'d> {
                 out.push('\n');
             }
             TextFormat::SqlInsert { .. } => {
-                out.push_str(&self.insert_prefix);
-                for (i, cell) in cells.iter().enumerate() {
+                out.push_str(&self.insert.prefix);
+                let written = cells.iter().zip(&self.insert.skipped);
+                for (i, (cell, _)) in written.filter(|(_, skipped)| !**skipped).enumerate() {
                     if i > 0 {
                         out.push_str(", ");
                     }
@@ -458,8 +539,9 @@ impl<'d> Encoder<'d> {
         self.rows += 1;
     }
 
-    /// Writes what closes the output: the JSON `]`.
+    /// Writes what closes the output: the JSON `]`, the statement that puts the session back.
     pub fn footer(&self, out: &mut String) {
+        statements(&self.insert.around.1, out);
         if self.format == TextFormat::Json {
             out.push_str("\n]\n");
         }
@@ -526,6 +608,13 @@ impl<'d> Encoder<'d> {
                 None => format!("X'{}'", &hex_bytes(b)[2..]),
             }),
         }
+    }
+}
+
+fn statements(sql: &[String], out: &mut String) {
+    for sql in sql {
+        out.push_str(sql);
+        out.push_str(";\n");
     }
 }
 
@@ -631,6 +720,13 @@ mod tests {
     use crate::chunk::{ColumnKind, DisplayHint};
     use crate::value::Value;
 
+    fn insert_into(table: &str) -> TextFormat {
+        TextFormat::SqlInsert {
+            table: table.into(),
+            source: None,
+        }
+    }
+
     fn columns() -> Vec<ColumnMeta> {
         vec![
             ColumnMeta::new("id", "int8", ColumnKind::Int, DisplayHint::Number),
@@ -722,8 +818,125 @@ mod tests {
         for format in [TextFormat::Json, TextFormat::JsonLines] {
             assert_eq!(run(format.clone(), Some(&formats)), run(format, None));
         }
-        let sql = TextFormat::SqlInsert { table: "t".into() };
+        let sql = insert_into("t");
         assert_eq!(run(sql.clone(), Some(&formats)), run(sql, None));
+    }
+
+    /// `Numbers` (as SQL Server) lets the rows bring identity values between two statements,
+    /// `Overrides` (as PostgreSQL) with a clause; ANSI cannot.
+    struct Numbers;
+    struct Overrides;
+
+    impl Dialect for Numbers {
+        fn quote_ident(&self, ident: &str) -> String {
+            quote_ansi(ident)
+        }
+        fn select_all(&self, _node: &crate::node::Node, _limit: Option<usize>) -> Option<String> {
+            None
+        }
+        fn load_automatic_sql(&self, table: &str) -> Option<(Vec<String>, Vec<String>)> {
+            Some((vec![format!("ON {table}")], vec![format!("OFF {table}")]))
+        }
+    }
+
+    impl Dialect for Overrides {
+        fn quote_ident(&self, ident: &str) -> String {
+            quote_ansi(ident)
+        }
+        fn select_all(&self, _node: &crate::node::Node, _limit: Option<usize>) -> Option<String> {
+            None
+        }
+        fn insert_automatic_clause(&self) -> &'static str {
+            " OVERRIDING"
+        }
+    }
+
+    /// `orders`: an identity the server always numbers, a plain column, a computed one.
+    fn orders_info() -> TableInfo {
+        let column = |name: &str, generated, automatic| TableColumn {
+            name: name.into(),
+            type_name: "int".into(),
+            nullable: false,
+            default: None,
+            generated,
+            automatic,
+        };
+        TableInfo {
+            table: crate::table::TableRef {
+                database: None,
+                schema: Some("s".into()),
+                name: "orders".into(),
+            },
+            columns: vec![
+                column("id", true, true),
+                column("qty", false, false),
+                column("total", true, false),
+            ],
+            primary_key: vec!["id".into()],
+            unique_keys: vec![],
+        }
+    }
+
+    #[test]
+    fn inserts_leave_out_what_the_server_fills_by_itself() {
+        let info = orders_info();
+        // As read by `SELECT id, qty AS n, total`.
+        let read = |name: &str, column: &str| {
+            ColumnMeta::new(name, "int", ColumnKind::Int, DisplayHint::Number).with_origin(Some(
+                crate::chunk::ColumnOrigin {
+                    table: info.table.clone(),
+                    column: column.into(),
+                },
+            ))
+        };
+        let columns = [read("id", "id"), read("n", "qty"), read("total", "total")];
+        let script = |table: &str, columns: &[ColumnMeta], dialect: Option<&dyn Dialect>| {
+            let format = TextFormat::SqlInsert {
+                table: table.into(),
+                source: Some(Box::new(info.clone())),
+            };
+            let mut encoder = Encoder::new(format, columns, dialect);
+            let mut out = String::new();
+            encoder.header(&mut out);
+            let row: Vec<Cell<'_>> = (1..=columns.len() as i64).map(Cell::Int).collect();
+            encoder.row(&row, &mut out);
+            encoder.footer(&mut out);
+            out
+        };
+        // No way to write the identity: the server numbers the rows.
+        assert_eq!(
+            script("orders", &columns, None),
+            "INSERT INTO \"orders\" (\"qty\") VALUES (2);\n"
+        );
+        assert_eq!(
+            script("orders", &columns, Some(&Overrides)),
+            "INSERT INTO \"orders\" (\"id\", \"qty\") OVERRIDING VALUES (1, 2);\n"
+        );
+        assert_eq!(
+            script("orders", &columns, Some(&Numbers)),
+            "ON \"orders\";\nINSERT INTO \"orders\" (\"id\", \"qty\") VALUES (1, 2);\n\
+             OFF \"orders\";\n"
+        );
+        assert_eq!(
+            script("orders", &columns[1..], Some(&Numbers)),
+            "INSERT INTO \"orders\" (\"qty\") VALUES (1);\n",
+            "no identity in the rows, nothing around them"
+        );
+        // Another table is not known to compute anything, and gets the names as shown.
+        assert_eq!(
+            script("archive", &columns, Some(&Numbers)),
+            "INSERT INTO \"archive\" (\"id\", \"n\", \"total\") VALUES (1, 2, 3);\n"
+        );
+        // Only the computed column was asked for.
+        assert_eq!(
+            script("orders", &columns[2..], None),
+            "INSERT INTO \"orders\" (\"total\") VALUES (1);\n"
+        );
+        assert_eq!(
+            insert_leaves_out(&info, &columns, Some(&Overrides)),
+            ["total"]
+        );
+        assert_eq!(insert_leaves_out(&info, &columns, None), ["id", "total"]);
     }
 
     /// What a text format gives back: everything but NULL becomes text.
@@ -983,9 +1196,7 @@ mod tests {
 
     #[test]
     fn sql_insert_quotes_identifiers_and_literals() {
-        let format = TextFormat::SqlInsert {
-            table: "my \"table\"".into(),
-        };
+        let format = insert_into("my \"table\"");
         assert_eq!(
             encode(format, &columns(), &small_rows()),
             "INSERT INTO \"my \"\"table\"\"\" (\"id\", \"v\", \"b\") VALUES (1, 'it''s', X'0102');\n\
@@ -998,7 +1209,7 @@ mod tests {
         ];
         let rows = vec![vec![Value::Float(f64::NAN), Value::Bool(true)]];
         assert_eq!(
-            encode(TextFormat::SqlInsert { table: "t".into() }, &cols, &rows),
+            encode(insert_into("t"), &cols, &rows),
             "INSERT INTO \"t\" (\"f\", \"ok\") VALUES ('NaN', TRUE);\n"
         );
     }
@@ -1093,11 +1304,7 @@ mod tests {
             ColumnKind::Bool,
             DisplayHint::Plain,
         )];
-        let mut encoder = Encoder::new(
-            TextFormat::SqlInsert { table: "t".into() },
-            &cols,
-            Some(&ELiterals),
-        );
+        let mut encoder = Encoder::new(insert_into("t"), &cols, Some(&ELiterals));
         let mut out = String::new();
         encoder.row(&[Cell::Bool(true)], &mut out);
         assert_eq!(out, "INSERT INTO [t] ([ok]) VALUES (1);\n");
@@ -1107,11 +1314,7 @@ mod tests {
     fn sql_insert_asks_the_dialect_for_each_literal() {
         let cols = &columns()[1..];
         let row = [Value::Text("a\\b'c".into()), Value::Bytes(vec![1, 2, 3])];
-        let mut encoder = Encoder::new(
-            TextFormat::SqlInsert { table: "t".into() },
-            cols,
-            Some(&ELiterals),
-        );
+        let mut encoder = Encoder::new(insert_into("t"), cols, Some(&ELiterals));
         let mut out = String::new();
         let cells: Vec<Cell<'_>> = row.iter().map(Value::as_cell).collect();
         encoder.row(&cells, &mut out);

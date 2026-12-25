@@ -67,6 +67,7 @@ fn harness_with(rows: RowBuffer, more: bool, edits: Option<EditBuffer>) -> Harne
                     incomplete: app.incomplete,
                     dialect: None,
                     table: Some("orders"),
+                    table_info: None,
                 };
                 app.need_more = data_grid(ui, &mut app.state, &input).need_more;
                 app.actions.extend(app.state.take_actions());

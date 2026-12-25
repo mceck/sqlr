@@ -307,7 +307,15 @@ pub(crate) struct ExportDialog {
     format: ExportFormat,
     csv: CsvFields,
     table: String,
+    /// The table the rows come from, and the session that can describe it.
+    of: Option<(SessionKey, TableRef)>,
+    info: Option<Box<sqlr_core::TableInfo>>,
+    /// The description of `of` is being read.
+    describing: bool,
+    dialect: Option<std::sync::Arc<dyn sqlr_core::Dialect>>,
     ask: Option<FileAsk>,
+    /// The columns of the loaded result.
+    columns: Vec<ColumnMeta>,
     sample: Option<(Vec<ColumnMeta>, Vec<Vec<Value>>)>,
 }
 
@@ -346,9 +354,72 @@ impl ExportDialog {
             format: ExportFormat::Csv,
             csv: CsvFields::default(),
             table: name.to_string(),
+            of: None,
+            info: None,
+            describing: false,
+            dialect: None,
             ask: None,
+            columns: Vec::new(),
             sample: None,
         }
+    }
+
+    /// Names the table the rows come from, so SQL `INSERT` leaves out the columns the server
+    /// fills by itself, and the dialect the statements are written in.
+    pub fn of_table(
+        mut self,
+        table: Option<(SessionKey, TableRef)>,
+        dialect: Option<std::sync::Arc<dyn sqlr_core::Dialect>>,
+    ) -> Self {
+        self.of = table;
+        self.dialect = dialect;
+        self
+    }
+
+    /// Reads the description of the rows' table once SQL `INSERT` needs it.
+    fn load_table(&mut self, engine: &sqlr_engine::Engine) {
+        self.describing = false;
+        if self.format != ExportFormat::SqlInsert || self.info.is_some() {
+            return;
+        }
+        let Some((key, table)) = &self.of else {
+            return;
+        };
+        match engine.table_info(&key.conn, table) {
+            None => {
+                engine.describe(key, table.clone());
+                self.describing = true;
+            }
+            Some(LoadState::Loading) => self.describing = true,
+            Some(LoadState::Ready(info)) => self.info = Some(Box::new(info)),
+            // Every column is written, as for a table nothing is known about.
+            Some(LoadState::Failed(_)) => {}
+        }
+    }
+
+    /// The exported columns an `INSERT` into the rows' own table leaves out.
+    fn left_out(&self) -> Vec<String> {
+        let Some(info) = self.info.as_ref().filter(|i| i.table.name == self.table) else {
+            return Vec::new();
+        };
+        let whole: Vec<ColumnMeta>;
+        let columns = if self.columns.is_empty() {
+            whole =
+                info.columns
+                    .iter()
+                    .map(|c| {
+                        ColumnMeta::new(&c.name, "", ColumnKind::Text, DisplayHint::Plain)
+                            .with_origin(Some(sqlr_core::ColumnOrigin {
+                                table: info.table.clone(),
+                                column: c.name.clone(),
+                            }))
+                    })
+                    .collect();
+            &whole
+        } else {
+            &self.columns
+        };
+        sqlr_core::insert_leaves_out(info, columns, self.dialect.as_deref())
     }
 
     /// Exports `source` (a collection or Redis keys) through a transfer.
@@ -367,6 +438,7 @@ impl ExportDialog {
             ExportFormat::JsonLines => TextFormat::JsonLines,
             ExportFormat::SqlInsert => TextFormat::SqlInsert {
                 table: self.table.clone(),
+                source: self.info.clone(),
             },
             ExportFormat::Markdown => TextFormat::Markdown,
         }
@@ -395,13 +467,8 @@ impl ExportDialog {
             return;
         };
         let result = result.read();
-        let columns = result
-            .rows
-            .columns()
-            .iter()
-            .take(20)
-            .cloned()
-            .collect::<Vec<_>>();
+        self.columns = result.rows.columns().to_vec();
+        let columns = self.columns.iter().take(20).cloned().collect::<Vec<_>>();
         let rows = (0..result.rows.row_count().min(3))
             .map(|r| {
                 (0..columns.len())
@@ -430,7 +497,8 @@ impl ExportDialog {
             vec![vec![Value::Int(1), Value::Text("Example".into())]],
         );
         let (columns, rows) = self.sample.as_ref().unwrap_or(&fallback);
-        let mut encoder = sqlr_core::Encoder::new(self.text_format(), columns, None);
+        let mut encoder =
+            sqlr_core::Encoder::new(self.text_format(), columns, self.dialect.as_deref());
         let mut text = String::new();
         encoder.header(&mut text);
         for row in rows {
@@ -540,6 +608,18 @@ impl ExportDialog {
                                 )
                                 .on_hover_text("The table the INSERT statements name");
                                 ui.end_row();
+                                let left_out = self.left_out();
+                                if !left_out.is_empty() {
+                                    ui.label("Left out");
+                                    ui.add(
+                                        egui::Label::new(left_out.join(", ")).truncate(),
+                                    )
+                                    .on_hover_text(
+                                        "The database fills these columns by itself and refuses \
+                                         a value for them",
+                                    );
+                                    ui.end_row();
+                                }
                             }
                             _ => {}
                         }
@@ -568,7 +648,12 @@ impl ExportDialog {
                 d.footer(|f| {
                     let waiting = self.ask.is_some();
                     // While the save dialog is open the button waits for its answer.
-                    if f.primary("Export", waiting.then_some("")) {
+                    let blocked = if self.describing {
+                        Some("Reading the columns of the table…")
+                    } else {
+                        waiting.then_some("")
+                    };
+                    if f.primary("Export", blocked) {
                         let name = suggested_name(&self.name, self.format.extension());
                         self.ask = Some(FileAsk::save(answer, "Export to", &name));
                     }
@@ -1449,7 +1534,12 @@ impl SqlrApp {
             database,
             sql,
         };
-        self.export_dialog = Some(ExportDialog::new(&node.name, None, Some(rerun), true));
+        let table = self
+            .node_table(conn, node)
+            .map(|table| (SessionKey::meta(conn), table));
+        let dialect = self.dialects.get(conn).cloned();
+        self.export_dialog =
+            Some(ExportDialog::new(&node.name, None, Some(rerun), true).of_table(table, dialect));
     }
 
     /// "Export…" at the right of a result, in its status bar: its loaded rows, or the whole
@@ -1467,6 +1557,13 @@ impl SqlrApp {
             .and_then(|e| e.table.as_ref())
             .map_or(t.title.clone(), |table| table.name.clone());
         let database = t.database.clone();
+        let of = t.edits.get(&q).and_then(|e| e.table.clone()).map(|table| {
+            let database = table.database.or_else(|| database.clone());
+            (
+                t.session(&self.engine, &conn),
+                TableRef { database, ..table },
+            )
+        });
         let Some((sql, rows, more)) = self.engine.result(q).map(|r| {
             let r = r.read();
             let more = r.status == sqlr_engine::QueryStatus::Ready { more: true };
@@ -1484,7 +1581,9 @@ impl SqlrApp {
             database,
             sql,
         });
-        self.export_dialog = Some(ExportDialog::new(&name, Some((q, rows)), rerun, more));
+        let dialect = self.dialects.get(&conn).cloned();
+        self.export_dialog =
+            Some(ExportDialog::new(&name, Some((q, rows)), rerun, more).of_table(of, dialect));
     }
 
     /// "Import data…" on an explorer table (or a collection or index).
@@ -1526,6 +1625,7 @@ impl SqlrApp {
     pub(crate) fn transfer_ui(&mut self, ctx: &egui::Context) {
         if let Some(dialog) = &mut self.export_dialog {
             dialog.load_sample(&self.engine);
+            dialog.load_table(&self.engine);
             match dialog.show(ctx, self.file_answer.as_ref()) {
                 ExportEvent::None => {}
                 ExportEvent::Close => self.export_dialog = None,
@@ -1611,8 +1711,18 @@ impl SqlrApp {
                         format!("Copied {}", sqlr_core::counted(cells, "cell")),
                     )
                 }
-                (JobOutcome::Failed(e), _) => (ToastKind::Error, format!("Failed: {}", e.message)),
-                (JobOutcome::Cancelled, _) => (ToastKind::Info, "Cancelled".to_string()),
+                (JobOutcome::Failed(e), what) => (
+                    ToastKind::Error,
+                    format!("{} failed: {}", job_name(what), e.message),
+                ),
+                (JobOutcome::Cancelled, None) => (
+                    ToastKind::Info,
+                    "Export cancelled, no file was written".to_string(),
+                ),
+                (JobOutcome::Cancelled, Some(_)) => (
+                    ToastKind::Info,
+                    "Copy cancelled, the clipboard is unchanged".to_string(),
+                ),
                 _ => continue,
             };
             self.notify_as(kind, text);
@@ -1654,6 +1764,10 @@ impl SqlrApp {
         };
         Some((text, job.id))
     }
+}
+
+fn job_name(copy: Option<usize>) -> &'static str {
+    if copy.is_some() { "Copy" } else { "Export" }
 }
 
 /// The cell count of a copy job, `None` for other jobs.

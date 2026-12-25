@@ -240,7 +240,11 @@ Export is offered from a result's status bar, from a table or view in the Explor
 
 - CSV and TSV: delimiter, quote character, header row, the text used for NULL, and CRLF line endings. A text that a spreadsheet would run as a formula (it starts with `=`, `+`, `-`, `@`, a tab or a line break) gets an apostrophe in front; numbers, decimals, dates, times and intervals are written as they are.
 - JSON array and JSON Lines write one object per row with the column names as keys.
-- SQL INSERT writes one insert per row for the chosen table name.
+- SQL INSERT writes one insert per row for the chosen table name. As long as that is the name of the table the rows come from, and sqlr could read its description, the script is written so that it runs:
+  - a computed column is left out, since every server refuses a value for it;
+  - an identity column the server always numbers keeps its values, because other tables point at them: PostgreSQL gets `OVERRIDING SYSTEM VALUE` in each statement, SQL Server a `SET IDENTITY_INSERT … ON` before the rows and an `OFF` after them. Where the server has no such way in (Oracle), the column is left out and the rows get new numbers;
+  - an identity column that accepts values (`BY DEFAULT`, `AUTO_INCREMENT`) is a column like the others;
+  - the dialog names the columns it leaves out. A selection made only of such columns keeps them, and so does a script for a table with another name, about which nothing is known.
 - Markdown writes a table.
 
 A sample of the first rows shows exactly what the file will contain, and the suggested file name combines the source name and the current time. When the source is a result that holds only some rows, the dialog offers the loaded rows alone or a rerun of the whole statement; a rerun is refused for a statement that is not a read. The file is written to a hidden partial name and renamed on success, as a dump is.

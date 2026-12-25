@@ -512,6 +512,7 @@ impl TransferWizard {
                                     || "data".into(),
                                     |s| s.to_string_lossy().into_owned(),
                                 ),
+                                source: None,
                             },
                             _ => TextFormat::Csv(CsvOptions::default()),
                         },

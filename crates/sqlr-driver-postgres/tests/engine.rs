@@ -59,6 +59,7 @@ fn a_transfer_writes_statements_in_the_sources_own_words() {
             path: path.clone(),
             format: TextFormat::SqlInsert {
                 table: "copies".into(),
+                source: None,
             },
         },
         mapping: Vec::new(),
@@ -69,6 +70,72 @@ fn a_transfer_writes_statements_in_the_sources_own_words() {
         .is_some_and(|j| j.outcome.is_some())));
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("::bytea"), "{text}");
+    rt.block_on(async move { drop(container) });
+}
+
+/// A table written as INSERTs can be read back into the same table, computed column and
+/// identity included.
+#[test]
+fn the_inserts_of_a_table_with_generated_columns_run() {
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (container, cfg, sec) = rt.block_on(support::pg());
+    let conn = cfg.id.clone();
+    let engine = connected(cfg, sec);
+    let key = SessionKey::meta(&conn);
+    let run = |sql: &str| {
+        let q = engine.execute_in(&key, None, sql.into(), 100);
+        assert!(wait(&|| engine
+            .result(q)
+            .is_some_and(|r| r.read().status != QueryStatus::Running)));
+        let result = engine.result(q).unwrap();
+        let result = result.read();
+        assert!(
+            matches!(result.status, QueryStatus::Ready { .. }),
+            "{sql}: {:?}",
+            result.status
+        );
+        (0..result.rows.row_count())
+            .map(|r| Value::from_cell(result.rows.cell(r, 0).unwrap()))
+            .collect::<Vec<_>>()
+    };
+    run(
+        "CREATE TABLE lines (id int GENERATED ALWAYS AS IDENTITY (START 5) PRIMARY KEY, \
+         qty int, total int GENERATED ALWAYS AS (qty * 2) STORED)",
+    );
+    run("INSERT INTO lines (qty) VALUES (10), (20)");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lines.sql");
+    let job = engine.transfer(TransferSpec {
+        source: Endpoint::Table {
+            conn,
+            table: TableRef {
+                database: None,
+                schema: Some("public".into()),
+                name: "lines".into(),
+            },
+        },
+        target: Endpoint::File {
+            path: path.clone(),
+            format: TextFormat::SqlInsert {
+                table: "lines".into(),
+                source: None,
+            },
+        },
+        mapping: Vec::new(),
+        options: TransferOptions::default(),
+    });
+    assert!(wait(&|| engine
+        .job(job)
+        .is_some_and(|j| j.outcome.is_some())));
+    let script = std::fs::read_to_string(&path).unwrap();
+    run("DELETE FROM lines");
+    for statement in script.lines() {
+        run(statement);
+    }
+    let rows = run("SELECT id || ':' || qty || ':' || total FROM lines ORDER BY id");
+    let text = |s: &str| Value::Text(s.into());
+    assert_eq!(rows, [text("5:10:20"), text("6:20:40")], "{script}");
     rt.block_on(async move { drop(container) });
 }
 

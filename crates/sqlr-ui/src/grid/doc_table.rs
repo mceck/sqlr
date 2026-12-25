@@ -114,6 +114,7 @@ pub fn doc_table(
             incomplete: false,
             dialect: None,
             table: None,
+            table_info: None,
         },
     );
     let mut action = None;

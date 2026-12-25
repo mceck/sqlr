@@ -2,7 +2,7 @@
 
 use std::ops::RangeInclusive;
 
-use sqlr_core::{CsvOptions, TextFormat};
+use sqlr_core::{CsvOptions, TableInfo, TextFormat};
 
 /// A rectangle of cells between `anchor` (where it started) and `cursor` (the cell the
 /// keyboard moves), as `(view row, column)`.
@@ -110,8 +110,14 @@ impl CopyFormat {
     }
 
     /// The encoder format. TSV names the columns only with `header` (whole columns
-    /// selected); CSV always does; SQL `INSERT`s go into `table` (`"result"` without one).
-    pub fn text_format(self, header: bool, table: Option<&str>) -> TextFormat {
+    /// selected); CSV always does; SQL `INSERT`s go into `table` (`"result"` without one),
+    /// which `source` describes when it is known.
+    pub fn text_format(
+        self,
+        header: bool,
+        table: Option<&str>,
+        source: Option<&TableInfo>,
+    ) -> TextFormat {
         match self {
             CopyFormat::Tsv => TextFormat::Csv(CsvOptions {
                 header,
@@ -121,6 +127,7 @@ impl CopyFormat {
             CopyFormat::Json => TextFormat::Json,
             CopyFormat::SqlInsert => TextFormat::SqlInsert {
                 table: table.unwrap_or("result").to_string(),
+                source: source.cloned().map(Box::new),
             },
             CopyFormat::Markdown => TextFormat::Markdown,
         }

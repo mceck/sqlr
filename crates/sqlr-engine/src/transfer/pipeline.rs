@@ -324,6 +324,17 @@ impl Shared {
             && [&source, &target]
                 .iter()
                 .any(|e| matches!(e, Endpoint::Collection { .. }));
+        let mut target = target;
+        if let (
+            Endpoint::Table { conn, table },
+            Endpoint::File {
+                format: TextFormat::SqlInsert { source: info, .. },
+                ..
+            },
+        ) = (&source, &mut target)
+        {
+            *info = self.described(conn, table).await.map(Box::new);
+        }
         let records = match self
             .open_source(job, &source, target.conn(), docs_wanted, &options)
             .await
@@ -641,6 +652,26 @@ impl Shared {
     /// The driver id (`postgres`, `mysql`, `sqlite`…) of a connection.
     fn driver_of(&self, conn: &str) -> Option<String> {
         self.inner.lock().driver_of(conn)
+    }
+
+    /// The columns of `table`, read on `conn`'s explorer session; `None` when they cannot be.
+    async fn described(
+        self: &Arc<Self>,
+        conn: &str,
+        table: &TableRef,
+    ) -> Option<sqlr_core::TableInfo> {
+        let key = SessionKey::meta(conn);
+        let io = self.live_io_or_reopen(conn)?;
+        io.connect_finished().await;
+        let connection = self
+            .session_connection(&key, &io, table.database.as_deref())
+            .await
+            .ok()?;
+        let local = TableRef {
+            database: None,
+            ..table.clone()
+        };
+        connection.relational()?.describe(&local).await.ok()
     }
 
     /// Every row of `table` on `conn`'s explorer session.

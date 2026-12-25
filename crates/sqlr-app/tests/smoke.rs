@@ -2649,6 +2649,36 @@ fn export_of_a_complete_result_defaults_to_loaded_rows() {
     );
 }
 
+/// A computed column refuses a value, so a script with it would not run.
+#[test]
+fn inserts_leave_out_a_computed_column() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut script = orders_table_script();
+    script.tables[0].columns[1].generated = true;
+    let (mut h, _driver) = harness_with_script(&dir, script);
+    let path = dir.path().join("orders.sql");
+    h.state_mut().set_file_dialog_answer(Some(path.clone()));
+    expand_to_orders(&mut h);
+    double_click(&mut h, "orders");
+    wait_for_label(&mut h, "2 rows");
+    h.get_by_label("Export…").click();
+    h.run_steps(2);
+    h.get_all_by_role(egui::accesskit::Role::ComboBox)
+        .find(|n| n.value().as_deref() == Some("CSV"))
+        .expect("the format")
+        .click_accesskit();
+    wait_for_label(&mut h, "SQL INSERT");
+    h.get_by_label("SQL INSERT").click();
+    wait_for_label(&mut h, "Left out");
+    h.get_by_label("Export").click_accesskit();
+    step_until(&mut h, "the export", |_| path.exists());
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "INSERT INTO \"orders\" (\"id\") VALUES (1);\n\
+         INSERT INTO \"orders\" (\"id\") VALUES (2);\n"
+    );
+}
+
 /// The file can be read before the server has described the table.
 #[test]
 fn an_import_maps_the_columns_when_the_table_is_described_last() {

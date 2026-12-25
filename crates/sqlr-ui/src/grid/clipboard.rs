@@ -738,6 +738,7 @@ mod tests {
             incomplete: false,
             dialect: None,
             table: None,
+            table_info: None,
         };
         let data = source(
             &["email", "name", "id"],
@@ -773,6 +774,7 @@ mod tests {
             incomplete: false,
             dialect: None,
             table: None,
+            table_info: None,
         };
         let data = source(
             &["first_name", "other_name"],
@@ -816,6 +818,7 @@ mod tests {
             incomplete: false,
             dialect: None,
             table: None,
+            table_info: None,
         };
         let data = source(
             &["id", "name"],

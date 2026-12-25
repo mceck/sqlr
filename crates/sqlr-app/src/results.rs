@@ -109,8 +109,28 @@ pub(crate) fn refresh_editability(
             }
         }
     };
+    // Rows that cannot be edited can still be copied as INSERTs, which need to know the
+    // columns the server fills.
+    let read_only_info = match (&state, first) {
+        (Editability::ReadOnly(_), Some(o)) => {
+            let mut table = o.table.clone();
+            if table.database.is_none() {
+                table.database = tab.database.clone();
+            }
+            match engine.table_info(&conn, &table) {
+                None => {
+                    engine.describe(&key, table);
+                    None
+                }
+                Some(LoadState::Ready(info)) => Some(info),
+                Some(_) => None,
+            }
+        }
+        _ => None,
+    };
     let edit = tab.edits.entry(q).or_default();
     let grid = tab.grids.entry(q).or_default();
+    edit.info = read_only_info.map(std::sync::Arc::new);
     edit.no_key = false;
     edit.nowhere = !driver_edits || session_read_only;
     match state {
@@ -126,6 +146,7 @@ pub(crate) fn refresh_editability(
         }
         Editability::Editable(table, info) => {
             edit.table = Some(table);
+            edit.info = Some(std::sync::Arc::new(info.clone()));
             match EditBuffer::for_table(&columns, &info) {
                 Ok(buffer) => {
                     edit.read_only = None;
@@ -684,11 +705,9 @@ impl SqlrApp {
         let Some(grid) = t.grids.get(&q) else {
             return;
         };
-        let table = t
-            .edits
-            .get(&q)
-            .and_then(|e| e.table.as_ref())
-            .map(|t| t.name.clone());
+        let edit = t.edits.get(&q);
+        let table = edit.and_then(|e| e.table.as_ref()).map(|t| t.name.clone());
+        let info = edit.and_then(|e| e.info.clone());
         let Some(result) = self.engine.result(q) else {
             return;
         };
@@ -699,7 +718,7 @@ impl SqlrApp {
         let pending = PendingCopy {
             q,
             source,
-            format: format.text_format(grid.whole_columns(), table.as_deref()),
+            format: format.text_format(grid.whole_columns(), table.as_deref(), info.as_deref()),
         };
         if pending.cells() > MAX_COPY_CELLS {
             self.copy_pending = Some(pending);
