@@ -131,6 +131,27 @@ pub enum Identity {
     AutoIncrement,
 }
 
+/// Which column of the loaded table an edited column was. It is no part of the definition:
+/// two columns are equal whatever their origins.
+#[derive(Clone, Debug, Default)]
+pub enum LoadedAs {
+    /// Not recorded: [`crate::pair_columns`] goes by the names, then by the positions.
+    #[default]
+    Unknown,
+    /// A new column.
+    New,
+    /// The column loaded under this name.
+    Column(String),
+}
+
+impl PartialEq for LoadedAs {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for LoadedAs {}
+
 /// A table column as an object editor loads and edits it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ColumnDef {
@@ -154,6 +175,8 @@ pub struct ColumnDef {
     pub collation: Option<String>,
     /// MySQL `ON UPDATE` expression (`CURRENT_TIMESTAMP`).
     pub on_update: Option<String>,
+    /// The loaded column it was, for an editor's copy.
+    pub loaded_as: LoadedAs,
 }
 
 /// One key part of an index. Column names and SQL expressions remain distinct even
@@ -402,6 +425,33 @@ pub struct DependentDef {
 }
 
 impl TableDef {
+    /// Records that the columns are the loaded ones, before an editor changes them.
+    pub fn mark_loaded(&mut self) {
+        for c in &mut self.columns {
+            c.loaded_as = LoadedAs::Column(c.name.clone());
+        }
+    }
+
+    /// Records that only the names tell which column is which, as between two tables that
+    /// were never one.
+    pub fn match_by_name(mut self) -> Self {
+        for c in &mut self.columns {
+            c.loaded_as = LoadedAs::New;
+        }
+        self
+    }
+
+    /// Follows a table loaded again under the edits, where some of them may have been
+    /// applied: a column that the server now has under its new name was loaded with it.
+    pub fn rebase(&mut self, old: &TableDef, new: &TableDef) {
+        let has = |t: &TableDef, name: &str| t.columns.iter().any(|c| c.name == name);
+        for c in &mut self.columns {
+            if has(new, &c.name) && !has(old, &c.name) {
+                c.loaded_as = LoadedAs::Column(c.name.clone());
+            }
+        }
+    }
+
     /// An empty table named `table`.
     pub fn new(table: TableRef) -> Self {
         Self {

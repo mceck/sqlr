@@ -158,3 +158,37 @@ fn a_long_name_does_not_widen_the_list() {
     let warning = h.get_by_label(&format!("Destructive: {name}")).rect();
     assert!(warning.right() <= 500.0, "{warning:?}");
 }
+
+/// The last line of a text without a newline is the same line as one with it.
+#[test]
+fn a_line_is_the_same_with_or_without_a_newline_after_it() {
+    let rows = diff_rows("a\n);", "a\n);\n\nCREATE INDEX i;");
+    let kinds: Vec<DiffRowKind> = rows.iter().map(|r| r.kind).collect();
+    use DiffRowKind::{Added, Same};
+    assert_eq!(kinds, [Same, Same, Added, Added]);
+}
+
+/// What differs is often at the end of a line: it goes on below instead of being cut.
+#[test]
+fn a_long_line_is_shown_whole() {
+    let left = "t (\n    \"nome\" character varying(40) DEFAULT 'left_end'\n);";
+    let right = "t (\n    \"nome\" character varying(80) DEFAULT 'right_end'\n);";
+    let mut h = Harness::builder()
+        .with_size(vec2(420.0, 300.0))
+        .build_ui(|ui| {
+            theme::apply(ui.ctx(), &Palette::dark(), 13.0);
+            text_diff(ui, left, right);
+        });
+    h.run_steps(2);
+    let first = h
+        .get_all_by_label_contains("2      \"nome\"")
+        .next()
+        .unwrap()
+        .rect();
+    let end = h.get_by_label_contains("left_end").rect();
+    h.get_by_label_contains("right_end");
+    assert!(end.top() > first.top(), "it goes on below");
+    assert!(end.right() <= 210.0, "{end:?}");
+    let next = h.get_all_by_label_contains("3  );").next().unwrap().rect();
+    assert!(next.top() > end.top());
+}

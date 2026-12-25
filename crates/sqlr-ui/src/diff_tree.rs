@@ -184,7 +184,7 @@ pub struct DiffRow {
 pub fn diff_rows(left: &str, right: &str) -> Vec<DiffRow> {
     let old: Vec<&str> = left.lines().collect();
     let new: Vec<&str> = right.lines().collect();
-    let diff = TextDiff::from_lines(left, right);
+    let diff = TextDiff::from_slices(&old, &new);
     let line = |lines: &[&str], i: usize| (i + 1, lines.get(i).copied().unwrap_or("").to_string());
     let mut rows = Vec::new();
     for op in diff.ops() {
@@ -250,10 +250,63 @@ pub fn diff_rows(left: &str, right: &str) -> Vec<DiffRow> {
     rows
 }
 
-/// Draws `left` and `right` side by side with line numbers; changed lines are tinted.
+/// `text` in pieces of at most `width` characters, cut after a space where there is one in
+/// the second half of a piece. The pieces after the first keep the indent of the line.
+fn wrapped(text: &str, width: usize) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let indent = chars.iter().take_while(|c| **c == ' ').count() + 2;
+    let indent = indent.min(width / 3);
+    let mut pieces = Vec::new();
+    let mut start = 0;
+    loop {
+        let lead = if start == 0 { 0 } else { indent };
+        let room = (width - lead).max(1);
+        let rest = &chars[start..];
+        let len = if rest.len() <= room {
+            rest.len()
+        } else {
+            let space = rest[..room].iter().rposition(|c| *c == ' ');
+            space
+                .map(|i| i + 1)
+                .filter(|i| *i > room / 2)
+                .unwrap_or(room)
+        };
+        let piece: String = rest[..len].iter().collect();
+        pieces.push(format!("{}{piece}", " ".repeat(lead)));
+        start += len;
+        if start >= chars.len() {
+            return pieces;
+        }
+    }
+}
+
+/// Draws `left` and `right` side by side with line numbers; changed lines are tinted, and a
+/// long line goes on below.
 pub fn text_diff(ui: &mut egui::Ui, left: &str, right: &str) {
     let p = theme::palette(ui.ctx());
-    let rows = diff_rows(left, right);
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let glyph = ui.fonts_mut(|f| f.glyph_width(&font, '0')).max(1.0);
+    let half = (ui.available_width() - ui.spacing().scroll.allocated_width() - Spacing::S) / 2.0;
+    // The line number takes six characters.
+    let width = ((half / glyph) as usize).saturating_sub(6).max(12);
+    // One per line on the screen, so that they are all of one height.
+    let mut rows: Vec<(DiffRowKind, [Option<String>; 2])> = Vec::new();
+    for row in diff_rows(left, right) {
+        let cell = |side: Option<(usize, String)>| {
+            side.map_or(Vec::new(), |(n, text)| {
+                let mut pieces = wrapped(&text, width);
+                for (i, piece) in pieces.iter_mut().enumerate() {
+                    let n = if i == 0 { n.to_string() } else { String::new() };
+                    *piece = format!("{n:>4}  {piece}");
+                }
+                pieces
+            })
+        };
+        let (mut left, mut right) = (cell(row.left).into_iter(), cell(row.right).into_iter());
+        for _ in 0..left.len().max(right.len()) {
+            rows.push((row.kind, [left.next(), right.next()]));
+        }
+    }
     let tint = |kind: DiffRowKind, left_side: bool| -> Color32 {
         match (kind, left_side) {
             (DiffRowKind::Same, _) => Color32::TRANSPARENT,
@@ -272,10 +325,10 @@ pub fn text_diff(ui: &mut egui::Ui, left: &str, right: &str) {
         .auto_shrink([false, false])
         .show_rows(ui, row_height, rows.len(), |ui, range| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            for row in &rows[range] {
+            for (kind, cells) in &rows[range] {
                 let size = egui::vec2(ui.available_width(), row_height);
                 let (line, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                for (is_left, cell) in [(true, &row.left), (false, &row.right)] {
+                for (is_left, cell) in [true, false].into_iter().zip(cells) {
                     // Half each, with a gap: the tint fills the whole half.
                     let half = (line.width() - Spacing::S) / 2.0;
                     let left = if is_left {
@@ -287,8 +340,8 @@ pub fn text_diff(ui: &mut egui::Ui, left: &str, right: &str) {
                         egui::pos2(left, line.top()),
                         egui::vec2(half, row_height),
                     );
-                    ui.painter().rect_filled(rect, 0.0, tint(row.kind, is_left));
-                    let Some((n, text)) = cell else {
+                    ui.painter().rect_filled(rect, 0.0, tint(*kind, is_left));
+                    let Some(text) = cell else {
                         continue;
                     };
                     let mut cell = ui.new_child(
@@ -296,7 +349,7 @@ pub fn text_diff(ui: &mut egui::Ui, left: &str, right: &str) {
                             .max_rect(rect)
                             .layout(egui::Layout::left_to_right(egui::Align::Center)),
                     );
-                    let text = RichText::new(format!("{n:>4}  {text}")).monospace();
+                    let text = RichText::new(text).monospace();
                     cell.add(egui::Label::new(text).truncate());
                 }
             }

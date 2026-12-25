@@ -323,7 +323,7 @@ flowchart LR
 
 - **The Explorer browses lazily, one Node at a time, on a dedicated explorer session.** Large servers stay fast to open, and a long query in an Editor tab never blocks the tree.
 - **Drivers own the shape of their tree.** Node paths are opaque segment lists the engine passes back to the Driver; the app only maps folder names to "New ▸" kinds.
-- **Schema change lists are derived from two definitions, never recorded.** Undoing an edit removes its change, and a partial apply leaves exactly what did not apply as pending.
+- **Schema change lists are derived from two definitions, never recorded.** Undoing an edit removes its change, and a partial apply leaves exactly what did not apply as pending. Each column of the edited copy remembers which loaded column it was, so a column renamed after another was deleted keeps its own values, one added in the place of a deleted one is new, and names can pass from a column to another: each is written once the name is free.
 - **Only what the Driver declares is shown.** The object-editing descriptor and the administration support decide menu entries, sub-tabs and panels, so the UI never offers an action that cannot work.
 - **DDL applies follow per-statement placement.** Transactional DDL runs all-or-nothing where the database supports it; statements that cannot run inside a transaction (SQLite's foreign key pragma) run alone, and cleanup always runs, which makes the SQLite table rebuild safe.
 - **Database drop recovery reuses administration Jobs.** Server session listing and termination follow the same driver permissions and session identity checks as the Sessions and locks panel. Keeping the confirmed drop context makes retries independent of later explorer selection changes.

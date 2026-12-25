@@ -666,11 +666,12 @@ pub fn compare(
                 }
                 let (changes, destructive) = match (*have, wanted_def) {
                     (ObjectDef::Table(a), ObjectDef::Table(b)) => {
-                        let changes = diff_table(&spelled_like(a, b), b);
+                        let b = b.clone().match_by_name();
+                        let changes = diff_table(&spelled_like(a, &b), &b);
                         let lossy = lossy(&changes);
                         (changes, lossy)
                     }
-                    // Column order is not a difference; `diff_table` pairs by name.
+                    // Column order is not a difference; the columns are paired by name.
                     (ObjectDef::View(a), ObjectDef::View(b))
                         if !a.materialized && !b.materialized =>
                     {
@@ -917,7 +918,7 @@ pub fn migration_script(
         if let (Some(have), Some(want)) = (&d.target_def, &d.source_def)
             && let (ObjectDef::Table(have), ObjectDef::Table(want)) = (have, want)
         {
-            let (have, mut want) = (spelled_like(have, want), want.clone());
+            let (have, mut want) = (spelled_like(have, want), want.clone().match_by_name());
             // The target is where the table is rebuilt: its dependents are the ones to
             // recreate.
             want.dependents = have.dependents.clone();

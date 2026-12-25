@@ -142,6 +142,7 @@ pub(crate) async fn schema_def(client: &Client, name: &str) -> Result<ObjectDef,
 pub(crate) fn column_def(c: PgColumn) -> ColumnDef {
     let generated = !c.generated.is_empty();
     ColumnDef {
+        loaded_as: Default::default(),
         name: c.name,
         type_name: c.type_name,
         nullable: !c.not_null,

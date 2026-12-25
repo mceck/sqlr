@@ -204,9 +204,17 @@ pub struct ObjectEditorState {
     stats_requested: bool,
 }
 
+/// The columns of a loaded table know which ones they are, so that an edit follows them.
+fn mark_loaded(def: &mut ObjectDef) {
+    if let ObjectDef::Table(table) = def {
+        table.mark_loaded();
+    }
+}
+
 impl ObjectEditorState {
     /// An editor on a loaded object.
-    pub fn new(def: ObjectDef) -> Self {
+    pub fn new(mut def: ObjectDef) -> Self {
+        mark_loaded(&mut def);
         let tab = Self::first_tab(&def);
         Self {
             before: Some(def.clone()),
@@ -339,8 +347,22 @@ impl ObjectEditorState {
         }
     }
 
+    /// The object as now loaded under the edits, some of which may have been applied: the
+    /// others stay.
+    pub fn rebase(&mut self, def: ObjectDef) {
+        if let (Some(ObjectDef::Table(old)), ObjectDef::Table(new), ObjectDef::Table(after)) =
+            (&self.before, &def, &mut self.after)
+        {
+            after.rebase(old, new);
+        }
+        self.before = Some(def);
+        // Equal definitions can come from other columns.
+        self.pending = None;
+    }
+
     /// The object as now loaded (after Refresh or an apply): no edit is pending.
-    pub fn reload(&mut self, def: ObjectDef) {
+    pub fn reload(&mut self, mut def: ObjectDef) {
+        mark_loaded(&mut def);
         self.problems = None;
         self.before = Some(def.clone());
         self.after = def;

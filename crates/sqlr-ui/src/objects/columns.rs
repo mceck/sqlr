@@ -2,7 +2,7 @@
 //! built, so a thousand columns stay cheap), with add, duplicate, delete and move.
 
 use egui::{ComboBox, RichText, TextEdit};
-use sqlr_core::{ColumnDef, ConstraintDef, Identity, ObjectEditing, SqlSyntax, TableDef};
+use sqlr_core::{ColumnDef, ConstraintDef, Identity, LoadedAs, ObjectEditing, SqlSyntax, TableDef};
 
 use super::{caption, expr_field, focus_and_select, known_type, optional_text};
 use crate::theme::{self, Spacing, icons};
@@ -112,6 +112,7 @@ pub(super) fn columns_tab(
                     .cloned()
                     .unwrap_or_else(|| "text".into()),
                 nullable: true,
+                loaded_as: LoadedAs::New,
                 ..Default::default()
             };
             let at = selected.map_or(table.columns.len(), |i| i + 1);
@@ -128,6 +129,7 @@ pub(super) fn columns_tab(
             let mut copy = table.columns[i].clone();
             copy.name = fresh_name(table, &format!("{}_", copy.name));
             copy.identity = None;
+            copy.loaded_as = LoadedAs::New;
             table.columns.insert(i + 1, copy);
             *selected = Some(i + 1);
             ui.data_mut(|d| d.insert_temp(name_focus_id(), i + 1));

@@ -136,8 +136,8 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [ ] T2 Transfer: between every pair of families once; same connection; query source; new table; presets
 - [ ] T3 Transfer and import: progress, cancel, run in background, failure in the middle
 - [ ] T4 Generate data: each generator, foreign keys, unique columns, preview
-- [ ] T5 Compare schemas: equal, different, filters, migration script, different drivers refused
-- [ ] T6 ER diagram: none, one, many tables, drag, relayout, export, refresh, failure
+- [x] T5 Compare schemas: equal, different, filters, migration script, different drivers refused
+- [x] T6 ER diagram: none, one, many tables, drag, relayout, export, refresh, failure
 - [ ] T7 Dump: each format, options, tool missing, wrong executable, cancelled, file exists
 - [ ] T8 Restore: each format, objects that exist, hints and retries, cancelled
 - [ ] T9 Operations: running, finished, failed, cancel, details, empty
@@ -388,3 +388,6 @@ Ticked when fixed.
 - [x] Results: numbers of a column without a type (SQLite `count(*)`) stood on the left.
 - [x] Agent requests: one that expired while the person was away left no trace; a notice now stays until it is dismissed.
 - [x] Reconnect after a lost server put a tab in Manual commit back to Auto-commit, and dropped its read-only switch, without a word.
+- [x] Table editor: deleting a column and renaming the next one dropped the renamed one and gave its name, and its place, to the values of the deleted one; a column added after deleting the last one took over its values. Compare schemas took two unrelated columns in one position for a rename.
+- [x] Compare schemas: the side-by-side definitions cut the ends of the lines, where they differ, and marked an equal last line as changed.
+- [x] ER diagram: no way to read a name when zoomed out far; no pinch.

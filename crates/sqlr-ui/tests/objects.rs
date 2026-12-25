@@ -1024,3 +1024,46 @@ fn a_partition_is_chosen_among_the_other_tables() {
     h.run_steps(3);
     h.get_by_value("orders_us");
 }
+
+/// The changes of the columns, in short: "-a" drops, "+a" adds, "a>b" turns a into b.
+fn column_changes(h: &mut Harness<'static, App>) -> Vec<String> {
+    let changes = h.state_mut().state.changes().to_vec();
+    changes
+        .iter()
+        .filter_map(|c| match c {
+            SchemaChange::DropColumn { name, .. } => Some(format!("-{name}")),
+            SchemaChange::AddColumn { column, .. } => Some(format!("+{}", column.name)),
+            SchemaChange::AlterColumn { before, after, .. } => {
+                Some(format!("{}>{}", before.name, after.name))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The values of a renamed column stay its own, whatever happens to the columns around it.
+#[test]
+fn a_column_renamed_after_deleting_another_keeps_its_values() {
+    let mut h = harness(orders(&["id", "note", "total"]), editing(true));
+    h.run();
+    h.get(field("note")).click();
+    h.run();
+    h.get_by_label("Delete").click();
+    h.run();
+    retype(&mut h, "total", "amount");
+    assert_eq!(column_changes(&mut h), ["-note", "total>amount"]);
+}
+
+/// A column added in the place of a deleted one is a new column, without its values.
+#[test]
+fn a_column_added_after_deleting_the_last_one_is_new() {
+    let mut h = harness(orders(&["id", "total", "note"]), editing(true));
+    h.run();
+    h.get(field("note")).click();
+    h.run();
+    h.get_by_label("Delete").click();
+    h.run();
+    h.get_by_label("Add column").click();
+    h.run();
+    assert_eq!(column_changes(&mut h), ["-note", "+column1"]);
+}

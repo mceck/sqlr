@@ -1,5 +1,6 @@
 use egui::{Event, Modifiers, PointerButton, pos2, vec2};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use sqlr_core::{ErColumn, ErEdge, ErModel, ErTable, TableRef, er_layout};
 use sqlr_ui::theme::{self, Palette};
 use sqlr_ui::{ColumnsShown, ErAction, ErView, er_canvas, er_measure};
@@ -185,6 +186,35 @@ fn a_small_box_keeps_the_name_of_its_table() {
         .unwrap_or_else(|| panic!("the name is not drawn: {texts:?}"));
     let (width, _) = er_measure(&h.state().model.tables[0], ColumnsShown::All);
     assert!(name.width() <= width * 0.38, "{name:?} in {width}");
+}
+
+/// Of many tables the names cannot be read: the pointer asks for one.
+#[test]
+fn a_tiny_box_tells_its_name_under_the_pointer() {
+    let mut h = harness(1);
+    let app = h.state_mut();
+    app.model.tables[0].table.name = "orders".into();
+    app.view.fit = false;
+    app.view.zoom = 0.1;
+    h.run_steps(2);
+    let (x, y) = h.state().layout.positions[0];
+    let at = h.state().view.screen_origin + vec2(x, y) * 0.1;
+    h.event(Event::PointerMoved(at + vec2(3.0, 2.0)));
+    h.run_steps(60);
+    h.get_by_label("orders");
+}
+
+/// Two fingers on a trackpad zoom the diagram.
+#[test]
+fn a_pinch_zooms() {
+    let mut h = harness(2);
+    let before = h.state().view.zoom;
+    let at = h.state().view.screen_origin + vec2(30.0, 30.0);
+    h.event(Event::PointerMoved(at));
+    h.step();
+    h.event(Event::Zoom(0.5));
+    h.run_steps(2);
+    assert!((h.state().view.zoom - before * 0.5).abs() < 0.01);
 }
 
 #[test]

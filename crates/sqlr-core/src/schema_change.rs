@@ -5,8 +5,8 @@
 use std::collections::HashMap;
 
 use crate::schema::{
-    ColumnDef, ConstraintDef, IndexDef, ObjectDef, ObjectKind, ObjectRef, PartitionDef, RoutineDef,
-    TableDef, ViewDef,
+    ColumnDef, ConstraintDef, IndexDef, LoadedAs, ObjectDef, ObjectKind, ObjectRef, PartitionDef,
+    RoutineDef, TableDef, ViewDef,
 };
 use crate::table::TableRef;
 
@@ -132,34 +132,45 @@ pub enum SchemaChange {
     },
 }
 
-/// Columns of `before` and `after` paired up: by name, then an unmatched column of `after`
-/// with the unmatched column of `before` at the same position (a rename in place).
+/// Columns of `before` and `after` paired up: by the origin of a column of `after`, then by
+/// name. One without a recorded origin also pairs with the unmatched column of `before` at
+/// the same position (a rename in place).
 pub fn pair_columns<'a>(
     before: &'a TableDef,
     after: &'a TableDef,
 ) -> Vec<(Option<&'a ColumnDef>, Option<&'a ColumnDef>)> {
     let in_after = |name: &str| after.columns.iter().any(|c| c.name == name);
     let in_before = |name: &str| before.columns.iter().any(|c| c.name == name);
+    let position = |name: &str| before.columns.iter().position(|b| b.name == name);
     let mut used = vec![false; before.columns.len()];
+    // The recorded origins first: a name may have passed to another column.
+    let mut sources: Vec<Option<usize>> = Vec::new();
+    for a in &after.columns {
+        let source = match &a.loaded_as {
+            LoadedAs::Column(name) => position(name).filter(|&j| !used[j]),
+            _ => None,
+        };
+        if let Some(j) = source {
+            used[j] = true;
+        }
+        sources.push(source);
+    }
     let mut pairs = Vec::new();
     for (i, a) in after.columns.iter().enumerate() {
-        let source = before
-            .columns
-            .iter()
-            .position(|b| b.name == a.name)
-            .or_else(|| {
-                (!in_before(&a.name))
+        let source = sources[i].or_else(|| {
+            let by_position = || {
+                (matches!(a.loaded_as, LoadedAs::Unknown) && !in_before(&a.name))
                     .then_some(i)
                     .filter(|&i| i < before.columns.len())
                     .filter(|&i| !in_after(&before.columns[i].name))
-            });
-        match source {
-            Some(j) if !used[j] => {
-                used[j] = true;
-                pairs.push((Some(&before.columns[j]), Some(a)));
-            }
-            _ => pairs.push((None, Some(a))),
+            };
+            let j = position(&a.name).or_else(by_position);
+            j.filter(|&j| !used[j])
+        });
+        if let Some(j) = source {
+            used[j] = true;
         }
+        pairs.push((source.map(|j| &before.columns[j]), Some(a)));
     }
     for (j, b) in before.columns.iter().enumerate() {
         if !used[j] {
@@ -167,6 +178,48 @@ pub fn pair_columns<'a>(
         }
     }
     pairs
+}
+
+/// The columns to add and to alter, each after the one that gives its name up. Columns that
+/// exchange their names go through a name of nobody.
+fn in_name_order(
+    pairs: &[(Option<&ColumnDef>, Option<&ColumnDef>)],
+) -> Vec<(Option<ColumnDef>, ColumnDef)> {
+    let mut left: Vec<(Option<ColumnDef>, ColumnDef)> = pairs
+        .iter()
+        .filter_map(|(b, a)| Some((b.cloned(), (*a)?.clone())))
+        .filter(|(b, a)| b.as_ref() != Some(a))
+        .collect();
+    let mut out = Vec::new();
+    while !left.is_empty() {
+        let free = |name: &str, i: usize| {
+            left.iter()
+                .enumerate()
+                .all(|(j, (b, _))| j == i || b.as_ref().is_none_or(|b| b.name != name))
+        };
+        if let Some(i) = (0..left.len()).find(|&i| free(&left[i].1.name, i)) {
+            out.push(left.remove(i));
+            continue;
+        }
+        // Only a ring of renames is left.
+        let taken = |name: &str| {
+            let named = |c: Option<&ColumnDef>| c.is_some_and(|c| c.name == name);
+            pairs.iter().any(|(b, a)| named(*b) || named(*a))
+        };
+        let Some(before) = &mut left[0].0 else {
+            // Nothing holds the name of an added column but a renamed one.
+            out.append(&mut left);
+            break;
+        };
+        let mut aside = before.clone();
+        aside.name = (1..)
+            .map(|n| format!("{}_{n}", before.name))
+            .find(|name| !taken(name))
+            .unwrap_or_default();
+        out.push((Some(before.clone()), aside.clone()));
+        *before = aside;
+    }
+    out
 }
 
 fn rename_all(names: &[String], renames: &HashMap<&str, &str>) -> Vec<String> {
@@ -388,19 +441,18 @@ pub fn diff_table(before: &TableDef, after: &TableDef) -> Vec<SchemaChange> {
             });
         }
     }
-    for pair in &pairs {
-        match pair {
-            (None, Some(a)) => out.push(SchemaChange::AddColumn {
+    for (b, a) in in_name_order(&pairs) {
+        out.push(match b {
+            None => SchemaChange::AddColumn {
                 table: table.clone(),
-                column: (*a).clone(),
-            }),
-            (Some(b), Some(a)) if b != a => out.push(SchemaChange::AlterColumn {
+                column: a,
+            },
+            Some(b) => SchemaChange::AlterColumn {
                 table: table.clone(),
-                before: (*b).clone(),
-                after: (*a).clone(),
-            }),
-            _ => {}
-        }
+                before: b,
+                after: a,
+            },
+        });
     }
 
     let add_constraint = |c: &ConstraintDef| SchemaChange::AddConstraint {
@@ -810,6 +862,102 @@ mod tests {
                     comment: Some("All orders".into())
                 },
             ]
+        );
+    }
+
+    /// `base`, its columns recorded as loaded, and an edited copy.
+    fn edited(edit: impl FnOnce(&mut TableDef)) -> (TableDef, Vec<String>) {
+        let mut before = base();
+        (before.constraints, before.indexes) = (Vec::new(), Vec::new());
+        let mut after = before.clone();
+        after.mark_loaded();
+        edit(&mut after);
+        let changes = diff_table(&before, &after)
+            .iter()
+            .map(|c| match c {
+                SchemaChange::DropColumn { name, .. } => format!("-{name}"),
+                SchemaChange::AddColumn { column, .. } => format!("+{}", column.name),
+                SchemaChange::AlterColumn { before, after, .. } => {
+                    format!("{}>{}", before.name, after.name)
+                }
+                other => format!("{other:?}"),
+            })
+            .collect();
+        (after, changes)
+    }
+
+    #[test]
+    fn a_column_is_followed_by_its_origin() {
+        // "customer" goes, "total" gets another name in its place.
+        let (_, changes) = edited(|t| {
+            t.columns.remove(1);
+            t.columns[1].name = "amount".into();
+        });
+        assert_eq!(changes, ["-customer", "total>amount"]);
+        // The name of a deleted column passes to another one.
+        let (_, changes) = edited(|t| {
+            t.columns.remove(1);
+            t.columns[1].name = "customer".into();
+        });
+        assert_eq!(changes, ["-customer", "total>customer"]);
+        // A new column in the place of a deleted one.
+        let (_, changes) = edited(|t| {
+            t.columns[2] = ColumnDef {
+                loaded_as: LoadedAs::New,
+                ..col("amount")
+            };
+        });
+        assert_eq!(changes, ["-total", "+amount"]);
+    }
+
+    #[test]
+    fn a_name_is_free_before_another_column_takes_it() {
+        let (_, changes) = edited(|t| {
+            t.columns[1].name = "total".into();
+            t.columns[2].name = "amount".into();
+        });
+        assert_eq!(changes, ["total>amount", "customer>total"]);
+        let (_, changes) = edited(|t| {
+            t.columns[2].name = "amount".into();
+            t.columns.insert(
+                0,
+                ColumnDef {
+                    loaded_as: LoadedAs::New,
+                    ..col("total")
+                },
+            );
+        });
+        assert_eq!(changes, ["total>amount", "+total"]);
+        // Two names exchanged.
+        let (_, changes) = edited(|t| {
+            t.columns[1].name = "total".into();
+            t.columns[2].name = "customer".into();
+        });
+        assert_eq!(
+            changes,
+            ["customer>customer_1", "total>customer", "customer_1>total"]
+        );
+    }
+
+    #[test]
+    fn edits_follow_what_was_applied_of_them() {
+        let (mut after, _) = edited(|t| {
+            t.columns[1].name = "total".into();
+            t.columns[2].name = "amount".into();
+        });
+        // Only "total>amount" reached the server.
+        let old = base();
+        let mut new = base();
+        new.columns[2].name = "amount".into();
+        after.rebase(&old, &new);
+        (new.constraints, new.indexes) = (Vec::new(), Vec::new());
+        assert_eq!(
+            diff_table(&new, &after),
+            [SchemaChange::AlterColumn {
+                table: t("orders"),
+                before: col("customer"),
+                after: col("total"),
+            }]
         );
     }
 

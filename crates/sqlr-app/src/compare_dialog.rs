@@ -172,7 +172,7 @@ impl CompareDialog {
         self.poll(engine);
         let mut event = CompareEvent::None;
         let response =
-            theme::Dialog::new("compare_dialog", theme::icons::SCHEMA, "Compare schemas")
+            theme::Dialog::new("compare_dialog", theme::icons::COMPARE, "Compare schemas")
                 .subtitle("Compare a reference schema with the schema you want to update")
                 .width(900.0)
                 .show(ctx, |d| {

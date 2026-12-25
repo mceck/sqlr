@@ -58,6 +58,9 @@ fn column_y(t: &ErTable, mode: ColumnsShown, column: &str) -> Option<f32> {
     Some(HEADER + LINE * (row as f32 + 0.5) + 3.0)
 }
 
+/// Below this zoom a box shows only the name of its table.
+const READABLE: f32 = 0.45;
+
 /// Pan, zoom and selection of one diagram.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ErView {
@@ -172,12 +175,13 @@ pub fn er_canvas(
             .clamp(0.1, 1.5);
         view.pan = vec2(20.0, 20.0);
     }
-    // Zoom with the scroll wheel while hovering the canvas, around the pointer.
+    // Zoom with the scroll wheel or a pinch while hovering the canvas, around the pointer.
     if response.hovered() {
-        let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-        if scroll != 0.0 {
+        let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
+        let by = pinch * (1.0 + scroll * 0.002);
+        if by != 1.0 {
             let old = view.zoom;
-            view.zoom = (view.zoom * (1.0 + scroll * 0.002)).clamp(0.1, 3.0);
+            view.zoom = (view.zoom * by).clamp(0.1, 3.0);
             if let Some(pointer) = response.hover_pos() {
                 let rel = pointer - canvas.min - view.pan;
                 view.pan -= rel * (view.zoom / old - 1.0);
@@ -215,15 +219,23 @@ pub fn er_canvas(
     {
         action = Some(ErAction::Moved(i, layout.positions[i]));
     }
-    if response.double_clicked()
-        && let Some(pointer) = response.interact_pointer_pos()
-        && let Some(i) = (0..layout.positions.len()).rev().find(|&i| {
+    let under = |pointer: Option<egui::Pos2>| {
+        let pointer = pointer?;
+        (0..layout.positions.len()).rev().find(|&i| {
             let r = box_rect(layout, i);
             Rect::from_min_max(to_screen(r.min.x, r.min.y), to_screen(r.max.x, r.max.y))
                 .contains(pointer)
         })
+    };
+    if response.double_clicked()
+        && let Some(i) = under(response.interact_pointer_pos())
     {
         action = Some(ErAction::OpenTable(i));
+    }
+    if zoom < READABLE
+        && let Some(t) = under(response.hover_pos()).and_then(|i| model.tables.get(i))
+    {
+        response.on_hover_text_at_pointer(&t.table.name);
     }
 
     let visible = canvas.expand(40.0);
@@ -259,7 +271,7 @@ pub fn er_canvas(
         paint_edge(&painter, e, (a, ya), (b, yb), &to_screen, zoom, stroke);
     }
     view.painted = 0;
-    let detail = zoom >= 0.45;
+    let detail = zoom >= READABLE;
     for (i, t) in model.tables.iter().enumerate() {
         let r = box_rect(layout, i);
         if !on_screen(r) {

@@ -2263,7 +2263,7 @@ fn node_row(
             }
             if tools.schema
                 && matches!(node.kind, NodeKind::Schema | NodeKind::Database)
-                && icons::menu_item(ui, icons::EXPORT, "Compare with…").clicked()
+                && icons::menu_item(ui, icons::COMPARE, "Compare with…").clicked()
             {
                 actions.push(TreeAction::CompareSchema {
                     conn: conn.to_string(),

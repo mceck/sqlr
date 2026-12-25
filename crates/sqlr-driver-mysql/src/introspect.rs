@@ -214,6 +214,7 @@ pub(crate) fn column_from_row(r: &Row, table_collation: &str, mariadb: bool) -> 
         default_expression(text(r, 3), &extra, &string(r, 8), mariadb)
     };
     ColumnDef {
+        loaded_as: Default::default(),
         name: string(r, 0),
         type_name: string(r, 1),
         nullable: string(r, 2) == "YES",

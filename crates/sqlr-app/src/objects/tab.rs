@@ -557,9 +557,7 @@ impl ObjectTab {
                 JobOutcome::Object(def) => {
                     self.load_error = None;
                     match &mut self.state {
-                        Some(state) if std::mem::take(&mut self.keep_edits) => {
-                            state.before = Some(def)
-                        }
+                        Some(state) if std::mem::take(&mut self.keep_edits) => state.rebase(def),
                         Some(state) => state.reload(def),
                         None => {
                             let mut state = ObjectEditorState::new(def);
