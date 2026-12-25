@@ -4,7 +4,7 @@ use crate::support;
 
 use std::time::Duration;
 
-use sqlr_core::{Secrets, Value};
+use sqlr_core::{Change, Changeset, Secrets, TableRef, Value};
 use sqlr_engine::{DriverRegistry, Engine, QueryStatus, SessionKey, SessionStatus, TxPhase};
 use support::{config, dev, no_repaint, wait_until};
 
@@ -352,4 +352,101 @@ fn a_new_table_gets_the_declared_types_of_its_source() {
     for name in [&from, &to] {
         run(&engine, &key, &format!("DROP TABLE dbo.[{name}]"));
     }
+}
+
+/// Runs `sql`, which must fail, and returns what the engine said about it.
+fn fails(engine: &Engine, key: &SessionKey, sql: &str) -> Vec<String> {
+    let q = engine.execute_in(key, None, sql.into(), 1000);
+    assert!(wait_until(TIMEOUT, || engine
+        .result(q)
+        .is_some_and(|r| { r.read().status != QueryStatus::Running })));
+    let result = engine.result(q).unwrap();
+    let result = result.read();
+    assert!(
+        matches!(result.status, QueryStatus::Failed(_)),
+        "{sql}: {:?}",
+        result.status
+    );
+    result.messages.iter().map(|m| m.text.clone()).collect()
+}
+
+/// SQL Server ends the whole transaction on some errors (a failed conversion, a check of
+/// JSON text). A transaction shown as open after that would let the next writes commit by
+/// themselves.
+#[test]
+fn a_transaction_the_server_rolled_back_is_not_shown_as_open() {
+    sqlr_testkit::skip_container_tests!();
+    let _lock = sqlr_testkit::TestLock::acquire("mssql");
+    let engine = engine();
+    let key = SessionKey::meta("writer");
+    let name = sqlr_testkit::unique_name("server_rollback");
+    run(
+        &engine,
+        &key,
+        &format!("CREATE TABLE dbo.[{name}] (id INT PRIMARY KEY, n VARCHAR(20))"),
+    );
+    let insert = format!("INSERT INTO dbo.[{name}] VALUES (1, 'x')");
+    let bad = format!("UPDATE dbo.[{name}] SET id = CONVERT(INT, n)");
+    let bad_read = format!("SELECT CONVERT(INT, n) FROM dbo.[{name}]");
+    for failing in [&bad, &bad_read] {
+        run(&engine, &key, "BEGIN TRANSACTION");
+        run(&engine, &key, &insert);
+        let said = fails(&engine, &key, failing);
+        assert!(
+            said.iter()
+                .any(|m| m.contains("rolled back the whole transaction")),
+            "{said:?}"
+        );
+        assert_eq!(engine.transaction(&key).unwrap().phase, TxPhase::Idle);
+        assert!(run(&engine, &key, &format!("SELECT id FROM dbo.[{name}]")).is_empty());
+    }
+    // An error that leaves the transaction open leaves it open here too.
+    run(&engine, &key, "BEGIN TRANSACTION");
+    run(&engine, &key, &insert);
+    fails(&engine, &key, &insert);
+    assert_eq!(engine.transaction(&key).unwrap().phase, TxPhase::Open);
+
+    // Pending edits: in the user's transaction, then in one of their own.
+    let edit = || {
+        let job = engine.apply_changeset(
+            &key,
+            Changeset {
+                table: TableRef {
+                    database: None,
+                    schema: Some("dbo".into()),
+                    name: name.clone(),
+                },
+                key_columns: vec!["id".into()],
+                changes: vec![Change::Update {
+                    key: vec![Value::Int(1)],
+                    column: "id".into(),
+                    value: Value::Text("x".into()),
+                }],
+            },
+        );
+        assert!(wait_until(TIMEOUT, || engine
+            .job(job)
+            .is_some_and(|j| j.outcome.is_some())));
+        engine.job(job).unwrap().outcome.unwrap()
+    };
+    let _ = engine.take_notices();
+    let outcome = edit();
+    let notices = engine.take_notices().join("\n");
+    assert_eq!(
+        engine.transaction(&key).unwrap().phase,
+        TxPhase::Idle,
+        "{outcome:?} {notices}"
+    );
+    assert!(
+        notices.contains("rolled back the whole transaction"),
+        "{notices}"
+    );
+    run(&engine, &key, &insert);
+    edit();
+    assert_eq!(engine.take_notices(), Vec::<String>::new());
+    assert_eq!(
+        run(&engine, &key, "SELECT @@TRANCOUNT"),
+        vec![vec![Value::Int(0)]]
+    );
+    run(&engine, &key, &format!("DROP TABLE dbo.[{name}]"));
 }

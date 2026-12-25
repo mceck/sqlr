@@ -90,6 +90,11 @@ impl Dialect for MsDialect {
         "BEGIN TRANSACTION"
     }
 
+    /// A failed conversion, a deadlock and others roll the whole transaction back.
+    fn open_transactions_sql(&self) -> Option<&'static str> {
+        Some("SELECT @@TRANCOUNT")
+    }
+
     fn nested_begin_increments_depth(&self) -> bool {
         true
     }

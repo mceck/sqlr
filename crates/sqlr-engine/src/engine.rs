@@ -33,8 +33,8 @@ use crate::store::{ProfilesState, SharedSecretStore};
 use crate::transfer::{ExportSource, ImportOptions, TransferRun, Work};
 use crate::tx::{
     CLEAN_ROLLBACK_NOTE, FAILED_COMMIT_NOTE, MessageLevel, OUTSIDE_NOTE, OUTSIDE_REFUSED,
-    READ_ONLY, RunMessage, STMT_SAVEPOINT, Stmt, TxOp, TxPhase, TxRules, TxState, WritesEnded,
-    run_sql,
+    READ_ONLY, RunMessage, SERVER_ROLLBACK_NOTE, STMT_SAVEPOINT, Stmt, TxOp, TxPhase, TxRules,
+    TxState, WritesEnded, roll_back, run_sql, server_ended_tx,
 };
 
 pub type Repaint = Arc<dyn Fn() + Send + Sync>;
@@ -3343,7 +3343,7 @@ impl Shared {
                 .lock()
                 .session(key, io)
                 .is_some_and(|s| s.tx.phase == TxPhase::Failed);
-            if let Err(e) = run_sql(conn, "ROLLBACK").await {
+            if let Err(e) = roll_back(conn).await {
                 let lost = self.on_error(key, io, &e);
                 let status = self.failure_status(q, e);
                 self.finish_with(q, status, lost.into_iter().collect());
@@ -3432,6 +3432,10 @@ impl Shared {
             _ => false,
         };
         let mut ended = None;
+        let by_server = !undone
+            && matches!(&outcome, Err(e) if e.kind != ErrorKind::Connection)
+            && self.has_open_tx(key, io)
+            && server_ended_tx(conn).await;
         {
             let mut inner = self.inner.lock();
             let mut saw_writes = false;
@@ -3440,6 +3444,10 @@ impl Shared {
                 let note = match &outcome {
                     Ok(_) => s.tx.after_success(&stmt, rules, now_ms()),
                     Err(e) if e.kind == ErrorKind::Connection => None,
+                    Err(_) if by_server => {
+                        s.tx.close(now_ms());
+                        Some(RunMessage::new(MessageLevel::Warning, SERVER_ROLLBACK_NOTE))
+                    }
                     Err(_) if undone && first => {
                         s.tx.close(now_ms());
                         Some(RunMessage::new(
@@ -3456,7 +3464,11 @@ impl Shared {
                     ),
                 };
                 notes.extend(note);
-                ended = s.tx.ended_since(&before, &stmt, outcome.is_ok());
+                ended = if by_server {
+                    Some(WritesEnded::Undone)
+                } else {
+                    s.tx.ended_since(&before, &stmt, outcome.is_ok())
+                };
                 saw_writes = s.tx.is_open() && s.tx.wrote;
                 if !s.tx.is_open() {
                     s.tx_conn = None;
@@ -3606,7 +3618,7 @@ impl Shared {
         };
         let dialect = rel.dialect();
         if !savepoint {
-            return run_sql(conn, "ROLLBACK").await.is_ok();
+            return roll_back(conn).await.is_ok();
         }
         if run_sql(conn, &dialect.rollback_to_sql(STMT_SAVEPOINT))
             .await
@@ -3890,10 +3902,23 @@ impl Shared {
                 .session(key, io)
                 .map(|s| s.tx.statement_undone(now_ms()));
         }
+        if server_ended_tx(&conn).await {
+            if let Some(s) = self.inner.lock().session(key, io) {
+                s.tx.close(now_ms());
+                s.tx_conn = None;
+            }
+            self.writes_ended(key, WritesEnded::Undone);
+            return Some(RunMessage::new(MessageLevel::Warning, SERVER_ROLLBACK_NOTE));
+        }
         self.inner
             .lock()
             .session(key, io)
             .and_then(|s| s.tx.fetch_failed(rules, now_ms()))
+    }
+
+    fn has_open_tx(&self, key: &SessionKey, io: &Arc<SessionIo>) -> bool {
+        let mut inner = self.inner.lock();
+        inner.session(key, io).is_some_and(|s| s.tx.is_open())
     }
 
     /// Rows `q` holds now.

@@ -10,7 +10,7 @@ use crate::engine::{Shared, same_connection};
 use crate::job::{ApplyReport, JobControl, JobOutcome};
 use crate::library::now_ms;
 use crate::session::{LoadState, SessionIo, SessionKey, StreamSlot};
-use crate::tx::{READ_ONLY, TxPhase, run_sql};
+use crate::tx::{READ_ONLY, TxPhase, roll_back, run_sql, server_ended_tx};
 
 /// The savepoint that makes a changeset atomic inside the user's open transaction.
 const SAVEPOINT: &str = "sqlr_apply";
@@ -100,7 +100,7 @@ impl Shared {
         // A failed transaction can only be rolled back: do that first and apply in a new one.
         let phase = if tx.phase == TxPhase::Failed {
             let failed_conn = tx_conn.clone().unwrap_or_else(|| conn.clone());
-            if let Err(e) = crate::tx::run_sql(&failed_conn, "ROLLBACK").await {
+            if let Err(e) = roll_back(&failed_conn).await {
                 self.on_error(key, io, &e);
                 return Err(e);
             }
@@ -285,7 +285,7 @@ impl Shared {
             return;
         }
         let outcome = match mode {
-            Mode::Own | Mode::Opens => run_sql(conn, "ROLLBACK").await,
+            Mode::Own | Mode::Opens => roll_back(conn).await,
             Mode::Joins => {
                 let back = run_sql(conn, &rel.dialect().rollback_to_sql(SAVEPOINT)).await;
                 match back {
@@ -299,6 +299,19 @@ impl Shared {
                 }
             }
         };
+        // The server may have ended the user's transaction with the savepoint in it.
+        if mode == Mode::Joins && outcome.is_err() && server_ended_tx(conn).await {
+            if let Some(s) = self.inner.lock().session(key, io) {
+                s.tx.close(now_ms());
+                s.tx_conn = None;
+            }
+            self.writes_ended(key, crate::tx::WritesEnded::Undone);
+            self.notice(format!(
+                "A change failed and {} rolled back the whole transaction",
+                self.conn_name(&key.conn)
+            ));
+            return;
+        }
         let mut inner = self.inner.lock();
         let Some(s) = inner.session(key, io) else {
             return;

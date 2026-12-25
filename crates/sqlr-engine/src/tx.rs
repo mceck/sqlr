@@ -4,8 +4,9 @@
 use std::sync::Arc;
 
 use sqlr_core::{
-    BEGIN_COMMITS_NOTE, CommitMode, Connection, DDL_COMMITS_NOTE, Dialect, DriverError, ErrorKind,
-    Execution, IMPLICIT_COMMIT_NOTE, SqlSyntax, StatementClass, TransactionImpact, TxVerb,
+    BEGIN_COMMITS_NOTE, Cell, CommitMode, Connection, DDL_COMMITS_NOTE, Dialect, DriverError,
+    ErrorKind, Execution, IMPLICIT_COMMIT_NOTE, SqlSyntax, StatementClass, TransactionImpact,
+    TxVerb,
 };
 
 use crate::engine::{Shared, apply_read_only};
@@ -544,6 +545,35 @@ pub(crate) enum TxOp {
 }
 
 /// Runs `sql` for its effect; a rows result is closed at once.
+/// Said when the server ended the transaction by itself after an error.
+pub(crate) const SERVER_ROLLBACK_NOTE: &str =
+    "The statement failed and the server rolled back the whole transaction";
+
+/// Whether the server ended the open transaction by itself, after an error (SQL Server).
+/// Without it a transaction shown as open would let the next writes commit on their own.
+pub(crate) async fn server_ended_tx(conn: &Arc<dyn Connection>) -> bool {
+    let Some(rel) = conn.relational() else {
+        return false;
+    };
+    let Some(sql) = rel.dialect().open_transactions_sql() else {
+        return false;
+    };
+    let Ok(Execution::Rows(mut stream)) = rel.execute(sql).await else {
+        return false;
+    };
+    let count = stream.next_chunk(1).await;
+    let _ = stream.close().await;
+    matches!(count, Ok(Some(chunk)) if !chunk.is_empty() && chunk.cell(0, 0) == Cell::Int(0))
+}
+
+/// Ends the open transaction without its changes; one the server ended already is no failure.
+pub(crate) async fn roll_back(conn: &Arc<dyn Connection>) -> Result<(), DriverError> {
+    match run_sql(conn, "ROLLBACK").await {
+        Err(e) if e.kind != ErrorKind::Connection && server_ended_tx(conn).await => Ok(()),
+        result => result,
+    }
+}
+
 pub(crate) async fn run_sql(conn: &Arc<dyn Connection>, sql: &str) -> Result<(), DriverError> {
     let rel = conn.relational().ok_or_else(|| {
         DriverError::new(ErrorKind::Unsupported, "this connection does not run SQL")

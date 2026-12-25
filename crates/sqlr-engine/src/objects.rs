@@ -19,7 +19,7 @@ use sqlr_core::{
 use crate::engine::{Command, Engine, Shared};
 use crate::job::{JobControl, JobId, JobKind, JobOutcome};
 use crate::session::{LoadState, SessionIo, SessionKey};
-use crate::tx::{READ_ONLY, run_sql};
+use crate::tx::{READ_ONLY, roll_back, run_sql};
 
 /// What became of one statement of an apply.
 #[derive(Clone, Debug, PartialEq)]
@@ -633,7 +633,7 @@ impl Shared {
                 outcomes[j] = self.step(key, io, &conn, &statements[j]).await;
                 if matches!(outcomes[j], DdlStepOutcome::Failed(_)) {
                     failed = true;
-                    if let Err(e) = run_sql(&conn, "ROLLBACK").await {
+                    if let Err(e) = roll_back(&conn).await {
                         self.on_error(key, io, &e);
                     }
                     rolled_back = true;
@@ -648,7 +648,7 @@ impl Shared {
                 control.push(("COMMIT".to_string(), e));
                 // A rejected COMMIT can leave the transaction open (for example,
                 // deferred foreign keys in SQLite). Undo it before cleanup or reuse.
-                if let Err(undo) = run_sql(&conn, "ROLLBACK").await {
+                if let Err(undo) = roll_back(&conn).await {
                     self.on_error(key, io, &undo);
                     control.push(("ROLLBACK".to_string(), undo));
                 }

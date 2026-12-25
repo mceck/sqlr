@@ -312,6 +312,11 @@ pub trait Dialect: Send + Sync {
     fn has_savepoints(&self) -> bool {
         true
     }
+    /// The query that counts the transactions open in the session, on a server that ends one
+    /// by itself after some errors (SQL Server); `None` when it is never asked.
+    fn open_transactions_sql(&self) -> Option<&'static str> {
+        None
+    }
     /// The statement that sets the savepoint `name`.
     fn savepoint_sql(&self, name: &str) -> String {
         format!("SAVEPOINT {}", self.quote_ident(name))
