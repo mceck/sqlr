@@ -2315,6 +2315,23 @@ fn filter_rows(h: &mut Harness<'static, SqlrApp>, condition: &str) {
 }
 
 #[test]
+fn the_keyboard_goes_on_sorting_what_the_server_sorted() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = harness_with_driver(&dir);
+    open_orders(&mut h);
+    h.get_by_label("7").click();
+    h.run_steps(3);
+    for order in ["ORDER BY", "DESC"] {
+        press(&mut h, Modifiers::COMMAND | Modifiers::ALT, Key::S);
+        step_until(&mut h, order, |_| {
+            driver.executed().last().is_some_and(|s| s.contains(order))
+        });
+        wait_for_label(&mut h, "200 rows (more available)");
+        h.run_steps(3);
+    }
+}
+
+#[test]
 fn a_filter_keeps_the_sort_and_the_focus() {
     let dir = tempfile::tempdir().unwrap();
     let (mut h, driver) = harness_with_script(&dir, orders_table_script());

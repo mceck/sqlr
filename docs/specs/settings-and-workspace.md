@@ -222,7 +222,7 @@ Read-only, Confirm writes and Confirm destructive statements are Safety flags. T
 
 Every command that carries a shortcut has an Action identifier, a group and a scope. Groups are Query, Editor, Navigation, View, Results, Objects and General. Scopes are Global, Editor, Grid and Explorer. The global scope runs for the whole window, the editor scope only while an Editor tab's text has focus, the grid scope only while a Result grid has focus, and the Explorer scope only in the Explorer. The grid also answers the editor's undo, redo, select all and copy actions, so a grid chord conflicts with those editor actions too.
 
-Commands include run, run script, stop, explain and explain analyze, commit and rollback, save snippet, format, comment, add selection to next occurrence, select all occurrences, undo last cursor operation, add cursor above and below, add cursors to line ends, move line up and down, copy line up and down, delete line, select line, indent and outdent line, find, replace, find next and previous, complete, undo, redo, copy, cut, paste, select all, newline, indent, outdent, soft wrap, open object, commands, new tab, new tab on a Connection, close tab, next and previous tab, go to tab 1 to 8, go to the last tab, reopen closed tab, history, value panel, terminal, operations, export result, delete rows, add row, duplicate rows, set NULL, rename, apply pending changes, discard pending changes, refresh, new Connection, Settings, shortcuts, profiles, Driver Manager, transfer data, compare schemas, about and quit.
+Commands include run, run script, stop, explain and explain analyze, commit and rollback, save snippet, format, comment, add selection to next occurrence, select all occurrences, undo last cursor operation, add cursor above and below, add cursors to line ends, move line up and down, copy line up and down, delete line, select line, indent and outdent line, find, replace, find next and previous, complete, undo, redo, copy, cut, paste, select all, newline, indent, outdent, soft wrap, open object, commands, new tab, new tab on a Connection, close tab, next and previous tab, go to tab 1 to 8, go to the last tab, reopen closed tab, history, value panel, terminal, operations, export result, delete rows, add row, duplicate rows, set NULL, sort by the selected column, rename, apply pending changes, discard pending changes, refresh, new Connection, Settings, shortcuts, profiles, Driver Manager, transfer data, compare schemas, about and quit.
 
 The sqlr preset binds, among others:
 
@@ -237,7 +237,7 @@ The sqlr preset binds, among others:
 - In the editor, VS Code's chords: next occurrence `⌘D`, all occurrences `⇧⌘L`, undo last cursor operation `⌘U`, cursor above and below `⌥⌘↑` and `⌥⌘↓`, cursors at line ends `⇧⌥I`, move line `⌥↑` and `⌥↓`, copy line `⇧⌥↑` and `⇧⌥↓`, delete line `⇧⌘K`, select line `⌘L`, indent and outdent line `⌘]` and `⌘[`.
 - Find `⌘F`, replace `⌥⌘F`, next `⌘G`, previous `⇧⌘G`, complete `⌃Space`.
 - Rename `F2`.
-- In the Result grid: delete rows `⌘⌫` or `⌘⌦`, add row `⌘I`, duplicate rows `⌘D`, set NULL `⌥⌘N`.
+- In the Result grid: delete rows `⌘⌫` or `⌘⌦`, add row `⌘I`, duplicate rows `⌘D`, set NULL `⌥⌘N`, sort by the selected column `⌥⌘S`.
 
 A click on the toolbar or a menu, and a dialog that closes, give the keyboard back to the editor, grid or field that had it, unless it is gone or something else took the keyboard. An editor command chosen from a menu while nothing has the keyboard goes to the active tab's editor.
 

@@ -80,6 +80,8 @@ pub enum AppCommand {
     /// Open an administration panel of a connection.
     OpenAdmin(String, sqlr_ui::AdminPanel),
     ExportResult,
+    /// Sorts the shown Result by the selected cell's column.
+    SortByColumn,
     TransferData,
     ShowOperations,
     CompareSchemas,
@@ -600,6 +602,7 @@ impl SqlrApp {
                     command("Save as snippet…", "", AppCommand::SaveSnippet),
                     command("Connection profiles…", "", AppCommand::Profiles),
                     command("Export result…", "", AppCommand::ExportResult),
+                    command("Sort by the selected column", "", AppCommand::SortByColumn),
                     command("Transfer data…", "", AppCommand::TransferData),
                     command("Operations", "", AppCommand::ShowOperations),
                     command("Compare schemas…", "", AppCommand::CompareSchemas),
@@ -919,6 +922,22 @@ impl SqlrApp {
                 match target {
                     Some((tab, q)) => self.open_result_export(tab, q),
                     None => self.notify_as(ToastKind::Info, "Run a query first"),
+                }
+            }
+            AppCommand::SortByColumn => {
+                let active = self.active_key();
+                let engine = &self.engine;
+                let grid = active.and_then(|key| {
+                    let tab = crate::app::tab_mut(&mut self.dock, key)?;
+                    let q = tab.shown_query(engine)?;
+                    tab.grids.get_mut(&q).filter(|grid| grid.has_selection())
+                });
+                match grid {
+                    Some(grid) => {
+                        grid.sort_by_selected_column();
+                        grid.focus();
+                    }
+                    None => self.notify_as(ToastKind::Info, "Select a cell of a result first"),
                 }
             }
             AppCommand::Undo => send_key(ctx, egui::Key::Z, egui::Modifiers::COMMAND),

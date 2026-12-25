@@ -131,6 +131,7 @@ actions! {
     AddRow => ("add_row", "Add row", "Results", Grid),
     DuplicateRows => ("duplicate_rows", "Duplicate rows", "Results", Grid),
     SetNull => ("set_null", "Set NULL", "Results", Grid),
+    SortByColumn => ("sort_by_column", "Sort by the selected column", "Results", Grid),
     RenameSelection => ("rename_selection", "Rename the selected explorer item", "Objects", Explorer),
     Apply => ("apply_changes", "Apply pending changes", "General", Global),
     Discard => ("discard_changes", "Discard pending changes", "General", Global),
@@ -461,6 +462,7 @@ const SQLR: Table = &[
     (A::AddRow, &["Cmd+I"]),
     (A::DuplicateRows, &["Cmd+D"]),
     (A::SetNull, &["Cmd+Alt+N"]),
+    (A::SortByColumn, &["Cmd+Alt+S"]),
 ];
 
 const VSCODE: Table = &[
@@ -884,6 +886,7 @@ mod tests {
             (A::AddRow, vec!["Cmd+I"]),
             (A::DuplicateRows, vec!["Cmd+D"]),
             (A::SetNull, vec!["Cmd+Alt+N"]),
+            (A::SortByColumn, vec!["Cmd+Alt+S"]),
             (A::AddNextOccurrence, vec!["Cmd+D"]),
             (A::SelectAllOccurrences, vec!["Cmd+Shift+L"]),
             (A::UndoCursor, vec!["Cmd+U"]),

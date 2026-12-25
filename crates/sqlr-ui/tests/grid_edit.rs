@@ -387,6 +387,39 @@ fn a_result_that_misses_rows_is_sorted_on_the_server() {
 }
 
 #[test]
+fn the_keyboard_sorts_by_the_column_of_the_selected_cell() {
+    macro_rules! sort {
+        ($h:expr) => {
+            press(&mut $h, Modifiers::COMMAND | Modifiers::ALT, Key::S);
+            $h.run_steps(2);
+        };
+    }
+    let mut h = harness(buffer(&[Some(3), None, Some(1), Some(2)]));
+    sort!(h);
+    assert!(h.state().state.sort.is_empty(), "no cell is selected");
+    click(&mut h, "1");
+    for (order, rows) in [
+        (vec![(0, false)], [2, 3, 0, 1]),
+        (vec![(0, true)], [0, 3, 2, 1]),
+        (vec![], [0, 1, 2, 3]),
+    ] {
+        sort!(h);
+        assert_eq!(h.state().state.sort, order);
+        assert_eq!(h.state().state.view_rows(), rows);
+    }
+
+    let mut h = harness(sequential(5));
+    h.state_mut().incomplete = true;
+    h.run_steps(2);
+    click(&mut h, "name 3");
+    sort!(h);
+    assert_eq!(
+        h.state().actions.last(),
+        Some(&GridAction::SortOnServer(vec![(1, false)]))
+    );
+}
+
+#[test]
 fn rows_the_server_sorted_keep_its_order() {
     // The server's order may not be ours: its rows are left alone, here descending ones.
     let mut h = harness(sequential(5));

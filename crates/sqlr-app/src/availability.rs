@@ -17,6 +17,8 @@ pub(crate) struct Availability {
     sql: bool,
     running: bool,
     result: bool,
+    /// A cell of the shown Result is selected.
+    cell: bool,
     transaction: bool,
     /// The active tab or the explorer names a connection.
     connection: bool,
@@ -47,6 +49,7 @@ impl Availability {
             C::Stop => unless(self.running, "Nothing is running"),
             C::Commit | C::Rollback => unless(self.transaction, NO_TRANSACTION),
             C::ExportResult => unless(self.result, "Run a query first"),
+            C::SortByColumn => unless(self.cell, "Select a cell of a result first"),
             C::ExportConnections | C::TransferData | C::CompareSchemas => {
                 unless(self.saved, NO_CONNECTIONS)
             }
@@ -92,6 +95,10 @@ impl SqlrApp {
             sql,
             running: tab.is_running(engine) || tab.doc.is_some(),
             result: tab.shown_query(engine).is_some(),
+            cell: tab
+                .shown_query(engine)
+                .and_then(|q| tab.grids.get(&q))
+                .is_some_and(sqlr_ui::GridState::has_selection),
             transaction,
             connection: node || tab.conn.is_some(),
             ..base

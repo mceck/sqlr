@@ -134,6 +134,11 @@ pub struct GridState {
     menu_header: Option<usize>,
     /// Give the keyboard back to the grid on the next frame.
     refocus: bool,
+    /// Sort by the selected cell's column on the next frame.
+    sort_selected: bool,
+    /// The column last sorted from the keyboard: the Result the server sorts again starts
+    /// on it, so the next press goes on with the same column.
+    sorted_from: Option<usize>,
 }
 
 /// Column widths for one column set, measured once and reused every frame.
@@ -584,6 +589,18 @@ impl GridState {
         if scroll {
             self.place = old.place;
         }
+        self.sorted_from = old.sorted_from.take();
+    }
+
+    /// Sorts by the selected cell's column on the next frame, as a click on its header does:
+    /// ascending, then descending, then not at all.
+    pub fn sort_by_selected_column(&mut self) {
+        self.sort_selected = true;
+    }
+
+    /// Whether a cell is selected.
+    pub fn has_selection(&self) -> bool {
+        self.selected.is_some()
     }
 
     fn refresh_view(&mut self, rows: &RowBuffer, local_sort: bool) {
@@ -980,6 +997,17 @@ pub fn data_grid(ui: &mut egui::Ui, state: &mut GridState, input: &GridInput<'_>
         state.scroll_to_row = Some(row);
         state.refocus = true;
     }
+    if state.selected.is_none()
+        && view_len > 0
+        && let Some(col) = state.sorted_from.take()
+        && let Some(source) = state.source(0)
+    {
+        let col = col.min(columns.len() - 1);
+        state.selected = Some((source, col));
+        state.selection = Selection::cell(0, col);
+        // Unless the user went on elsewhere while the server sorted.
+        state.refocus |= ui.memory(|m| m.focused().is_none());
+    }
     if view_len == 0 {
         state.selected = None;
     } else if state.selected.is_some() {
@@ -1096,6 +1124,11 @@ pub fn data_grid(ui: &mut egui::Ui, state: &mut GridState, input: &GridInput<'_>
         if state.refocus && state.editor.is_none() {
             response.request_focus();
             state.refocus = false;
+        }
+        if std::mem::take(&mut state.sort_selected) && state.selected.is_some() {
+            let col = state.selection.cursor.1;
+            state.sorted_from = Some(col);
+            state.sort_by(sort::cycle(&state.sort, col), input);
         }
         let resizing = resize_columns(
             ui,
@@ -1499,6 +1532,9 @@ fn keyboard(
     }
     if null && state.can_set_null() {
         state.set_selected_null(input.rows);
+    }
+    if ui.input_mut(|i| keymap.consume(i, sqlr_core::ActionId::SortByColumn)) {
+        state.sort_by_selected_column();
     }
     let mut changed = false;
     if all && rows > 0 {

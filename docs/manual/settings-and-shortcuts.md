@@ -141,6 +141,7 @@ These shortcuts wait while a dialog is open. Refresh repeats only queries that r
 | Add row | ⌘I |
 | Duplicate rows | ⌘D |
 | Set NULL | ⌥⌘N |
+| Sort by the selected column (ascending, descending, off) | ⌥⌘S |
 | Delete selected rows | ⌘Backspace |
 
 The editor shortcuts follow VS Code. In a result grid, ⌘D duplicates rows instead of selecting text.
