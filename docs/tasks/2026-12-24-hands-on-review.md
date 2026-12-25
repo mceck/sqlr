@@ -135,7 +135,7 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [x] T1 Import: CSV, TSV, JSON, JSON Lines, XLSX, Parquet; wrong file, empty file, mapping, new table, upsert, rejected rows
 - [x] T2 Transfer: between every pair of families once; same connection; query source; new table (presets do not exist: see the open points)
 - [x] T3 Transfer and import: progress, cancel, run in background, failure in the middle
-- [ ] T4 Generate data: each generator, foreign keys, unique columns, preview
+- [x] T4 Generate data: each generator, foreign keys, unique columns, preview
 - [x] T5 Compare schemas: equal, different, filters, migration script, different drivers refused
 - [x] T6 ER diagram: none, one, many tables, drag, relayout, export, refresh, failure
 - [x] T7 Dump: each format, options, tool missing, wrong executable, cancelled, file exists
