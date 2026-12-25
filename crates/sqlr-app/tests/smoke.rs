@@ -675,17 +675,12 @@ fn running_closes_the_completion_list() {
     open_orders(&mut h);
     focus_editor_end(&mut h);
     type_text(&mut h, " WHERE orders.");
-    step_until(&mut h, "the column completion", |h| {
-        h.query_by_label_contains("total").is_some()
-    });
+    // A row of the list is a button named as its column.
     let open = |h: &Harness<'static, SqlrApp>| {
-        h.get_all_by_role(egui::accesskit::Role::Button).any(|n| {
-            n.accesskit_node()
-                .label()
-                .is_some_and(|l| l.contains("int4"))
-        })
+        h.query_by_role_and_label(egui::accesskit::Role::Button, "total")
+            .is_some()
     };
-    assert!(open(&h));
+    step_until(&mut h, "the column completion", open);
     press(&mut h, Modifiers::COMMAND, Key::Enter);
     h.run_steps(5);
     assert!(!open(&h), "the list hides the statement that runs");
@@ -698,7 +693,6 @@ fn completion_uses_catalog() {
     open_orders(&mut h);
     focus_editor_end(&mut h);
     type_text(&mut h, " WHERE orders.");
-    // A popup row's label is its badge, name and type: "col  total  int4".
     step_until(&mut h, "the column completion", |h| {
         h.query_by_label_contains("total").is_some()
     });
@@ -3527,8 +3521,8 @@ fn chrome_fits_small_window() {
     if let Some(node) = h.query_by_label_contains("Transaction:") {
         rects.push(("transaction".into(), node.rect()));
     }
-    if let Some(node) = h.query_by_label_contains("rows") {
-        rects.push(("rows".into(), node.rect()));
+    if let Some(node) = h.query_by_label_contains("200 rows") {
+        rects.push(("200 rows".into(), node.rect()));
     }
     for (label, rect) in &rects {
         assert!(
