@@ -562,11 +562,15 @@ fn draw_node(
                         );
                     }
                     if let Some((ratio, more)) = row_ratio(node) {
-                        let text = format!(
-                            "{}× {} rows than estimated",
-                            fmt_num(ratio),
-                            if more { "more" } else { "fewer" }
-                        );
+                        let text = if node.rows_actual == Some(0.0) {
+                            "Rows were estimated, none read".to_string()
+                        } else {
+                            format!(
+                                "{}× {} rows than estimated",
+                                fmt_num(ratio),
+                                if more { "more" } else { "fewer" }
+                            )
+                        };
                         let badge = ui.label(RichText::new("≠").small().color(p.warning));
                         badge.widget_info(|| {
                             WidgetInfo::labeled(WidgetType::Label, true, text.clone())

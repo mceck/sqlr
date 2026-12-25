@@ -352,7 +352,14 @@ impl PlanTree {
                 } else {
                     (false, estimate / actual)
                 };
-                if ratio >= ESTIMATE_FACTOR {
+                if ratio >= ESTIMATE_FACTOR && node.rows_actual == Some(0.0) {
+                    // Zero has no ratio to the estimate.
+                    out.issues.push(warn(format!(
+                        "{}: {} estimated, none read",
+                        title,
+                        crate::counted(grouped(estimate), "row"),
+                    )));
+                } else if ratio >= ESTIMATE_FACTOR {
                     out.issues.push(warn(format!(
                         "{}: {} estimated, {} read{} ({}× {})",
                         title,
@@ -1467,6 +1474,27 @@ mod tests {
             .unwrap();
         assert_eq!(spill.node, "Sort");
         assert_eq!(spill.path, vec![2]);
+    }
+
+    #[test]
+    fn a_node_that_read_nothing_says_so() {
+        let plan = parse_pg_json(
+            r#"[{"Plan": {"Node Type": "Sort", "Plan Rows": 475, "Actual Rows": 0,
+                 "Actual Loops": 1, "Actual Total Time": 0.1}, "Execution Time": 0.2}]"#,
+        )
+        .unwrap();
+        let messages: Vec<String> = plan
+            .insights()
+            .issues
+            .into_iter()
+            .map(|i| i.message)
+            .collect();
+        assert!(
+            messages
+                .iter()
+                .any(|m| m == "Sort: 475 rows estimated, none read"),
+            "{messages:?}"
+        );
     }
 
     #[test]
