@@ -557,18 +557,31 @@ pub(crate) enum TxOp {
     SetReadOnly(bool),
 }
 
-/// Runs `sql` for its effect; a rows result is closed at once.
 /// Said when the server ended the transaction by itself after an error.
 pub(crate) const SERVER_ROLLBACK_NOTE: &str =
     "The statement failed and the server rolled back the whole transaction";
 
-/// Whether the server ended the open transaction by itself, after an error (SQL Server).
+/// The savepoint that asks a server without [`Dialect::open_transactions_sql`].
+const PROBE_SAVEPOINT: &str = "sqlr_open";
+
+/// Whether the server ended the open transaction by itself, after an error (SQL Server,
+/// MySQL and MariaDB).
 /// Without it a transaction shown as open would let the next writes commit on their own.
 pub(crate) async fn server_ended_tx(conn: &Arc<dyn Connection>) -> bool {
     let Some(rel) = conn.relational() else {
         return false;
     };
-    let Some(sql) = rel.dialect().open_transactions_sql() else {
+    let dialect = rel.dialect();
+    if dialect.lost_savepoint_means_no_transaction() {
+        let Some(release) = dialect.release_savepoint_sql(PROBE_SAVEPOINT) else {
+            return false;
+        };
+        return run_sql(conn, &dialect.savepoint_sql(PROBE_SAVEPOINT))
+            .await
+            .is_ok()
+            && matches!(run_sql(conn, &release).await, Err(e) if e.kind != ErrorKind::Connection);
+    }
+    let Some(sql) = dialect.open_transactions_sql() else {
         return false;
     };
     let Ok(Execution::Rows(mut stream)) = rel.execute(sql).await else {
@@ -587,6 +600,7 @@ pub(crate) async fn roll_back(conn: &Arc<dyn Connection>) -> Result<(), DriverEr
     }
 }
 
+/// Runs `sql` for its effect; a rows result is closed at once.
 pub(crate) async fn run_sql(conn: &Arc<dyn Connection>, sql: &str) -> Result<(), DriverError> {
     let rel = conn.relational().ok_or_else(|| {
         DriverError::new(ErrorKind::Unsupported, "this connection does not run SQL")

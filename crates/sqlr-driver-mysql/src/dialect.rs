@@ -22,6 +22,12 @@ impl Dialect for MyDialect {
         true
     }
 
+    /// A deadlock rolls the whole transaction back, and so does a lock wait that times out
+    /// with `innodb_rollback_on_timeout`.
+    fn lost_savepoint_means_no_transaction(&self) -> bool {
+        true
+    }
+
     fn quote_ident(&self, ident: &str) -> String {
         format!("`{}`", ident.replace('`', "``"))
     }

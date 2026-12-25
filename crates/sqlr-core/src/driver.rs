@@ -322,6 +322,12 @@ pub trait Dialect: Send + Sync {
     fn open_transactions_sql(&self) -> Option<&'static str> {
         None
     }
+    /// A savepoint set outside a transaction is gone at once, so one that cannot be released
+    /// tells that none is open: how to ask a server that ends a transaction by itself but
+    /// has no query for it (MySQL, after a deadlock).
+    fn lost_savepoint_means_no_transaction(&self) -> bool {
+        false
+    }
     /// The statement that sets the savepoint `name`.
     fn savepoint_sql(&self, name: &str) -> String {
         format!("SAVEPOINT {}", self.quote_ident(name))
@@ -450,6 +456,13 @@ pub trait Dialect: Send + Sync {
     /// They run outside the load's transaction. `None` when nothing is needed.
     fn load_session_sql(&self) -> Option<(Vec<String>, Vec<String>)> {
         None
+    }
+
+    /// What an `INSERT` says between its columns and `VALUES` to write its own values in
+    /// columns the server numbers by itself, with a space before it. Empty when it says
+    /// nothing.
+    fn insert_automatic_clause(&self) -> &'static str {
+        ""
     }
 
     /// Statements that let a load write its own values in the columns `table` (already
