@@ -232,6 +232,8 @@ With Skip bad rows on, a rejected row is written to the chosen CSV file with a h
 
 A line of a CSV or TSV file with more values than the file has columns is a bad row too, and the reading goes on after it: "Line 3: 3 fields, expected 2". Its values are saved whole. A line with fewer values has the last ones empty. The preview cuts the long line.
 
+On SQL Server a value that does not convert to its column ends the whole transaction, savepoints included. With Skip bad rows on, each row is first checked with `TRY_CONVERT`, and one that does not fit is rejected without being sent: "The value does not fit credit (money)". When a row ends the transaction for another reason, as a trigger that rolls back does, the load stops, names the line and the server's reason, and says that the row cannot be skipped.
+
 On a database without savepoints (DuckDB) only the rows whose values do not convert are skipped. A row the server refuses cannot be undone alone: it stops the load, and the message says why.
 
 Document targets with Skip bad rows enabled insert each document once, reporting individual failures. A bulk request may have applied part of its batch before an error, so an unsuccessful bulk request is reported without replaying it.

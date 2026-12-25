@@ -4,8 +4,13 @@ use crate::support;
 
 use std::time::Duration;
 
-use sqlr_core::{Change, Changeset, Secrets, TableRef, Value};
-use sqlr_engine::{DriverRegistry, Engine, QueryStatus, SessionKey, SessionStatus, TxPhase};
+use sqlr_core::{
+    Change, Changeset, CsvOptions, Endpoint, Secrets, TableRef, TextFormat, TransferOptions,
+    TransferSpec, Value,
+};
+use sqlr_engine::{
+    DriverRegistry, Engine, JobOutcome, QueryStatus, SessionKey, SessionStatus, TxPhase,
+};
 use support::{config, dev, no_repaint, wait_until};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -453,5 +458,91 @@ fn a_transaction_the_server_rolled_back_is_not_shown_as_open() {
         run(&engine, &key, "SELECT @@TRANCOUNT"),
         vec![vec![Value::Int(0)]]
     );
+    run(&engine, &key, &format!("DROP TABLE dbo.[{name}]"));
+}
+
+/// A value this server cannot convert ends the whole transaction, savepoints included: the
+/// load finds such a row before it writes it.
+#[test]
+fn a_load_skips_a_row_whose_value_does_not_convert() {
+    sqlr_testkit::skip_container_tests!();
+    let _lock = sqlr_testkit::TestLock::acquire("mssql");
+    let engine = engine();
+    let key = SessionKey::meta("writer");
+    let name = sqlr_testkit::unique_name("skip_rows");
+    run(
+        &engine,
+        &key,
+        &format!("CREATE TABLE dbo.[{name}] (id INT, credit MONEY, code UNIQUEIDENTIFIER)"),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rows.csv");
+    let uid = "6f9619ff-8b86-d011-b42d-00c04fc964ff";
+    let text = format!("id,credit,code\n1,10.25,{uid}\n2,abc,{uid}\n3,,\n4,5,no uuid\n5,1,{uid}\n");
+    std::fs::write(&path, text).unwrap();
+    let load = |skip_bad_rows: bool| {
+        let job = engine.transfer(TransferSpec {
+            source: Endpoint::File {
+                path: path.clone(),
+                format: TextFormat::Csv(CsvOptions::default()),
+            },
+            target: Endpoint::Table {
+                conn: "writer".into(),
+                table: TableRef {
+                    database: None,
+                    schema: Some("dbo".into()),
+                    name: name.clone(),
+                },
+            },
+            mapping: Vec::new(),
+            options: TransferOptions {
+                skip_bad_rows,
+                ..Default::default()
+            },
+        });
+        assert!(wait_until(TIMEOUT, || engine
+            .job(job)
+            .is_some_and(|j| j.outcome.is_some())));
+        engine.job(job).unwrap().outcome.unwrap()
+    };
+    let outcome = load(true);
+    let JobOutcome::Imported {
+        written, rejected, ..
+    } = &outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(*written, 3);
+    let reasons: Vec<_> = rejected.iter().map(|(n, why)| (*n, why.as_str())).collect();
+    assert_eq!(
+        reasons,
+        [
+            (3, "The value does not fit credit (money)"),
+            (5, "The value does not fit code (uniqueidentifier)")
+        ]
+    );
+    let ids = format!("SELECT id FROM dbo.[{name}] ORDER BY id");
+    let kept: Vec<Vec<Value>> = [1, 3, 5].map(|id| vec![Value::Int(id)]).into();
+    assert_eq!(run(&engine, &key, &ids), kept);
+
+    // What ends the transaction all the same is named by its own error, not by the failed
+    // return to the savepoint.
+    run(
+        &engine,
+        &key,
+        &format!(
+            "CREATE TRIGGER dbo.[tr_{name}] ON dbo.[{name}] AFTER INSERT AS \
+             IF EXISTS (SELECT 1 FROM inserted WHERE id = 3) ROLLBACK"
+        ),
+    );
+    let JobOutcome::Failed(e) = load(true) else {
+        panic!("a load without its transaction went on");
+    };
+    assert!(e.message.starts_with("Line 4: "), "{e:?}");
+    assert!(
+        e.message.contains("the server ended the transaction"),
+        "{e:?}"
+    );
+    assert_eq!(run(&engine, &key, &ids), kept);
     run(&engine, &key, &format!("DROP TABLE dbo.[{name}]"));
 }

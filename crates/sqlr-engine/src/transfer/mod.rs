@@ -973,6 +973,17 @@ impl Shared {
                 }
             }
         }
+        let checked: Vec<(&str, &str)> = columns
+            .iter()
+            .map(|c| {
+                let ty = info.column(&c.name).map_or("", |i| i.type_name.as_str());
+                (c.name.as_str(), ty)
+            })
+            .collect();
+        let unfit = options
+            .skip_bad_rows
+            .then(|| dialect.unfit_values_sql(&checked))
+            .flatten();
         let load = Load {
             shared: self,
             job,
@@ -982,6 +993,7 @@ impl Shared {
             table: &table,
             columns: &columns,
             insert: &insert,
+            unfit: unfit.as_deref(),
             group,
             insert_many: &insert_many,
             options,
@@ -1104,6 +1116,25 @@ async fn returns_a_row(rel: &dyn sqlr_core::RelationalConn, sql: &str, params: &
     let chunk = rows.next_chunk(1).await;
     let _ = rows.close().await;
     matches!(chunk, Ok(Some(chunk)) if !chunk.is_empty())
+}
+
+/// The first column of the rows `sql` returns; none when it fails.
+async fn first_texts(
+    rel: &dyn sqlr_core::RelationalConn,
+    sql: &str,
+    params: &[Value],
+) -> Vec<String> {
+    let Ok(Execution::Rows(mut rows)) = rel.execute_with(sql, params).await else {
+        return Vec::new();
+    };
+    let chunk = rows.next_chunk(1000).await;
+    let _ = rows.close().await;
+    let Ok(Some(chunk)) = chunk else {
+        return Vec::new();
+    };
+    (0..chunk.len())
+        .map(|row| Value::from_cell(chunk.cell(0, row)).display().to_string())
+        .collect()
 }
 
 /// Moves the server's own counter of `column` past the numbers the load wrote, so that the
@@ -1238,6 +1269,9 @@ struct Load<'a> {
     columns: &'a [MappedColumn],
     /// Inserts one row.
     insert: &'a str,
+    /// Names the columns one row's values do not fit, where the server would end the
+    /// transaction over them.
+    unfit: Option<&'a str>,
     /// The most rows of one statement.
     group: usize,
     /// Inserts this many rows.
@@ -1475,7 +1509,7 @@ impl Load<'_> {
         {
             let params: Vec<Value> = rows.iter().flat_map(|r| r.params.clone()).collect();
             if self
-                .try_insert(session, &sql, &params, true, tally)
+                .try_insert(session, &sql, &params, rows[0].line, true, tally)
                 .await?
                 .is_none()
             {
@@ -1489,8 +1523,18 @@ impl Load<'_> {
                 return stop(self.cancelled(session, tally).await);
             }
             let protected = self.options.skip_bad_rows && self.has_savepoints();
+            let unfit = match (self.unfit, self.conn.relational()) {
+                (Some(sql), Some(rel)) => first_texts(rel, sql, &params).await,
+                _ => Vec::new(),
+            };
+            if !unfit.is_empty() {
+                let reason = format!("The value does not fit {}", unfit.join(", "));
+                self.refuse(session, line, &row, reason, tally, rejects)
+                    .await?;
+                continue;
+            }
             let refused = self
-                .try_insert(session, self.insert, &params, protected, tally)
+                .try_insert(session, self.insert, &params, line, protected, tally)
                 .await?;
             let Some(e) = refused else {
                 tally.written += 1;
@@ -1523,12 +1567,14 @@ impl Load<'_> {
     }
 
     /// Runs one `INSERT`, inside a savepoint when `protected`, and answers why the server
-    /// refused it: a protected one is undone then. What ends the load breaks.
+    /// refused it: a protected one is undone then. What ends the load breaks, and names `line`,
+    /// its first, when it took the transaction along.
     async fn try_insert(
         &self,
         session: &mut ImportTx<'_>,
         sql: &str,
         params: &[Value],
+        line: u64,
         protected: bool,
         tally: &Tally,
     ) -> ControlFlow<Box<JobOutcome>, Option<DriverError>> {
@@ -1564,6 +1610,20 @@ impl Load<'_> {
             };
             if let Err(e) = ended {
                 session.rollback().await;
+                let e = match refused {
+                    // The server's reason for the row, not for the lost savepoint.
+                    Some(why) if e.kind != ErrorKind::Connection => DriverError::new(
+                        why.kind,
+                        format!(
+                            "{} {line}: {}; the server ended the transaction over it, so the row \
+                             cannot be skipped{}",
+                            self.kind.numbers(),
+                            why.message.trim_end_matches('.'),
+                            tally.kept_note()
+                        ),
+                    ),
+                    _ => e,
+                };
                 return stop(cancelled_or(self.job, e));
             }
         }

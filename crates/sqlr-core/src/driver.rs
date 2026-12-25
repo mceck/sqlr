@@ -499,6 +499,13 @@ pub trait Dialect: Send + Sync {
         None
     }
 
+    /// For a server where a value it cannot convert ends the whole transaction, so that no
+    /// savepoint brings a load back: the query that takes a row's parameters and returns, a row
+    /// each, the `columns` (name and type) their values do not fit.
+    fn unfit_values_sql(&self, _columns: &[(&str, &str)]) -> Option<String> {
+        None
+    }
+
     /// For a server where a refused statement can leave some of its rows behind: the query,
     /// with its parameters, that returns a row when `table` never keeps them. `None` when no
     /// table does.

@@ -166,6 +166,59 @@ impl Dialect for MsDialect {
         None
     }
 
+    /// Error 235, 245 and their like end the transaction, `TRY_CONVERT` answers NULL instead.
+    /// Text and bytes convert to their own types whatever they hold, and a type `TRY_CONVERT`
+    /// refuses is not asked about.
+    fn unfit_values_sql(&self, columns: &[(&str, &str)]) -> Option<String> {
+        const CHECKED: [&str; 18] = [
+            "bigint",
+            "int",
+            "smallint",
+            "tinyint",
+            "bit",
+            "decimal",
+            "numeric",
+            "money",
+            "smallmoney",
+            "float",
+            "real",
+            "date",
+            "time",
+            "datetime",
+            "datetime2",
+            "smalldatetime",
+            "datetimeoffset",
+            "uniqueidentifier",
+        ];
+        let checks: Vec<String> = columns
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, ty))| {
+                let base = ty.split('(').next().unwrap_or_default().trim();
+                CHECKED.iter().any(|c| c.eq_ignore_ascii_case(base))
+            })
+            .map(|(i, (name, ty))| {
+                let param = self.placeholder(i + 1);
+                let said = format!("{name} ({ty})").replace('\'', "''");
+                (param, ty, said)
+            })
+            .enumerate()
+            .map(|(n, (param, ty, said))| {
+                format!(
+                    "({}, CASE WHEN {param} IS NOT NULL AND TRY_CONVERT({ty}, {param}) IS NULL \
+                     THEN N'{said}' END)",
+                    n + 1
+                )
+            })
+            .collect();
+        (!checks.is_empty()).then(|| {
+            format!(
+                "SELECT v.c FROM (VALUES {}) v(n, c) WHERE v.c IS NOT NULL ORDER BY v.n",
+                checks.join(", ")
+            )
+        })
+    }
+
     /// T-SQL has no `NULLS LAST`: an explicit sort key puts NULLs after the values.
     fn wrap_order(&self, sql: &str, order: &[(String, bool)]) -> String {
         let keys: Vec<String> = order
@@ -412,6 +465,22 @@ mod tests {
         assert_eq!(MsDialect.rollback_to_sql("sp"), "ROLLBACK TRANSACTION [sp]");
         // T-SQL has no RELEASE SAVEPOINT; the savepoint ends with its transaction.
         assert_eq!(MsDialect.release_savepoint_sql("sp"), None);
+        assert_eq!(
+            MsDialect.unfit_values_sql(&[
+                ("n", "nvarchar(20)"),
+                ("it's", "decimal(12,2)"),
+                ("u", "uniqueidentifier"),
+            ]),
+            Some(
+                "SELECT v.c FROM (VALUES \
+                 (1, CASE WHEN @P2 IS NOT NULL AND TRY_CONVERT(decimal(12,2), @P2) IS NULL \
+                 THEN N'it''s (decimal(12,2))' END), \
+                 (2, CASE WHEN @P3 IS NOT NULL AND TRY_CONVERT(uniqueidentifier, @P3) IS NULL \
+                 THEN N'u (uniqueidentifier)' END)) v(n, c) WHERE v.c IS NOT NULL ORDER BY v.n"
+                    .to_string()
+            )
+        );
+        assert_eq!(MsDialect.unfit_values_sql(&[("n", "nvarchar(20)")]), None);
         assert_eq!(MsDialect.bytes_literal(&[0, 0xab]), "0x00ab");
         assert_eq!(
             MsDialect.wrap_order("SELECT * FROM t", &[("a".into(), true)]),
