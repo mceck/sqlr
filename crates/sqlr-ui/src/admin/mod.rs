@@ -63,6 +63,29 @@ impl AdminPanel {
 /// Row height of the administration tables.
 pub(crate) const ROW: f32 = 24.0;
 
+/// "380 properties", or "12 of 380 properties" when a filter hides some.
+pub(crate) fn count_of(shown: usize, all: usize, one: &str, many: &str) -> String {
+    let noun = if all == 1 { one } else { many };
+    if shown == all {
+        format!("{all} {noun}")
+    } else {
+        format!("{shown} of {all} {noun}")
+    }
+}
+
+/// What a filter that hides everything leaves in place of the rows.
+pub(crate) fn no_match(ui: &mut egui::Ui, noun: &str, filter: &str) {
+    empty_line(ui, &format!("No {noun} matches “{}”", filter.trim()));
+}
+
+/// Why a table has no rows, where they would start.
+pub(crate) fn empty_line(ui: &mut egui::Ui, why: &str) {
+    row(ui, None, |ui| {
+        ui.add_space(Spacing::S);
+        caption(ui, why);
+    });
+}
+
 /// One table row, `ROW` high, laid out left to right; `fill` paints its background.
 pub(crate) fn row(ui: &mut egui::Ui, fill: Option<Color32>, add: impl FnOnce(&mut egui::Ui)) {
     ui.allocate_ui_with_layout(

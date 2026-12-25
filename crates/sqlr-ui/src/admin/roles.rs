@@ -6,7 +6,7 @@
 use egui::{RichText, TextEdit};
 use sqlr_core::{AdminSupport, Password, RoleDef, RoleField};
 
-use super::{ROW, caption};
+use super::{ROW, caption, no_match};
 use crate::theme::{self, Spacing};
 
 pub struct RoleEditorState {
@@ -270,6 +270,9 @@ pub fn role_list(
         .filter(|r| needle.is_empty() || r.grantee().to_lowercase().contains(&needle))
         .collect();
     ui.spacing_mut().item_spacing.y = 0.0;
+    if shown.is_empty() && !needle.is_empty() {
+        no_match(ui, "role", filter);
+    }
     egui::ScrollArea::vertical()
         .id_salt("role_list")
         .auto_shrink([false, false])

@@ -464,3 +464,54 @@ fn byte_sizes_are_human_readable() {
     assert_eq!(human_bytes(20 * 1024 * 1024), "20 MB");
     assert_eq!(human_bytes(3 * 1024 * 1024 * 1024), "3.0 GB");
 }
+
+/// A panel with nothing to list says why, and counts what it lists.
+#[test]
+fn an_empty_list_says_why() {
+    let property = |name: &str| sqlr_core::ServerProperty {
+        name: name.into(),
+        value: "1".into(),
+        ..Default::default()
+    };
+    let props = vec![property("autovacuum"), property("work_mem")];
+    let mut h = Harness::new_ui_state(
+        move |ui, state: &mut sqlr_ui::PropertiesState| {
+            sqlr_ui::properties_view(ui, state, &props);
+        },
+        sqlr_ui::PropertiesState::default(),
+    );
+    h.run_steps(2);
+    h.get_by_label("2 properties");
+    h.state_mut().search = "work".into();
+    h.run_steps(2);
+    h.get_by_label("1 of 2 properties");
+    h.state_mut().search = "zzz".into();
+    h.run_steps(2);
+    h.get_by_label("0 of 2 properties");
+    h.get_by_label("No property matches “zzz”");
+
+    let mut h = Harness::new_ui_state(
+        |ui, state: &mut sqlr_ui::StatsState| sqlr_ui::table_stats_view(ui, state, &[]),
+        sqlr_ui::StatsState::default(),
+    );
+    h.run_steps(2);
+    h.get_by_label("This schema has no tables");
+    h.state_mut().filter = "zzz".into();
+    h.run_steps(2);
+    h.get_by_label("This schema has no tables");
+
+    let mut h = Harness::new_ui_state(
+        |ui, filter: &mut String| {
+            sqlr_ui::role_list(ui, &[], &mut None, filter, None);
+        },
+        "zzz".to_string(),
+    );
+    h.run_steps(2);
+    h.get_by_label("No role matches “zzz”");
+
+    let mut h = sessions_harness(vec![session("1", "app", "shop", "idle", false)]);
+    h.run_steps(2);
+    h.get_by_label("Hide idle").click();
+    h.run_steps(2);
+    h.get_by_label("No session matches the filters");
+}

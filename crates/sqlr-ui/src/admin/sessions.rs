@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use egui::{ComboBox, DragValue, RichText, Sense};
 use sqlr_core::SessionInfo;
 
-use super::{ROW, caption, cell, follow, heading, headings, row};
+use super::{ROW, caption, cell, count_of, empty_line, follow, heading, headings, row};
 use crate::first_line;
 use crate::theme::{self, Spacing, icons};
 
@@ -192,15 +192,7 @@ pub fn sessions_table(
     });
     // A line of its own, always there: a message must not move the rows.
     row(ui, None, |ui| {
-        let count = if visible.len() == sessions.len() {
-            sqlr_core::counted(sessions.len(), "session")
-        } else {
-            format!(
-                "{} of {}",
-                visible.len(),
-                sqlr_core::counted(sessions.len(), "session")
-            )
-        };
+        let count = count_of(visible.len(), sessions.len(), "session", "sessions");
         caption(ui, &count);
         if let Some((text, error)) = &state.message {
             let color = if *error { p.error } else { p.success };
@@ -223,6 +215,9 @@ pub fn sessions_table(
     });
     let now = now_ms();
     ui.spacing_mut().item_spacing.y = 0.0;
+    if visible.is_empty() && !sessions.is_empty() {
+        empty_line(ui, "No session matches the filters");
+    }
     let table = egui::ScrollArea::both()
         .id_salt("sessions_table")
         .auto_shrink([false, false])

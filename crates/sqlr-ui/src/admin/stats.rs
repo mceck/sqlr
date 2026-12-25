@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 use egui::{Rect, Response, RichText, Sense, TextEdit, vec2};
 use sqlr_core::TableStats;
 
-use super::{ROW, caption, cell, follow, headings, row};
+use super::{ROW, caption, cell, count_of, empty_line, follow, headings, no_match, row};
 use crate::theme::{self, Spacing, icons};
 
 /// `bytes` in binary units: "512 B", "1.5 KB", "20 MB" (one decimal under 10).
@@ -122,12 +122,12 @@ pub fn table_stats_view(ui: &mut egui::Ui, state: &mut StatsState, stats: &[Tabl
                 .hint_text("Filter tables")
                 .desired_width(180.0),
         );
-        let total: i64 = stats.iter().filter_map(|s| s.total_bytes).sum();
+        let total: i64 = shown.iter().filter_map(|s| s.total_bytes).sum();
         caption(
             ui,
             &format!(
                 "{} · {}",
-                sqlr_core::counted(stats.len(), "table"),
+                count_of(shown.len(), stats.len(), "table", "tables"),
                 human_bytes(total)
             ),
         );
@@ -169,6 +169,11 @@ pub fn table_stats_view(ui: &mut egui::Ui, state: &mut StatsState, stats: &[Tabl
         ui.label(RichText::new("Details").strong());
     });
     ui.spacing_mut().item_spacing.y = 0.0;
+    if stats.is_empty() {
+        empty_line(ui, "This schema has no tables");
+    } else if shown.is_empty() {
+        no_match(ui, "table", &state.filter);
+    }
     let table = egui::ScrollArea::both()
         .id_salt("table_stats")
         .auto_shrink([false, false])

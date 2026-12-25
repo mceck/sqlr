@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use egui::{RichText, TextEdit};
 use sqlr_core::ServerProperty;
 
-use super::{ROW, caption, cell, row};
+use super::{ROW, caption, cell, count_of, no_match, row};
 use crate::theme::{self, Spacing, icons};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -33,6 +33,16 @@ fn category(p: &ServerProperty) -> &str {
 
 pub fn properties_view(ui: &mut egui::Ui, state: &mut PropertiesState, props: &[ServerProperty]) {
     let palette = theme::palette(ui.ctx());
+    let matching = |search: &str, p: &ServerProperty| {
+        let search = search.to_lowercase();
+        search.is_empty()
+            || p.name.to_lowercase().contains(&search)
+            || p.value.to_lowercase().contains(&search)
+            || p.description
+                .as_deref()
+                .is_some_and(|d| d.to_lowercase().contains(&search))
+    };
+    let mut found: Vec<&ServerProperty> = Vec::new();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = Spacing::S;
         icons::paint(ui, icons::SEARCH, palette.text_muted);
@@ -41,19 +51,17 @@ pub fn properties_view(ui: &mut egui::Ui, state: &mut PropertiesState, props: &[
                 .hint_text("Search properties")
                 .desired_width(240.0),
         );
-        caption(ui, &format!("{} properties", props.len()));
+        found.extend(props.iter().filter(|p| matching(&state.search, p)));
+        let count = count_of(found.len(), props.len(), "property", "properties");
+        caption(ui, &count);
     });
+    if found.is_empty() && !state.search.is_empty() {
+        no_match(ui, "property", &state.search);
+        return;
+    }
     let search = state.search.to_lowercase();
-    let matches = |p: &ServerProperty| {
-        search.is_empty()
-            || p.name.to_lowercase().contains(&search)
-            || p.value.to_lowercase().contains(&search)
-            || p.description
-                .as_deref()
-                .is_some_and(|d| d.to_lowercase().contains(&search))
-    };
     let mut groups: BTreeMap<&str, Vec<&ServerProperty>> = BTreeMap::new();
-    for p in props.iter().filter(|p| matches(p)) {
+    for p in found {
         groups.entry(category(p)).or_default().push(p);
     }
     let mut lines = Vec::new();
