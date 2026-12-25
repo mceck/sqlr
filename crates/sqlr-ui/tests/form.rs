@@ -401,7 +401,7 @@ fn ssh_fields_follow_the_switch_and_the_authentication() {
     );
     h.get_by_label("SSH password");
     h.get_by_label("Show secrets");
-    assert!(h.query_by_label("Private key").is_none());
+    assert!(h.query_by_label("Private key *").is_none());
     // The engine opens no tunnel without a host.
     let app = h.state();
     let errors = app.state.validate(&app.manifest);
@@ -411,8 +411,11 @@ fn ssh_fields_follow_the_switch_and_the_authentication() {
         .values
         .insert("ssh_auth".into(), "key".into());
     h.run_steps(2);
-    h.get_by_label("Private key");
+    h.get_by_label("Private key *");
     assert!(h.query_by_label("SSH password").is_none());
+    let app = h.state();
+    let errors = app.state.validate(&app.manifest);
+    assert!(errors.contains(&"Private key is required".to_string()));
 }
 
 #[test]

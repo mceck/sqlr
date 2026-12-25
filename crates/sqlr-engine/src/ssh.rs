@@ -453,6 +453,7 @@ impl Shared {
         manifest: &DriverManifest,
         slot: &TunnelSlot,
     ) -> Result<(ConnectionConfig, Option<Arc<Tunnel>>), DriverError> {
+        let cfg = &with_home(cfg, manifest, std::env::home_dir().as_deref());
         if !ssh_enabled(cfg) {
             return Ok((cfg.clone(), None));
         }
@@ -752,6 +753,52 @@ async fn connect_agent() -> Result<AgentConnection, SshError> {
     }
 }
 
+/// Why the private key at `path` cannot be used, in the user's words.
+fn key_error(path: &str, e: &russh::keys::Error) -> DriverError {
+    use russh::keys::Error;
+    match e {
+        Error::KeyIsEncrypted => DriverError::new(
+            ErrorKind::Auth,
+            format!("The SSH key {path} is protected: enter its passphrase"),
+        ),
+        Error::SshKey(russh::keys::ssh_key::Error::Crypto) | Error::Unpad(_) => DriverError::new(
+            ErrorKind::Auth,
+            format!("The passphrase does not open the SSH key {path}"),
+        ),
+        Error::IO(io) if io.kind() == std::io::ErrorKind::NotFound => {
+            config_error(format!("The SSH key {path} does not exist"))
+        }
+        // Not a login the server refused: another password does not help.
+        e => config_error(format!("Could not read the SSH key {path}: {e}")),
+    }
+}
+
+/// `cfg` with the home directory in place of the `~` of its file fields, as a shell reads
+/// them.
+fn with_home(
+    cfg: &ConnectionConfig,
+    manifest: &DriverManifest,
+    home: Option<&std::path::Path>,
+) -> ConnectionConfig {
+    let mut cfg = cfg.clone();
+    let Some(home) = home else {
+        return cfg;
+    };
+    let files = manifest
+        .fields
+        .iter()
+        .filter(|f| matches!(f.ty, FieldType::File { .. }))
+        .map(|f| f.key.as_str());
+    for key in files.chain(["ssh_key_path"]) {
+        if let Some(path) = cfg.values.get_mut(key)
+            && let Some(rest) = path.trim().strip_prefix("~/")
+        {
+            *path = home.join(rest).display().to_string();
+        }
+    }
+    cfg
+}
+
 async fn authenticate(
     handle: &mut Handle<Client>,
     hop: &Hop,
@@ -764,12 +811,8 @@ async fn authenticate(
             .map_err(|e| ssh_error(hop, e))?
             .success(),
         Auth::Key { path, passphrase } => {
-            let key = russh::keys::load_secret_key(path, passphrase.as_deref()).map_err(|e| {
-                DriverError::new(
-                    ErrorKind::Auth,
-                    format!("Could not read the SSH key {path}: {e}"),
-                )
-            })?;
+            let key = russh::keys::load_secret_key(path, passphrase.as_deref())
+                .map_err(|e| key_error(path, &e))?;
             let hash = handle
                 .best_supported_rsa_hash()
                 .await
@@ -818,6 +861,46 @@ async fn authenticate(
 #[cfg(test)]
 mod ssh_error_tests {
     use super::SshError;
+
+    #[test]
+    fn a_key_that_does_not_open_says_what_to_do() {
+        use russh::keys::{Error, ssh_key};
+        let message = |e: Error| super::key_error("/k", &e);
+        let e = message(Error::KeyIsEncrypted);
+        assert_eq!(
+            e.message,
+            "The SSH key /k is protected: enter its passphrase"
+        );
+        assert_eq!(e.kind, sqlr_core::ErrorKind::Auth);
+        let e = message(Error::SshKey(ssh_key::Error::Crypto));
+        assert_eq!(e.message, "The passphrase does not open the SSH key /k");
+        // No password mends a missing file.
+        let e = message(Error::IO(std::io::ErrorKind::NotFound.into()));
+        assert_eq!(e.message, "The SSH key /k does not exist");
+        assert_ne!(e.kind, sqlr_core::ErrorKind::Auth);
+    }
+
+    #[test]
+    fn a_tilde_in_a_file_field_is_the_home_directory() {
+        use sqlr_core::Driver as _;
+        let driver = sqlr_testkit::FakeDriver::new(Default::default());
+        let manifest = driver.manifest();
+        let values = [("ssh_key_path", "~/.ssh/id"), ("host", "~/not-a-file")];
+        let cfg = sqlr_core::ConnectionConfig {
+            id: "c".into(),
+            name: "c".into(),
+            driver: "fake".into(),
+            group: None,
+            color: None,
+            values: values.map(|(k, v)| (k.into(), v.into())).into(),
+            profile: None,
+            save_secrets: true,
+            agent_access: Default::default(),
+        };
+        let cfg = super::with_home(&cfg, manifest, Some(std::path::Path::new("/home/me")));
+        assert_eq!(cfg.values["ssh_key_path"], "/home/me/.ssh/id");
+        assert_eq!(cfg.values["host"], "~/not-a-file");
+    }
 
     #[test]
     fn host_key_messages_stay_as_the_user_saw_them() {

@@ -253,9 +253,7 @@ impl FormState {
         for field in &manifest.fields {
             if self.field_value(field).trim().is_empty() {
                 // The engine opens no tunnel without them.
-                let ssh =
-                    matches!(field.key.as_str(), "ssh_host" | "ssh_user") && is_shown(self, field);
-                if field.required || ssh {
+                if field.required || (needed_by_ssh(field) && is_shown(self, field)) {
                     errors.push(format!("{} is required", field.label));
                 }
             } else {
@@ -635,6 +633,11 @@ pub fn form_row(
     .inner
 }
 
+/// The SSH fields a tunnel cannot do without, when they are shown.
+fn needed_by_ssh(field: &FieldSpec) -> bool {
+    matches!(field.key.as_str(), "ssh_host" | "ssh_user" | "ssh_key_path")
+}
+
 /// Whether `field` has a say with what the form holds now: the SSH fields follow the
 /// tunnel's switch and its authentication.
 fn is_shown(state: &FormState, field: &FieldSpec) -> bool {
@@ -657,7 +660,7 @@ fn field_edit(
     field: &FieldSpec,
     focus: bool,
 ) -> FormAction {
-    let caption = if field.required || matches!(field.key.as_str(), "ssh_host" | "ssh_user") {
+    let caption = if field.required || needed_by_ssh(field) {
         format!("{} *", field.label)
     } else {
         field.label.clone()
