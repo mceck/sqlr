@@ -174,6 +174,8 @@ struct CellEditor {
     select_all: bool,
     /// Opened by typing: the caret goes after the typed text instead of selecting it.
     typed: bool,
+    /// Something was typed: closing an untouched editor changes nothing.
+    touched: bool,
     /// Just opened: its text field starts with an empty undo history.
     fresh: bool,
 }
@@ -491,6 +493,11 @@ impl GridState {
             return true;
         };
         let (row, col) = (ed.row, ed.col);
+        if !ed.touched {
+            self.editor = None;
+            self.refocus = true;
+            return true;
+        }
         let Some(meta) = rows.columns().get(col) else {
             self.editor = None;
             return true;
@@ -1686,6 +1693,7 @@ fn open_editor_with(
         row,
         col,
         typed: typed.is_some(),
+        touched: typed.is_some(),
         fresh: true,
         text: typed.unwrap_or_else(|| edit::edit_text(&value)),
         error: None,
@@ -1727,6 +1735,7 @@ fn cell_editor(
         edit = edit.background_color(change_tint(palette.error));
     }
     let response = ui.put(rect, edit);
+    ed.touched |= response.changed();
     crate::text_menu::text_edit_menu(&response, crate::text_menu::TextMenuMode::Editable);
     if ed.focus {
         response.request_focus();

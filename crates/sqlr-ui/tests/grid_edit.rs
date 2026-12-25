@@ -2011,3 +2011,38 @@ fn a_failure_brings_the_row_it_names_into_view() {
     h.run_steps(3);
     assert_eq!(h.state().state.selected, Some((new, 0)));
 }
+
+/// Looking into a cell is not an edit: a NULL stays NULL until something is typed.
+#[test]
+fn an_editor_closed_without_typing_changes_nothing() {
+    let cols = columns();
+    let mut rows = RowBuffer::new(cols.clone());
+    let mut b = ChunkBuilder::new(cols);
+    b.push_row(&[Cell::Int(1), Cell::Null]).unwrap();
+    b.push_row(&[Cell::Int(2), Cell::Text("name 1")]).unwrap();
+    rows.push_chunk(b.finish());
+    let pending = |h: &Harness<'static, App>| h.state().state.edits.as_ref().unwrap().pending();
+
+    let mut h = harness_with(rows, false, Some(editable()));
+    double_click(&mut h, "NULL");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(pending(&h), 0, "NULL is not an empty text");
+    assert!(h.state().actions.is_empty(), "{:?}", h.state().actions);
+    h.get_by_label("NULL");
+
+    // Typing and deleting again asks for the empty text.
+    double_click(&mut h, "NULL");
+    h.event(Event::Text("x".into()));
+    h.run_steps(2);
+    press(&mut h, Modifiers::NONE, Key::Backspace);
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(
+        h.state()
+            .state
+            .edits
+            .as_ref()
+            .unwrap()
+            .value(&h.state().rows, 0, 1),
+        Some(Value::Text(String::new()))
+    );
+}
