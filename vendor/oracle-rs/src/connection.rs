@@ -399,17 +399,34 @@ impl ConnectionInner {
             }
             return parse(&response[PACKET_HEADER_SIZE..], &self.capabilities).map(Ok);
         }
+        // Every attempt reads from the start, and one per packet took 13 s for 20 MB: after
+        // one that failed the next waits for a quarter more, or until nothing comes. Below
+        // `SMALL` reading again costs less than waiting.
+        const SMALL: usize = 256 * 1024;
+        const QUIET: std::time::Duration = std::time::Duration::from_millis(5);
         let mut payload: Vec<u8> = Vec::new();
         loop {
-            let packet = self.receive_or_break().await?;
-            if packet.len() < PACKET_HEADER_SIZE + 2 {
-                return Err(Error::Protocol("Packet too small".to_string()));
+            let enough = if payload.len() < SMALL {
+                0
+            } else {
+                payload.len() + payload.len() / 4
+            };
+            let mut next = self.receive_or_break(None).await?;
+            while let Some(packet) = next {
+                if packet.len() < PACKET_HEADER_SIZE + 2 {
+                    return Err(Error::Protocol("Packet too small".to_string()));
+                }
+                if packet[4] != PacketType::Data as u8 {
+                    return Ok(Err(packet));
+                }
+                let from = if payload.is_empty() { 0 } else { 2 }; // data flags, only once
+                payload.extend_from_slice(&packet[PACKET_HEADER_SIZE + from..]);
+                next = if payload.len() < enough {
+                    self.receive_or_break(Some(QUIET)).await?
+                } else {
+                    None
+                };
             }
-            if packet[4] != PacketType::Data as u8 {
-                return Ok(Err(packet));
-            }
-            let from = if payload.is_empty() { 0 } else { 2 }; // data flags, only once
-            payload.extend_from_slice(&packet[PACKET_HEADER_SIZE + from..]);
             match parse(&payload, &self.capabilities) {
                 Err(Error::BufferUnderflow { .. }) => {}
                 Err(e @ Error::OracleError { .. }) => return Err(e),
@@ -493,8 +510,12 @@ impl ConnectionInner {
     }
 
     /// Receive a packet; a cancel that comes before it is sent to the server as a BREAK. It
-    /// answers with a MARKER, and then with the error ORA-01013.
-    async fn receive_or_break(&mut self) -> Result<bytes::Bytes> {
+    /// answers with a MARKER, and then with the error ORA-01013. `None` when no packet began
+    /// `within` that time.
+    async fn receive_or_break(
+        &mut self,
+        within: Option<std::time::Duration>,
+    ) -> Result<Option<bytes::Bytes>> {
         const MARKER_TYPE_BREAK: u8 = 1;
         let cancel = self.cancel.clone();
         let mut first = [0u8; 1];
@@ -505,7 +526,10 @@ impl ConnectionInner {
                     if read? == 0 {
                         return Err(Error::ConnectionClosed);
                     }
-                    return self.receive_after(Some(first[0])).await;
+                    return self.receive_after(Some(first[0])).await.map(Some);
+                }
+                () = tokio::time::sleep(within.unwrap_or_default()), if within.is_some() => {
+                    return Ok(None);
                 }
                 () = cancel.notified() => {}
             }

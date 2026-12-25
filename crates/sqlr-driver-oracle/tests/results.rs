@@ -59,6 +59,33 @@ async fn read(
     (columns, rows)
 }
 
+/// A page is read in a time that grows with its size, not with the square of it: these 20 MB
+/// took 13 s in a release build.
+#[tokio::test]
+async fn a_page_of_many_megabytes_does_not_take_seconds() {
+    let conn = support::connect().await;
+    let columns: Vec<String> = (0..20)
+        .map(|c| format!("rpad(to_char(level * {c} + level), 1000, to_char(level)) c{c}"))
+        .collect();
+    let sql = format!(
+        "select {} from dual connect by level <= 1100",
+        columns.join(", ")
+    );
+    let start = std::time::Instant::now();
+    let (_, rows) = read(&conn, &sql, 1000).await;
+    assert_eq!(rows.len(), 1100);
+    let Value::Text(last) = &rows[1099][19] else {
+        panic!("{:?}", rows[1099][19]);
+    };
+    assert_eq!(last.len(), 1000);
+    assert!(last.starts_with("22000"), "{last}");
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
 fn text(value: &str) -> Value {
     Value::Text(value.into())
 }
