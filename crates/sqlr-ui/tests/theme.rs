@@ -501,3 +501,41 @@ fn flat_buttons_draw_their_focus() {
         assert!(ringed(&h));
     }
 }
+
+/// A menu opened with the mouse leaves nothing focused: the first arrow goes to its first
+/// entry, and the next ones move on from there.
+#[test]
+fn the_arrows_walk_a_menu_opened_with_the_mouse() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(400.0, 300.0))
+        .build_ui_state(
+            |ui, picked: &mut Option<&str>| {
+                let button = ui.button("Savepoints");
+                egui::Popup::menu(&button).show(|ui| {
+                    ui.label("Roll back to");
+                    for name in ["sp1", "sp2", "sp3"] {
+                        if sqlr_ui::theme::menu::item(ui, "", name, None).clicked() {
+                            *picked = Some(name);
+                            ui.close();
+                        }
+                    }
+                });
+            },
+            None,
+        );
+    h.get_by_label("Savepoints").click();
+    h.run_steps(3);
+    let focused = |h: &egui_kittest::Harness<'_, Option<&str>>, name| {
+        h.get_by_label(name).accesskit_node().is_focused()
+    };
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(2);
+    assert!(focused(&h, "sp1"));
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(2);
+    assert!(focused(&h, "sp2"));
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert_eq!(*h.state(), Some("sp2"));
+}

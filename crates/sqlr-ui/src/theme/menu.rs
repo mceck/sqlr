@@ -5,8 +5,8 @@
 
 use egui::containers::menu::{MenuButton, SubMenuButton};
 use egui::{
-    Atom, Button, Color32, InnerResponse, Popup, Response, RichText, Stroke, Ui, WidgetInfo,
-    WidgetType, vec2,
+    Atom, Button, Color32, FocusDirection, InnerResponse, Key, Popup, Response, RichText, Stroke,
+    Ui, WidgetInfo, WidgetType, vec2,
 };
 
 use super::icons;
@@ -132,7 +132,25 @@ impl<'a> MenuItem<'a> {
         let response = ui.add_enabled(self.enabled, button);
         let info = self.info();
         response.widget_info(|| info.clone());
+        if self.enabled {
+            take_first_arrow(&response);
+        }
         response
+    }
+}
+
+/// A menu opened with the mouse leaves nothing focused, and egui moves the focus with the
+/// arrows only from a focused widget: ↓ starts from the first entry.
+fn take_first_arrow(entry: &Response) {
+    let ctx = &entry.ctx;
+    if ctx.memory(|m| m.focused().is_none())
+        && ctx.input(|i| i.modifiers.is_none() && i.key_pressed(Key::ArrowDown))
+    {
+        ctx.memory_mut(|m| {
+            // Or the same press moves on to the second one.
+            m.move_focus(FocusDirection::None);
+            m.request_focus(entry.id);
+        });
     }
 }
 

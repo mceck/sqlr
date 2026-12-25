@@ -242,7 +242,7 @@ The sqlr preset binds, among others:
 - Rename `F2`.
 - In the Result grid: delete rows `⌘⌫` or `⌘⌦`, add row `⌘I`, duplicate rows `⌘D`, set NULL `⌥⌘N`, sort by the selected column `⌥⌘S`.
 
-A click on the toolbar or a menu, and a dialog that closes, give the keyboard back to the editor, grid or field that had it, unless it is gone or something else took the keyboard. An editor command chosen from a menu while nothing has the keyboard goes to the active tab's editor.
+A click on the toolbar or a menu, and a dialog that closes, give the keyboard back to the editor, grid or field that had it, unless it is gone or something else took the keyboard. An editor command chosen from a menu while nothing has the keyboard goes to the active tab's editor. In a menu opened with the mouse `↓` goes to the first entry, and the arrows move on from there.
 
 On other platforms `⌘` is Ctrl, so the chords read Ctrl+S, Ctrl+R, Ctrl+1 and so on. While the Integrated terminal has focus, global chords reach the shell instead.
 
