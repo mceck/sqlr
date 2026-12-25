@@ -129,7 +129,7 @@ pub enum ExportError {
     SerializeConnection,
     #[error("Cannot export a password for this connection URL.")]
     PasswordInUrl,
-    #[error("Choose a new folder for the Beekeeper export.")]
+    #[error("That folder exists already. Choose a new name for the export.")]
     ChooseNewFolder,
     #[error("Could not create the export folder.")]
     CreateFolder,

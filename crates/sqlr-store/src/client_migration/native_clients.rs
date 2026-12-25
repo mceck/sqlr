@@ -325,7 +325,7 @@ pub(super) fn encode(
     for original in connections {
         if !supports_export(format, original) {
             warnings.push(format!(
-                "{}: unsupported driver or SSH configuration; excluded.",
+                "{}: this format cannot hold its driver or its SSH settings; not exported.",
                 original.name
             ));
             continue;
@@ -336,7 +336,7 @@ pub(super) fn encode(
             .is_some_and(|s| !s.is_empty())
         {
             warnings.push(format!(
-                "{}: SSH jump hosts are not supported by this format; excluded.",
+                "{}: this format cannot hold its SSH jump host; not exported.",
                 original.name
             ));
             continue;

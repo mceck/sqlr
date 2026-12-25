@@ -163,7 +163,7 @@ fn encode_inner(
     for c in connections {
         if format == ClientFormat::PgAdmin && c.driver != "postgres" {
             warnings.push(format!(
-                "{}: pgAdmin supports only PostgreSQL; excluded.",
+                "{}: pgAdmin takes PostgreSQL only; not exported.",
                 c.name
             ));
             continue;
@@ -172,7 +172,7 @@ fn encode_inner(
             && connection_url(c, false).is_err()
         {
             warnings.push(format!(
-                "{}: this driver has no supported portable URL; excluded.",
+                "{}: this format has no URL for its driver; not exported.",
                 c.name
             ));
             continue;
@@ -182,7 +182,7 @@ fn encode_inner(
             && matches!(format, ClientFormat::TablePlus | ClientFormat::Datagrip)
         {
             warnings.push(format!(
-                "{}: SSH is not portable to this format; excluded.",
+                "{}: this format cannot hold its SSH tunnel; not exported.",
                 c.name
             ));
             continue;
@@ -191,9 +191,6 @@ fn encode_inner(
     }
     if configs.is_empty() {
         return Err(ExportError::NothingExportable);
-    }
-    if format != ClientFormat::Sqlr {
-        warnings.push("Client-specific preferences and custom sqlr profile definitions are not exported. Review the target client's connection settings.".into());
     }
     let value = match format {
         ClientFormat::Sqlr => {
@@ -218,7 +215,10 @@ fn encode_inner(
                     "sqlserver" => ("sqlserver", "microsoft"),
                     "oracle" => ("oracle", "oracle_thin"),
                     _ => {
-                        warnings.push(format!("{}: unsupported DBeaver driver; excluded.", c.name));
+                        warnings.push(format!(
+                            "{}: DBeaver has no match for its driver; not exported.",
+                            c.name
+                        ));
                         continue;
                     }
                 };

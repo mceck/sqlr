@@ -517,20 +517,31 @@ impl MigrationDialog {
                             if self.importing {
                                 ui.horizontal(|ui| {
                                     let before = self.source;
-                                    ComboBox::from_id_salt("migration-source")
-                                        .width((ui.available_width() - 300.0).max(180.0))
-                                        .selected_text(&self.source_label)
-                                        .truncate()
-                                        .show_ui(ui, |ui| {
-                                            ui.selectable_value(&mut self.source, 0, "All detected sources");
-                                            for (i, s) in self.sources.iter().enumerate() {
+                                    // The combo box is as wide as the text it can take.
+                                    let width = (ui.available_width() - 300.0).max(160.0);
+                                    let room = egui::vec2(width, ui.spacing().interact_size.y);
+                                    ui.allocate_ui(room, |ui| {
+                                        ComboBox::from_id_salt("migration-source")
+                                            .width(width)
+                                            .truncate()
+                                            .selected_text(&self.source_label)
+                                            .show_ui(ui, |ui| {
                                                 ui.selectable_value(
                                                     &mut self.source,
-                                                    i + 1,
-                                                    source_name(s),
+                                                    0,
+                                                    "All detected sources",
                                                 );
-                                            }
-                                        });
+                                                for (i, s) in self.sources.iter().enumerate() {
+                                                    ui.selectable_value(
+                                                        &mut self.source,
+                                                        i + 1,
+                                                        source_name(s),
+                                                    );
+                                                }
+                                            })
+                                            .response
+                                            .on_hover_text(&self.source_label);
+                                    });
                                     if before != self.source {
                                         if self.source == 0 {
                                             request = Some(MigrationRequest::Discover);
@@ -554,7 +565,9 @@ impl MigrationDialog {
                                 });
                                 ui.add_space(Spacing::S);
                                 let recognized = if self.source == usize::MAX && self.recognized {
- format!("  Recognized format: {}.", self.format.label())
+ let urls = self.rows.iter().any(|r| r.origin == "a URL");
+ let format = if urls { "connection URLs" } else { self.format.label() };
+ format!("  Recognized format: {format}.")
  } else {
  String::new()
  };
@@ -789,8 +802,12 @@ impl MigrationDialog {
             // Alone in the dialog, the notes are what there is to read.
             let title = sqlr_core::counted(self.warnings.len(), "note");
             egui::CollapsingHeader::new(title)
-                .id_salt("migration-notes-header")
-                .default_open(self.rows.is_empty() && self.done.is_none())
+                .id_salt((
+                    "migration-notes-header",
+                    self.rows.is_empty(),
+                    self.done.is_some(),
+                ))
+                .default_open(self.rows.is_empty() || self.done.is_some())
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("migration-notes")
@@ -1226,6 +1243,31 @@ mod tests {
             "{:?}",
             h.state().dialog.warnings
         );
+    }
+
+    #[test]
+    fn a_long_source_leaves_room_for_the_buttons() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = harness(dir.path(), (800.0, 600.0));
+        h.state_mut().dialog.source_label = "a-long-folder/".repeat(20);
+        h.run_steps(4);
+        let close = h.get_by_label("Close Import connections").rect();
+        let paste = h.get_by_label("Paste from clipboard").rect();
+        assert!(paste.right() <= close.right(), "{paste:?} {close:?}");
+    }
+
+    #[test]
+    fn notes_closed_over_a_list_are_open_without_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = harness(dir.path(), (1100.0, 760.0));
+        h.state_mut().dialog.warnings = vec!["TD: not imported.".into()];
+        h.state_mut().dialog.rows = vec![row("shop")];
+        h.run_steps(3);
+        h.get_by_label("1 note");
+        assert!(h.query_by_label("TD: not imported.").is_none());
+        h.state_mut().dialog.rows.clear();
+        h.run_steps(3);
+        h.get_by_label("TD: not imported.");
     }
 
     #[test]
