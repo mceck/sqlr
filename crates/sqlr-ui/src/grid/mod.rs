@@ -545,6 +545,15 @@ impl GridState {
         }
     }
 
+    /// As [`Self::focus`], coming from another pane: the first cell is selected when none is,
+    /// so the arrow keys have a place to start from.
+    pub fn enter(&mut self) {
+        if self.selected.is_none() {
+            self.sorted_from = Some(0);
+        }
+        self.focus();
+    }
+
     /// Gives the keyboard to the grid on the next frame.
     pub fn focus(&mut self) {
         self.refocus = true;

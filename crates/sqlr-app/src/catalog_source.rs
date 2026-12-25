@@ -7,27 +7,29 @@ use sqlr_engine::{ConnCatalog, Engine, LoadState, SessionStatus};
 use sqlr_ui::CompletionSource;
 
 /// One frame's view of a tab connection's catalog, for the database its statements run on.
-pub struct TabCatalog {
+pub struct TabCatalog<'a> {
     catalog: Option<Arc<ConnCatalog>>,
     default_schemas: Vec<String>,
     /// The session is connecting or connected, so missing pieces can be loaded.
     available: bool,
+    dialect: Option<&'a dyn Dialect>,
 }
 
-impl TabCatalog {
+impl<'a> TabCatalog<'a> {
     /// `database` is the database the tab's statements run on, when it is not the
     /// connection's own (`None` for the connection's own database).
     pub fn new(
         engine: &Engine,
         conn: Option<&str>,
         database: Option<&str>,
-        dialect: Option<&dyn Dialect>,
+        dialect: Option<&'a dyn Dialect>,
     ) -> Self {
         let Some(conn) = conn else {
             return Self {
                 catalog: None,
                 default_schemas: Vec::new(),
                 available: false,
+                dialect,
             };
         };
         let available = matches!(
@@ -47,6 +49,7 @@ impl TabCatalog {
             catalog: engine.catalog_in(conn, database),
             default_schemas,
             available,
+            dialect,
         }
     }
 
@@ -63,7 +66,7 @@ impl TabCatalog {
     }
 }
 
-impl CompletionSource for TabCatalog {
+impl CompletionSource for TabCatalog<'_> {
     fn available(&self) -> bool {
         self.available
     }
@@ -84,5 +87,9 @@ impl CompletionSource for TabCatalog {
 
     fn default_schemas(&self) -> &[String] {
         &self.default_schemas
+    }
+
+    fn is_system_schema(&self, schema: &str) -> bool {
+        self.dialect.is_some_and(|d| d.is_system_schema(schema))
     }
 }

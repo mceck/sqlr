@@ -61,7 +61,7 @@ Each Driver browses its own shape. The Bundled ones:
 
 | Driver | Shape |
 |---|---|
-| PostgreSQL | schema → `tables`, `views`, `materialized views`, `functions`, `sequences` → table → `columns`, `indexes`; views list their columns. With "Show all databases", every connectable database comes first (the current one first, marked `current`). |
+| PostgreSQL | schema → `tables`, `views`, `materialized views`, `functions`, `sequences` → table → `columns`, `indexes`, `triggers`; views list their columns. With "Show all databases", every connectable database comes first (the current one first, marked `current`). |
 | MySQL / MariaDB | database → `tables`, `views`, `functions`, `procedures`, `triggers`, `events`, and `sequences` on MariaDB → table → `columns`, `indexes`. The root lists the connection's database (or every database with "Show all databases") and a `System` folder with `information_schema`, `mysql`, `performance_schema` and `sys`. |
 | SQLite | attached database (`main`, `temp`, attached files) → `tables`, `views`, `indexes`, `triggers` → objects → columns of tables and views. |
 | SQL Server | schema → `tables`, `views`, `functions`, `procedures`, `sequences` → table → `columns`, `indexes`, `triggers`. |
@@ -140,6 +140,8 @@ A `CREATE TABLE` is shown with one column or constraint per line, split at top-l
 |---|---|
 | Table, view | SELECT, INSERT, UPDATE, DELETE, CREATE, DROP |
 | Materialized view | SELECT, CREATE, DROP |
+| Function | SELECT, CREATE, DROP |
+| Procedure | CALL, CREATE, DROP |
 | Other objects | CREATE, DROP |
 
 DROP is offered only when the Driver drops that kind; roles have no templates. Template rules:
@@ -149,6 +151,7 @@ DROP is offered only when the Driver drops that kind; roles have no templates. T
 - A list longer than 100 characters is written with one column per line.
 - INSERT lists the columns to fill in: generated columns, and those the database numbers (an identity, an auto-increment, the next value of a sequence), are left out. With none left it inserts default values (`INSERT INTO … DEFAULT VALUES`; Oracle `… VALUES (DEFAULT)` for its first column).
 - UPDATE sets every writable column outside the row key, and when every column is in the key it assigns a key column to itself so the statement stays valid. UPDATE and DELETE filter on the row key (the primary key, else a unique key); without one the condition is `1 = 0 /* no key: write the condition */`, which matches nothing.
+- SELECT of a function and CALL of a procedure, on Drivers that create routines, write a `NULL` for each argument with its declaration in the comment; a function that returns rows is read with `SELECT * FROM`. An output argument of a MySQL or MariaDB procedure gets a session variable of its name (`@total`), which is where the server puts it. A trigger function has no SELECT, and the reason is said.
 - CREATE is the object's `CREATE` script from the Dialect's DDL generator.
 - DROP is the Dialect's drop statement with `IF EXISTS` added after `DROP <KIND>`, except for indexes (MySQL has no `IF EXISTS` for them).
 

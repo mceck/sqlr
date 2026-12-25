@@ -481,6 +481,12 @@ pub trait Dialect: Send + Sync {
         None
     }
 
+    /// The session variable that receives an output argument written `name` in a `CALL`;
+    /// `None` where any value takes its place.
+    fn output_variable(&self, _name: &str) -> Option<String> {
+        None
+    }
+
     /// How many parameters a statement takes on a server whose `INSERT … VALUES (…), (…)`
     /// writes many rows at once; `None` where a load writes one row at a time. With an
     /// upsert, what [`Dialect::upsert_sql`] adds has to hold for many rows too.

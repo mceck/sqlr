@@ -793,6 +793,8 @@ pub(crate) struct RestoreDialog {
     retry: Option<ToolFix>,
     /// The path being typed and when it last changed: the probe waits until it settles.
     typed: Option<(String, Instant)>,
+    /// Just opened: the file is the first thing to give.
+    opened: bool,
 }
 
 /// How long the path must stay unchanged before the engine probes it, so typing a path
@@ -832,6 +834,7 @@ impl RestoreDialog {
             archive: None,
             retry: None,
             typed: None,
+            opened: true,
         })
     }
 
@@ -1015,12 +1018,15 @@ impl RestoreDialog {
         ui.add_space(Spacing::M);
         ui.horizontal(|ui| {
             ui.label("File");
-            ui.add_enabled(
+            let file = ui.add_enabled(
                 !self.state.running(),
                 TextEdit::singleline(&mut self.state.path)
                     .desired_width((ui.available_width() - 130.0).max(80.0))
                     .hint_text("Choose a backup file…"),
             );
+            if std::mem::take(&mut self.opened) {
+                file.request_focus();
+            }
             if ui
                 .add_enabled(!self.state.running(), egui::Button::new("Browse…"))
                 .clicked()
@@ -1673,6 +1679,17 @@ mod tests {
                 },
                 dialog,
             )
+    }
+
+    #[test]
+    fn a_restore_opens_with_the_keyboard_in_its_file_field() {
+        let engine = engine();
+        let dialog = RestoreDialog::new("c", "conn", "orders", "postgres").unwrap();
+        let mut h = restore_harness(&engine, dialog);
+        h.run_steps(3);
+        h.event(egui::Event::Text("/tmp/orders.sql".into()));
+        h.run_steps(2);
+        assert_eq!(h.state().state.path, "/tmp/orders.sql");
     }
 
     #[test]

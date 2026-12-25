@@ -154,7 +154,7 @@ async fn tables(conn: &mut Conn, path: &NodePath, db: &str) -> Result<Vec<Node>,
     Ok(rows
         .iter()
         .map(|r| {
-            let detail = int(r, 1).map(|n| format!("~{n} rows"));
+            let detail = int(r, 1).map(sqlr_core::estimated_rows);
             node(path, string(r, 0), NodeKind::Table, true, detail)
         })
         .collect())

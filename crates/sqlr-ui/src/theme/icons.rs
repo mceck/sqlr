@@ -302,6 +302,7 @@ pub fn for_template(template: SqlTemplate) -> &'static str {
         SqlTemplate::Delete => DELETE,
         SqlTemplate::Create => CREATE,
         SqlTemplate::Drop => DROP,
+        SqlTemplate::Call => RUN,
     }
 }
 

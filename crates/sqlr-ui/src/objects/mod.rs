@@ -709,6 +709,8 @@ pub fn templates_for(kind: ObjectKind) -> Vec<SqlTemplate> {
         ObjectKind::Table => vec![Select, Insert, Update, Delete, Create, Drop],
         ObjectKind::View => vec![Select, Insert, Update, Delete, Create, Drop],
         ObjectKind::MaterializedView => vec![Select, Create, Drop],
+        ObjectKind::Function => vec![Select, Create, Drop],
+        ObjectKind::Procedure => vec![Call, Create, Drop],
         _ => vec![Create, Drop],
     }
 }
@@ -722,6 +724,7 @@ pub fn template_label(template: SqlTemplate) -> &'static str {
         SqlTemplate::Delete => "DELETE",
         SqlTemplate::Create => "CREATE",
         SqlTemplate::Drop => "DROP",
+        SqlTemplate::Call => "CALL",
     }
 }
 

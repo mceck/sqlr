@@ -3,7 +3,7 @@
 
 use crate::driver::Dialect;
 use crate::error::{DriverError, ErrorKind};
-use crate::schema::{ColumnDef, ObjectDef, ObjectKind, TableDef};
+use crate::schema::{ColumnDef, ObjectDef, ObjectKind, RoutineDef, TableDef};
 use crate::schema_change::SchemaChange;
 use crate::table::TableRef;
 
@@ -22,6 +22,8 @@ pub enum SqlTemplate {
     Create,
     /// The statement that drops the object.
     Drop,
+    /// The `CALL` of a procedure.
+    Call,
 }
 
 /// `name` inside a block comment; a `*/` in it would end the comment early.
@@ -133,6 +135,82 @@ fn drop_sql(def: &ObjectDef, d: &dyn Dialect) -> Result<String, DriverError> {
     Ok(format!("{sql};"))
 }
 
+/// The arguments of a declaration, split at the commas between them.
+fn split_arguments(text: &str) -> Vec<&str> {
+    let (mut depth, mut quote, mut start) = (0usize, None, 0);
+    let mut out = Vec::new();
+    for (i, c) in text.char_indices() {
+        match (quote, c) {
+            (Some(q), _) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '\'' | '"' | '`') => quote = Some(c),
+            (None, '(' | '[') => depth += 1,
+            (None, ')' | ']') => depth = depth.saturating_sub(1),
+            (None, ',') if depth == 0 => {
+                out.push(text[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(text[start..].trim());
+    out.retain(|a| !a.is_empty());
+    out
+}
+
+/// The statement that runs `routine`, with a `NULL` for each argument.
+fn call_sql(
+    template: SqlTemplate,
+    routine: &RoutineDef,
+    d: &dyn Dialect,
+) -> Result<String, DriverError> {
+    let function = match (template, routine.kind) {
+        (SqlTemplate::Select, ObjectKind::Function) => true,
+        (SqlTemplate::Call, ObjectKind::Procedure) => false,
+        _ => return Err(unsupported(template, routine.kind)),
+    };
+    let returns = routine.returns.as_deref().unwrap_or("").trim();
+    if function && returns.eq_ignore_ascii_case("trigger") {
+        return Err(DriverError::new(
+            ErrorKind::Unsupported,
+            "a trigger function runs through its triggers",
+        ));
+    }
+    let name = d.qualified(&TableRef {
+        database: None,
+        schema: routine.schema.clone(),
+        name: routine.name.clone(),
+    });
+    let arguments: Vec<String> = split_arguments(&routine.arguments)
+        .into_iter()
+        .filter_map(|argument| {
+            let mut words = argument.split_whitespace();
+            let mode = words.next().unwrap_or("").to_ascii_uppercase();
+            if !matches!(mode.as_str(), "OUT" | "INOUT") {
+                return Some(value(argument));
+            }
+            if function {
+                // Part of what it returns.
+                return (mode == "INOUT").then(|| value(argument));
+            }
+            let variable = words.next().and_then(|name| d.output_variable(name));
+            Some(match variable {
+                Some(variable) => format!("{} {variable}", comment(argument)),
+                None => value(argument),
+            })
+        })
+        .collect();
+    let call = list(&format!("{name}("), &arguments, ")");
+    let upper = returns.to_ascii_uppercase();
+    Ok(if !function {
+        format!("CALL {call};")
+    } else if upper.starts_with("SETOF ") || upper.starts_with("TABLE") {
+        format!("SELECT *\nFROM {call};")
+    } else {
+        format!("SELECT {call};")
+    })
+}
+
 /// The SQL of `template` for the object `def` in `dialect`; fails when the object kind or the dialect has no such template.
 pub fn generate_sql(
     template: SqlTemplate,
@@ -149,6 +227,9 @@ pub fn generate_sql(
         }
         SqlTemplate::Drop => return drop_sql(def, d),
         _ => {}
+    }
+    if let ObjectDef::Routine(routine) = def {
+        return call_sql(template, routine, d);
     }
     let rel = match def {
         ObjectDef::Table(t) => table_relation(t),
@@ -224,6 +305,7 @@ pub fn generate_sql(
             )
         }
         SqlTemplate::Delete => format!("DELETE FROM {name}\nWHERE {};", key_condition(&rel, d)),
+        SqlTemplate::Call => return Err(unsupported(template, def.kind())),
         SqlTemplate::Create | SqlTemplate::Drop => unreachable!("handled above"),
     })
 }
@@ -433,5 +515,51 @@ mod tests {
         );
         let err = generate_sql(SqlTemplate::Insert, &view, &Ansi).unwrap_err();
         assert_eq!(err.kind, ErrorKind::Unsupported);
+    }
+
+    #[test]
+    fn a_routine_is_called_with_its_arguments() {
+        let routine = |kind, arguments: &str, returns: Option<&str>| {
+            ObjectDef::Routine(crate::schema::RoutineDef {
+                schema: Some("s".into()),
+                name: "f".into(),
+                kind,
+                arguments: arguments.into(),
+                identity_arguments: None,
+                returns: returns.map(String::from),
+                language: None,
+                body: String::new(),
+                options: Vec::new(),
+            })
+        };
+        let select = |arguments: &str, returns: &str| {
+            let def = routine(ObjectKind::Function, arguments, Some(returns));
+            generate_sql(SqlTemplate::Select, &def, &Ansi).map_err(|e| e.message)
+        };
+        assert_eq!(select("", "integer").unwrap(), "SELECT \"s\".\"f\"();");
+        assert_eq!(
+            select(
+                "a numeric(10,2), b text DEFAULT 'x,y', OUT c integer",
+                "integer"
+            )
+            .unwrap(),
+            "SELECT \"s\".\"f\"(/* a numeric(10,2) */ NULL, /* b text DEFAULT 'x,y' */ NULL);"
+        );
+        for rows in ["SETOF integer", "TABLE(a integer)"] {
+            assert_eq!(
+                select("", rows).unwrap(),
+                "SELECT *\nFROM \"s\".\"f\"();",
+                "{rows}"
+            );
+        }
+        assert_eq!(
+            select("", "trigger").unwrap_err(),
+            "a trigger function runs through its triggers"
+        );
+        let call = routine(ObjectKind::Procedure, "IN a int, OUT b int", None);
+        assert_eq!(
+            generate_sql(SqlTemplate::Call, &call, &Ansi).unwrap(),
+            "CALL \"s\".\"f\"(/* IN a int */ NULL, /* OUT b int */ NULL);"
+        );
     }
 }

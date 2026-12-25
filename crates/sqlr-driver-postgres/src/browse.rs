@@ -75,7 +75,7 @@ pub(crate) async fn browse(client: &Client, path: &NodePath) -> Result<Vec<Node>
         }
         [s, "sequences"] => sequences(client, path, s).await,
         [s, "functions"] => functions(client, path, s).await,
-        [_, "tables", _] => Ok(["columns", "indexes"]
+        [_, "tables", _] => Ok(["columns", "indexes", "triggers"]
             .iter()
             .map(|f| node(path, f.to_string(), NodeKind::Folder, true, None))
             .collect()),
@@ -83,6 +83,7 @@ pub(crate) async fn browse(client: &Client, path: &NodePath) -> Result<Vec<Node>
         [s, "views", v] => columns(client, path, s, v, &["v"]).await,
         [s, "materialized views", v] => columns(client, path, s, v, &["m"]).await,
         [s, "tables", t, "indexes"] => indexes(client, path, s, t).await,
+        [s, "tables", t, "triggers"] => triggers(client, path, s, t).await,
         _ => Err(unsupported(path)),
     }
 }
@@ -126,7 +127,7 @@ async fn relations(
         .map(|r| {
             let tuples: f64 = r.get(1);
             let detail = (kind == NodeKind::Table && tuples >= 0.0)
-                .then(|| format!("~{} rows", tuples.round() as i64));
+                .then(|| sqlr_core::estimated_rows(tuples.round() as i64));
             node(path, r.get(0), kind, true, detail)
         })
         .collect())
@@ -237,5 +238,44 @@ async fn indexes(
     Ok(rows
         .iter()
         .map(|r| node(path, r.get(0), NodeKind::Index, false, Some(r.get(1))))
+        .collect())
+}
+
+/// The triggers of a table, each with when it runs and, unless it is enabled, that it is not.
+async fn triggers(
+    client: &Client,
+    path: &NodePath,
+    schema: &str,
+    table: &str,
+) -> Result<Vec<Node>, DriverError> {
+    let rows = client
+        .query(
+            // The bits of `tgtype`: 2 before, 64 instead of; 4 insert, 8 delete, 16 update,
+            // 32 truncate.
+            "SELECT t.tgname, \
+                    CASE WHEN t.tgtype & 2 <> 0 THEN 'BEFORE ' \
+                         WHEN t.tgtype & 64 <> 0 THEN 'INSTEAD OF ' ELSE 'AFTER ' END || \
+                    concat_ws(' OR ', CASE WHEN t.tgtype & 4 <> 0 THEN 'INSERT' END, \
+                         CASE WHEN t.tgtype & 8 <> 0 THEN 'DELETE' END, \
+                         CASE WHEN t.tgtype & 16 <> 0 THEN 'UPDATE' END, \
+                         CASE WHEN t.tgtype & 32 <> 0 THEN 'TRUNCATE' END), \
+                    t.tgenabled = 'D' \
+             FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid \
+             JOIN pg_namespace n ON n.oid = c.relnamespace \
+             WHERE n.nspname = $1 AND c.relname = $2 AND NOT t.tgisinternal \
+             ORDER BY t.tgname",
+            &[&schema, &table],
+        )
+        .await
+        .map_err(map_error)?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let mut detail: String = r.get(1);
+            if r.get(2) {
+                detail.push_str(" · disabled");
+            }
+            node(path, r.get(0), NodeKind::Trigger, false, Some(detail))
+        })
         .collect())
 }

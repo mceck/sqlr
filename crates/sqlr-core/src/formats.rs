@@ -296,8 +296,6 @@ fn compact(s: &str) -> Option<String> {
         .flatten()
 }
 
-/// Inserts `sep` between the thousands of the integer part of `s` (`-1234.50` → `-1,234.50`).
-/// Text that is not a plain number is returned as it is.
 /// A whole number of a type whose zeros count (MySQL's `int(6) unsigned zerofill` and
 /// `year`), with all its digits: it is a code, so it is not grouped. `None` for the others.
 pub fn zero_filled(meta: &ColumnMeta, cell: Cell<'_>) -> Option<String> {
@@ -314,7 +312,9 @@ pub fn zero_filled(meta: &ColumnMeta, cell: Cell<'_>) -> Option<String> {
     }
 }
 
-fn group(s: &str, sep: &str) -> String {
+/// Inserts `sep` between the thousands of the integer part of `s` (`-1234.50` → `-1,234.50`).
+/// Text that is not a plain number is returned as it is.
+pub(crate) fn group(s: &str, sep: &str) -> String {
     if sep.is_empty() {
         return s.to_string();
     }

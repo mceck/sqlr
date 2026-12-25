@@ -604,6 +604,54 @@ fn replace_text(h: &mut Harness<'static, SqlrApp>, text: &str) {
     type_text(h, text);
 }
 
+/// The explorer, the editor and the result, without the mouse.
+#[test]
+fn f6_goes_from_pane_to_pane() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = harness_with_driver(&dir);
+    open_orders(&mut h);
+    replace_text(&mut h, "select 1");
+    let copied = |h: &mut Harness<'static, SqlrApp>| {
+        h.event(egui::Event::Copy);
+        let mut text = None;
+        // Encoded on a worker.
+        for _ in 0..500 {
+            if text.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+            h.step();
+            for command in &h.output().platform_output.commands {
+                if let egui::OutputCommand::CopyText(t) = command {
+                    text = Some(t.clone());
+                }
+            }
+        }
+        text
+    };
+    press(&mut h, Modifiers::NONE, Key::F6);
+    assert_eq!(copied(&mut h).as_deref(), Some("0"), "the first cell");
+    press(&mut h, Modifiers::NONE, Key::ArrowDown);
+    assert_eq!(copied(&mut h).as_deref(), Some("1"));
+    press(&mut h, Modifiers::NONE, Key::F6);
+    // On the row of the table: its folder, then closed.
+    press(&mut h, Modifiers::NONE, Key::ArrowLeft);
+    press(&mut h, Modifiers::NONE, Key::ArrowLeft);
+    wait_for_label(&mut h, "Expand tables");
+    press(&mut h, Modifiers::NONE, Key::F6);
+    type_text(&mut h, "0");
+    press(&mut h, Modifiers::SHIFT, Key::F6);
+    press(&mut h, Modifiers::NONE, Key::ArrowRight);
+    wait_for_label(&mut h, "Collapse tables");
+    press(&mut h, Modifiers::NONE, Key::F6);
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    step_until(&mut h, "the statement to run", |_| {
+        driver.executed().len() == 2
+    });
+    let sql = driver.executed().last().cloned().unwrap();
+    assert!(sql == "select 10" || sql == "0select 1", "{sql}");
+}
+
 #[test]
 fn run_statement_under_caret() {
     let dir = tempfile::tempdir().unwrap();

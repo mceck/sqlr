@@ -163,7 +163,7 @@ async fn browse_tree() {
 
     let t = &tables[0].path;
     let sub = conn.browse(t).await.unwrap();
-    assert_eq!(names(&sub), ["columns", "indexes"]);
+    assert_eq!(names(&sub), ["columns", "indexes", "triggers"]);
 
     let cols = conn.browse(&t.child("columns")).await.unwrap();
     assert_eq!(names(&cols), ["id", "note"]);
@@ -275,7 +275,7 @@ async fn show_all_databases_switches_the_explorer_root() {
         path(&["sqlr_other", "public", "tables", "widgets"])
     );
     let folder = conn.browse(&relations[0].path).await.unwrap();
-    assert_eq!(names(&folder), ["columns", "indexes"]);
+    assert_eq!(names(&folder), ["columns", "indexes", "triggers"]);
     assert_eq!(
         folder[0].path,
         path(&["sqlr_other", "public", "tables", "widgets", "columns"])
@@ -759,4 +759,36 @@ async fn tls_modes_against_a_tls_server() {
         .err()
         .expect("missing CA file");
     assert!(err.message.contains("/nonexistent/ca.pem"), "{err:?}");
+}
+
+/// A table lists its triggers, each with when it runs; those the server makes for a foreign
+/// key are its own business.
+#[tokio::test]
+async fn a_table_lists_its_triggers() {
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    let (_c, cfg, sec) = pg().await;
+    let conn = PostgresDriver::new().connect(&cfg, &sec).await.unwrap();
+    let client = raw(&cfg, &sec, &cfg.values["database"]).await;
+    client
+        .batch_execute(
+            "CREATE TABLE orders (id int PRIMARY KEY, parent int REFERENCES orders, note text);
+             CREATE FUNCTION touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+             CREATE TRIGGER \"b t\" BEFORE INSERT OR UPDATE OF note ON orders
+                 FOR EACH ROW EXECUTE FUNCTION touch();
+             CREATE TRIGGER audit AFTER DELETE ON orders EXECUTE FUNCTION touch();
+             ALTER TABLE orders DISABLE TRIGGER audit;",
+        )
+        .await
+        .unwrap();
+    let folder = path(&["public", "tables", "orders", "triggers"]);
+    let found = conn.browse(&folder).await.unwrap();
+    assert_eq!(names(&found), ["audit", "b t"]);
+    assert_eq!(found[0].detail.as_deref(), Some("AFTER DELETE · disabled"));
+    assert_eq!(found[1].detail.as_deref(), Some("BEFORE INSERT OR UPDATE"));
+    assert!(found.iter().all(|n| n.kind == NodeKind::Trigger));
+    let object = conn.relational().unwrap().object_ref(&found[1]).unwrap();
+    assert_eq!(object.kind, sqlr_core::ObjectKind::Trigger);
+    assert_eq!(object.parent.as_deref(), Some("orders"));
+    let ddl = conn.relational().unwrap().ddl(&found[1]).await.unwrap();
+    assert!(ddl.contains("CREATE TRIGGER \"b t\""), "{ddl}");
 }

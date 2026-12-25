@@ -93,7 +93,16 @@ pub(crate) fn node_menu(
     } else {
         templates_for(kind)
             .into_iter()
-            .filter(|t| *t != SqlTemplate::Drop || editing.drop.contains(&kind))
+            .filter(|t| match t {
+                SqlTemplate::Drop => editing.drop.contains(&kind),
+                // The arguments of a routine come with its definition.
+                SqlTemplate::Select | SqlTemplate::Call
+                    if matches!(kind, ObjectKind::Function | ObjectKind::Procedure) =>
+                {
+                    editing.create.contains(&kind)
+                }
+                _ => true,
+            })
             .collect()
     };
     NodeMenu {

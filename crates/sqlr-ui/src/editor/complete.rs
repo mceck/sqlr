@@ -75,6 +75,10 @@ pub trait CompletionSource {
     /// Exact name; `None` = not loaded.
     fn schema(&self, name: &str) -> Option<&SchemaCatalog>;
     fn default_schemas(&self) -> &[String];
+    /// Whether `schema` holds only the server's own objects.
+    fn is_system_schema(&self, _schema: &str) -> bool {
+        false
+    }
 }
 
 /// No catalog: unavailable, nothing loaded.
@@ -251,6 +255,7 @@ pub fn candidates(
                 b.relations_of(d);
             }
             b.schemas();
+            b.other_schemas();
         }
         ContextKind::Relation { schema: Some(s) } => b.schema_relations(s, false),
         ContextKind::Member { qualifier, quoted } => {
@@ -364,6 +369,43 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// The tables and views of the schemas a bare name does not reach, written with their
+    /// schema, after everything else. A schema that was not read is asked for only when
+    /// nothing has the name yet. Nothing while there is no name to look for.
+    fn other_schemas(&mut self) {
+        let source = self.source;
+        let Some(list) = source.schemas().filter(|_| !self.prefix.is_empty()) else {
+            return;
+        };
+        let found = !self.matches.is_empty();
+        let others = list
+            .iter()
+            .filter(|s| !source.default_schemas().contains(s) && !source.is_system_schema(s));
+        for schema in others {
+            let Some(cat) = source.schema(schema) else {
+                if !found {
+                    self.need(CatalogNeed::Schema(schema.clone()));
+                }
+                continue;
+            };
+            for rel in &cat.relations {
+                if let Some(class) = match_class(&rel.name, &self.prefix) {
+                    let quote = |name| self.syntax.quote_if_needed(name);
+                    self.matches.push((
+                        2 + class,
+                        CompletionItem {
+                            label: format!("{schema}.{}", rel.name),
+                            insert: format!("{}.{}", quote(schema), quote(&rel.name)),
+                            kind: relation_kind(rel),
+                            detail: String::new(),
+                            caret_back: 0,
+                        },
+                    ));
+                }
+            }
+        }
+    }
+
     /// The functions, or the procedures, of the schema named exactly `schema`.
     fn routines_of(&mut self, schema: &str, procedures: bool) {
         match self.source.schema(schema) {
@@ -427,11 +469,7 @@ impl<'a> Builder<'a> {
 
     fn add_relations(&mut self, cat: &SchemaCatalog) {
         for rel in &cat.relations {
-            let kind = match rel.kind {
-                RelationKind::Table => ItemKind::Table,
-                RelationKind::View | RelationKind::MaterializedView => ItemKind::View,
-            };
-            self.identifier(&rel.name, kind, || cat.schema.clone());
+            self.identifier(&rel.name, relation_kind(rel), || cat.schema.clone());
         }
     }
 
@@ -492,6 +530,13 @@ impl<'a> Builder<'a> {
             items: self.matches.into_iter().map(|(_, item)| item).collect(),
             needs: self.needs,
         }
+    }
+}
+
+fn relation_kind(rel: &CatalogRelation) -> ItemKind {
+    match rel.kind {
+        RelationKind::Table => ItemKind::Table,
+        RelationKind::View | RelationKind::MaterializedView => ItemKind::View,
     }
 }
 
@@ -840,6 +885,39 @@ mod tests {
         );
         assert_eq!(labels(&c), ["users"]);
         assert_eq!(c.items[0].kind, ItemKind::Table);
+    }
+
+    #[test]
+    fn a_table_of_another_schema_is_offered_with_its_schema() {
+        let mut src = public_source(vec![table("orders", &[])]);
+        let relation = |prefix: &str, src: &StubSource| {
+            candidates(
+                &ctx(prefix, ContextKind::Relation { schema: None }),
+                &scope(Vec::new()),
+                &SqlSyntax::ansi(),
+                src,
+            )
+        };
+        // Not known yet: asked for only when nothing else has the name.
+        assert!(relation("ord", &src).needs.is_empty());
+        assert_eq!(
+            relation("inv", &src).needs,
+            [CatalogNeed::Schema("sales".into())]
+        );
+        src.catalogs.insert(
+            "sales".into(),
+            SchemaCatalog {
+                routines: Vec::new(),
+                schema: "sales".into(),
+                relations: vec![table("Order Lines", &[]), table("invoices", &[])],
+            },
+        );
+        let c = relation("ord", &src);
+        assert_eq!(labels(&c), ["orders", "sales.Order Lines"]);
+        assert_eq!(c.items[1].insert, "sales.\"Order Lines\"");
+        assert_eq!(c.items[1].kind, ItemKind::Table);
+        // Nothing typed: the schemas are the way in.
+        assert_eq!(labels(&relation("", &src)), ["orders", "public", "sales"]);
     }
 
     #[test]

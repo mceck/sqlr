@@ -63,6 +63,10 @@ impl SqlrApp {
                 }
                 return;
             }
+            A::NextPane | A::PreviousPane => {
+                self.go_to_pane(action == A::NextPane, ctx);
+                return;
+            }
             A::NewTab => AppCommand::NewTab,
             A::CloseTab => AppCommand::CloseTab,
             A::Settings => AppCommand::Settings,
@@ -123,6 +127,69 @@ impl SqlrApp {
             _ => return,
         };
         self.run_command(command, ctx);
+    }
+}
+
+/// What the keyboard can be in, in the order Next pane goes through.
+#[derive(Clone, Copy, PartialEq)]
+enum Pane {
+    Explorer,
+    Editor,
+    Result,
+}
+
+impl SqlrApp {
+    /// Moves the keyboard to the next pane that is shown, or to the previous one. From
+    /// anywhere else it goes to the first.
+    fn go_to_pane(&mut self, forward: bool, ctx: &egui::Context) {
+        let engine = self.engine.clone();
+        let mut panes = Vec::new();
+        if self.show_explorer {
+            panes.push(Pane::Explorer);
+        }
+        let focused = ctx.memory(|m| m.focused());
+        let mut current = (self.tree.has_keys() && focused.is_none()).then_some(Pane::Explorer);
+        let tab = self.active_tab().filter(|t| t.is_sql_editor());
+        if let Some(tab) = &tab {
+            panes.push(Pane::Editor);
+            let grid = tab
+                .shown_query(&engine)
+                .filter(|q| tab.grids.contains_key(q));
+            if grid.is_some() {
+                panes.push(Pane::Result);
+            }
+            if tab.editor.has_focus() {
+                current = Some(Pane::Editor);
+            } else if focused.is_some() && grid.is_some() {
+                current = Some(Pane::Result);
+            }
+        }
+        let Some(last) = panes.len().checked_sub(1) else {
+            return;
+        };
+        let at = current.and_then(|current| panes.iter().position(|p| *p == current));
+        let next = match (at, forward) {
+            (None, true) => 0,
+            (None, false) => last,
+            (Some(at), true) => (at + 1) % panes.len(),
+            (Some(at), false) => (at + last) % panes.len(),
+        };
+        if let Some(id) = focused {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+        }
+        match (panes[next], tab) {
+            (Pane::Editor, Some(tab)) => tab.editor.request_focus(),
+            (Pane::Result, Some(tab)) => {
+                if let Some(grid) = tab.shown_query(&engine).and_then(|q| tab.grids.get_mut(&q)) {
+                    grid.enter();
+                }
+            }
+            _ => {
+                self.tree.enter();
+                return;
+            }
+        }
+        self.tree.leave();
     }
 }
 

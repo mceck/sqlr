@@ -197,9 +197,28 @@ pub struct TreeState {
     followed: HashSet<(String, NodePath)>,
     /// The last click was on a row, so the arrow keys walk the tree.
     keyboard: bool,
+    /// The keys were given to the tree from another pane: its row comes into view.
+    entered: bool,
 }
 
 impl TreeState {
+    /// Gives the arrow keys to the tree, as a click on its selected row does.
+    pub fn enter(&mut self) {
+        self.keyboard = true;
+        self.entered = true;
+    }
+
+    /// Takes the arrow keys away.
+    pub fn leave(&mut self) {
+        self.keyboard = false;
+        self.entered = false;
+    }
+
+    /// Whether the arrow keys walk the tree, while nothing else has the keyboard.
+    pub fn has_keys(&self) -> bool {
+        self.keyboard
+    }
+
     /// Selects a node and scrolls to it, opening `folder` (the connection's) and what the
     /// node is in. A filter that may hide it is dropped.
     pub fn reveal(&mut self, conn: &str, folder: Option<&str>, path: NodePath) {
@@ -2366,7 +2385,20 @@ fn walk_with_keys(
         Row::Conn { conn, .. } => state.is_selected(conn.id, &ROOT),
         Row::Node { conn, node, .. } => state.is_selected(conn, &node.path),
         _ => false,
-    })?;
+    });
+    if std::mem::take(&mut state.entered) {
+        return current.or_else(|| {
+            let first = rows.iter().position(|row| {
+                matches!(
+                    row,
+                    Row::Folder { .. } | Row::Conn { .. } | Row::Node { .. }
+                )
+            })?;
+            select_row(&rows[first], state);
+            Some(first)
+        });
+    }
+    let current = current?;
     let key = ui.input_mut(|i| {
         [
             Key::ArrowDown,
@@ -2420,9 +2452,14 @@ fn walk_with_keys(
             None
         }
     }?;
+    select_row(&rows[target], state);
+    Some(target)
+}
+
+fn select_row(row: &Row<'_>, state: &mut TreeState) {
     state.selected = None;
     state.selected_folder = None;
-    match &rows[target] {
+    match row {
         Row::Folder { path, .. } => state.selected_folder = Some(path.clone()),
         Row::Conn { conn, .. } => state.selected = Some((conn.id.to_string(), ROOT.clone())),
         Row::Node { conn, node, .. } => {
@@ -2430,7 +2467,6 @@ fn walk_with_keys(
         }
         _ => {}
     }
-    Some(target)
 }
 
 /// Opens a closed node, loading its children when needed, or closes it.

@@ -81,6 +81,10 @@ impl Dialect for MyDialect {
         "START TRANSACTION"
     }
 
+    fn output_variable(&self, name: &str) -> Option<String> {
+        Some(format!("@{name}"))
+    }
+
     fn many_rows_params(&self) -> Option<usize> {
         // The protocol counts them in 16 bits.
         Some(65_535)

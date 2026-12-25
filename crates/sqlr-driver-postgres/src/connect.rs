@@ -480,6 +480,9 @@ impl RelationalConn for PgConnection {
             (NodeKind::Index, [s, "tables", t, "indexes", i]) => {
                 Some(object(ObjectKind::Index, Some(s), i, Some(t)))
             }
+            (NodeKind::Trigger, [s, "tables", t, "triggers", g]) => {
+                Some(object(ObjectKind::Trigger, Some(s), g, Some(t)))
+            }
             // The explorer names routines `name(identity arguments)`.
             (NodeKind::Function | NodeKind::Procedure, [s, "functions", f]) => {
                 let (name, args) = split_signature(f)?;

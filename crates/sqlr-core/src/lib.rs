@@ -13,7 +13,7 @@ pub mod clipboard;
 pub mod compare;
 pub mod config;
 mod counted;
-pub use counted::counted;
+pub use counted::{counted, estimated_rows};
 pub use other_databases::{IDLE_DATABASES, OtherDatabases};
 mod duration;
 pub use duration::format_duration;

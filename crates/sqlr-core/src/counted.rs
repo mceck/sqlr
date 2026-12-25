@@ -7,9 +7,23 @@ pub fn counted(n: impl std::fmt::Display, noun: &str) -> String {
     format!("{n} {noun}{plural}")
 }
 
+/// `~1,234 rows`: the server's own estimate of a table, as the Explorer shows it.
+pub fn estimated_rows(n: i64) -> String {
+    format!(
+        "~{}",
+        counted(crate::formats::group(&n.to_string(), ","), "row")
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::counted;
+    use super::{counted, estimated_rows};
+
+    #[test]
+    fn estimates_are_grouped() {
+        assert_eq!(estimated_rows(1), "~1 row");
+        assert_eq!(estimated_rows(1_048_576), "~1,048,576 rows");
+    }
 
     #[test]
     fn one_is_singular() {
