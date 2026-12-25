@@ -85,7 +85,8 @@ impl Registry {
             index_url,
             public_key: public_key.to_string(),
             fetcher: Fetcher::new(),
-            handshake_timeout: Duration::from_secs(10),
+            // The first start of a new file: macOS scans it before it runs.
+            handshake_timeout: Duration::from_secs(60),
             maven_base: MAVEN_CENTRAL.to_string(),
         }
     }

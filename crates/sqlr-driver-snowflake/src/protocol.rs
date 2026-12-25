@@ -16,6 +16,23 @@ pub(super) fn validate_handle(handle: &str) -> Result<(), DriverError> {
     }
 }
 impl Api {
+    /// Why a request got no answer. Only the innermost cause is shown: reqwest's own text
+    /// holds the request's address.
+    fn unreachable(&self, error: &reqwest::Error) -> DriverError {
+        let host = self.endpoint.host_str().unwrap_or_default();
+        if error.is_timeout() {
+            return DriverError::new(ErrorKind::Timeout, format!("{host} did not answer in time"));
+        }
+        let mut cause: &dyn std::error::Error = error;
+        while let Some(inner) = cause.source() {
+            cause = inner;
+        }
+        DriverError::new(
+            ErrorKind::Connection,
+            format!("could not reach {host}: {cause}"),
+        )
+    }
+
     pub(super) async fn request(
         &self,
         method: reqwest::Method,
@@ -34,16 +51,7 @@ impl Api {
         if let Some(body) = body {
             request = request.json(body);
         }
-        let response = request.send().await.map_err(|error| {
-            DriverError::new(
-                if error.is_timeout() {
-                    ErrorKind::Timeout
-                } else {
-                    ErrorKind::Connection
-                },
-                "Snowflake HTTPS request failed",
-            )
-        })?;
+        let response = request.send().await.map_err(|e| self.unreachable(&e))?;
         let status = response.status().as_u16();
         let body = response.json::<Json>().await;
         if status == 401 {

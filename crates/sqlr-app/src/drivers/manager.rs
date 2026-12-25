@@ -249,7 +249,14 @@ impl SqlrApp {
                     None
                 };
                 match decision {
-                    Some(true) => self.engine.confirm_manual_install(),
+                    Some(true) => {
+                        // Its page tells how the install goes.
+                        if let Some(manager) = &mut self.drivers_ui.manager {
+                            manager.search.clear();
+                            manager.selected = Some(inspection.id);
+                        }
+                        self.engine.confirm_manual_install();
+                    }
                     Some(false) => self.engine.cancel_manual_install(),
                     None => {}
                 }

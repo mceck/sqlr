@@ -806,3 +806,24 @@ async fn partition_throttling_retries_only_the_safe_get() {
     assert!(requests[1].starts_with("GET /api/v2/statements/q-123?partition=1"));
     assert!(requests[2].starts_with("GET /api/v2/statements/q-123?partition=1"));
 }
+
+/// A host that cannot be reached says why, without the token or the request's address.
+#[tokio::test]
+async fn an_unreachable_host_says_why() {
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let driver = SnowflakeDriver::for_test(&format!("http://{closed}/"));
+    let secrets = Secrets([("token".to_string(), "secret-token".to_string())].into());
+    let conn = driver.connect(&config(), &secrets).await.unwrap();
+    let error = conn.ping().await.unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Connection);
+    assert!(
+        error.message.starts_with("could not reach 127.0.0.1: ")
+            && error.message.contains("refused"),
+        "{}",
+        error.message
+    );
+    assert!(!error.message.contains("requestId"), "{}", error.message);
+}

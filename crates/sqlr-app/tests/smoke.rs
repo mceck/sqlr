@@ -4237,12 +4237,56 @@ fn deps_with_driver_file(dir: &std::path::Path, id: &str, exe: &str) -> AppDeps 
         std::thread::sleep(Duration::from_millis(10));
     }
     deps.engine.confirm_manual_install();
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(90);
     while deps.engine.drivers().get(id).is_none() {
         assert!(Instant::now() < deadline, "the driver never registered");
         std::thread::sleep(Duration::from_millis(10));
     }
     deps
+}
+
+/// The outcome is told on the driver's own page, and another driver's was open.
+#[test]
+fn installing_a_version_again_says_that_it_is_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let deps = deps_with_driver_file(dir.path(), "hana", "sqlr-driver-hana");
+    let app = SqlrApp::new(deps, &egui::Context::default());
+    let mut h = Harness::builder()
+        .with_size((1400.0, 900.0))
+        .with_step_dt(0.01)
+        .build_ui_state(|ui, app: &mut SqlrApp| app.ui(ui), app);
+    h.run_steps(2);
+    press(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::P);
+    h.run_steps(2);
+    h.get_by_label("Command palette")
+        .type_text("driver manager");
+    h.run_steps(3);
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    wait_for_label(&mut h, "Install from file…");
+    h.get_all_by_label("Fake").last().unwrap().click();
+    h.run_steps(2);
+    assert_eq!(
+        h.query_all_by_label("Remove driver").count(),
+        0,
+        "the page of a driver that ships with sqlr"
+    );
+    h.run_steps(2);
+    let archive = driver_file(dir.path(), "hana", "sqlr-driver-hana");
+    h.state_mut().answer_driver_file(Some(archive));
+    h.get_by_label("Install from file…").click();
+    wait_for_label(&mut h, "Install anyway");
+    h.get_by_label("Install anyway").click();
+    let told = |h: &Harness<'_, SqlrApp>| {
+        h.query_all_by_label_contains("is already installed")
+            .count()
+            > 0
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !told(&h) {
+        assert!(Instant::now() < deadline, "the refusal is not in sight");
+        h.run_steps(1);
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]
@@ -4391,8 +4435,8 @@ fn hana_connection_form_from_manifest() {
     );
     // Its groups are tabs: TLS and Advanced hold the options the HANA notes ask for.
     for (tab, field) in [
-        ("TLS", "Skip certificate verification"),
-        ("Advanced", "Pin the redirect to this host"),
+        ("TLS", "Skip verification"),
+        ("Advanced", "Pin the redirect"),
     ] {
         h.get_all_by_label(tab)
             .next()

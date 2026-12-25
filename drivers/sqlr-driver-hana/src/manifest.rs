@@ -97,7 +97,7 @@ pub(crate) fn manifest() -> DriverManifest {
             ),
             field(
                 "tls_skip_verify",
-                "Skip certificate verification",
+                "Skip verification",
                 FieldType::Bool,
                 Some("false"),
                 false,
@@ -106,7 +106,7 @@ pub(crate) fn manifest() -> DriverManifest {
             ),
             field(
                 "pin_redirect",
-                "Pin the redirect to this host",
+                "Pin the redirect",
                 FieldType::Bool,
                 Some("false"),
                 false,
@@ -115,7 +115,7 @@ pub(crate) fn manifest() -> DriverManifest {
             ),
             field(
                 "tenant_port",
-                "Tenant SQL port (for the pin)",
+                "Tenant SQL port",
                 FieldType::Port,
                 None,
                 false,

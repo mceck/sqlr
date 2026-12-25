@@ -61,7 +61,7 @@ fn manifest() -> DriverManifest {
         ("warehouse", "Warehouse", false, false),
         ("role", "Role", false, false),
         ("auth_type", "Authentication", true, false),
-        ("token", "Access token / JWT", true, true),
+        ("token", "Access token", true, true),
     ] {
         fields.push(FieldSpec {
             key: key.into(),

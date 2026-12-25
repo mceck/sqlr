@@ -20,8 +20,8 @@ then **Install from file…** in the Driver Manager.
 | Default schema | `SET SCHEMA` after connecting |
 | Use TLS | on by default; certificates are verified |
 | CA certificate (PEM) | a custom CA; converted to the DER files `hdbconnect` needs |
-| Skip certificate verification | for default HXE certificates, which have no SAN |
-| Pin the redirect to this host, Tenant SQL port | see below |
+| Skip verification | for default HXE certificates, which have no SAN |
+| Pin the redirect, Tenant SQL port | see below |
 
 ## Driver behavior
 
