@@ -450,6 +450,24 @@ impl Jobs {
         entry.cancel.clone()
     }
 
+    /// Flags every unfinished job cancelled and returns the statements to interrupt.
+    pub fn cancel_all(&self) -> Vec<Arc<dyn CancelHandle>> {
+        let map = self.inner.map.lock();
+        map.values()
+            .filter(|entry| entry.state.outcome.is_none())
+            .filter_map(|entry| {
+                entry.cancelled.store(true, Ordering::SeqCst);
+                entry.cancel.clone()
+            })
+            .collect()
+    }
+
+    /// Whether a job has not ended yet.
+    pub fn any_running(&self) -> bool {
+        let map = self.inner.map.lock();
+        map.values().any(|entry| entry.state.outcome.is_none())
+    }
+
     pub fn forget(&self, id: JobId) {
         self.inner.map.lock().remove(&id);
     }

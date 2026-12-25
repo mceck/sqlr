@@ -319,6 +319,34 @@ fn export_cancel_leaves_no_partial_file() {
 }
 
 #[test]
+fn closing_the_engine_leaves_no_partial_file() {
+    let (engine, _fake) = fake_engine(FakeScript {
+        rows: 10,
+        block_on_fetch: true,
+        ..Default::default()
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let _job = engine.export(
+        ExportSource::Rerun {
+            key: SessionKey::meta("c"),
+            database: None,
+            sql: "SELECT * FROM t".into(),
+        },
+        TextFormat::Csv(CsvOptions::default()),
+        dir.path().join("out.csv"),
+    );
+    // Only the partial file is there while the first chunk blocks.
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert_eq!(files_in(dir.path()).len(), 1);
+    drop(engine);
+    assert!(
+        files_in(dir.path()).is_empty(),
+        "{:?}",
+        files_in(dir.path())
+    );
+}
+
+#[test]
 fn preview_reads_100_rows() {
     let (engine, _fake) = fake_engine(FakeScript::default());
     let dir = tempfile::tempdir().unwrap();

@@ -308,6 +308,7 @@ impl Engine {
                             span,
                         ));
                     }
+                    worker.stop_jobs().await;
                     // Writes already queued still reach the file.
                     worker.db.close();
                     let _ = tokio::time::timeout(Duration::from_secs(2), db_worker).await;
@@ -4527,6 +4528,23 @@ impl Shared {
                 soft: true,
             });
         }
+    }
+
+    /// The engine closes: cancels every job and lets it remove what it had half written,
+    /// such as an export's partial file.
+    async fn stop_jobs(&self) {
+        const GRACE: Duration = Duration::from_secs(2);
+        for handle in self.jobs.cancel_all() {
+            tokio::spawn(async move {
+                let _ = handle.cancel().await;
+            });
+        }
+        let ended = async {
+            while self.jobs.any_running() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let _ = tokio::time::timeout(GRACE, ended).await;
     }
 
     /// Pings every connected session that has been quiet for [`IDLE_PING`] and holds
