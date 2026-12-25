@@ -620,3 +620,21 @@ fn valid_until_takes_a_date_and_a_time() {
     let until = h.state().state.after.valid_until.as_deref();
     assert_eq!(until, Some("2030-01-31 10:00"));
 }
+
+/// A renamed role is still in the list under its old name: it is not offered to itself.
+#[test]
+fn a_renamed_role_is_not_offered_as_its_own_member() {
+    let mut state = RoleEditorState::new(RoleDef {
+        name: "reader".into(),
+        ..Default::default()
+    });
+    state.after.name = "readers".into();
+    let support = AdminSupport {
+        roles: true,
+        role_fields: vec![RoleField::MemberOf],
+        ..Default::default()
+    };
+    let h = role_form_harness(state, support);
+    h.get_by_label("pg_read_all_data");
+    assert!(h.query_by_label("reader").is_none());
+}

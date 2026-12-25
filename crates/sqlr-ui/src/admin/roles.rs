@@ -242,7 +242,12 @@ pub fn role_form(
         ui.add_space(Spacing::S);
         label(ui, "Member of");
         let me = state.after.grantee();
-        let others: Vec<&String> = roles.iter().filter(|r| **r != me).collect();
+        // A renamed role is still listed under its old name.
+        let old = state.before.as_ref().map(RoleDef::grantee);
+        let others = roles
+            .iter()
+            .filter(|r| **r != me && old.as_ref() != Some(*r));
+        let others: Vec<&String> = others.collect();
         if others.is_empty() {
             caption(ui, "No other role");
         }
