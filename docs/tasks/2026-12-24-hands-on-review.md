@@ -377,3 +377,5 @@ Ticked when fixed.
 - [x] A tall window opened a few pixels off and moved under the pointer in its first frames.
 - [x] A tab dropped in a window of its own lost the focus (Run and the status bar were about the tab behind it), and nothing in its menu brought it back.
 - [x] "Close all tabs" with several edited tabs asked about the last one only and left the others open; with a transaction as well, two questions lay over each other.
+- [x] Settings: Escape dropped unsaved changes without a question; Save stayed enabled with two actions on one shortcut and the notice did not name them; a wrong date pattern was accepted in silence; "-1" decimals; the unsaved-changes note changed side.
+- [x] Terminal: with the history on screen the cursor was drawn over an old line; its settings said twice when they apply.

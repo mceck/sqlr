@@ -216,6 +216,52 @@ fn prefs_cancel_reverts_live_preview() {
     assert!(!dir.path().join("settings.toml").exists());
 }
 
+/// Escape is a slip away: what was changed is not lost without a question.
+#[test]
+fn escape_asks_before_dropping_changed_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = app(dir.path());
+    open_preferences(&mut h);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(5);
+    assert!(h.query_by_label("Apply").is_none(), "nothing to lose");
+
+    open_preferences(&mut h);
+    h.get_by_label("Appearance").click();
+    h.run_steps(2);
+    h.get_by_label("Light").click();
+    h.run_steps(3);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(5);
+    h.get_by_label("What you changed in the settings is not saved.");
+    h.get_all_by_label("Cancel").last().unwrap().click();
+    h.run_steps(5);
+    h.get_by_label("Unsaved changes");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(5);
+    h.get_by_label("Discard").click();
+    h.run_steps(5);
+    assert!(h.query_by_label("Apply").is_none(), "the window closed");
+    assert!(h.ctx.global_style().visuals.dark_mode);
+}
+
+#[test]
+fn a_pattern_code_that_means_nothing_is_pointed_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = app(dir.path());
+    open_preferences(&mut h);
+    h.event(egui::Event::Text("date pattern".into()));
+    h.run_steps(3);
+    let field = egui_kittest::kittest::By::new()
+        .role(egui::accesskit::Role::TextInput)
+        .predicate(|n| n.placeholder() == Some("Server format"));
+    h.get_all(field).next().unwrap().click();
+    h.run_steps(2);
+    h.event(egui::Event::Text("%d/%H".into()));
+    h.run_steps(3);
+    h.get_by_label("\"%H\" means nothing in a date: it is shown as it is.");
+}
+
 #[test]
 fn grid_uses_data_formats() {
     let dir = tempfile::tempdir().unwrap();

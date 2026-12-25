@@ -87,7 +87,7 @@ pub use er::{
 };
 pub use error::*;
 pub use es_request::*;
-pub use formats::DataFormats;
+pub use formats::{DataFormats, pattern_problem};
 pub use generate::*;
 pub use keymap::{ActionId, Chord, GROUPS as ACTION_GROUPS, Keymap, Mods, PRESETS, Scope};
 pub use known::*;

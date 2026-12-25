@@ -870,7 +870,7 @@ fn build_defs() -> Vec<SettingDef> {
             "formats.decimals",
             "Data formats",
             "Decimals of floating-point numbers",
-            "Fixed number of decimals for float columns; -1 shows the value as it is.",
+            "Fixed number of decimals for float columns; below 0, all of them are shown.",
             &["precision", "float", "round"],
             K::Int { min: -1, max: 20 },
             V::Int(-1),

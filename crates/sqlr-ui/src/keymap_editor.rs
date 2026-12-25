@@ -264,10 +264,18 @@ impl KeymapEditor {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         icons::paint(ui, icons::WARNING, p.error);
-                        ui.colored_label(
-                            p.error,
-                            "Conflicting shortcuts: remove or rebind one action before saving.",
+                        let (chord, actions) = &conflicts[0];
+                        let actions: Vec<_> = actions.iter().map(|a| a.label()).collect();
+                        let more = match conflicts.len() - 1 {
+                            0 => String::new(),
+                            n => format!(" ({n} more)"),
+                        };
+                        let text = format!(
+                            "Conflicting shortcuts: {} is set for {}{more}. Change or remove one before saving.",
+                            chord.label(mac),
+                            actions.join(" and "),
                         );
+                        ui.add(egui::Label::new(RichText::new(text).color(p.error)).wrap());
                     });
                 });
             ui.add_space(Spacing::M);

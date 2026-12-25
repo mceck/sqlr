@@ -217,6 +217,10 @@ impl Editing<'_> {
                 ui.horizontal(|ui| {
                     ui.add_space(9.0 + 2.0 * Spacing::M);
                     theme::hint(ui, &format!("Preview → {}", formats.format(&meta, sample)));
+                    if let Some(problem) = sqlr_core::pattern_problem(def.id, edited.as_str()) {
+                        let warning = theme::palette(ui.ctx()).warning;
+                        ui.label(RichText::new(problem).small().color(warning));
+                    }
                 });
             }
         }

@@ -60,7 +60,7 @@ The memory limits move older SQL result chunks to private temporary storage whil
 
 ## Format displayed values
 
-In **Data formats**, set date and timestamp patterns, number grouping, decimal places, boolean style, binary encoding and JSON layout. Each setting includes a sample preview. Empty date patterns and decimal places of `-1` retain the value's original representation.
+In **Data formats**, set date and timestamp patterns, number grouping, decimal places, boolean style, binary encoding and JSON layout. Each setting includes a sample preview. Empty date patterns and **All** decimals retain the value's original representation.
 
 These options change presentation. Turn on **Use these formats for export** when exported text should use the same representation; it is off by default.
 

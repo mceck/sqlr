@@ -395,12 +395,17 @@ fn read_screen(screen: &vt100::Screen) -> ScreenSnapshot {
             );
         }
     }
+    // The cursor moves down with its line while the history is on screen.
+    let (row, col) = screen.cursor_position();
+    let row = usize::from(row) + screen.scrollback();
+    let on_screen = row < usize::from(rows);
+    let row = u16::try_from(row).unwrap_or(u16::MAX);
     ScreenSnapshot {
         rows,
         cols,
         cells,
-        cursor: screen.cursor_position(),
-        cursor_visible: !screen.hide_cursor(),
+        cursor: (row, col),
+        cursor_visible: on_screen && !screen.hide_cursor(),
         cursor_shape: match screen.cursor_style() {
             vt100::CursorStyle::BlinkUnderline | vt100::CursorStyle::SteadyUnderline => {
                 CursorShape::Underline
@@ -525,6 +530,8 @@ mod tests {
         assert!(live.scrollback_len >= 4);
         let back = em.snapshot(2);
         assert_eq!(back.scrollback_offset, 2);
+        // The cursor stays on its own line, which is now below the visible ones.
+        assert!(live.cursor_visible && !back.cursor_visible);
         // The live screen is unchanged after a scrolled snapshot.
         assert_eq!(em.snapshot(0).scrollback_offset, 0);
     }

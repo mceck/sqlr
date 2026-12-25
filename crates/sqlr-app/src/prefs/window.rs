@@ -61,6 +61,8 @@ pub struct PrefsWindow {
     agent_filter: AccessFilter,
     /// Exposure changes picked in Settings → Agents, applied by the app after the frame.
     pub access_changes: Vec<(String, AgentAccess)>,
+    /// "Discard changes?", after Escape or ✕ with something not saved.
+    ask_discard: bool,
     /// The search field takes the keyboard when the window opens.
     focus_search: bool,
     /// "Drivers…" was clicked; the app opens the driver manager.
@@ -123,6 +125,7 @@ impl PrefsWindow {
             section: SECTIONS[0],
             scope,
             error: None,
+            ask_discard: false,
             agent_query: String::new(),
             agent_filter: AccessFilter::All,
             access_changes: Vec::new(),
@@ -218,6 +221,11 @@ impl PrefsWindow {
                 .keymap
                 .as_ref()
                 .is_some_and(|original| original != keymap);
+        let conflicting = !keymap
+            .keymap
+            .conflicts(cfg!(target_os = "macos"))
+            .is_empty();
+        let mut cancelled = false;
         let response = theme::Dialog::new("preferences", icons::SETTINGS, "Settings")
             .subtitle("Application, editor and per-connection settings")
             .width(880.0)
@@ -310,20 +318,23 @@ impl PrefsWindow {
                         Some("Saving preferences…")
                     } else if !changed {
                         Some("No unsaved changes")
+                    } else if conflicting {
+                        Some("Two actions share a shortcut")
                     } else {
                         None
                     };
                     let save = f.primary("Save", blocked);
-                    let apply = f.button("Apply", !saving && changed);
+                    let apply = f.button("Apply", blocked.is_none());
                     if (save || apply) && self.saving.is_none() {
                         self.persist_all(live, config_dir, keymap, save, ctx);
                     }
-                    f.cancel();
+                    cancelled = f.cancel();
+                    // Where the reason of a disabled Save is.
+                    if changed && blocked.is_none() {
+                        f.right().label("Unsaved changes");
+                    }
                     if f.secondary("Open settings folder", true) {
                         self.open_settings_folder = true;
-                    }
-                    if changed {
-                        f.left().label("Unsaved changes");
                     }
                     // After the buttons, so a save started this frame says so at once.
                     if let Some(error) = &self.error {
@@ -334,7 +345,28 @@ impl PrefsWindow {
                 });
             });
         self.agent_confirm_ui(ctx);
-        if response.closed && self.saving.is_none() {
+        // Cancel says it; Escape and ✕ could be a slip.
+        if response.closed && changed && !cancelled && self.saving.is_none() {
+            self.ask_discard = true;
+        }
+        let discard = self.ask_discard
+            && crate::confirm::confirm_modal(
+                ctx,
+                crate::confirm::ConfirmSpec::new(
+                    Id::new("discard_settings"),
+                    icons::UNDO,
+                    "Discard changes",
+                    "Discard",
+                ),
+                |ui| {
+                    ui.label("What you changed in the settings is not saved.");
+                },
+                |_| {},
+            )
+            .inspect(|_| self.ask_discard = false)
+            .unwrap_or(false);
+        let close = response.closed && (cancelled || !changed);
+        if (close || discard) && self.saving.is_none() {
             *live = self.original.clone();
             if let Some(original) = &self.keymap {
                 *keymap = original.clone();
@@ -564,7 +596,7 @@ impl PrefsWindow {
             ui.add_space(Spacing::XS);
             theme::hint(
                 ui,
-                "Changes apply on Restart. The shell command is never shown to agents or logged; do not embed credentials in it. Terminal output is never logged.",
+                "The shell command is never shown to agents or logged; do not embed credentials in it. Terminal output is never logged.",
             );
         }
     }

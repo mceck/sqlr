@@ -5,6 +5,8 @@ use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::str::FromStr;
 
+use jiff::fmt::strtime::BrokenDownTime;
+
 use crate::chunk::{Cell, ColumnMeta, DisplayHint, FloatText, hex_bytes};
 use crate::settings_model::{SettingValue, setting_defs};
 
@@ -206,6 +208,41 @@ impl DataFormats {
     }
 }
 
+/// What is wrong with the pattern of the setting `id`: a code that a date (or a time) has no
+/// value for is written as it is, which is seldom what was meant. `None` when it is right.
+pub fn pattern_problem(id: &str, pattern: &str) -> Option<String> {
+    let at = jiff::civil::date(2026, 10, 25).at(14, 35, 20, 0);
+    let (value, noun) = match id {
+        "formats.date" => (BrokenDownTime::from(at.date()), "a date"),
+        "formats.time" => (BrokenDownTime::from(at.time()), "a time"),
+        "formats.timestamp" => (BrokenDownTime::from(at), "a timestamp"),
+        "formats.timestamptz" => {
+            let zoned = at.to_zoned(jiff::tz::TimeZone::UTC).ok()?;
+            (BrokenDownTime::from(&zoned), "a timestamp with a zone")
+        }
+        _ => return None,
+    };
+    let mut rest = pattern;
+    while let Some(start) = rest.find('%') {
+        // Flags, a width and colons come before the letter: `%-d`, `%3N`, `%:z`.
+        let code = &rest[start..];
+        let end = code[1..]
+            .find(|c: char| !matches!(c, '-' | '_' | '^' | '#' | ':' | '.' | '0'..='9'))
+            .and_then(|i| Some(1 + i + code[1 + i..].chars().next()?.len_utf8()));
+        let Some(end) = end else {
+            return Some(format!("\"{code}\" is not complete."));
+        };
+        let code = &code[..end];
+        if value.to_string(code).is_err() {
+            return Some(format!(
+                "\"{code}\" means nothing in {noun}: it is shown as it is."
+            ));
+        }
+        rest = &rest[start + end..];
+    }
+    None
+}
+
 #[derive(Clone, Copy)]
 enum Temporal {
     Date,
@@ -321,6 +358,32 @@ mod tests {
 
     fn formats(pairs: &[(&str, SettingValue)]) -> DataFormats {
         DataFormats::from_values(|id| pairs.iter().find(|(k, _)| *k == id).map(|(_, v)| v.clone()))
+    }
+
+    #[test]
+    fn a_wrong_pattern_is_explained() {
+        for (id, right) in [
+            ("formats.date", "%d/%m/%Y, %A %-d %b '%y 100%%"),
+            ("formats.time", "%H:%M:%S.%3f %I %p"),
+            ("formats.timestamp", "%Y-%m-%d %H:%M:%S%.f"),
+            ("formats.timestamptz", "%Y-%m-%d %H:%M:%S %:z %Z"),
+            ("formats.date", ""),
+            ("grid.null_text", "%Q"),
+        ] {
+            assert_eq!(pattern_problem(id, right), None, "{id} {right}");
+        }
+        for (id, wrong, code) in [
+            ("formats.date", "%d %Q", "%Q"),
+            ("formats.date", "%d %H", "%H"),
+            ("formats.time", "%Y", "%Y"),
+            ("formats.timestamp", "%H%", "%"),
+        ] {
+            let said = pattern_problem(id, wrong).unwrap_or_default();
+            assert!(
+                said.starts_with(&format!("\"{code}\"")),
+                "{id} {wrong}: {said}"
+            );
+        }
     }
 
     fn text(s: &str) -> SettingValue {

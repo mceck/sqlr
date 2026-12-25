@@ -6,6 +6,9 @@ use sqlr_core::{SettingDef, SettingKind, SettingValue};
 
 use crate::theme::{self, Spacing, icons};
 
+/// What the number of decimals shows for -1.
+const ALL_DECIMALS: &str = "All";
+
 /// Edits `value` with the control the setting's type calls for. Returns whether it changed.
 pub fn setting_editor(ui: &mut Ui, def: &SettingDef, value: &mut SettingValue) -> bool {
     let mut changed = false;
@@ -23,7 +26,20 @@ pub fn setting_editor(ui: &mut Ui, def: &SettingDef, value: &mut SettingValue) -
                 .add_enabled_ui(!unlimited, |ui| {
                     ui.add_sized(
                         egui::vec2(100.0, ui.spacing().interact_size.y),
-                        DragValue::new(i).range(min..=max).speed(speed),
+                        // -1 stands for the number as it comes.
+                        DragValue::new(i)
+                            .range(min..=max)
+                            .speed(speed)
+                            .custom_formatter(move |n, _| match n as i64 {
+                                -1 if min == -1 => ALL_DECIMALS.to_string(),
+                                n => n.to_string(),
+                            })
+                            .custom_parser(move |s| match s.trim() {
+                                s if min == -1 && s.eq_ignore_ascii_case(ALL_DECIMALS) => {
+                                    Some(-1.0)
+                                }
+                                s => s.parse().ok(),
+                            }),
                     )
                 })
                 .inner
@@ -85,7 +101,7 @@ pub fn setting_editor(ui: &mut Ui, def: &SettingDef, value: &mut SettingValue) -
             } else if def.id.starts_with("formats.") {
                 let (placeholder, presets): (&str, &[(&str, &str)]) = match def.id {
                     "formats.date" => (
-                        "Server format (2026-10-25)",
+                        "Server format",
                         &[
                             ("ISO · 2026-10-25", "%Y-%m-%d"),
                             ("European · 25/10/2026", "%d/%m/%Y"),
@@ -93,7 +109,7 @@ pub fn setting_editor(ui: &mut Ui, def: &SettingDef, value: &mut SettingValue) -
                         ],
                     ),
                     "formats.time" => (
-                        "Server format (14:35:20)",
+                        "Server format",
                         &[
                             ("24 hour · 14:35:20", "%H:%M:%S"),
                             ("Short · 14:35", "%H:%M"),
@@ -108,7 +124,7 @@ pub fn setting_editor(ui: &mut Ui, def: &SettingDef, value: &mut SettingValue) -
                         ],
                     ),
                     _ => (
-                        "Server format (2026-10-25 14:35:20)",
+                        "Server format",
                         &[
                             ("ISO date and time", "%Y-%m-%d %H:%M:%S"),
                             ("European date and time", "%d/%m/%Y %H:%M:%S"),

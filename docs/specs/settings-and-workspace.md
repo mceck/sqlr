@@ -123,7 +123,7 @@ Settings opens with `⌘,`, from the toolbar, from the application menu or from 
 
 Search matches every word typed against a setting's identifier, section, label, description and keywords, and lists the matching settings with their section.
 
-Apply writes the changed settings and the Keymap through the settings store on a background thread and keeps the window open. Save does the same and closes. Cancel and closing the window restore the values the window opened with. Conflicts in the Keymap block saving with "Resolve conflicting shortcuts before saving".
+Apply writes the changed settings and the Keymap through the settings store on a background thread and keeps the window open. Save does the same and closes. Cancel restores the values the window opened with; Escape and ✕ ask first when something is not saved. While two actions share a shortcut, Save and Apply are disabled with the reason, and the Keymap section names the shortcut and the actions.
 
 A section with settings that accept more than one level shows a scope picker: Global, each Connection profile, and each Connection, defaulting to Global. Changing a value at a lower level stores an override; a dot marks it and a Reset action removes it. Each row says which level its value comes from. Settings that accept only the global level are locked at a lower level, with a note. Safety flags are shown locked on at the level where they are on.
 
@@ -163,7 +163,7 @@ The section groups these under Execution, Privacy and diagnostics, Operations an
 
 #### Data formats
 
-Date, time, timestamp and timestamp with time zone patterns, empty by default so the value shows as the server sent it; number grouping (none, comma, space, underscore); decimals, with `-1` meaning as the server sent it; boolean display (true/false, 1/0, check and cross); binary display (hex, base64, UTF-8); JSON display (compact or pretty); and Use for export, off by default. The section shows a live preview of a sample row with the current formats.
+Date, time, timestamp and timestamp with time zone patterns, empty by default so the value shows as the server sent it; number grouping (none, comma, space, underscore); decimals, "All" (`-1` in the file) meaning as the server sent it; boolean display (true/false, 1/0, check and cross); binary display (hex, base64, UTF-8); JSON display (compact or pretty); and Use for export, off by default. A pattern code the value has nothing for (`%H` in a date, an unknown letter) is named under the field. The section shows a live preview of a sample row with the current formats.
 
 #### Keymap
 

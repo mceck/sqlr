@@ -451,7 +451,7 @@ Changes to shell, directory and scrollback apply on the next Restart; the runnin
 
 The terminal uses the app theme's background, foreground, cursor and selection colours, and a 16-colour ANSI palette derived from the theme, plus the 256-colour and truecolour spaces. It uses the app's monospace font at the configured size and honours the UI scale.
 
-It renders bold, dim, italic, underline, reverse video, the cursor in block, underline and bar shapes, wide characters, combining characters, the alternate screen, scrollback and resizing. Only the visible grid is painted.
+It renders bold, dim, italic, underline, reverse video, the cursor in block, underline and bar shapes, wide characters, combining characters, the alternate screen, scrollback and resizing. The cursor stays on its own line, so it leaves the screen while the history is shown. Only the visible grid is painted.
 
 Interaction:
 
