@@ -184,8 +184,9 @@ const AGAIN_WIDTH: f32 = 105.0;
 /// The least of the connection's name worth showing.
 const NAME_MIN: f32 = 70.0;
 
-/// Room for a job's line and its Cancel.
+/// Room for a job's line and its Cancel, more important than the paging buttons.
 const JOB_WIDTH: f32 = 260.0;
+const CANCEL_WIDTH: f32 = 90.0;
 
 /// Room for "Operations (12)" and its spinner.
 const OPERATIONS_WIDTH: f32 = 130.0;
@@ -287,8 +288,9 @@ fn left_group(
     }
     // Where the group ends with its paging controls, drawn or not.
     let wanted = ui.cursor().left() + paging;
+    let job_width = if view.job.is_some() { JOB_WIDTH } else { 0.0 };
     if let Some(page_size) = view.page_size.filter(|_| rows_result)
-        && fits(ui, FETCH_WIDTH)
+        && fits(ui, FETCH_WIDTH + job_width)
     {
         ui.separator();
         ComboBox::from_id_salt("fetch_page_size")
@@ -309,7 +311,7 @@ fn left_group(
                 "Rows loaded at a time; scrolling to the end loads the next page. \
                  Sorting and filtering re-run the query on the server.",
             );
-        if view.info.is_some_and(ResultInfo::more_available) && fits(ui, AGAIN_WIDTH) {
+        if view.info.is_some_and(ResultInfo::more_available) && fits(ui, AGAIN_WIDTH + job_width) {
             let all = ui
                 .button("Load all rows")
                 .on_hover_text(format!("Only the first {page_size} rows are loaded so far"));
@@ -318,7 +320,7 @@ fn left_group(
             }
         }
         if view.info.is_some_and(|i| i.cut_short)
-            && fits(ui, AGAIN_WIDTH)
+            && fits(ui, AGAIN_WIDTH + job_width)
             && ui
                 .button("Run again")
                 .on_hover_text(
@@ -330,14 +332,13 @@ fn left_group(
             *action = Some(StatusAction::RunAgain);
         }
     }
-    let job_width = if view.job.is_some() { JOB_WIDTH } else { 0.0 };
     ui.data_mut(|d| d.insert_temp(rest_id, wanted + job_width - after_name));
     if let Some(job) = view.job
         && fits(ui, 140.0)
     {
         ui.separator();
         ui.spinner();
-        segment(ui, job, None);
+        segment_leaving(ui, job, None, CANCEL_WIDTH);
         if fits(ui, 70.0) && ui.button("Cancel job").clicked() {
             *action = Some(StatusAction::CancelJob);
         }
@@ -669,6 +670,40 @@ mod tests {
             h.run_steps(2);
             h.get_by_label("Load all rows");
             h.get_by_label("9 cells · Sum 22.5");
+        }
+    }
+
+    /// What runs can be cancelled from the bar, whatever else there is to say.
+    #[test]
+    fn a_running_job_comes_before_the_paging_buttons() {
+        use egui_kittest::kittest::Queryable;
+        for width in [1000.0, 1280.0, 1600.0] {
+            let info = info(QueryStatus::Ready { more: true }, 200, None);
+            let mut state = StatusBarState::default();
+            let mut h = egui_kittest::Harness::builder()
+                .with_size((width, 40.0))
+                .build_ui(|ui| {
+                    let view = StatusView {
+                        conn: Some(ConnInfo {
+                            name: "uxtour".into(),
+                            driver: "PostgreSQL".into(),
+                            status: None,
+                        }),
+                        transaction: Some(TxLine {
+                            text: "Transaction: 1 statement · since 09:40".into(),
+                            failed: false,
+                        }),
+                        page_size: Some(200),
+                        info: Some(&info),
+                        selection: (width > 1100.0).then_some("9 cells · Sum 22.5"),
+                        job: Some("Exporting grande.csv: 1,200,000 rows"),
+                        operations: 1,
+                        ..StatusView::default()
+                    };
+                    status_bar(ui, &mut state, &view);
+                });
+            h.run_steps(6);
+            h.get_by_label("Cancel job");
         }
     }
 
