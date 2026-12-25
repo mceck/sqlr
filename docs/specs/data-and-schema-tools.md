@@ -218,7 +218,7 @@ A value that cannot be converted rejects its row, naming the column, the value a
 - Disable constraints and indexes during the load, restored when the transfer ends, including when it is cancelled.
 - Skip bad rows, which then go to the rejected rows file instead of failing the transfer.
 
-For a table target the engine requires a connection that supports transactions, that is not read-only, and that has no transaction already open; otherwise the transfer is refused with the reason. A Driver without transactions (ClickHouse, Snowflake) is not offered: its tables have no Import data and Generate data, and the transfer wizard leaves its Connections out of the targets and says so.
+For a table target the engine requires a connection that supports transactions, that is not read-only, and that has no transaction already open; otherwise the transfer is refused with the reason. A Driver without transactions (ClickHouse, Snowflake) is not offered: its tables have no Import data and Generate data, and the transfer wizard leaves its Connections out of the targets and says so. The wizard names the Connections its lists leave out and says why: those without tables (documents, keys) at the source and at the target, and those rows cannot be loaded into at the target.
 
 On PostgreSQL, MySQL and MariaDB one `INSERT` carries up to 100 rows (and about 1 MiB), so a load does not pay a trip to the server for each row. A group the server refuses is undone to its savepoint and written again row by row: the rows left out, their numbers and their reasons are the same as if every row had been sent alone. A MySQL table that cannot undo a statement (MyISAM) and a session outside strict mode, where a group accepts what a single row does not, get one row at a time.
 

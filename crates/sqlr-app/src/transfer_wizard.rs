@@ -173,6 +173,8 @@ pub(crate) enum WizardEvent {
 
 pub(crate) struct TransferWizard {
     background: Background,
+    /// The names of the connections without tables, which the lists leave out.
+    pub without_tables: Vec<String>,
     /// What the running transfer writes to, for the status bar.
     running: String,
     step: usize,
@@ -243,6 +245,7 @@ impl TransferWizard {
         let target = Self::other_target(conns, &id).or(first.filter(|c| c.loads_rows));
         Self {
             background: Background::default(),
+            without_tables: Vec::new(),
             running: String::new(),
             step: 0,
             source_kind: SourceKind::Table,
@@ -1148,6 +1151,20 @@ impl TransferWizard {
         changed
     }
 
+    /// Names the connections the lists leave out for having no tables.
+    fn without_tables_note(&self, ui: &mut egui::Ui) {
+        if !self.without_tables.is_empty() {
+            theme::hint(
+                ui,
+                &format!(
+                    "Not listed, because they have no tables: {}. \
+                     Export and import them from the explorer.",
+                    self.without_tables.join(", ")
+                ),
+            );
+        }
+    }
+
     fn source_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -1167,6 +1184,7 @@ impl TransferWizard {
         ui.add_space(Spacing::M);
         match self.source_kind {
             SourceKind::Table | SourceKind::Query => {
+                self.without_tables_note(ui);
                 ui.horizontal(|ui| {
                     ui.label("Connection");
                     if Self::conn_combo(ui, "tw-source-conn", conns, &mut self.s_conn) {
@@ -1379,12 +1397,17 @@ impl TransferWizard {
         ui.add_space(Spacing::M);
         match self.target_kind {
             TargetKind::Existing | TargetKind::New => {
-                let targets: Vec<ConnChoice> =
-                    conns.iter().filter(|c| c.loads_rows).cloned().collect();
-                if targets.len() < conns.len() {
+                let (targets, others): (Vec<ConnChoice>, Vec<ConnChoice>) =
+                    conns.iter().cloned().partition(|c| c.loads_rows);
+                self.without_tables_note(ui);
+                if !others.is_empty() {
+                    let names: Vec<&str> = others.iter().map(|c| c.name.as_str()).collect();
                     theme::hint(
                         ui,
-                        "Connections sqlr cannot load rows into yet are not listed.",
+                        &format!(
+                            "Not listed, because sqlr cannot load rows into them yet: {}.",
+                            names.join(", ")
+                        ),
                     );
                 }
                 ui.horizontal(|ui| {
@@ -1903,7 +1926,7 @@ impl SqlrApp {
         {
             return;
         }
-        self.transfer_wizard = Some(match table {
+        let mut wizard = match table {
             Some((conn, node)) => match self.node_table(conn, node) {
                 Some(table) => TransferWizard::for_table(&conns, conn, &table),
                 None => {
@@ -1912,7 +1935,14 @@ impl SqlrApp {
                 }
             },
             None => TransferWizard::new(&conns),
-        });
+        };
+        wizard.without_tables = self
+            .connections
+            .iter()
+            .filter(|c| !conns.iter().any(|listed| listed.id == c.id))
+            .map(|c| c.name.clone())
+            .collect();
+        self.transfer_wizard = Some(wizard);
     }
 
     /// The transfer wizard and the job it runs.

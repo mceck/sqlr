@@ -32,6 +32,14 @@ fn sqlite_config(id: &str, name: &str, path: &Path) -> ConnectionConfig {
 /// An app with two saved SQLite connections: `db-a` (with `src`: three rows) and `db-b` (with
 /// an empty `src` of the same shape).
 fn harness(dir: &Path) -> Harness<'static, SqlrApp> {
+    harness_with(dir, None)
+}
+
+/// [`harness`] with one more connection, of a driver registered next to SQLite.
+fn harness_with(
+    dir: &Path,
+    more: Option<(Arc<dyn sqlr_core::Driver>, ConnectionConfig)>,
+) -> Harness<'static, SqlrApp> {
     let a = dir.join("a.db");
     let b = dir.join("b.db");
     rusqlite::Connection::open(&a)
@@ -47,6 +55,10 @@ fn harness(dir: &Path) -> Harness<'static, SqlrApp> {
         .unwrap();
     let mut drivers = DriverRegistry::default();
     drivers.register(SqliteDriver::new());
+    let more = more.map(|(driver, config)| {
+        drivers.register(driver);
+        config
+    });
     let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
     let engine = Engine::new(drivers, repaint);
     let secrets = Arc::new(MemorySecretStore::default());
@@ -56,6 +68,9 @@ fn harness(dir: &Path) -> Harness<'static, SqlrApp> {
         .unwrap();
     repo.save(&sqlite_config("b", "db-b", &b), &Secrets::default())
         .unwrap();
+    if let Some(config) = more {
+        repo.save(&config, &Secrets::default()).unwrap();
+    }
     let deps = AppDeps {
         check_updates: false,
         engine,
@@ -179,6 +194,26 @@ fn transfer_wizard_end_to_end_sqlite() {
         rows,
         vec![(1, "ann".into()), (2, "bob".into()), (3, "cy".into())]
     );
+}
+
+/// A connection that is missing from the lists is not a riddle: the wizard says which and why.
+#[test]
+fn the_wizard_names_the_connections_it_does_not_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let documents = ConnectionConfig {
+        driver: "fakedoc".into(),
+        ..sqlite_config("m", "my-mongo", dir.path())
+    };
+    let driver = sqlr_testkit::FakeDocDriver::new(Default::default());
+    let mut h = harness_with(dir.path(), Some((driver, documents)));
+    open_wizard(&mut h);
+    wait_for_label(&mut h, "3 columns, first 3 rows");
+    let note = "Not listed, because they have no tables: my-mongo. \
+                Export and import them from the explorer.";
+    h.get_by_label(note);
+    h.get_by_label("Next").click();
+    h.run_steps(3);
+    h.get_by_label(note);
 }
 
 /// Rows that exist are found by the target's own key, unless other columns are chosen.
