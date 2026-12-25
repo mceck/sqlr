@@ -1025,9 +1025,9 @@ impl ImportDialog {
                             ui.end_row();
                         });
                         if self.format == ImportFormat::Csv {
-                            egui::CollapsingHeader::new("CSV options")
-                                .id_salt("import-csv-options")
-                                .show(ui, |ui| self.csv.ui(ui, false));
+                            let header = egui::CollapsingHeader::new("CSV options")
+                                .id_salt("import-csv-options");
+                            theme::collapsing(ui, header, |ui| self.csv.ui(ui, false));
                         }
                         if before != (self.format, self.csv.options()) {
                             self.start_preview(engine);

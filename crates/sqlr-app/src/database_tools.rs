@@ -755,30 +755,27 @@ impl DumpDialog {
     }
 
     fn advanced(&mut self, ui: &mut egui::Ui) {
-        egui::CollapsingHeader::new("Advanced")
-            .id_salt("dump_advanced")
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Executable");
-                    ui.add(
-                        TextEdit::singleline(&mut self.options.executable)
-                            .desired_width(320.0)
-                            .hint_text("auto-detect"),
-                    )
-                    .on_hover_text(
-                        "Empty searches PATH, Homebrew, Postgres.app and /usr/local/bin",
-                    );
-                });
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Extra arguments");
-                    ui.add(
-                        TextEdit::singleline(&mut self.options.extra_args)
-                            .desired_width(420.0)
-                            .hint_text("optional"),
-                    )
-                    .on_hover_text("Arguments are shown in the log: do not put passwords here.");
-                });
+        let header = egui::CollapsingHeader::new("Advanced").id_salt("dump_advanced");
+        theme::collapsing(ui, header, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Executable");
+                ui.add(
+                    TextEdit::singleline(&mut self.options.executable)
+                        .desired_width(320.0)
+                        .hint_text("auto-detect"),
+                )
+                .on_hover_text("Empty searches PATH, Homebrew, Postgres.app and /usr/local/bin");
             });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Extra arguments");
+                ui.add(
+                    TextEdit::singleline(&mut self.options.extra_args)
+                        .desired_width(420.0)
+                        .hint_text("optional"),
+                )
+                .on_hover_text("Arguments are shown in the log: do not put passwords here.");
+            });
+        });
     }
 }
 
@@ -1311,27 +1308,26 @@ impl RestoreDialog {
     }
 
     fn advanced(&mut self, ui: &mut egui::Ui) {
-        egui::CollapsingHeader::new("Advanced")
-            .id_salt("restore_advanced")
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Executable");
-                    ui.add(
-                        TextEdit::singleline(&mut self.options.executable)
-                            .desired_width(320.0)
-                            .hint_text("auto-detect"),
-                    );
-                });
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Extra arguments");
-                    ui.add(
-                        TextEdit::singleline(&mut self.options.extra_args)
-                            .desired_width(420.0)
-                            .hint_text("optional"),
-                    )
-                    .on_hover_text("Arguments are shown in the log: do not put passwords here.");
-                });
+        let header = egui::CollapsingHeader::new("Advanced").id_salt("restore_advanced");
+        theme::collapsing(ui, header, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Executable");
+                ui.add(
+                    TextEdit::singleline(&mut self.options.executable)
+                        .desired_width(320.0)
+                        .hint_text("auto-detect"),
+                );
             });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Extra arguments");
+                ui.add(
+                    TextEdit::singleline(&mut self.options.extra_args)
+                        .desired_width(420.0)
+                        .hint_text("optional"),
+                )
+                .on_hover_text("Arguments are shown in the log: do not put passwords here.");
+            });
+        });
     }
 }
 

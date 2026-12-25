@@ -139,8 +139,9 @@ fn connection_row(ui: &mut egui::Ui, p: &theme::Palette, index: usize, r: &mut R
     let disabled = r.disabled.is_some();
     let on = r.selected && !disabled;
     let c = &r.config;
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 58.0), egui::Sense::click());
+    // The whole card takes the click; the keyboard stops once, at its checkbox.
+    let sense = egui::Sense::CLICK;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 58.0), sense);
     let (fill, stroke) = if on {
         (p.accent_soft, p.accent)
     } else if response.hovered() && !disabled {
@@ -179,6 +180,10 @@ fn connection_row(ui: &mut egui::Ui, p: &theme::Palette, index: usize, r: &mut R
                 )
             });
             toggle = check.changed();
+            theme::focus_ring(ui, rect, &check);
+            if check.gained_focus() {
+                ui.scroll_to_rect(rect, None);
+            }
             ui.add_space(Spacing::S);
             let (tile, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
             ui.painter().rect_filled(tile, 8, p.bg_input);
@@ -662,7 +667,8 @@ impl MigrationDialog {
                                 "Choose a client connection file. Its format is detected automatically.",
                             );
                         }
-                        ui.collapsing("Where to find connection files", |ui| {
+                        let header = egui::CollapsingHeader::new("Where to find connection files");
+                        theme::collapsing(ui, header, |ui| {
                             ui.label("DBeaver: <workspace>/<project>/.dbeaver/data-sources.json");
                             ui.label("DataGrip: <project>/.idea/dataSources.xml, or save Copy Data Source XML to a file.");
                             ui.label("TablePlus: Connections.plist, or connection URLs saved to a text file. Encrypted archives are not supported.");
@@ -801,23 +807,23 @@ impl MigrationDialog {
         if !self.warnings.is_empty() {
             // Alone in the dialog, the notes are what there is to read.
             let title = sqlr_core::counted(self.warnings.len(), "note");
-            egui::CollapsingHeader::new(title)
+            let header = egui::CollapsingHeader::new(title)
                 .id_salt((
                     "migration-notes-header",
                     self.rows.is_empty(),
                     self.done.is_some(),
                 ))
-                .default_open(self.rows.is_empty() || self.done.is_some())
-                .show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("migration-notes")
-                        .max_height(120.0)
-                        .show(ui, |ui| {
-                            for warning in &self.warnings {
-                                ui.label(warning);
-                            }
-                        });
-                });
+                .default_open(self.rows.is_empty() || self.done.is_some());
+            theme::collapsing(ui, header, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("migration-notes")
+                    .max_height(120.0)
+                    .show(ui, |ui| {
+                        for warning in &self.warnings {
+                            ui.label(warning);
+                        }
+                    });
+            });
             ui.add_space(Spacing::M);
         }
     }
@@ -978,6 +984,39 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         h.run_steps(3);
+    }
+
+    /// Each row is one stop of Tab, and is in sight when it has the keyboard.
+    #[test]
+    fn tab_walks_the_rows_of_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = harness(dir.path(), (640.0, 400.0));
+        h.state_mut().dialog.rows = ["a", "b", "c", "d", "e"].map(row).into();
+        h.run_steps(3);
+        for _ in 0..12 {
+            h.key_press(egui::Key::Tab);
+            h.run_steps(3);
+            if h.get_by_label("Select a").is_focused() {
+                break;
+            }
+        }
+        let footer = h.get_by_label("Cancel").rect().top();
+        for name in ["a", "b", "c", "d"] {
+            let label = format!("Select {name}");
+            let check = h.get_by_label(&label);
+            assert!(check.is_focused(), "{name}");
+            let rect = check.rect();
+            assert!(
+                rect.bottom() < footer && rect.top() > 60.0,
+                "{name}: {rect:?}"
+            );
+            h.key_press(egui::Key::Tab);
+            h.run_steps(6);
+        }
+        h.key_press(egui::Key::Space);
+        h.run_steps(2);
+        let chosen: Vec<bool> = h.state().dialog.rows.iter().map(|r| r.selected).collect();
+        assert_eq!(chosen, [true, true, true, true, false]);
     }
 
     #[test]

@@ -294,6 +294,17 @@ pub fn focus_ring(ui: &egui::Ui, rect: egui::Rect, response: &Response) {
     }
 }
 
+/// A section that opens and closes, whose header shows that it has the keyboard.
+pub fn collapsing<R>(
+    ui: &mut egui::Ui,
+    header: egui::CollapsingHeader,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::CollapsingResponse<R> {
+    let shown = header.show(ui, add_contents);
+    focus_ring(ui, shown.header_response.rect, &shown.header_response);
+    shown
+}
+
 /// A compact toggle for a segmented control (theme choice, fetch presets).
 pub fn segment(ui: &mut egui::Ui, active: bool, label: &str) -> Response {
     let p = palette(ui.ctx());
