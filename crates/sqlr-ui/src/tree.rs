@@ -187,6 +187,9 @@ pub struct TreeState {
     pub new_folder: Option<String>,
     /// The folder the inline row creates in (`None`: the top level).
     pub new_folder_parent: Option<String>,
+    /// The inline folder field had the keyboard since it opened: only then does losing it
+    /// close the field. One reopened at once still sees the last one lose it.
+    folder_field_ready: bool,
     /// Folders the user expanded; every folder starts closed.
     expanded_folders: HashSet<String>,
     expanded: HashMap<String, HashSet<NodePath>>,
@@ -363,9 +366,12 @@ impl TreeState {
         self.expand_folder(path);
     }
 
-    /// Puts the rename field back with its leaf name after the store refused the rename.
+    /// Puts the rename field back with what was typed after the store refused the rename.
     pub fn folder_rename_failed(&mut self, from: &str, to: &str) {
-        self.renaming_folder = Some((from.to_string(), folder_leaf(to).to_string()));
+        let typed = folder_parent(from)
+            .and_then(|parent| to.strip_prefix(parent)?.strip_prefix('/'))
+            .unwrap_or(to);
+        self.renaming_folder = Some((from.to_string(), typed.to_string()));
     }
 
     /// Reopens the inline row, in the right folder, after the store refused to create it.
@@ -1528,6 +1534,20 @@ fn rename_shortcut(ui: &egui::Ui) -> Option<String> {
     crate::keymap::ui_keymap(ui.ctx()).label(sqlr_core::ActionId::RenameSelection)
 }
 
+/// Gives an inline folder field the keyboard when it opens; true once it lost it again.
+fn folder_field_done(response: &egui::Response, ready: &mut bool) -> bool {
+    if *ready && response.lost_focus() {
+        *ready = false;
+        return true;
+    }
+    if response.has_focus() {
+        *ready = true;
+    } else {
+        response.request_focus();
+    }
+    false
+}
+
 /// The inline rename field for a folder, showing its leaf name; true when it was drawn.
 fn rename_folder_field(
     ui: &mut egui::Ui,
@@ -1545,13 +1565,10 @@ fn rename_folder_field(
         ui,
         TextEdit::singleline(text)
             .desired_width(180.0)
-            .hint_text("folder name"),
+            .hint_text("Folder name"),
     );
-    if !response.has_focus() && !response.lost_focus() {
-        response.request_focus();
-    }
     let (enter, escape) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
-    if response.lost_focus() || escape {
+    if folder_field_done(&response, &mut state.folder_field_ready) || escape {
         let name = text.trim().to_string();
         let to = join_folder(folder_parent(path), &name);
         if enter && !escape && !name.is_empty() && to != path {
@@ -1585,11 +1602,8 @@ fn new_folder_row(
                 .desired_width(180.0)
                 .hint_text("Folder name"),
         );
-        if !response.has_focus() && !response.lost_focus() {
-            response.request_focus();
-        }
         let (enter, escape) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
-        if response.lost_focus() || escape {
+        if folder_field_done(&response, &mut state.folder_field_ready) || escape {
             let name = text.trim().to_string();
             if enter && !escape && !name.is_empty() {
                 let path = join_folder(state.new_folder_parent.as_deref(), &name);

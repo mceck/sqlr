@@ -204,7 +204,7 @@ impl ConnectionRepo {
         }
         if parent_folder(&from) != parent_folder(&to) {
             return Err(StoreError::Invalid(
-                "A folder cannot move while being renamed".into(),
+                "A folder name cannot have a \"/\" in it. Drag the folder to move it.".into(),
             ));
         }
         let renamed = rewrite_paths(&file.folder, &from, &to);

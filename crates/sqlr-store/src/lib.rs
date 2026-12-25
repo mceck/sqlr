@@ -49,7 +49,7 @@ pub enum StoreError {
     Secret(String),
     #[error("database: {0}")]
     Db(String),
-    #[error("invalid: {0}")]
+    #[error("{0}")]
     Invalid(String),
 }
 

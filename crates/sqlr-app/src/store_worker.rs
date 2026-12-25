@@ -609,7 +609,7 @@ mod tests {
         );
         assert_eq!(
             StoreWorkerError::from(StoreError::Invalid("duplicate name".into())).to_string(),
-            "invalid: duplicate name"
+            "duplicate name"
         );
         assert_eq!(
             StoreWorkerError::from(ImportError::InvalidJson).to_string(),

@@ -40,7 +40,7 @@ Only one prompt is open at a time, and the first field has the keyboard. A Conne
 Connections and Folders appear in the explorer in the order the user arranged them, which is the order of `connections.toml`.
 
 - **Create folder** adds an empty Folder at the end; a nested path creates every missing parent. Names are trimmed per segment, empty segments are dropped, and an existing path is refused.
-- **Rename folder** renames the Folder, its subfolders and the group of every Connection inside, keeping the same parent. Renaming onto an existing name is refused.
+- **Rename folder** renames the Folder, its subfolders and the group of every Connection inside, keeping the same parent. Renaming onto an existing name is refused, and so is a name with a `/`, which would move it. A refused name stays in its field.
 - **Delete folder** removes only the Folder: its Connections and subfolders move to its parent (the top level for a top-level Folder). No Connection is deleted.
 - **Drag and drop** moves a Connection before or after another Connection, into a Folder (at its end) or to the end of the top level. A Folder moves with its whole subtree before or after another Folder, into a Folder, or to the end of the top level. Moving a Folder next to or into itself or its own subfolder is refused, as is a move that would collide with an existing Folder.
 - A Folder named only by a Connection's group is listed too, after the explicit ones, with its parents. Each write records every such Folder explicitly.

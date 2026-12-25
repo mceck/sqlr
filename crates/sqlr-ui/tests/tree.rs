@@ -919,6 +919,35 @@ fn f2_renames_a_folder_inline() {
     assert!(h.state().state.renaming_folder.is_none());
 }
 
+/// The store can answer in the very next frame: the field comes back with what was typed.
+#[test]
+fn a_refused_folder_name_stays_in_its_field() {
+    let mut h = harness(StubSource::new());
+    h.get_by_label("prod").click();
+    h.run_steps(2);
+    h.key_press(egui::Key::F2);
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.step();
+    h.state_mut().state.folder_rename_failed("prod", "a/b");
+    h.run_steps(4);
+    let kept = Some(("prod".to_string(), "a/b".to_string()));
+    assert_eq!(h.state().state.renaming_folder, kept);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert_eq!(h.state().state.renaming_folder, None);
+
+    h.state_mut().state.start_new_folder_in(None);
+    h.run_steps(3);
+    h.event(egui::Event::Text("prod".into()));
+    h.step();
+    h.key_press(egui::Key::Enter);
+    h.step();
+    h.state_mut().state.folder_create_failed("prod");
+    h.run_steps(4);
+    assert_eq!(h.state().state.new_folder.as_deref(), Some("prod"));
+}
+
 #[test]
 fn connection_menu_duplicates_the_connection() {
     let mut h = harness(StubSource::new());
