@@ -63,7 +63,7 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [ ] C14 Import from every client, with a wrong file, with nothing to import, with duplicates
 - [ ] C15 Export in every format, with and without credentials
 - [x] C16 Profiles: edit, reset, add, delete one in use
-- [ ] C17 Vault: password asked, saved once it works, vault that cannot be read
+- [x] C17 Vault: password asked, saved once it works, vault that cannot be read
 
 ### Explorer and objects
 
