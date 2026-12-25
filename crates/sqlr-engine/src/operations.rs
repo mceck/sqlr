@@ -152,6 +152,31 @@ impl Operations {
         Some(*id)
     }
 
+    /// Shows the running operation of `q` as cancelling: it was stopped from its tab.
+    pub fn cancelling_query(&self, q: QueryId) {
+        self.running_query(q, |e| e.info.state = OperationState::Cancelling);
+    }
+
+    /// Ends the operation of `q`, whose connection the engine gave up: the command behind it
+    /// may wait for the network much longer.
+    pub fn abandoned_query(&self, q: QueryId) {
+        self.running_query(q, |e| {
+            e.info.state = OperationState::Cancelled;
+            e.info.cancelable = false;
+            e.finished = Some(Instant::now());
+        });
+    }
+
+    fn running_query(&self, q: QueryId, change: impl Fn(&mut Entry)) {
+        for entry in self.0.lock().entries.values_mut() {
+            if entry.finished.is_none()
+                && matches!(&entry.target, Target::Query(tracked) if *tracked == q)
+            {
+                change(entry);
+            }
+        }
+    }
+
     pub fn relabel(&self, id: OperationId, label: String) {
         if let Some(entry) = self.0.lock().entries.get_mut(&id) {
             entry.info.label = label;

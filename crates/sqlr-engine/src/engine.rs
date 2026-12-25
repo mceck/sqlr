@@ -2471,6 +2471,7 @@ impl Shared {
                 None => true,
             }
         };
+        self.operations.cancelling_query(q);
         if queued {
             // Behind a statement that may never end: waiting for its turn would keep the
             // result Running until then.
@@ -3154,6 +3155,7 @@ impl Shared {
         let mut notes = vec![RunMessage::new(MessageLevel::Warning, ABANDONED_NOTE)];
         notes.extend(self.on_error(&key, &io, &e));
         self.finish_with(q, QueryStatus::Cancelled, notes);
+        self.operations.abandoned_query(q);
         io.abandon(Abandoned { rerun });
     }
 

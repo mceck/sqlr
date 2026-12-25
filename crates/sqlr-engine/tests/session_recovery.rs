@@ -76,6 +76,15 @@ fn a_cancel_the_server_never_answers_frees_the_tab() {
     let stuck = start_hanging(&engine, &fake, &key);
 
     engine.cancel(stuck);
+    let operation = || {
+        engine
+            .operations()
+            .into_iter()
+            .find(|o| o.label == "select hang")
+            .expect("the operation of the statement")
+            .state
+    };
+    assert_eq!(operation(), sqlr_engine::OperationState::Cancelling);
     assert_eq!(settled(&engine, stuck), QueryStatus::Cancelled);
     assert!(
         messages(&engine, stuck)
@@ -83,6 +92,13 @@ fn a_cancel_the_server_never_answers_frees_the_tab() {
             .any(|m| m.contains("did not answer the cancel")),
         "{:?}",
         messages(&engine, stuck)
+    );
+    // The engine no longer waits for the server, and does not say it does.
+    assert!(
+        wait_until(Duration::from_secs(1), || operation()
+            == sqlr_engine::OperationState::Cancelled),
+        "{:?}",
+        operation()
     );
 
     // The next statement on the tab runs on a new connection.

@@ -115,7 +115,7 @@ flowchart LR
 
 Every Operation is registered in the engine's Operation registry when it starts, with its kind (Connect, Browse, Query, Fetch, Script or one of the Job kinds), a label that says what it works on (the first 80 characters of a statement, "Import orders.csv into orders", "Transfer orders to orders_copy"), its Connection, start time, progress (rows, bytes) and state. States are Running, Cancelling, Done (ok or not), Cancelled and Failed with a message. The Operations panel lists them with their Connection's name, running ones first, newest first; the short reads the app does by itself (the explorer's levels, an object's definition, a preview) leave the list once they succeed; see [Settings and workspace](settings-and-workspace.md) for the panel itself.
 
-Cancelling an Operation moves it to Cancelling and signals its target:
+Cancelling an Operation, from the panel or with Stop in the tab of its statement, moves it to Cancelling and signals its target:
 
 - a **connect** attempt is raced against its cancel signal and its timeout (`connection.connect_timeout_s`, 15 s by default, covering SSH setup plus the driver's connect and ping). Cancelling drops the attempt, which tears down any SSH tunnel or sidecar start it owned, and the Operation ends Cancelled instead of waiting for the timeout;
 - a **catalog or explorer read** stops at its next await point;
