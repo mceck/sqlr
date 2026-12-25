@@ -1922,7 +1922,7 @@ fn connection_menu(
 
     // Open.
     let new_tab = keymap.label(sqlr_core::ActionId::NewTab);
-    if menu::item(ui, icons::QUERY, "New editor tab", new_tab.as_deref()).clicked() {
+    if menu::item(ui, icons::QUERY, "New query tab", new_tab.as_deref()).clicked() {
         act(ui, TreeAction::NewEditorTab(id()));
     }
     if connected {

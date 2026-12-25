@@ -34,12 +34,12 @@ impl Widths {
     fn new(available: f32, comments: bool) -> Self {
         let mut narrowest = Self {
             name: 112.0,
-            kind: 140.0,
+            kind: 172.0,
             expr: 124.0,
             comment: comments.then_some(110.0),
         };
         // The first room goes to the type, until "character varying(255)" is whole.
-        narrowest.kind += (available - narrowest.row()).clamp(0.0, 50.0);
+        narrowest.kind += (available - narrowest.row()).clamp(0.0, 18.0);
         let text = narrowest.name
             + narrowest.kind
             + 2.0 * narrowest.expr

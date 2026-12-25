@@ -235,7 +235,7 @@ Ticked when fixed.
 - [x] A right-click on a column header opens the menu of the selected cell.
 - [x] "Revert selected cells" is enabled with nothing to revert.
 - [x] The value panel does not offer JSON for JSON kept in a text column.
-- [ ] Smaller: snippets search alignment, "No saved connections yet." above "New connection", form field widths, "New query tab" and "New editor tab", "Test connection" with required fields empty.
+- [x] Smaller: snippets search alignment, "No saved connections yet." above "New connection", form field widths, "New query tab" and "New editor tab", "Test connection" with required fields empty.
 - [x] A notice above the grid took the keyboard from it: ⌘Z did nothing after a failed Apply.
 - [x] Table editor: a new column was called "column1" and what was typed next was lost.
 - [x] Generate data fails on a table that already has rows: the key sequence starts again from 1. Values from another table could not be read on SQL Server and Oracle (`LIMIT`).

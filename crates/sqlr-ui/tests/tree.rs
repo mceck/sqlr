@@ -1615,7 +1615,7 @@ fn connection_context_menu_entries() {
     let mut h = harness(StubSource::new());
     open_folder(&mut h, "prod");
     for (entry, action) in [
-        ("New editor tab", TreeAction::NewEditorTab("prod".into())),
+        ("New query tab", TreeAction::NewEditorTab("prod".into())),
         ("Copy connection URL", TreeAction::CopyUrl("prod".into())),
     ] {
         h.state_mut().actions.clear();
@@ -1841,7 +1841,7 @@ fn menu_labels_align_with_and_without_icons() {
             .unwrap_or_else(|| panic!("{text} was not painted"))
     };
     let edit = label_x(&h, "Edit");
-    for other in ["Agent access", "Delete", "New editor tab"] {
+    for other in ["Agent access", "Delete", "New query tab"] {
         assert!(
             (label_x(&h, other) - edit).abs() < 0.5,
             "{other} is not aligned with Edit"

@@ -82,8 +82,8 @@ The tables show the default **sqlr** preset on macOS. On Windows and Linux use C
 
 | Navigation action | Shortcut |
 |---|---|
-| New editor tab | ⌘T |
-| New editor tab on current connection | ⌘N |
+| New query tab | ⌘T |
+| New query tab on the current connection | ⌘N |
 | Close tab | ⌘W |
 | Reopen closed tab | ⇧⌘T |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |

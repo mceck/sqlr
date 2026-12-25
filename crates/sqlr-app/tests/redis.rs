@@ -536,7 +536,7 @@ fn a_restored_browser_opens_on_the_console_it_was_asked_for() {
     let (mut h, _driver) = app(dir.path(), None);
     h.get_by_label("redis-conn").click_secondary();
     h.run_steps(3);
-    h.get_by_label("New editor tab").click();
+    h.get_by_label("New query tab").click();
     wait_for_label(&mut h, "Redis console");
     assert_eq!(h.state().tab_titles(), ["after", "redis-conn (db0)"]);
 }

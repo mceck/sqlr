@@ -325,7 +325,7 @@ fn explorer_copies_names_and_connection_urls() {
     wait_for_label(&mut h, "Copied orders");
     context_menu(&mut h, "fake-conn", "Copy connection URL");
     wait_for_label(&mut h, "fake-conn has no connection URL");
-    context_menu(&mut h, "fake-conn", "New editor tab");
+    context_menu(&mut h, "fake-conn", "New query tab");
     h.run_steps(5);
     assert!(!h.state().tab_titles().is_empty());
 }
@@ -3994,7 +3994,7 @@ fn connection_menu_opens_an_editor_tab() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = harness(&dir);
     let tabs = h.state().tab_titles().len();
-    context_menu(&mut h, "fake-conn", "New editor tab");
+    context_menu(&mut h, "fake-conn", "New query tab");
     assert_eq!(h.state().tab_titles().len(), tabs + 1);
     assert_eq!(h.state().tab_conns().last(), Some(&Some("c1".to_string())));
 }

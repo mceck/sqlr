@@ -770,7 +770,7 @@ impl PrefsWindow {
                 ui.add_space(Spacing::M);
                 theme::hint(
                     ui,
-                    "No saved connections yet. Add one from Data Sources to expose it to agents.",
+                    "No saved connections yet. Create one to expose it to agents.",
                 );
                 return;
             }
