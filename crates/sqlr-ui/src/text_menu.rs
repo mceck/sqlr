@@ -45,6 +45,13 @@ pub fn text_edit_secret(ui: &mut Ui, edit: TextEdit<'_>) -> Response {
     response
 }
 
+/// Gives the keyboard to the field showing `text` with all of it selected: typing replaces
+/// the proposed name.
+pub fn focus_and_select(response: &Response, text: &str) {
+    response.request_focus();
+    select_all(&response.ctx, response.id, text.chars().count());
+}
+
 /// Selects the whole text of the field `id`, so typing replaces it.
 pub(crate) fn select_all(ctx: &Context, id: Id, chars: usize) {
     let mut state = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();

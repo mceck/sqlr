@@ -997,6 +997,8 @@ pub struct Viewer<'a> {
     pub include_sql: bool,
     /// The keys of each leaf's active tab (their titles are underlined).
     pub active: HashSet<u64>,
+    /// The one of them the toolbar and the menus act on.
+    pub focused: Option<u64>,
     /// Each leaf's tab keys, left to right, so the tab context menu knows whether there
     /// are neighbours to close.
     pub leaves: &'a HashMap<egui_dock::NodePath, Vec<u64>>,
@@ -1136,16 +1138,18 @@ impl egui_dock::TabViewer for Viewer<'_> {
         if active {
             let rect = response.rect;
             self.title_rects.insert(tab.key, rect);
+            // With the work area split, only one of the tabs in front takes the commands.
+            let color = if self.focused == Some(tab.key) {
+                self.palette.accent
+            } else {
+                self.palette.text_disabled
+            };
             // Only over the part in sight: the strip scrolls.
             response
                 .ctx
                 .layer_painter(response.layer_id)
                 .with_clip_rect(response.interact_rect)
-                .hline(
-                    rect.x_range(),
-                    rect.bottom() - 1.0,
-                    Stroke::new(2.0, self.palette.accent),
-                );
+                .hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(2.0, color));
         }
     }
 

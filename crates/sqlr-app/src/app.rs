@@ -1239,6 +1239,7 @@ impl SqlrApp {
             self.welcome_ui(ui);
             return;
         }
+        let focused = self.active_key();
         let active = self
             .dock
             .iter_leaves()
@@ -1283,6 +1284,7 @@ impl SqlrApp {
             show_value_panel: self.show_value_panel,
             include_sql: self.settings.include_sql_in_diagnostics,
             active,
+            focused,
             leaves: &leaves,
             palette: theme::palette(ui.ctx()),
             icon_font: theme::fonts::icons(ui.ctx(), icons::SIZE),

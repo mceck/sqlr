@@ -106,7 +106,8 @@ pub use snippets::{
 };
 pub use text::{first_line, sentence};
 pub use text_menu::{
-    TextMenuMode, text_edit, text_edit_menu, text_edit_read_only, text_edit_secret,
+    TextMenuMode, focus_and_select, text_edit, text_edit_menu, text_edit_read_only,
+    text_edit_secret,
 };
 pub use tree::{
     Children, ConnBadge, NodeMenu, SchemaSource, TreeAction, TreeConn, TreeDrop, TreeState,

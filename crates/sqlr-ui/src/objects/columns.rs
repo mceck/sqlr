@@ -4,7 +4,7 @@
 use egui::{ComboBox, RichText, TextEdit};
 use sqlr_core::{ColumnDef, ConstraintDef, Identity, LoadedAs, ObjectEditing, SqlSyntax, TableDef};
 
-use super::{caption, expr_field, focus_and_select, known_type, optional_text};
+use super::{caption, expr_field, known_type, optional_text};
 use crate::theme::{self, Spacing, icons};
 
 /// Row height of the column table.
@@ -455,7 +455,7 @@ fn column_row(
         named(&response, format!("Name of column {}", i + 1));
         if ui.data(|d| d.get_temp::<usize>(name_focus_id())) == Some(i) {
             ui.data_mut(|d| d.remove::<usize>(name_focus_id()));
-            focus_and_select(ui, &response, &c.name);
+            crate::focus_and_select(&response, &c.name);
         }
         if response.gained_focus() {
             *selected = Some(i);

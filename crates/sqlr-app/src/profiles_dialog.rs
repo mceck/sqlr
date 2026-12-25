@@ -347,19 +347,7 @@ impl SqlrApp {
                                             .desired_width(f32::INFINITY),
                                     );
                                     if std::mem::take(&mut dialog.focus_name) {
-                                        field.request_focus();
-                                        let mut state = egui::text_edit::TextEditState::load(
-                                            ui.ctx(),
-                                            field.id,
-                                        )
-                                        .unwrap_or_default();
-                                        state.cursor.set_char_range(Some(
-                                            egui::text::CCursorRange::two(
-                                                egui::text::CCursor::new(0),
-                                                egui::text::CCursor::new(d.name.chars().count()),
-                                            ),
-                                        ));
-                                        state.store(ui.ctx(), field.id);
+                                        sqlr_ui::focus_and_select(&field, &d.name);
                                     }
                                 });
                                 setting_row(ui, "Color", |ui| color_row(ui, &mut d.color));

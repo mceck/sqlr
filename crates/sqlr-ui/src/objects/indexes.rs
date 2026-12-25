@@ -4,8 +4,8 @@ use egui::TextEdit;
 use sqlr_core::{EditingForms, IndexColumn, IndexDef, SqlSyntax, TableRef};
 
 use super::{
-    ObjectEditorContext, caption, captioned, check_field, choice, expr_field, focus_and_select,
-    focus_new_part, form_grid, master_detail, part_name, sql_view, take_new_part_focus, text_field,
+    ObjectEditorContext, caption, captioned, check_field, choice, expr_field, focus_new_part,
+    form_grid, master_detail, part_name, sql_view, take_new_part_focus, text_field,
 };
 use crate::picker::{Picked, PickerText, name_picker};
 use crate::theme::{self, Spacing, icons};
@@ -156,7 +156,7 @@ pub(super) fn index_form(
                     .font(theme::monospace(ui.ctx())),
             );
             if k == last && ui.data_mut(|d| d.remove_temp::<bool>(added)).is_some() {
-                focus_and_select(ui, &response, &part.expr);
+                crate::focus_and_select(&response, &part.expr);
             }
             if response.changed() {
                 part.expression = !columns.contains(&part.expr)

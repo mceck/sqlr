@@ -220,7 +220,7 @@ impl SqlrApp {
                     )
                     .labelled_by(label.id);
                     if !std::mem::replace(&mut rename.focused, true) {
-                        field.request_focus();
+                        sqlr_ui::focus_and_select(&field, &rename.name);
                     }
                 });
                 d.footer(|f| {
@@ -329,8 +329,7 @@ mod tests {
             .with_size((900.0, 600.0))
             .build_ui_state(|ui, app: &mut SqlrApp| app.ui(ui), app);
         h.run_steps(3);
-        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-        h.run_steps(1);
+        // The old name is selected: typing replaces it.
         h.event(egui::Event::Text("Totals".into()));
         h.run_steps(2);
         h.key_press(egui::Key::Enter);

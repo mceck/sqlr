@@ -181,7 +181,8 @@ impl Toasts {
                                     ui.set_width(ui.available_width());
                                     ui.horizontal_top(|ui| {
                                         let text = ui.available_width() - 20.0 - Spacing::S;
-                                        ui.scope(|ui| {
+                                        // The link goes under the text, however long that is.
+                                        ui.vertical(|ui| {
                                             ui.set_width(text);
                                             let label = ui.add(
                                                 egui::Label::new(

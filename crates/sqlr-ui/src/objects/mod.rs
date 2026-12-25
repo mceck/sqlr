@@ -928,20 +928,8 @@ pub(crate) fn focus_new_part(ui: &egui::Ui) {
 pub(crate) fn take_new_part_focus(ui: &egui::Ui, response: &egui::Response, text: &str) {
     let id = egui::Id::new("object_new_part");
     if ui.data_mut(|d| d.remove_temp::<bool>(id)).is_some() {
-        focus_and_select(ui, response, text);
+        crate::focus_and_select(response, text);
     }
-}
-
-/// Focuses the field showing `text` with all of it selected.
-pub(crate) fn focus_and_select(ui: &egui::Ui, response: &egui::Response, text: &str) {
-    use egui::text::{CCursor, CCursorRange};
-    response.request_focus();
-    let mut state = egui::text_edit::TextEditState::load(ui.ctx(), response.id).unwrap_or_default();
-    state.cursor.set_char_range(Some(CCursorRange::two(
-        CCursor::new(0),
-        CCursor::new(text.chars().count()),
-    )));
-    state.store(ui.ctx(), response.id);
 }
 
 /// A page that may be taller than the window.
