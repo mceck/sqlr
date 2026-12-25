@@ -32,6 +32,14 @@ fn bytes_text(bytes: Option<i64>) -> String {
     bytes.map(human_bytes).unwrap_or_default()
 }
 
+/// A driver's own detail as it is shown: one whose name ends in "(bytes)" is a size.
+fn detail((key, value): &(String, String)) -> (&str, String) {
+    match (key.strip_suffix(" (bytes)"), value.parse()) {
+        (Some(key), Ok(bytes)) => (key, human_bytes(bytes)),
+        _ => (key, value.clone()),
+    }
+}
+
 /// A sortable column of the statistics table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StatsColumn {
@@ -187,8 +195,12 @@ pub fn table_stats_view(ui: &mut egui::Ui, state: &mut StatsState, stats: &[Tabl
                     number(ui, StatsColumn::Data, bytes_text(s.table_bytes));
                     number(ui, StatsColumn::Indexes, bytes_text(s.index_bytes));
                     ui.add_space(Spacing::M);
-                    let details: Vec<String> =
-                        s.extra.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+                    let details: Vec<String> = s
+                        .extra
+                        .iter()
+                        .map(detail)
+                        .map(|(k, v)| format!("{k}: {v}"))
+                        .collect();
                     let muted = theme::palette(ui.ctx()).text_muted;
                     ui.label(RichText::new(details.join(" · ")).color(muted));
                 });
@@ -287,8 +299,9 @@ pub fn table_stats_detail(ui: &mut egui::Ui, stats: &TableStats) {
             line(ui, "Total size", bytes_text(stats.total_bytes));
             line(ui, "Data", bytes_text(stats.table_bytes));
             line(ui, "Indexes", bytes_text(stats.index_bytes));
-            for (k, v) in &stats.extra {
-                line(ui, k, v.clone());
+            for extra in &stats.extra {
+                let (key, value) = detail(extra);
+                line(ui, key, value);
             }
         });
 }

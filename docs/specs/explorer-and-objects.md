@@ -257,7 +257,7 @@ Every read is an engine Job on the explorer session; every action that changes s
 - The **privilege grid** has one row per (grantee, object) pair and one column per privilege the Driver lists for the rows' kinds. For a role, rows are the database (PostgreSQL) and the chosen schema itself, the schema's relations from the Catalog, then other objects the role holds privileges on. Every schema of the connection can be chosen, loaded in the explorer or not. Cells are tri-state (none, granted, grantable) and cycle on click. MySQL global privileges (`ON *.*`) are not listed, and the grid says so.
 - Privileges per kind (PostgreSQL): tables and views the table privileges; materialized views `SELECT`; sequences `USAGE`, `SELECT`, `UPDATE`; functions and procedures `EXECUTE`; schemas `USAGE`, `CREATE`; databases `CONNECT`, `CREATE`, `TEMPORARY`. MySQL: database and table privileges, and `EXECUTE`, `ALTER ROUTINE` on routines.
 - Form and grid changes form one pending set, previewed as the Dialect's statements (passwords masked) and applied together. Grants and revokes are grouped by object, grantee and grant option. A revoke is a Destructive statement, so profiles that confirm destructive statements ask. Selecting another role, reloading, or closing the tab with pending edits asks first.
-- **Drop role** always asks ("Drop role <name>?"), and asks a second time when it is the user the Connection logged in as ("You are connected as <name>. Drop it anyway?").
+- **Drop role** always asks ("Drop role <name>?"), and asks a second time when it is the user the Connection logged in as ("You are connected as <name>. Drop it anyway?"). Why the server refused an apply or a drop is written over the form until the next change.
 
 **Sessions and locks.**
 
@@ -270,7 +270,7 @@ Every read is an engine Job on the explorer session; every action that changes s
 
 - **Properties** grouped by category (collapsible), with name, value, unit, source and description, and a search over names, values and descriptions that shows every match.
 - **Database sizes.**
-- **Table statistics** of one schema or every schema: row estimate, total, table and index bytes, and extras (last vacuum or analyze, scans, fragmentation), sortable by any column, sizes in human units. A long statistics read (SQLite's exact `count(*)`) can be stopped; closing the tab stops it.
+- **Table statistics** of one schema or every schema: row estimate, total, table and index bytes, and extras (last vacuum or analyze, scans, free space, fragmentation), sortable by any column, sizes in human units. A long statistics read (SQLite's exact `count(*)`) can be stopped; closing the tab stops it.
 
 Long lists in every panel are virtualized.
 

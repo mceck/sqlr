@@ -74,6 +74,8 @@ pub struct UsersTab {
     pub apply: Option<JobId>,
     /// `(text, is_error)`.
     message: Option<(String, bool)>,
+    /// The edits there were when an error came; it goes with the next one.
+    message_edits: Option<(usize, Option<RoleDef>)>,
     preview: bool,
     /// Bumps whenever `loaded` changes.
     loaded_generation: u64,
@@ -107,6 +109,7 @@ impl UsersTab {
             schema: None,
             apply: None,
             message: None,
+            message_edits: None,
             preview: false,
             loaded_generation: 0,
             rows: None,
@@ -207,6 +210,28 @@ impl UsersTab {
             .map_or_else(|| NEW_ROLE.to_string(), |b| b.grantee())
     }
 
+    /// Forgets a message about something else than what is pending now: what was applied once
+    /// there is something new to apply, and what was refused once the edits are others.
+    fn settle_message(&mut self) {
+        let Some((_, error)) = &self.message else {
+            self.message_edits = None;
+            return;
+        };
+        if !error {
+            if self.pending() > 0 {
+                self.message = None;
+            }
+            return;
+        }
+        let edits = (
+            self.pending(),
+            self.editor.as_ref().map(|e| e.after.clone()),
+        );
+        if *self.message_edits.get_or_insert_with(|| edits.clone()) != edits {
+            self.message = None;
+        }
+    }
+
     fn poll(&mut self, engine: &Engine) {
         if let Some(outcome) = take(engine, &mut self.roles_job) {
             match outcome {
@@ -305,6 +330,7 @@ impl UsersTab {
     /// Starts applying `statements` (after the confirmations).
     pub fn start_apply(&mut self, engine: &Engine, statements: Vec<String>, options: ApplyOptions) {
         self.message = None;
+        self.message_edits = None;
         self.apply = Some(engine.apply_ddl(&SessionKey::meta(&self.conn), statements, options));
     }
 
@@ -429,6 +455,7 @@ impl UsersTab {
         key: u64,
     ) -> Option<AdminCommand> {
         self.poll(engine);
+        self.settle_message();
         let mut command = None;
         if self.schema.is_none() {
             self.schema = self.schemas(engine, dialect).into_iter().next();

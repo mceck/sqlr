@@ -7,7 +7,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{By, NodeT, Queryable};
 use sqlr_core::{
     AdminSupport, Grant, LockInfo, ObjectKind, ObjectRef, PASSWORD_MASK, RoleDef, RoleField,
-    SessionInfo,
+    SessionInfo, TableRef,
 };
 use sqlr_ui::{
     PrivilegeCell, PrivilegeGridState, PrivilegeRow, RoleEditorState, SessionsAction,
@@ -463,6 +463,31 @@ fn byte_sizes_are_human_readable() {
     assert_eq!(human_bytes(8192), "8.0 KB");
     assert_eq!(human_bytes(20 * 1024 * 1024), "20 MB");
     assert_eq!(human_bytes(3 * 1024 * 1024 * 1024), "3.0 GB");
+}
+
+/// What a driver counts in bytes is shown like the other sizes.
+#[test]
+fn the_details_of_a_table_show_their_bytes_as_sizes() {
+    let stats = sqlr_core::TableStats {
+        table: TableRef {
+            database: None,
+            schema: Some("s".into()),
+            name: "t".into(),
+        },
+        rows_estimate: Some(1),
+        total_bytes: None,
+        table_bytes: None,
+        index_bytes: None,
+        extra: vec![
+            ("Free space (bytes)".into(), "4194304".into()),
+            ("Engine".into(), "InnoDB".into()),
+        ],
+    };
+    let mut h = Harness::builder().build_ui(|ui| sqlr_ui::table_stats_detail(ui, &stats));
+    h.run_steps(2);
+    h.get_by_label("Free space");
+    h.get_by_label("4.0 MB");
+    h.get_by_label("InnoDB");
 }
 
 /// A panel with nothing to list says why, and counts what it lists.

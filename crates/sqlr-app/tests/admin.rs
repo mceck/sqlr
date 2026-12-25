@@ -149,13 +149,15 @@ fn harness(
     Arc<FakeDriver>,
     tempfile::TempDir,
 ) {
-    harness_with(admin, false)
+    harness_with(admin, false, None)
 }
 
-/// A harness whose connection uses a read-only profile when `read_only`.
+/// A harness whose connection uses a read-only profile when `read_only`, and whose server
+/// refuses the statements that hold `refused`.
 fn harness_with(
     admin: FakeAdmin,
     read_only: bool,
+    refused: Option<&str>,
 ) -> (
     Harness<'static, SqlrApp>,
     Arc<FakeDriver>,
@@ -194,6 +196,7 @@ fn harness_with(
         tables_folder: Some(tables.path.clone()),
         tree: vec![s, tables, orders_node],
         default_schemas: vec!["s".into()],
+        fail_matching: refused.map(String::from),
         catalog: vec![SchemaCatalog {
             routines: Vec::new(),
             schema: "s".into(),
@@ -431,6 +434,30 @@ fn revoking_and_dropping_ask_first() {
     });
 }
 
+/// Why the last change was refused says nothing about the next one.
+#[test]
+fn the_reason_of_a_refused_drop_goes_with_the_next_change() {
+    let (mut h, _driver, _dir) = harness_with(full_admin(), false, Some("DROP ROLE"));
+    open_users(&mut h);
+    h.get_by_label("reader").click();
+    wait_for_label(&mut h, "Login");
+    h.run_steps(5);
+    h.get_by_label("Drop role…").click();
+    wait_for_label(&mut h, "Drop role reader?");
+    click_in_modal(&mut h, "Drop role");
+    let refused = |h: &Harness<'static, SqlrApp>| {
+        h.query_by_label_contains("error near \"DROP ROLE\"")
+            .is_some()
+    };
+    step_until(&mut h, "the refusal", refused);
+    h.run_steps(5);
+    assert!(refused(&h), "it stays until something changes");
+    h.get_by_label("Login").click();
+    h.run_steps(3);
+    wait_for_label(&mut h, "1 pending change");
+    assert!(!refused(&h));
+}
+
 /// Selects `reader` and gives it a pending edit (its Login flag).
 fn edit_reader(h: &mut Harness<'static, SqlrApp>) {
     h.get_by_label("reader").click();
@@ -513,7 +540,7 @@ fn object_permission_edits_are_pending_changes() {
 
 #[test]
 fn read_only_sessions_disable_administration_actions() {
-    let (mut h, driver, _dir) = harness_with(full_admin(), true);
+    let (mut h, driver, _dir) = harness_with(full_admin(), true, None);
     // The profiles are read in the background: let them arrive before connecting.
     for _ in 0..20 {
         h.step();
