@@ -1,6 +1,7 @@
 //! Short-lived notices stacked at the bottom right of the window, or at its top over a dialog.
 
 use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 
 use egui::{Align2, CornerRadius, Id, Margin, Order, Rect, RichText, Sense, vec2};
 
@@ -35,6 +36,8 @@ struct Toast {
     born: Option<f64>,
     /// It stays until it is dismissed.
     kept: bool,
+    /// The file it is about: its folder is one click away.
+    file: Option<PathBuf>,
     id: u64,
 }
 
@@ -44,7 +47,13 @@ impl Toast {
         if self.kept {
             return f64::INFINITY;
         }
-        self.kind.life() - (now - self.born.unwrap_or(now))
+        // Something to click needs the time to reach it.
+        let life = if self.file.is_some() {
+            ToastKind::Error.life()
+        } else {
+            self.kind.life()
+        };
+        life - (now - self.born.unwrap_or(now))
     }
 }
 
@@ -53,22 +62,33 @@ impl Toast {
 pub struct Toasts {
     items: VecDeque<Toast>,
     next_id: u64,
+    show_in_folder: Option<PathBuf>,
 }
 
 impl Toasts {
     /// Adds a toast. A notice or an error already there starts its time again instead of
     /// standing twice; each success is an event of its own.
     pub fn push(&mut self, kind: ToastKind, text: impl Into<String>) {
-        self.add(kind, text.into(), false);
+        self.add(kind, text.into(), false, None);
     }
 
     /// Adds a toast that stays until it is dismissed: for what happens while the person is
     /// away.
     pub fn push_kept(&mut self, kind: ToastKind, text: impl Into<String>) {
-        self.add(kind, text.into(), true);
+        self.add(kind, text.into(), true, None);
     }
 
-    fn add(&mut self, kind: ToastKind, text: String, kept: bool) {
+    /// Adds the success of a written `file`, with a link that shows it in its folder.
+    pub fn push_file(&mut self, text: impl Into<String>, file: &Path) {
+        self.add(ToastKind::Success, text.into(), false, Some(file.into()));
+    }
+
+    /// The file whose "Show in folder" was clicked, once.
+    pub fn take_show_in_folder(&mut self) -> Option<PathBuf> {
+        self.show_in_folder.take()
+    }
+
+    fn add(&mut self, kind: ToastKind, text: String, kept: bool, file: Option<PathBuf>) {
         if kind != ToastKind::Success
             && let Some(same) = self
                 .items
@@ -85,6 +105,7 @@ impl Toasts {
             text,
             born: None,
             kept,
+            file,
             id: self.next_id,
         });
     }
@@ -162,12 +183,18 @@ impl Toasts {
                                         let text = ui.available_width() - 20.0 - Spacing::S;
                                         ui.scope(|ui| {
                                             ui.set_width(text);
-                                            ui.add(
+                                            let label = ui.add(
                                                 egui::Label::new(
                                                     RichText::new(&t.text).color(p.text),
                                                 )
                                                 .wrap(),
                                             );
+                                            if let Some(file) = &t.file {
+                                                label.on_hover_text(file.display().to_string());
+                                                if ui.link("Show in folder").clicked() {
+                                                    self.show_in_folder = Some(file.clone());
+                                                }
+                                            }
                                         });
                                         if icons::row_button(ui, icons::CLOSE, "Dismiss").clicked()
                                         {
@@ -196,9 +223,9 @@ impl Toasts {
                     let hovered = ui
                         .interact(rect, Id::new(("sqlr_toast", t.id)), Sense::hover())
                         .contains_pointer();
-                    if hovered && t.kind == ToastKind::Error {
+                    if hovered && (t.kind == ToastKind::Error || t.file.is_some()) {
                         // Keep at least a second before the fade starts.
-                        t.born = Some(born.max(now - (t.kind.life() - FADE - 1.0)));
+                        t.born = Some(born.max(now - (ToastKind::Error.life() - FADE - 1.0)));
                     }
                 }
             });

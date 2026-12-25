@@ -872,6 +872,8 @@ pub(crate) fn line_col(editor: &EditorState, at: usize) -> (usize, usize) {
 pub enum TabCommand {
     /// A toast.
     Notify(sqlr_ui::ToastKind, String),
+    /// A toast about a file just written: what it holds, and where it is.
+    Exported(String, std::path::PathBuf),
     /// Opens a table's data (a double-click in the ER diagram).
     OpenTable {
         conn: String,
@@ -1192,6 +1194,10 @@ impl egui_dock::TabViewer for Viewer<'_> {
             match er.show_ui(ui, self.engine, self.file_answer) {
                 Some(ErEvent::Notice(kind, text)) => {
                     self.commands.push(TabCommand::Notify(kind, text));
+                }
+                Some(ErEvent::Exported(path)) => {
+                    self.commands
+                        .push(TabCommand::Exported("the diagram".into(), path));
                 }
                 Some(ErEvent::OpenTable(table)) => {
                     let (database, schema) = er.schema();

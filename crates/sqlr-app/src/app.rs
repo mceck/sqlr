@@ -721,6 +721,14 @@ impl SqlrApp {
         self.diagnostics_ui(ui.ctx());
         self.update_ui(ui.ctx());
         self.toasts.show(ui.ctx());
+        if let Some(folder) = self
+            .toasts
+            .take_show_in_folder()
+            .as_deref()
+            .and_then(Path::parent)
+        {
+            self.open_folder(folder);
+        }
         self.esc_stop(ui.ctx(), esc_stop);
         self.work_focus.end(ui.ctx());
     }
@@ -1341,6 +1349,7 @@ impl SqlrApp {
                 TabCommand::Reconnect(conn) => self.request_reconnect(&conn),
                 TabCommand::EditConnection(conn) => self.open_edit_connection(&conn),
                 TabCommand::Notify(kind, text) => self.notify_as(kind, text),
+                TabCommand::Exported(what, path) => self.notify_exported(&what, &path),
                 TabCommand::OpenTable {
                     conn,
                     database,

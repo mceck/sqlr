@@ -97,6 +97,8 @@ pub(crate) struct ErDialog {
 pub(crate) enum ErEvent {
     /// The export ended.
     Notice(ToastKind, String),
+    /// The diagram was written to this file.
+    Exported(std::path::PathBuf),
     /// A table was double-clicked.
     OpenTable(sqlr_core::TableRef),
     /// Retry of a diagram that did not load.
@@ -288,10 +290,7 @@ impl ErDialog {
             engine.forget_job(id);
             self.export_job = None;
             event = match outcome {
-                JobOutcome::Exported { path, .. } => Some(ErEvent::Notice(
-                    ToastKind::Success,
-                    format!("Diagram exported to {}", path.display()),
-                )),
+                JobOutcome::Exported { path, .. } => Some(ErEvent::Exported(path)),
                 JobOutcome::Failed(e) => Some(ErEvent::Notice(
                     ToastKind::Error,
                     format!("Could not export the diagram: {}", e.message),
@@ -534,10 +533,10 @@ mod tests {
             });
             out.textures_delta.clear();
         }
-        let Some(ErEvent::Notice(ToastKind::Success, text)) = said else {
+        let Some(ErEvent::Exported(written)) = said else {
             panic!("no notice of the export");
         };
-        assert!(text.contains("diagram.svg"), "{text}");
+        assert_eq!(written, path);
         assert!(path.exists());
     }
 

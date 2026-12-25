@@ -1740,14 +1740,10 @@ impl SqlrApp {
         for (id, outcome, what) in finished {
             self.engine.forget_job(id);
             let (kind, text) = match (outcome, what) {
-                (JobOutcome::Exported { rows, path }, None) => (
-                    ToastKind::Success,
-                    format!(
-                        "Exported {} to {}",
-                        sqlr_core::counted(rows, "row"),
-                        path.display()
-                    ),
-                ),
+                (JobOutcome::Exported { rows, path }, None) => {
+                    self.notify_exported(&sqlr_core::counted(rows, "row"), &path);
+                    continue;
+                }
                 (JobOutcome::GridCopied(data), Some(_)) => {
                     let rows = data.rows.len();
                     sqlr_ui::set_grid_clipboard(ctx, data);

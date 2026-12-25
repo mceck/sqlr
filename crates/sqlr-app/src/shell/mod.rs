@@ -23,6 +23,15 @@ impl SqlrApp {
         self.toasts.push(kind, text);
     }
 
+    /// Says that `what` was written to `path`, with a link to its folder.
+    pub(crate) fn notify_exported(&mut self, what: &str, path: &std::path::Path) {
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        self.toasts.push_file(
+            format!("Exported {what} to {}", name.to_string_lossy()),
+            path,
+        );
+    }
+
     /// Follows the UI scale setting; egui's own zoom keys keep working until it changes.
     pub(crate) fn apply_ui_scale(&mut self, ctx: &egui::Context) {
         let scale = self.settings.ui_scale;

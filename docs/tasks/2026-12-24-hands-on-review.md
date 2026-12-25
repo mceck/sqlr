@@ -30,10 +30,10 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 ### Workspace
 
 - [x] W1 Welcome: first start, with recent connections (one, many, a long name), without sidecar drivers, narrow
-- [ ] W2 Toolbar: connection chip (none, selected, connecting, connected, failed), buttons enabled and disabled with their tooltips, narrow window
+- [x] W2 Toolbar: connection chip (none, selected, connecting, connected, failed), buttons enabled and disabled with their tooltips, narrow window
 - [x] W3 Breadcrumb: connection, database, schema, object; copying; a tab without a connection
-- [ ] W4 Status bar: each connection state, rows and time, selection of one and many cells, sum, stopped early, transaction, running export with Cancel
-- [ ] W5 Toasts: success, error, long text, several at once, an action in them, closing
+- [x] W4 Status bar: each connection state, rows and time, selection of one and many cells, sum, stopped early, transaction, running export with Cancel
+- [x] W5 Toasts: success, error, long text, several at once, an action in them, closing
 - [ ] W6 Tabs: open, close, reorder, split, close others, reopen, more tabs than fit, rename, dirty marks
 - [ ] W7 Closing with pending work: edits, open transaction, running query, running job, several at once
 - [ ] W8 Session restore: every kind of tab, split layout, a tab whose connection was deleted

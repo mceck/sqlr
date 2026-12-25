@@ -2650,7 +2650,14 @@ fn export_dialog_writes_file() {
     h.get_by_label("Export").click();
     h.run_steps(2);
     step_until(&mut h, "the export", |_| path.exists());
-    wait_for_label(&mut h, &format!("Exported 1200 rows to {}", path.display()));
+    wait_for_label(&mut h, "Exported 1200 rows to orders.csv");
+    let opened = Arc::new(parking_lot::Mutex::new(None));
+    let seen = opened.clone();
+    h.state_mut()
+        .set_folder_opener(move |folder| *seen.lock() = Some(folder.to_path_buf()));
+    h.get_by_label("Show in folder").click();
+    h.run_steps(3);
+    assert_eq!(opened.lock().as_deref(), path.parent());
     let text = std::fs::read_to_string(&path).unwrap();
     assert_eq!(text.lines().count(), 1201);
     assert_eq!(text.lines().next(), Some("n"));
