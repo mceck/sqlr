@@ -694,6 +694,61 @@ impl SqlrApp {
         self.quit_or_end(ctx);
     }
 
+    /// What cannot wait for a window that is not drawn, minimized or covered: eframe then runs
+    /// the logic alone, and neither the menu bar's commands nor a close reach the interface.
+    pub(crate) fn hidden_window_tick(&mut self, ctx: &egui::Context) {
+        #[cfg(target_os = "macos")]
+        if self.native_menu.is_some() {
+            let asks = self.quit_would_ask();
+            crate::native_menu::set_quit_asks(asks);
+        }
+        if ctx.input(|i| i.raw.viewport().visible()) != Some(false) {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &self.native_menu {
+            if menu.take_quit() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                ctx.request_repaint();
+            }
+            // The others open something: they run once the window is back.
+            if menu.has_commands() {
+                self.show_window(ctx);
+            }
+        }
+        if ctx.input(|i| i.raw.viewport().close_requested()) {
+            if self.quit_would_ask() && !self.quit_confirmed {
+                self.show_window(ctx);
+            }
+            self.guard_quit(ctx);
+        }
+    }
+
+    /// Brings a minimized or hidden window back in front.
+    fn show_window(&self, ctx: &egui::Context) {
+        #[cfg(target_os = "macos")]
+        if self.native_menu.is_some() {
+            crate::native_menu::bring_to_front();
+            ctx.request_repaint();
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
+    /// Whether a quit now would stop or lose something, so that it has to ask. An open
+    /// transaction without writes counts, although it then ends without a question.
+    pub(crate) fn quit_would_ask(&mut self) -> bool {
+        self.terminal.busy() > 0
+            || self
+                .dock
+                .iter_all_tabs_mut()
+                .any(|(_, t)| t.unapplied() > 0)
+            || !self.running_jobs().is_empty()
+            || !self.running_query_tabs().is_empty()
+            || !self.engine.open_transactions().is_empty()
+    }
+
     /// The rest of a quit once nothing unapplied is left to ask about.
     fn quit_or_end(&mut self, ctx: &egui::Context) {
         let open: Vec<SessionKey> = self
@@ -1077,6 +1132,54 @@ mod tests {
         h.run_steps(5);
         h.get_by_label("Dump of shop: Done");
         assert!(h.state().dump_dialog.is_none());
+    }
+
+    /// eframe draws nothing while the window is minimized, and only ticks the logic: a close
+    /// then (the taskbar's, the menu's Quit) still asks, in a window that can be seen.
+    #[test]
+    fn closing_a_minimized_window_asks_too() {
+        let (mut app, _dir) = app_with_fake(FakeDriver::new(FakeScript {
+            affected: Some(0),
+            block_on_execute: true,
+            ..FakeScript::default()
+        }));
+        let ctx = egui::Context::default();
+        let close = |app: &mut SqlrApp| {
+            let mut input = egui::RawInput::default();
+            let window = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+            window.minimized = Some(true);
+            window.events.push(egui::ViewportEvent::Close);
+            ctx.run_logic(&input, |ctx| app.logic(ctx))
+                .viewport_commands
+                .remove(&egui::ViewportId::ROOT)
+                .unwrap_or_default()
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        assert!(!app.quit_would_ask());
+        assert_eq!(close(&mut app), [], "nothing to ask: it closes");
+        app.connect("c1");
+        wait("connect", || app.is_live("c1"));
+        let job = app.engine.apply_ddl(
+            &SessionKey::meta("c1"),
+            vec!["create table t (id int)".into()],
+            Default::default(),
+        );
+        app.dump_dialog = Some(crate::database_tools::DumpDialog::with_job(
+            "c1", "shop", job,
+        ));
+        assert!(app.quit_would_ask());
+        let sent = close(&mut app);
+        assert!(
+            sent.contains(&egui::ViewportCommand::CancelClose),
+            "{sent:?}"
+        );
+        assert!(
+            sent.contains(&egui::ViewportCommand::Minimized(false)),
+            "{sent:?}"
+        );
+        assert!(app.objects.discard.is_some(), "the question waits there");
+        app.engine.cancel_job(job);
     }
 
     /// Not every driver has a folder between a schema and its tables.

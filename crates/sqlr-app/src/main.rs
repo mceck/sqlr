@@ -20,9 +20,10 @@ impl eframe::App for Shell {
         self.app.logic(ctx);
     }
 
-    /// Also reached when the window closes without being drawn.
+    /// Also reached when the window closes without being drawn, and the last thing that runs
+    /// when macOS ends the app (the Dock's Quit, a logout).
     fn on_exit(&mut self) {
-        self.app.finish_open_tabs();
+        self.app.shut_down();
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
@@ -275,6 +276,7 @@ mod tests {
         let engine = Engine::new(drivers, Arc::new(|| {}));
         engine.set_secret_store(secrets.clone());
         let ctx = egui::Context::default();
+        let diagnostics = Arc::new(Diagnostics::open(Some(dir.path())));
         let app = SqlrApp::new(
             AppDeps {
                 check_updates: false,
@@ -290,7 +292,7 @@ mod tests {
                 startup_notice: None,
                 storage_warning: None,
                 mcp_token_store: Some(Arc::new(MemoryMcpTokenStore::with_token("hidden-test"))),
-                diagnostics: None,
+                diagnostics: Some(diagnostics),
                 diagnostics_warning: None,
             },
             &ctx,
@@ -373,5 +375,18 @@ mod tests {
         tick(&mut shell, &mut frame);
         assert!(shell.app.mcp_stopped_for_tests());
         assert!(!dir.path().join("mcp.json").exists());
+
+        // A quit from the Dock ends the process in `on_exit`: nothing is dropped after it.
+        shell.app.set_mcp_enabled_for_tests(true);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !shell.app.mcp_running_for_tests() {
+            tick(&mut shell, &mut frame);
+            assert!(Instant::now() < deadline, "MCP did not start again");
+        }
+        let marker = dir.path().join("diagnostics/session.json");
+        assert!(dir.path().join("mcp.json").exists() && marker.exists());
+        shell.on_exit();
+        assert!(!dir.path().join("mcp.json").exists(), "agents see it end");
+        assert!(!marker.exists(), "the next start finds a clean exit");
     }
 }

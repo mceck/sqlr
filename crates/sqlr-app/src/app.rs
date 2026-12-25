@@ -563,6 +563,7 @@ impl SqlrApp {
         self.poll_updates(ctx);
         self.poll_update_state_save(ctx);
         self.open_tabs_tick(ctx);
+        self.hidden_window_tick(ctx);
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
@@ -980,7 +981,10 @@ impl SqlrApp {
             self.terminal.is_open(),
             self.settings.soft_wrap,
         ) {
-            Ok(menu) => self.native_menu = Some(menu),
+            Ok(menu) => {
+                menu.ask_before_terminating(ctx);
+                self.native_menu = Some(menu);
+            }
             Err(error) => {
                 tracing::warn!(%error, "native menu unavailable; keeping the in-window menus");
             }
@@ -1009,6 +1013,7 @@ impl SqlrApp {
         let now = self.availability();
         if let Some(menu) = &self.native_menu {
             menu.sync_enabled(&now);
+            menu.sync_full_screen(ctx.input(|i| i.viewport().fullscreen) == Some(true));
             menu.sync_keymap(&self.keymap.keymap);
             menu.sync(
                 self.show_explorer,
@@ -1409,6 +1414,9 @@ impl SqlrApp {
     pub(crate) fn tree_action(&mut self, ctx: &egui::Context, action: TreeAction) {
         match action {
             TreeAction::Retry(id) => self.retry_connection(&id),
+            TreeAction::NothingToRename => {
+                self.notify("The selected item cannot be renamed here");
+            }
             TreeAction::SearchTables(text) => {
                 self.open_palette(sqlr_ui::PaletteMode::Objects);
                 self.palette
@@ -1985,14 +1993,19 @@ impl SqlrApp {
             Some(manifest) if !cfg.save_secrets => match self.entered_secrets.get(id) {
                 Some(entered) => entered.clone(),
                 None => {
-                    match &self.secret_prompt {
-                        // Being answered: what was typed so far stays.
-                        Some(open) if open.conn == id => {}
-                        Some(_) => self.logins.ask_later(id),
-                        None if self.host_key_prompt.is_some() => self.logins.ask_later(id),
-                        None => self.secret_prompt = Some(SecretPrompt::new(&cfg, &manifest)),
+                    let prompt = SecretPrompt::new(&cfg, &manifest);
+                    // A file database has no password to type.
+                    if prompt.asks() {
+                        match &self.secret_prompt {
+                            // Being answered: what was typed so far stays.
+                            Some(open) if open.conn == id => {}
+                            Some(_) => self.logins.ask_later(id),
+                            None if self.host_key_prompt.is_some() => self.logins.ask_later(id),
+                            None => self.secret_prompt = Some(prompt),
+                        }
+                        return false;
                     }
-                    return false;
+                    Secrets::default()
                 }
             },
             // What the user typed after the server refused the saved ones.
@@ -2644,6 +2657,7 @@ mod tests {
             password: Some("pw".into()),
             ..script
         }));
+        drivers.register(sqlr_driver_sqlite::SqliteDriver::new());
         let repo =
             ConnectionRepo::open(dir.path(), Box::new(MemorySecretStore::default())).unwrap();
         let cfg = ConnectionConfig {
@@ -2772,6 +2786,31 @@ mod tests {
         assert!(!app.entered_secrets.contains_key("c1"));
         assert!(!app.connect("c1"), "the prompt opens instead");
         assert!(app.secret_prompt.is_some());
+    }
+
+    /// A file database imported from another client: it saves no secrets, and has none.
+    #[test]
+    fn a_driver_without_secrets_connects_without_asking() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app_asking_secrets(&dir, FakeScript::default());
+        let mut file = app.connection("c1").unwrap().clone();
+        file.id = "file".into();
+        file.driver = "sqlite".into();
+        file.values = [
+            (
+                "path".to_string(),
+                dir.path().join("shop.sqlite").display().to_string(),
+            ),
+            ("create_if_missing".to_string(), "true".to_string()),
+        ]
+        .into();
+        app.connections.push(file);
+        assert!(!app.connect("c1"), "this one is asked");
+        assert!(app.connect("file"), "nothing to ask, nor to wait for");
+        wait("the connect", || app.is_live("file"));
+        app.secret_prompt = None;
+        app.poll_logins();
+        assert!(app.secret_prompt.is_none());
     }
 
     #[test]

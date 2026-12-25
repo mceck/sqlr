@@ -993,6 +993,11 @@ impl SqlrApp {
             AppCommand::Discard => self.discard_active(),
             AppCommand::Refresh => self.refresh_active(),
             AppCommand::ReopenClosedTab => self.reopen_closed_tab(),
+            // Its key is the explorer's only while nothing else has the keyboard.
+            AppCommand::Key(sqlr_core::ActionId::RenameSelection) => {
+                self.show_connections();
+                self.tree.ask_rename();
+            }
             AppCommand::Key(action) => {
                 let mac = ctx.os() == egui::os::OperatingSystem::Mac;
                 if let Some(shortcut) = self
@@ -1081,6 +1086,19 @@ pub(crate) mod tests {
             diagnostics_warning: None,
         };
         (SqlrApp::new(deps, &egui::Context::default()), dir)
+    }
+
+    /// The explorer is where the name is typed: hidden, it would rename once shown again.
+    #[test]
+    fn a_menu_rename_shows_the_explorer() {
+        let (mut app, _dir) = bare_app();
+        app.show_explorer = false;
+        app.left = crate::app::LeftPane::Snippets;
+        app.tree.selected_folder = Some("prod".into());
+        let rename = super::AppCommand::Key(sqlr_core::ActionId::RenameSelection);
+        app.run_command(rename, &egui::Context::default());
+        assert!(app.show_explorer);
+        assert!(app.left == crate::app::LeftPane::Connections);
     }
 
     #[test]

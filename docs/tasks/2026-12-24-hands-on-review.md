@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 ---
 
 # Hands-on review of every feature
@@ -39,7 +39,7 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [x] W8 Session restore: every kind of tab, split layout, a tab whose connection was deleted
 - [x] W9 Command palette: search, no match, disabled commands, shortcuts shown, connections
 - [x] W10 Go to a table: recent objects, closed connection, loading, no match, long names, views
-- [ ] W11 Native menu bar: every entry, enabled state, agreement with the in-window menus
+- [x] W11 Native menu bar: every entry, enabled state, agreement with the in-window menus
 - [x] W12 Side panels: explorer, value, history hidden and shown, resized, remembered
 - [x] W13 UI scale 0.75, 1.5 and 2; smallest window
 - [x] W14 Light theme and System theme on every main surface; accent color
@@ -156,7 +156,7 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [x] S7 Diagnostics: list, details, review of a bundle, kinds in words; old incidents go by themselves, there is no delete; Report a Problem
 - [x] S8 Terminal: open, several tabs, colors, copy and paste, resize, exit, wrong shell
 - [x] S9 Agents: enable, port in use, copy endpoint, rotate token, install and remove for an agent
-- [ ] S10 Agent requests: approve, refuse, expire, window in the background, several waiting
+- [x] S10 Agent requests: approve, refuse, expire, window in the background, several waiting
 
 ### Every driver
 
@@ -453,5 +453,10 @@ Ticked when fixed.
 - [x] **Users and roles: the privilege grid moved while it was edited, so a second click could grant on the wrong table.** After a change refused halfway MySQL and MariaDB ran the applied statements again; the role form lost the keyboard after an error.
 - [x] The explorer kept the old row counts after an import, a transfer or generated data; a double click on "Stop restore" started the restore again.
 - [x] MySQL, MariaDB: "Member of" granted a role but did not make it active at login.
+- [x] **macOS: Quit in the Dock and a logout ended the app without asking, and lost staged edits and open transactions.** A quit or a menu command with the window minimized did nothing until the window came back; so did closing a minimized window skip the question.
+- [x] After such a quit the next start said that the session "did not close cleanly", and the file that tells agents about the server stayed.
+- [x] A connection without secrets (a SQLite file imported from another client) opened an empty "Connect to" prompt.
+- [x] Redis over TLS: a slow first read of the system's certificates passed for a server that does not answer.
+- [x] Rename… in the Edit menu was on with any tab open, and did nothing there. In full screen the Window menu still said "Enter Full Screen".
 - [ ] SQL Server has no Users and roles, nor Sessions and locks.
 - [ ] A combo box opened with the mouse does not take the arrow keys (egui's own).

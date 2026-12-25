@@ -919,6 +919,39 @@ fn f2_renames_a_folder_inline() {
     assert!(h.state().state.renaming_folder.is_none());
 }
 
+/// The menu's Rename… comes while the editor or a field has the keyboard, where F2 is theirs.
+#[test]
+fn a_menu_rename_does_not_need_the_keyboard() {
+    let mut h = harness(StubSource::new());
+    h.get_by_label("prod").click();
+    h.run_steps(2);
+    let filter = egui_kittest::kittest::By::new()
+        .role(egui::accesskit::Role::TextInput)
+        .label_contains("Filter");
+    h.get(filter).focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::F2);
+    h.run_steps(2);
+    assert!(h.state().state.renaming_folder.is_none(), "the field's key");
+    h.state_mut().state.ask_rename();
+    h.run_steps(2);
+    assert!(h.state().state.renaming_folder.is_some());
+}
+
+/// A connection has no name to edit on its row, nor has a kind the driver does not rename.
+#[test]
+fn a_menu_rename_of_something_without_one_says_so() {
+    let mut h = harness(StubSource::new());
+    h.state_mut().state.selected = Some(("c1".into(), sqlr_core::NodePath(vec![])));
+    h.state_mut().state.ask_rename();
+    h.run_steps(2);
+    assert!(
+        h.state().actions.contains(&TreeAction::NothingToRename),
+        "{:?}",
+        h.state().actions
+    );
+}
+
 /// The store can answer in the very next frame: the field comes back with what was typed.
 #[test]
 fn a_refused_folder_name_stays_in_its_field() {

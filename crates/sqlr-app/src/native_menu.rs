@@ -10,18 +10,19 @@
 //! in-window menus.
 
 use parking_lot::Mutex;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use egui::Context;
 use muda::accelerator::{Accelerator, Code, Modifiers};
 use muda::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
-use objc2::{AllocAnyThread, MainThreadMarker};
+use objc2::runtime::{AnyObject, Imp, Sel};
+use objc2::{AllocAnyThread, MainThreadMarker, sel};
 use objc2_app_kit::{
     NSAboutPanelOptionApplicationIcon, NSAboutPanelOptionApplicationName,
-    NSAboutPanelOptionApplicationVersion, NSAboutPanelOptionCredits, NSApplication, NSImage,
-    NSRequestUserAttentionType,
+    NSAboutPanelOptionApplicationVersion, NSAboutPanelOptionCredits, NSApplication,
+    NSApplicationTerminateReply, NSImage, NSRequestUserAttentionType,
 };
 use objc2_foundation::{NSAttributedString, NSData, NSDictionary, NSString};
 
@@ -40,6 +41,9 @@ pub struct NativeMenu {
     history: CheckMenuItem,
     terminal: CheckMenuItem,
     soft_wrap: CheckMenuItem,
+    /// Enter or Exit Full Screen: AppKit names it only in menus that it validates itself.
+    full_screen: PredefinedMenuItem,
+    in_full_screen: std::cell::Cell<bool>,
     /// Commands sent by the AppKit callback, drained by the app once per frame.
     pending: Arc<Mutex<Vec<AppCommand>>>,
     /// The items a command of which can have nothing to act on.
@@ -235,13 +239,14 @@ impl NativeMenu {
         )?;
 
         // Window: AppKit runs these on the key window, and lists the open ones below them.
+        let full_screen = PredefinedMenuItem::fullscreen(Some("Enter Full Screen"));
         let window = Submenu::with_items(
             "Window",
             true,
             &[
                 &PredefinedMenuItem::minimize(Some("Minimize")),
                 &PredefinedMenuItem::maximize(Some("Zoom")),
-                &PredefinedMenuItem::fullscreen(Some("Enter Full Screen")),
+                &full_screen,
                 &PredefinedMenuItem::separator(),
                 &PredefinedMenuItem::bring_all_to_front(Some("Bring All to Front")),
             ],
@@ -426,6 +431,8 @@ impl NativeMenu {
             history: history_item,
             terminal: terminal_item,
             soft_wrap: soft_wrap_item,
+            full_screen,
+            in_full_screen: Default::default(),
             pending,
             gated,
         })
@@ -439,6 +446,63 @@ impl NativeMenu {
                 item.set_enabled(enabled);
             }
         }
+    }
+
+    /// Has macOS ask sqlr before it ends it: the Dock's Quit, a logout and a shutdown do not
+    /// close the window, so the questions of a quit would be skipped.
+    ///
+    /// winit's application delegate lets everything end the app and cannot be replaced, so
+    /// the method it lacks is added to its class.
+    pub(crate) fn ask_before_terminating(&self, ctx: &Context) {
+        let hook = QuitHook {
+            pending: Arc::clone(&self.pending),
+            ctx: ctx.clone(),
+            asks: AtomicBool::new(false),
+        };
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        if QUIT_HOOK.set(hook).is_err() {
+            return;
+        }
+        let app = NSApplication::sharedApplication(mtm);
+        let Some(delegate) = app.delegate() else {
+            tracing::warn!("no application delegate: a quit from the Dock will not ask");
+            return;
+        };
+        let object: &AnyObject = (*delegate).as_ref();
+        let class: *const objc2::runtime::AnyClass = object.class();
+        type ShouldTerminate =
+            extern "C-unwind" fn(&AnyObject, Sel, &AnyObject) -> NSApplicationTerminateReply;
+        // SAFETY: the function has the signature AppKit calls this method with, which the
+        // type string spells: an `NSUInteger` from the receiver, the selector and an object.
+        // Adding a method to a registered class is allowed; one already there is kept.
+        let added = unsafe {
+            objc2::ffi::class_addMethod(
+                class.cast_mut(),
+                sel!(applicationShouldTerminate:),
+                std::mem::transmute::<ShouldTerminate, Imp>(should_terminate),
+                c"Q@:@".as_ptr(),
+            )
+        };
+        if !added.as_bool() {
+            tracing::warn!("a quit from the Dock will not ask");
+        }
+        // AppKit may remember which methods its delegate has: set it again.
+        app.setDelegate(Some(&delegate));
+    }
+
+    /// Whether the menu produced commands that wait for a frame.
+    pub(crate) fn has_commands(&self) -> bool {
+        !self.pending.lock().is_empty()
+    }
+
+    /// Takes Quit out of the waiting commands: whether it was there.
+    pub(crate) fn take_quit(&self) -> bool {
+        let mut pending = self.pending.lock();
+        let before = pending.len();
+        pending.retain(|command| !matches!(command, AppCommand::Quit));
+        pending.len() != before
     }
 
     /// The commands the menu produced since the last frame.
@@ -468,6 +532,17 @@ impl NativeMenu {
             }
         }
         *self.keymap_seen.borrow_mut() = Some(map.clone());
+    }
+
+    /// Names the full screen item after what it does now.
+    pub(crate) fn sync_full_screen(&self, on: bool) {
+        if self.in_full_screen.replace(on) != on {
+            self.full_screen.set_text(if on {
+                "Exit Full Screen"
+            } else {
+                "Enter Full Screen"
+            });
+        }
     }
 
     /// Mirrors the app's panel state in the View menu's check marks.
@@ -528,6 +603,41 @@ fn cmd(code: Code) -> Accelerator {
 /// ⇧⌘<key> on macOS.
 fn cmd_shift(code: Code) -> Accelerator {
     Accelerator::new(Modifiers::META | Modifiers::SHIFT, code)
+}
+
+/// What the application delegate needs to answer a request to end the app.
+struct QuitHook {
+    pending: Arc<Mutex<Vec<AppCommand>>>,
+    ctx: Context,
+    /// Whether a quit now has something to ask.
+    asks: AtomicBool,
+}
+
+static QUIT_HOOK: OnceLock<QuitHook> = OnceLock::new();
+
+/// Tells the application delegate whether a quit now has something to ask.
+pub(crate) fn set_quit_asks(asks: bool) {
+    if let Some(hook) = QUIT_HOOK.get() {
+        hook.asks.store(asks, Ordering::Relaxed);
+    }
+}
+
+/// `applicationShouldTerminate:`. With nothing to ask the app ends at once, so that it never
+/// holds up a logout; otherwise the quit becomes the menu's, which asks.
+extern "C-unwind" fn should_terminate(
+    _delegate: &AnyObject,
+    _selector: Sel,
+    _app: &AnyObject,
+) -> NSApplicationTerminateReply {
+    match QUIT_HOOK.get() {
+        Some(hook) if hook.asks.load(Ordering::Relaxed) => {
+            hook.pending.lock().push(AppCommand::Quit);
+            bring_to_front();
+            hook.ctx.request_repaint();
+            NSApplicationTerminateReply::TerminateCancel
+        }
+        _ => NSApplicationTerminateReply::TerminateNow,
+    }
 }
 
 /// Whether sqlr is the active app and its main window is the key window (not a panel

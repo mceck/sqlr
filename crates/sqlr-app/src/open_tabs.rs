@@ -409,6 +409,17 @@ impl SqlrApp {
         drop(lock);
     }
 
+    /// Leaves nothing behind when the process ends without dropping the app: saves the open
+    /// tabs, stops the agents' server and the shells, and marks the session as ended well.
+    pub fn shut_down(&mut self) {
+        self.finish_open_tabs();
+        self.mcp.stop();
+        self.terminal.kill();
+        if let Some(diagnostics) = &self.diagnostics {
+            diagnostics.clean_exit();
+        }
+    }
+
     /// Keeps saving after [`Self::finish_open_tabs`]: the app did not close after all.
     pub(crate) fn resume_open_tabs(&mut self) {
         self.open_tabs = OpenTabs::new(&self.data_dir);

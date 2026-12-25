@@ -28,8 +28,8 @@ pub(crate) struct Availability {
     connection: bool,
     closed: bool,
     saved: bool,
-    /// Something is selected in the explorer.
-    node: bool,
+    /// A folder or an object is selected in the explorer.
+    renamable: bool,
 }
 
 const NO_TAB: &str = "No tab is open";
@@ -67,7 +67,7 @@ impl Availability {
             }
             C::Key(ActionId::Find | ActionId::Replace) => unless(self.tab, NO_EDITOR),
             C::Key(ActionId::RenameSelection) => {
-                unless(self.tab || self.node, "Select an object first")
+                unless(self.renamable, "Select an object in the explorer first")
             }
             C::Key(ActionId::DeleteRows) => unless(self.result, "Select rows of a table first"),
             _ => None,
@@ -88,7 +88,7 @@ impl SqlrApp {
             connection: node,
             closed,
             saved,
-            node,
+            renamable: node || self.tree.selected_folder.is_some(),
             ..Default::default()
         };
         let key = self.active_key();
@@ -155,6 +155,11 @@ mod tests {
         let now = app.availability();
         assert_eq!(now.blocked(&AppCommand::Run), None);
         assert_eq!(now.blocked(&AppCommand::CloseTab), None);
+        // It acts on the explorer, whatever tab is open.
+        let rename = AppCommand::Key(ActionId::RenameSelection);
+        assert!(now.blocked(&rename).is_some());
+        app.tree.selected_folder = Some("prod".into());
+        assert_eq!(app.availability().blocked(&rename), None);
         assert_eq!(now.blocked(&AppCommand::Stop), Some("Nothing is running"));
 
         // A document or a key-value tab.

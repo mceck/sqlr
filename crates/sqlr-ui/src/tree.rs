@@ -183,6 +183,8 @@ pub struct TreeState {
     pub renaming: Option<(String, NodePath, String)>,
     /// The folder being renamed inline: its current name and the text typed so far.
     pub renaming_folder: Option<(String, String)>,
+    /// A menu asked to rename the selected folder or node.
+    rename_asked: bool,
     /// The new folder name being typed in the inline row, when it is open.
     pub new_folder: Option<String>,
     /// The folder the inline row creates in (`None`: the top level).
@@ -207,6 +209,11 @@ pub struct TreeState {
 }
 
 impl TreeState {
+    /// Renames the selected folder or node inline, as F2 does with the explorer in use.
+    pub fn ask_rename(&mut self) {
+        self.rename_asked = true;
+    }
+
     /// Gives the arrow keys to the tree, as a click on its selected row does.
     pub fn enter(&mut self) {
         self.keyboard = true;
@@ -464,6 +471,8 @@ pub enum TreeAction {
     ImportConnections,
     /// Look for a table in every schema, those not loaded in the tree included.
     SearchTables(String),
+    /// A menu asked to rename the selection, which has no name to edit.
+    NothingToRename,
     /// Open the new-connection dialog with this folder prefilled.
     NewConnectionIn(String),
     /// The user typed the name of a new folder.
@@ -1111,13 +1120,16 @@ pub fn schema_tree(
         ui.add_space(Spacing::XS);
     }
 
-    // F2 renames the selected folder or node inline, when nothing else has the keyboard.
+    // F2 renames the selected folder or node inline, when nothing else has the keyboard;
+    // the menu's command does wherever it is.
+    let asked = std::mem::take(&mut state.rename_asked);
     let keymap = crate::keymap::ui_keymap(ui.ctx());
     let f2 = state.renaming.is_none()
         && state.renaming_folder.is_none()
         && state.new_folder.is_none()
-        && ui.memory(|m| m.focused().is_none())
-        && ui.input_mut(|i| keymap.consume(i, sqlr_core::ActionId::RenameSelection));
+        && (asked
+            || ui.memory(|m| m.focused().is_none())
+                && ui.input_mut(|i| keymap.consume(i, sqlr_core::ActionId::RenameSelection)));
     if f2 {
         if let Some(folder) = state.selected_folder.clone() {
             state.renaming_folder = Some((folder.clone(), folder_leaf(&folder).to_string()));
@@ -1131,6 +1143,9 @@ pub fn schema_tree(
             {
                 state.renaming = Some((conn, path, node.name.clone()));
             }
+        }
+        if asked && state.renaming.is_none() && state.renaming_folder.is_none() {
+            actions.push(TreeAction::NothingToRename);
         }
     }
 
