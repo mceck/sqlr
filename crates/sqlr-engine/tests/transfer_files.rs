@@ -450,7 +450,7 @@ fn a_file_that_cannot_be_written_is_named() {
         let JobOutcome::Failed(e) = finished(&engine, job) else {
             panic!("{} cannot be written", path.display());
         };
-        let start = format!("{}: ", path.display());
+        let start = format!("Could not write {}: ", path.display());
         assert!(e.message.starts_with(&start), "{}", e.message);
     }
 }

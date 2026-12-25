@@ -162,12 +162,12 @@ pub(super) async fn records_to_parquet(
 /// chose.
 fn unwritten(path: &Path, partial: &Path, e: &TransferFileError) -> DriverError {
     let path = path.display().to_string();
-    let why = e.to_string().replace(&partial.display().to_string(), &path);
-    failed(if why.contains(&path) {
-        why
-    } else {
-        format!("{path}: {why}")
-    })
+    let why = e.to_string();
+    let why = why.split(" (os error").next().unwrap_or(&why);
+    let why = why
+        .strip_prefix(&format!("{}: ", partial.display()))
+        .unwrap_or(why);
+    failed(format!("Could not write {path}: {why}"))
 }
 
 fn parquet_kinds(columns: &[ColumnMeta]) -> Vec<parquet::Kind> {
