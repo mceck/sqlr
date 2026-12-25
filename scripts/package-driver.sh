@@ -66,6 +66,9 @@ if [ -n "$jars" ]; then
     for jar in $jars; do cp "$jar" "$work/jars/"; done
 fi
 mkdir -p "$(dirname "$out")"
-# No AppleDouble (._*) entries for extended attributes on macOS.
-(cd "$work" && COPYFILE_DISABLE=1 tar -czf - .) > "$out"
+# No AppleDouble (._*) entries for extended attributes on macOS. driver.toml comes first:
+# sqlr reads the archive up to it, and the executable can be hundreds of megabytes.
+# The other names are ours and hold no spaces.
+(cd "$work" && COPYFILE_DISABLE=1 tar -czf - ./driver.toml \
+    $(find . -mindepth 1 -maxdepth 1 ! -name driver.toml)) > "$out"
 echo "$out"

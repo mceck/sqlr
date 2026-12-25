@@ -164,7 +164,16 @@ fn step_until(
     what: &str,
     done: impl Fn(&Harness<'static, SqlrApp>) -> bool,
 ) {
-    let deadline = Instant::now() + TIMEOUT;
+    step_until_within(h, TIMEOUT, what, done);
+}
+
+fn step_until_within(
+    h: &mut Harness<'static, SqlrApp>,
+    timeout: Duration,
+    what: &str,
+    done: impl Fn(&Harness<'static, SqlrApp>) -> bool,
+) {
+    let deadline = Instant::now() + timeout;
     loop {
         h.step();
         if done(h) {
@@ -5004,9 +5013,11 @@ fn a_url_waits_for_the_driver_it_needs() {
     });
     h.state_mut().answer_driver_file(Some(archive));
     h.get_by_label("Install from file…").click_accesskit();
-    wait_for_label(&mut h, "Install anyway");
+    // Reading and unpacking a debug build takes long on a busy machine.
+    step_until_within(&mut h, Duration::from_secs(60), "Install anyway", |h| {
+        h.query_by_label("Install anyway").is_some()
+    });
     h.get_by_label("Install anyway").click_accesskit();
-    // Unpacking a debug build takes long on a busy machine.
     let deadline = Instant::now() + Duration::from_secs(120);
     let on_duckdb = |h: &Harness<'static, SqlrApp>| {
         let form = h.state().conn_dialog_form();

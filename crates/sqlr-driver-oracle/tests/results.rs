@@ -63,6 +63,7 @@ async fn read(
 /// took 13 s in a release build.
 #[tokio::test]
 async fn a_page_of_many_megabytes_does_not_take_seconds() {
+    sqlr_testkit::skip_container_tests!();
     let conn = support::connect().await;
     let columns: Vec<String> = (0..20)
         .map(|c| format!("rpad(to_char(level * {c} + level), 1000, to_char(level)) c{c}"))

@@ -477,6 +477,8 @@ async fn a_connection_without_tls_reads_no_certificates() {
             .args(["--exact", "a_connection_without_tls_reads_no_certificates"])
             .env(CHILD, "1")
             .env("SSL_CERT_FILE", "/no/such/certificates.pem")
+            // cargo may set it for what it runs.
+            .env_remove("SSL_CERT_DIR")
             .output()
             .unwrap();
         let said = String::from_utf8_lossy(&tried.stdout);

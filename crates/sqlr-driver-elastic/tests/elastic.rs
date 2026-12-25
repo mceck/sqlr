@@ -650,6 +650,7 @@ async fn es_versions_and_auth() {
 /// An edit leaves what was not touched as it was, wherever the document is kept.
 #[tokio::test]
 async fn edits_keep_big_numbers_and_reach_data_streams_and_routed_documents() {
+    sqlr_testkit::skip_container_tests!();
     let server = start8(&[]).await;
     let conn = connect(&server, &[]).await;
     run(
