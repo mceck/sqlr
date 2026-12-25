@@ -95,6 +95,11 @@ impl Driver for MongoDriver {
             .connect_timeout(CONNECT_TIMEOUT)
             .server_selection_timeout(CONNECT_TIMEOUT)
             .build();
+        // The client tries a server that refuses again and again until its time is over, and
+        // then only says that. Asked once before it, the system tells the reason at once.
+        tokio::net::TcpStream::connect((host, port))
+            .await
+            .map_err(|e| DriverError::new(ErrorKind::Connection, e.to_string()))?;
         let client = Client::with_options(options).map_err(map_error)?;
         // Connecting is lazy: ping so a wrong address or password fails here.
         client
@@ -255,5 +260,43 @@ impl Connection for MongoConnection {
 
     fn database_name(&self) -> Option<&str> {
         Some(&self.configured)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The driver would try again until its time is over, and then blame the time.
+    #[tokio::test]
+    async fn a_refused_port_is_told_at_once() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .expect("a free port")
+            .port();
+        let cfg = ConnectionConfig {
+            id: "c".into(),
+            name: "c".into(),
+            driver: "mongodb".into(),
+            group: None,
+            color: None,
+            values: [
+                ("host".to_string(), "127.0.0.1".to_string()),
+                ("port".to_string(), port.to_string()),
+            ]
+            .into(),
+            profile: None,
+            save_secrets: false,
+            agent_access: Default::default(),
+        };
+        let driver = MongoDriver::new();
+        let secrets = Secrets::default();
+        let connect = driver.connect(&cfg, &secrets);
+        let error = tokio::time::timeout(Duration::from_secs(5), connect)
+            .await
+            .expect("an answer within the time")
+            .err()
+            .expect("a refusal");
+        assert!(error.message.contains("refused"), "{}", error.message);
     }
 }

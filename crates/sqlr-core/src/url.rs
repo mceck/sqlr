@@ -664,12 +664,14 @@ impl ConnectionUrl {
         if let Some(host) = &self.host {
             set("host", host);
         }
+        let mut unused = Vec::new();
         if let Some(port) = self.port {
-            set("port", &port.to_string());
+            if !set("port", &port.to_string()) {
+                unused.push(format!("port {port}"));
+            }
         } else if self.scheme == "https" {
             set("port", "443");
         }
-        let mut unused = Vec::new();
         if let Some(user) = &self.user
             && !set("user", user)
         {
@@ -1527,10 +1529,10 @@ mod tests {
         fewer
             .fields
             .retain(|f| f.key == "host" || f.key == "ssl_mode");
-        let unused = parse_connection_url("postgresql://bob@db/shop?sslmode=odd&x=1")
+        let unused = parse_connection_url("postgresql://bob@db:1/shop?sslmode=odd&x=1")
             .unwrap()
             .apply(&fewer, &mut values);
-        assert_eq!(unused, ["user bob", "/shop", "sslmode=odd", "x"]);
+        assert_eq!(unused, ["port 1", "user bob", "/shop", "sslmode=odd", "x"]);
     }
 
     #[test]
