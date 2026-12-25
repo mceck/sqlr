@@ -137,8 +137,8 @@ The Query language follows the tab, not the Connection text. A SQL tab lexes and
 - A Snippet has a name, a `/`-separated folder path (empty at the top level), an optional Connection scope (global when absent) and its SQL. The store keeps them sorted by folder, then name.
 - The Snippets panel lists global Snippets plus those of the active tab's Connection, in folders that can be expanded and collapsed; a filter narrows by name and expands every folder holding a match. A Snippet's SQL shows on hover.
 - **Insert** (double-click or the menu) puts the SQL at the active editor's carets; **Open in new tab** opens it on its Connection's tab without running it; **Edit** reopens the dialog; **Delete** asks for confirmation first.
-- The snippet dialog edits name, folder, scope (Global or a Connection) and SQL. Save stays disabled while the name is empty. Folder segments are trimmed and empty ones dropped; saving trims the name and gives a new Snippet an id and a saved time.
-- **Save as snippet** (⌘⇧S) opens the dialog on the active editor's selection, or its whole text, and suggests a name from the first line that is not blank or a comment, with whitespace collapsed and the line clipped at 48 characters. With no editor focused it opens an empty dialog. A snippet that may hold a secret is refused with a notice ([Secrets](connections.md)).
+- The snippet dialog edits name, folder, scope (Global or a Connection) and SQL. Save stays disabled while the name is empty. Folder segments are trimmed and empty ones dropped; saving trims the name and gives a new Snippet an id and a saved time, and opens its folder in the panel.
+- **Save as snippet** (⌘⇧S) opens the dialog on the active editor's selection, or its whole text, and suggests as a name its first statement on one line, without comments, clipped at 48 characters. With no editor focused it opens an empty dialog. A snippet that may hold a secret cannot be saved: the dialog says why while the text can still be changed ([Secrets](connections.md)).
 - Snippets are saved in memory at once and written to the local database behind, with a notice if the write fails.
 
 ## Architecture

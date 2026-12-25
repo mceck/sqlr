@@ -376,7 +376,7 @@ fn dialog_harness(draft: SnippetDraft) -> Harness<'static, DialogApp> {
         .build_ui_state(
             |ui, app: &mut DialogApp| {
                 let ctx = ui.ctx().clone();
-                let r = snippet_dialog(&ctx, &mut app.draft, &conns());
+                let r = snippet_dialog(&ctx, &mut app.draft, &conns(), None);
                 app.results.push(r);
             },
             app,

@@ -1356,7 +1356,7 @@ impl SqlrApp {
             };
             let ask = DeleteAsk {
                 title: "Clear query history",
-                action: "Delete",
+                action: "Clear history",
                 prompt: &prompt,
                 detail,
             };

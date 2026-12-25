@@ -227,12 +227,18 @@ impl SqlrApp {
     pub(crate) fn library_dialogs(&mut self, ctx: &egui::Context) {
         let conns = self.conn_names();
         if let Some(draft) = &mut self.library.draft {
-            match snippet_dialog(ctx, draft, &conns) {
+            // Snippets are plain text on disk: said here, where the text can still be changed.
+            let refused = sqlr_engine::may_hold_secret(&draft.sql)
+                .then_some("It may hold a password: snippets are plain text");
+            match snippet_dialog(ctx, draft, &conns, refused) {
                 DraftResult::Open => {}
                 DraftResult::Cancel => self.library.draft = None,
                 DraftResult::Save => {
                     if let Some(draft) = self.library.draft.take() {
-                        self.engine.save_snippet(snippet_from(draft));
+                        let snippet = snippet_from(draft);
+                        // Where it went is in sight.
+                        self.library.snippets.expand(&snippet.folder);
+                        self.engine.save_snippet(snippet);
                     }
                 }
             }

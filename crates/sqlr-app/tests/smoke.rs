@@ -940,6 +940,34 @@ fn snippet_save_and_insert() {
     assert_eq!(text.matches("select 42").count(), 2, "{text:?}");
 }
 
+#[test]
+fn a_snippet_with_a_password_is_refused_with_its_text_at_hand() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(&dir);
+    replace_text(&mut h, "create user u password 'x'");
+    press(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
+    h.run_steps(3);
+    h.get_by_label_contains("It may hold a password");
+    let save = h.get_by_label("Save");
+    assert!(save.accesskit_node().is_disabled());
+}
+
+#[test]
+fn a_new_snippet_is_in_sight_in_its_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(&dir);
+    replace_text(&mut h, "select 42");
+    press(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
+    h.run_steps(3);
+    type_text(&mut h, "mine");
+    press(&mut h, Modifiers::NONE, Key::Tab);
+    type_text(&mut h, " a / b ");
+    h.get_by_label("Save").click();
+    h.run_steps(2);
+    h.get_by_label("Snippets").click();
+    wait_for_label(&mut h, "mine");
+}
+
 /// The text input holding `value`.
 fn text_field(value: &str) -> By<'_> {
     By::new().role(Role::TextInput).value(value)
@@ -3174,6 +3202,33 @@ fn toolbar_run_stop_toggles() {
     assert!(h.query_by_label("No rows").is_none());
 }
 
+/// A second click where Stop was must not run the script.
+#[test]
+fn the_run_controls_stay_in_place_while_something_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _) = blocking_harness(&dir);
+    open_orders(&mut h);
+    replace_text(&mut h, "select pg_sleep(60)");
+    for width in [1400.0, 900.0] {
+        h.set_size(egui::vec2(width, 600.0));
+        h.run_steps(4);
+        let place = |h: &Harness<'static, SqlrApp>, label: &str| h.get_by_label(label).rect();
+        let labels = ["Stop", "Run script", "Settings", "Toggle history panel"];
+        let before = labels.map(|l| place(&h, l));
+        press(&mut h, Modifiers::COMMAND, Key::Enter);
+        step_until(&mut h, "the operation is shown", |h| {
+            h.query_by_label("Operations (1)").is_some()
+        });
+        h.run_steps(2);
+        assert_eq!(labels.map(|l| place(&h, l)), before, "{width}");
+        h.get_by_label("Stop").click();
+        step_until(&mut h, "the run is cancelled", |h| is_disabled(h, "Stop"));
+        step_until(&mut h, "the operation is gone", |h| {
+            h.query_by_label("Operations (1)").is_none()
+        });
+    }
+}
+
 /// Whether the toolbar's Stop (the topmost "Stop": the palette lists one too) is disabled.
 fn stop_disabled(h: &Harness<'static, SqlrApp>) -> bool {
     h.get_all_by_label("Stop")
@@ -4013,7 +4068,10 @@ fn history_clear_asks_first() {
     h.run_steps(2);
     h.get_by_label_contains("Clear the query history");
     h.run_steps(2);
-    h.get_by_label("Delete").click_accesskit();
+    h.get_all_by_label("Clear history")
+        .last()
+        .unwrap()
+        .click_accesskit();
     step_until(&mut h, "the history clears", |h| {
         h.query_by_label("select 42").is_none()
     });
@@ -5041,4 +5099,34 @@ fn inserting_a_past_query_without_a_tab_opens_one() {
     h.get_by_label("Insert into editor").click();
     h.run_steps(3);
     assert_eq!(h.state_mut().active_text().unwrap(), "select 1");
+}
+
+#[test]
+fn the_editor_has_its_height_again_after_a_small_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(&dir);
+    let height = |h: &Harness<'static, SqlrApp>| h.get_by_label("SQL editor").rect().height();
+    h.run_steps(5);
+    let before = height(&h);
+    h.set_size(egui::vec2(900.0, 330.0));
+    h.run_steps(5);
+    assert!(height(&h) < before);
+    h.set_size(egui::vec2(1400.0, 900.0));
+    h.run_steps(5);
+    assert_eq!(height(&h), before);
+    // Dragged, it keeps the new height through the same.
+    let edge = h.get_by_label("SQL editor").rect().center_bottom();
+    h.drag_at(edge);
+    h.run_steps(2);
+    h.hover_at(edge + egui::vec2(0.0, 100.0));
+    h.run_steps(2);
+    h.drop_at(edge + egui::vec2(0.0, 100.0));
+    h.run_steps(5);
+    let taller = height(&h);
+    assert!((taller - before - 100.0).abs() < 4.0, "{before} {taller}");
+    h.set_size(egui::vec2(900.0, 330.0));
+    h.run_steps(5);
+    h.set_size(egui::vec2(1400.0, 900.0));
+    h.run_steps(5);
+    assert_eq!(height(&h), taller);
 }

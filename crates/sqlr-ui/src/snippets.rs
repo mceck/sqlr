@@ -40,16 +40,16 @@ const SUGGESTED_NAME_CHARS: usize = 48;
 /// a comment. Whitespace is collapsed and long lines are clipped, so the name stays readable
 /// in the panel and the palette.
 pub fn suggest_snippet_name(sql: &str) -> String {
-    let line = first_content_line(sql);
-    let collapsed = line.split_whitespace().collect::<Vec<_>>().join(" ");
-    if collapsed.is_empty() {
+    let line = sqlr_core::statement_line(after_comments(sql));
+    let line = line.trim_end_matches(';').trim_end();
+    if line.is_empty() {
         return "Snippet".to_string();
     }
-    clip_name(&collapsed)
+    clip_name(line)
 }
 
-/// The first line of `sql` outside leading `--`, `//`, `#` and `/* … */` comments.
-fn first_content_line(sql: &str) -> &str {
+/// `sql` after leading `--`, `//`, `#` and `/* … */` comments.
+fn after_comments(sql: &str) -> &str {
     let mut rest = sql;
     loop {
         rest = rest.trim_start();
@@ -60,7 +60,7 @@ fn first_content_line(sql: &str) -> &str {
         } else if let Some(after) = rest.strip_prefix("/*") {
             rest = after.split_once("*/").map_or("", |(_, rest)| rest);
         } else {
-            return rest.lines().next().unwrap_or("").trim();
+            return rest;
         }
     }
 }
@@ -86,6 +86,15 @@ pub struct SnippetsState {
     pub filter: String,
     /// Open folders, by their full `/`-joined path.
     expanded: HashSet<String>,
+}
+
+impl SnippetsState {
+    /// Opens the folder at `path` and those above it.
+    pub fn expand(&mut self, path: &str) {
+        for (at, _) in path.match_indices('/').chain([(path.len(), "")]) {
+            self.expanded.insert(path[..at].to_string());
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -356,6 +365,7 @@ pub fn snippet_dialog(
     ctx: &egui::Context,
     draft: &mut SnippetDraft,
     conns: &[(String, String)],
+    refused: Option<&str>,
 ) -> DraftResult {
     let mut result = DraftResult::Open;
     let id = Id::new("snippet_dialog");
@@ -441,7 +451,12 @@ pub fn snippet_dialog(
             let blocked = if draft.name.trim().is_empty() {
                 Some("Enter a name")
             } else {
-                draft.sql.trim().is_empty().then_some("Enter the SQL")
+                draft
+                    .sql
+                    .trim()
+                    .is_empty()
+                    .then_some("Enter the SQL")
+                    .or(refused)
             };
             d.footer(|f| {
                 if f.primary("Save", blocked) {
@@ -462,14 +477,17 @@ mod tests {
 
     #[test]
     fn suggested_names_come_from_the_first_content_line() {
-        assert_eq!(suggest_snippet_name("  SELECT *\nFROM users"), "SELECT *");
+        assert_eq!(
+            suggest_snippet_name("  SELECT *\nFROM users"),
+            "SELECT * FROM users"
+        );
         assert_eq!(
             suggest_snippet_name("-- a note\n// another\n\nselect 1;"),
-            "select 1;"
+            "select 1"
         );
         assert_eq!(
             suggest_snippet_name("/* header */  SELECT  1\nFROM t"),
-            "SELECT 1"
+            "SELECT 1 FROM t"
         );
         assert_eq!(suggest_snippet_name("/* only a comment */"), "Snippet");
         assert_eq!(suggest_snippet_name("   \n\t"), "Snippet");
