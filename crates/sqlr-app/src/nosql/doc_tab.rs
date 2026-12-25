@@ -319,6 +319,7 @@ impl DocTab {
         if let Some(json) = self.shown_json() {
             json.cancel();
         }
+        forget_failure(&mut self.status);
     }
 
     /// Closes every JSON editor without saving.
@@ -768,7 +769,8 @@ fn result_ui(
         }
         DocView::Json => {
             let i = views.selected.min(r.len().saturating_sub(1));
-            match r.doc(i) {
+            let was_editing = views.json.editing();
+            let action = match r.doc(i) {
                 Some(doc) => {
                     let can_edit = editable && doc.get("_id").is_some();
                     json_view(ui, &mut views.json, (i, r.len()), &doc, can_edit)
@@ -784,7 +786,11 @@ fn result_ui(
                     crate::tabs::hint(ui, "No documents");
                     None
                 }
+            };
+            if was_editing && !views.json.editing() {
+                forget_failure(&mut d.status);
             }
+            action
         }
     };
     let Some(action) = action else {
@@ -902,6 +908,13 @@ fn open_insert(
         views.json.begin_insert(&DocValue::Document(fields));
     }
     *view = DocView::Json;
+}
+
+/// Drops the message of a failure, which goes with the edit it was about.
+fn forget_failure(status: &mut Option<(bool, String)>) {
+    if matches!(status, Some((false, _))) {
+        *status = None;
+    }
 }
 
 fn finish_edit_first() -> String {

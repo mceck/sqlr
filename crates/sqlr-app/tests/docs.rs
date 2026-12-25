@@ -283,6 +283,11 @@ fn enter_on_a_row_edits_its_document_and_the_json_view_steps() {
         "This document has unsaved changes: save or cancel them first",
     );
     h.get_by_label("Editing document 1");
+
+    // The message was about the edit: it goes with it.
+    h.get_by_label("Cancel").click();
+    h.run_steps(5);
+    assert!(h.query_by_label_contains("unsaved changes").is_none());
 }
 
 #[test]
