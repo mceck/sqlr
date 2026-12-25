@@ -42,6 +42,9 @@ use crate::token::generate_token;
 
 pub const MAX_SESSIONS: usize = 8;
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// When every place is taken, a session unused for this long gives its own up: an agent that
+/// was closed seldom says so, and would keep new ones out.
+const MAKE_ROOM_AFTER: Duration = Duration::from_secs(5 * 60);
 pub struct StartOptions {
     pub port: u16,
     pub data_dir: PathBuf,
@@ -125,7 +128,12 @@ impl SessionManager for CappedSessionManager {
 
     async fn create_session(&self) -> Result<(SessionId, Self::Transport), Self::Error> {
         if self.state.session_count() >= self.limit {
-            return Err(CappedSessionError::TooMany(self.limit));
+            let Some(left) = self.state.longest_idle(MAKE_ROOM_AFTER) else {
+                return Err(CappedSessionError::TooMany(self.limit));
+            };
+            let left: SessionId = Arc::from(left.as_str());
+            // Its places in the state are free again even when the transport was gone.
+            let _ = self.close_session(&left).await;
         }
         let (id, transport) = self.inner.create_session().await?;
         self.state.register_session(&id, "", "");
@@ -446,6 +454,11 @@ impl McpServer {
 
     pub fn port(&self) -> u16 {
         self.state.port
+    }
+
+    #[doc(hidden)]
+    pub fn age_sessions_for_tests(&self, by: Duration) {
+        self.state.age_sessions_for_tests(by);
     }
 
     pub fn session_count(&self) -> usize {

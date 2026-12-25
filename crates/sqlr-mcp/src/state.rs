@@ -258,6 +258,22 @@ impl ServerState {
             .collect()
     }
 
+    /// The session unused for longest, when that is at least `idle_for`.
+    pub fn longest_idle(&self, idle_for: std::time::Duration) -> Option<String> {
+        let idle = self.idle_sessions(idle_for);
+        let sessions = self.sessions.lock();
+        idle.into_iter()
+            .min_by_key(|id| sessions.get(id).map(|s| s.last_activity))
+    }
+
+    /// Moves the last use of every session `by` into the past.
+    #[doc(hidden)]
+    pub fn age_sessions_for_tests(&self, by: std::time::Duration) {
+        for session in self.sessions.lock().values_mut() {
+            session.last_activity -= by;
+        }
+    }
+
     pub fn session_count(&self) -> usize {
         self.sessions.lock().len()
     }

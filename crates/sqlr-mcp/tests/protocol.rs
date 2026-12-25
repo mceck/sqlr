@@ -949,6 +949,13 @@ async fn session_cap_is_enforced() {
         )
         .await;
     assert!(!status.is_success(), "a ninth session is refused: {status}");
+
+    // Agents that went away without a word make room, the longest unused first.
+    server.age_sessions_for_tests(std::time::Duration::from_secs(6 * 60));
+    let mut tenth = Client::new(port, &token);
+    tenth.initialize().await;
+    assert_eq!(server.session_count(), 8);
+    tenth.tool(2, "list_snippets", json!({})).await;
     server.shutdown().await;
 }
 
