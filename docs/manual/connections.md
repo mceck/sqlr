@@ -39,7 +39,7 @@ SQLite and DuckDB URLs can identify local files. DuckDB also accepts `:memory:` 
 
 Use the **SSH** group to enable a tunnel. Supply the SSH host, user and authentication method: password, key file or SSH agent. A private key may need a passphrase. One optional jump host is supported, using the same authentication method for both hops.
 
-New SSH host keys are not trusted by default. Check the host identity before enabling **Trust new host keys**. Tunnel settings also apply to supported native dump and restore tools.
+The first time sqlr meets an SSH server it shows the fingerprint of its key: compare it with the one of your server, then choose **Trust and connect**. **Trust new host keys** skips this question for one connection. If a known key changes, sqlr refuses to connect and names the file to correct. Tunnel settings also apply to supported native dump and restore tools.
 
 Use the driver's TLS or SSL fields to enable encryption and certificate verification. Most network drivers begin without TLS unless configured otherwise. PostgreSQL supports SSL modes through `verify-full`, with root and optional client certificates. TLS 1.0 and 1.1 are unsupported. Snowflake always uses verified HTTPS.
 

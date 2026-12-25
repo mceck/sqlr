@@ -269,6 +269,8 @@ pub struct SqlrApp {
     pub(crate) client_migration: Option<crate::client_migration::MigrationDialog>,
     /// Asks for the secrets of a connection that does not save them.
     pub(crate) secret_prompt: Option<SecretPrompt>,
+    /// An SSH server the user is asked to trust.
+    pub(crate) host_key_prompt: Option<crate::host_key::HostKeyPrompt>,
     /// Secrets entered in the prompt, kept for the app's lifetime: of connections that do not
     /// save them, and of those whose saved ones the server refused.
     pub(crate) entered_secrets: HashMap<String, Secrets>,
@@ -466,6 +468,7 @@ impl SqlrApp {
             profiles_dialog: None,
             client_migration: None,
             secret_prompt: None,
+            host_key_prompt: None,
             entered_secrets: HashMap::new(),
             entered_with_edit: HashSet::new(),
             logins: Default::default(),
@@ -1666,9 +1669,9 @@ impl SqlrApp {
             self.entered_with_edit.remove(&id);
             // A new name or color leaves the sessions and their transactions alone.
             let relabelled = !new_secrets
-                && self
-                    .connection(&id)
-                    .is_some_and(|cfg| self.engine.adopt_labels(cfg));
+                && self.connection(&id).cloned().is_some_and(|mut cfg| {
+                    self.add_driver_settings(&mut cfg).is_ok() && self.engine.adopt_labels(&cfg)
+                });
             if self.is_live(&id) && !relabelled {
                 self.request_reconnect(&id);
             }
@@ -1924,6 +1927,7 @@ impl SqlrApp {
                         // Being answered: what was typed so far stays.
                         Some(open) if open.conn == id => {}
                         Some(_) => self.logins.ask_later(id),
+                        None if self.host_key_prompt.is_some() => self.logins.ask_later(id),
                         None => self.secret_prompt = Some(SecretPrompt::new(&cfg, &manifest)),
                     }
                     return false;
@@ -1933,26 +1937,30 @@ impl SqlrApp {
             _ => self.entered_secrets.get(id).cloned().unwrap_or_default(),
         };
         let profile = self.profile_for(&cfg);
+        if let Err(error) = self.add_driver_settings(&mut cfg) {
+            self.notify(format!("Invalid driver properties: {error}"));
+            return false;
+        }
+        self.engine.connect(cfg, secrets, profile);
+        self.logins.started(id);
+        true
+    }
+
+    /// Adds what the settings say about the driver to a saved `cfg`, as it connects with it.
+    fn add_driver_settings(&self, cfg: &mut ConnectionConfig) -> Result<(), serde_json::Error> {
         if matches!(cfg.driver.as_str(), "postgres" | "mysql") {
             let (value, level) = self.layered.get(
                 &format!("drivers.{}.properties", cfg.driver),
-                Some(crate::prefs::conn_key(&cfg)),
+                Some(crate::prefs::conn_key(cfg)),
             );
-            match serde_json::from_str::<std::collections::BTreeMap<String, String>>(value.as_str())
-            {
-                Ok(properties) => {
-                    for (key, value) in properties {
-                        let key = format!("property.{key}");
-                        if cfg.values.get(&key).is_none_or(|v| v.is_empty())
-                            || matches!(level, sqlr_core::Level::Connection(_))
-                        {
-                            cfg.values.insert(key, value);
-                        }
-                    }
-                }
-                Err(error) => {
-                    self.notify(format!("Invalid driver properties: {error}"));
-                    return false;
+            let properties: std::collections::BTreeMap<String, String> =
+                serde_json::from_str(value.as_str())?;
+            for (key, value) in properties {
+                let key = format!("property.{key}");
+                if cfg.values.get(&key).is_none_or(|v| v.is_empty())
+                    || matches!(level, sqlr_core::Level::Connection(_))
+                {
+                    cfg.values.insert(key, value);
                 }
             }
         }
@@ -1961,7 +1969,7 @@ impl SqlrApp {
             let setting = format!("drivers.{}.{name}", cfg.driver);
             let (value, level) = self
                 .layered
-                .get(&setting, Some(crate::prefs::conn_key(&cfg)));
+                .get(&setting, Some(crate::prefs::conn_key(cfg)));
             if !value.as_str().is_empty()
                 && (cfg.values.get(&field.key).is_none_or(|v| v.is_empty())
                     || matches!(level, sqlr_core::Level::Connection(_)))
@@ -1969,9 +1977,7 @@ impl SqlrApp {
                 cfg.values.insert(field.key, value.as_str().to_string());
             }
         }
-        self.engine.connect(cfg, secrets, profile);
-        self.logins.started(id);
-        true
+        Ok(())
     }
 
     /// The connection a tab without one takes: the one selected in the explorer, else the

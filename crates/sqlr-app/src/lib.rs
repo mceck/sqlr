@@ -34,6 +34,7 @@ mod help;
 mod icon;
 mod job_failure;
 pub use icon::window_icon;
+mod host_key;
 mod library;
 mod logging;
 mod login;

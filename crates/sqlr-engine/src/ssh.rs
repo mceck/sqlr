@@ -1,7 +1,7 @@
 //! SSH tunnels (§9): the engine connects drivers through a local port forwarded over SSH.
 //! Drivers never see SSH; the engine adds its fields to their manifests.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
@@ -80,6 +80,15 @@ impl Tunnel {
     }
 }
 
+/// The key of an SSH server that is in no `known_hosts` yet.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct UnknownHostKey {
+    pub host: String,
+    pub port: u16,
+    /// `SHA256:…`, as `ssh` shows it.
+    pub fingerprint: String,
+}
+
 /// The connection's one tunnel, while any session holds it.
 pub(crate) type TunnelSlot = tokio::sync::Mutex<Weak<Tunnel>>;
 
@@ -89,6 +98,18 @@ pub(crate) struct KnownHosts {
     /// An OpenSSH `known_hosts` file; `None` keeps keys in `memory` only.
     path: Option<PathBuf>,
     memory: Arc<Mutex<HashMap<(String, u16), PublicKey>>>,
+    asks: Arc<Mutex<HostKeyAsks>>,
+    /// The connection the tunnel is for.
+    conn: String,
+}
+
+/// The unknown host keys the person is asked about.
+#[derive(Default)]
+struct HostKeyAsks {
+    /// What the last connect of each connection was refused for.
+    unknown: HashMap<String, UnknownHostKey>,
+    /// Keys the person trusts, until a connect records them.
+    trusted: HashSet<UnknownHostKey>,
 }
 
 /// Engine-wide SSH settings.
@@ -97,14 +118,31 @@ pub(crate) struct SshContext {
     /// `<data dir>/known_hosts`; `None` keeps host keys in memory only.
     pub known_hosts: Mutex<Option<PathBuf>>,
     memory: Arc<Mutex<HashMap<(String, u16), PublicKey>>>,
+    asks: Arc<Mutex<HostKeyAsks>>,
 }
 
 impl SshContext {
-    fn known_hosts(&self) -> KnownHosts {
+    /// The host keys, for a new tunnel of `conn`.
+    fn known_hosts(&self, conn: &str) -> KnownHosts {
+        self.forget_unknown(conn);
         KnownHosts {
             path: self.known_hosts.lock().clone(),
             memory: self.memory.clone(),
+            asks: self.asks.clone(),
+            conn: conn.to_string(),
         }
+    }
+
+    pub(crate) fn unknown(&self, conn: &str) -> Option<UnknownHostKey> {
+        self.asks.lock().unknown.get(conn).cloned()
+    }
+
+    pub(crate) fn forget_unknown(&self, conn: &str) {
+        self.asks.lock().unknown.remove(conn);
+    }
+
+    pub(crate) fn trust(&self, key: UnknownHostKey) {
+        self.asks.lock().trusted.insert(key);
     }
 }
 
@@ -127,14 +165,10 @@ enum SshError {
     },
     /// The host key is not in `known_hosts` and new keys are not trusted.
     #[error(
-        "Host key for {host} is not known ({fingerprint}). Verify it and add it to {known}, \
-         or enable \"Trust new host keys\" for this connection"
+        "Host key for {host} is not known ({fingerprint}). Compare it with the server's and \
+         trust it, or enable \"Trust new host keys\" for this connection"
     )]
-    HostKeyUnknown {
-        host: String,
-        fingerprint: String,
-        known: String,
-    },
+    HostKeyUnknown { host: String, fingerprint: String },
     /// `known_hosts` could not be read or written.
     #[error("Could not check the host key of {host}: {source}")]
     HostKeyCheck {
@@ -246,7 +280,18 @@ impl client::Handler for Client {
             fingerprint: key.fingerprint(HashAlg::Sha256).to_string(),
             new,
         };
-        let (seen, ok) = match self.known.check(&self.host, self.port, key, self.trust_new) {
+        let shown = UnknownHostKey {
+            host: self.host.clone(),
+            port: self.port,
+            fingerprint: key.fingerprint(HashAlg::Sha256).to_string(),
+        };
+        let trusted = self.known.asks.lock().trusted.contains(&shown);
+        let trust = self.trust_new || trusted;
+        let check = self.known.check(&self.host, self.port, key, trust);
+        if trusted && check.is_ok() {
+            self.known.asks.lock().trusted.remove(&shown);
+        }
+        let (seen, ok) = match check {
             Ok(KeyCheck::Known) => (Ok(info(false)), true),
             Ok(KeyCheck::New) => (Ok(info(true)), true),
             Ok(KeyCheck::Changed) => (
@@ -257,14 +302,15 @@ impl client::Handler for Client {
                 }),
                 false,
             ),
-            Ok(KeyCheck::Unknown) => (
-                Err(SshError::HostKeyUnknown {
+            Ok(KeyCheck::Unknown) => {
+                let refused = SshError::HostKeyUnknown {
                     host: self.host.clone(),
-                    fingerprint: key.fingerprint(HashAlg::Sha256).to_string(),
-                    known: self.known.place(),
-                }),
-                false,
-            ),
+                    fingerprint: shown.fingerprint.clone(),
+                };
+                let conn = self.known.conn.clone();
+                self.known.asks.lock().unknown.insert(conn, shown);
+                (Err(refused), false)
+            }
             Err(source) => (
                 Err(SshError::HostKeyCheck {
                     host: self.host.clone(),
@@ -430,7 +476,7 @@ impl Shared {
                         secrets,
                         target_host,
                         target_port,
-                        self.ssh.known_hosts(),
+                        self.ssh.known_hosts(&cfg.id),
                         trust_new,
                     )
                     .await?,
@@ -790,12 +836,10 @@ mod ssh_error_tests {
             SshError::HostKeyUnknown {
                 host: "db".into(),
                 fingerprint: "SHA256:abc".into(),
-                known: "/data/known_hosts".into(),
             }
             .to_string(),
-            "Host key for db is not known (SHA256:abc). Verify it and add it to \
-             /data/known_hosts, \
-             or enable \"Trust new host keys\" for this connection"
+            "Host key for db is not known (SHA256:abc). Compare it with the server's and trust \
+             it, or enable \"Trust new host keys\" for this connection"
         );
         assert_eq!(
             SshError::HostCertificate { host: "db".into() }.to_string(),

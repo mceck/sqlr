@@ -10,6 +10,7 @@ use sqlr_engine::{QueryStatus, SessionStatus};
 use crate::app::{SqlrApp, tab_mut};
 use crate::confirm::PendingKind;
 use crate::dialogs::SecretPrompt;
+use crate::host_key::HostKeyPrompt;
 use crate::store_worker::StoreOp;
 
 /// A run on a tab, by its key.
@@ -73,6 +74,16 @@ impl Logins {
     }
 }
 
+/// Whether a run ended because its connection could not log in, or with the very answer the
+/// explorer's `connect` got: it reached no database.
+pub(crate) fn met_refused_connect(run: &QueryStatus, connect: &Option<SessionStatus>) -> bool {
+    match (run, connect) {
+        (QueryStatus::Failed(e), _) if e.kind == ErrorKind::Auth => true,
+        (QueryStatus::Failed(e), Some(SessionStatus::Failed(c))) => e.message == c.message,
+        _ => false,
+    }
+}
+
 impl SqlrApp {
     /// Connects what an open dialog works on. A connection that failed is left to the dialog,
     /// which shows why.
@@ -83,11 +94,16 @@ impl SqlrApp {
                 None | Some(SessionStatus::Disconnected)
             );
             // One secrets prompt at a time.
-            if down && self.secret_prompt.is_none() && !self.logins.for_dialog.contains(&id) {
+            if down && !self.asking_about_connect() && !self.logins.for_dialog.contains(&id) {
                 self.logins.for_dialog.insert(id.clone());
                 self.connect(&id);
             }
         }
+    }
+
+    /// One question about a connect is open: the others wait.
+    fn asking_about_connect(&self) -> bool {
+        self.secret_prompt.is_some() || self.host_key_prompt.is_some()
     }
 
     /// Follows the connects the user asked for (called each frame, after
@@ -99,14 +115,22 @@ impl SqlrApp {
         self.ask_next_secrets();
         let mut connected = Vec::new();
         let mut refused = Vec::new();
+        let mut unknown = None;
         for id in self.logins.awaited.keys() {
             match self.engine.session_status(id) {
                 Some(SessionStatus::Connecting) => {}
                 Some(SessionStatus::Connected(_)) => connected.push(id.clone()),
                 // One question at a time: the others wait for the open one.
                 Some(SessionStatus::Failed(e)) if e.kind == ErrorKind::Auth => {
-                    if self.secret_prompt.is_none() && refused.is_empty() {
+                    if !self.asking_about_connect() && refused.is_empty() && unknown.is_none() {
                         refused.push((id.clone(), Some(e.message)));
+                    }
+                }
+                Some(SessionStatus::Failed(_))
+                    if let Some(key) = self.engine.unknown_host_key(id) =>
+                {
+                    if !self.asking_about_connect() && refused.is_empty() && unknown.is_none() {
+                        unknown = Some((id.clone(), key));
                     }
                 }
                 _ => refused.push((id.clone(), None)),
@@ -117,6 +141,10 @@ impl SqlrApp {
             if self.logins.save.remove(&id) {
                 self.save_entered_secrets(&id);
             }
+        }
+        if let Some((conn, key)) = unknown {
+            let resume = self.logins.awaited.remove(&conn).flatten();
+            self.host_key_prompt = Some(HostKeyPrompt { conn, key, resume });
         }
         for (id, message) in refused {
             let run = self.logins.awaited.remove(&id).flatten();
@@ -130,7 +158,7 @@ impl SqlrApp {
     /// Opens the prompt of the next connection that waits for one, unless it connected or was
     /// deleted meanwhile.
     fn ask_next_secrets(&mut self) {
-        while self.secret_prompt.is_none() && !self.logins.ask_later.is_empty() {
+        while !self.asking_about_connect() && !self.logins.ask_later.is_empty() {
             let (id, run) = self.logins.ask_later.remove(0);
             if self.connection(&id).is_none() || self.is_live(&id) {
                 continue;
@@ -192,10 +220,11 @@ impl SqlrApp {
         if let Some(doc) = &tab.doc {
             return doc.run_failed(engine);
         }
+        let connect = tab.conn.as_ref().and_then(|c| engine.session_status(c));
         tab.last_run_ids(engine).iter().all(|q| {
-            engine.result(*q).is_none_or(
-                |r| matches!(&r.read().status, QueryStatus::Failed(e) if e.kind == ErrorKind::Auth),
-            )
+            engine
+                .result(*q)
+                .is_none_or(|r| met_refused_connect(&r.read().status, &connect))
         })
     }
 

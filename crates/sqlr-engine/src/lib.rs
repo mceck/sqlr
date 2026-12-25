@@ -49,6 +49,6 @@ pub use result::{QueryId, QueryResult, QueryStatus, outcome_text};
 pub use script::{OutputLine, ScriptId, ScriptOnError, ScriptState};
 pub use session::{LoadState, SessionKey, SessionStatus, Slot};
 pub use sqlr_registry::{InstalledDriver, ManualInspection, ReleaseSource};
-pub use ssh::{ConnectReport, HostKeyInfo};
+pub use ssh::{ConnectReport, HostKeyInfo, UnknownHostKey};
 pub use transfer::{ExportSource, ImportOptions, PREVIEW_ROWS};
 pub use tx::{MessageLevel, RunMessage, TxPhase, TxState};

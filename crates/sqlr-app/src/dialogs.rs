@@ -730,6 +730,12 @@ impl ConnDialog {
             Some(TestStatus::Failed(message)) => Some(sqlr_ui::sentence(message).into_owned()),
             _ => None,
         });
+        // A test that met an SSH server not known yet goes on once its key is trusted.
+        let unknown = self
+            .test_id
+            .as_deref()
+            .filter(|_| matches!(test, Some(TestStatus::Failed(_))))
+            .and_then(|id| engine.unknown_host_key(id));
         let response = theme::Dialog::new("connection_dialog", icons::DATA_SOURCE, title)
             .subtitle("Saved connections and driver settings")
             .width(960.0)
@@ -774,7 +780,12 @@ impl ConnDialog {
                                 // nothing is cut off on a short window.
                                 let width = ui.available_width();
                                 let room = failure.as_ref().map(|text| {
-                                    theme::message_height(ui, text, width, 4) + Spacing::M
+                                    let button = if unknown.is_some() {
+                                        ui.spacing().interact_size.y + Spacing::L
+                                    } else {
+                                        0.0
+                                    };
+                                    theme::message_height(ui, text, width, 4) + Spacing::M + button
                                 });
                                 let height =
                                     (ui.available_height() - room.unwrap_or(0.0)).max(80.0);
@@ -818,6 +829,13 @@ impl ConnDialog {
                                 if let Some(message) = &failure {
                                     ui.add_space(Spacing::S);
                                     theme::error_message(ui, message, 4);
+                                    if let Some(key) = &unknown {
+                                        ui.add_space(Spacing::S);
+                                        if ui.button("Trust this key and test again").clicked() {
+                                            engine.trust_host_key(key);
+                                            action = FormAction::Test;
+                                        }
+                                    }
                                 }
                             });
                     });
@@ -1274,6 +1292,7 @@ impl SqlrApp {
         }
         self.profiles_ui(ctx);
         self.secret_prompt_ui(ctx);
+        self.host_key_ui(ctx);
         // The agent lists are built only while Settings → Agents shows them.
         let agents_shown = self
             .prefs

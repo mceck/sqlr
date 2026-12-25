@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use russh::keys::ssh_key::LineEnding;
 use russh::keys::ssh_key::private::Ed25519Keypair;
-use russh::keys::{PrivateKey, PublicKey};
+use russh::keys::{HashAlg, PrivateKey, PublicKey};
 use russh::server::{self, Auth, Msg, Server as _, Session};
 use russh::{Channel, ChannelOpenFailure};
 use sqlr_core::{ConnectionConfig, ErrorKind, Secrets};
@@ -388,6 +388,44 @@ async fn ssh_bad_auth_fails_cleanly() {
             .load(Ordering::SeqCst)
             == 0));
     });
+}
+
+/// The person looked at the fingerprint: that key, of that server, is learned; no other.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unknown_host_key_can_be_trusted_by_its_fingerprint() {
+    let dir = tempfile::tempdir().unwrap();
+    let known = dir.path().join("known_hosts");
+    let echo = echo_server().await;
+    let server = ssh_server(0, key(9).public_key().clone()).await;
+    let other = ssh_server(1, key(9).public_key().clone()).await;
+    let (engine, _) = engine(&known);
+    let refused = |port: u16| {
+        let mut cfg = tunneled(echo, port, &[]);
+        cfg.values.remove("ssh_trust_new_host_keys");
+        engine.connect(cfg, password(PASSWORD), dev());
+        tokio::task::block_in_place(|| outcome(&engine))
+    };
+    assert_eq!(engine.unknown_host_key("c"), None);
+    assert!(matches!(refused(server.port), SessionStatus::Failed(_)));
+    let asked = engine.unknown_host_key("c").expect("a key to look at");
+    assert_eq!(
+        (asked.host.as_str(), asked.port),
+        ("127.0.0.1", server.port)
+    );
+    assert_eq!(
+        asked.fingerprint,
+        server.host_key.fingerprint(HashAlg::Sha256).to_string()
+    );
+
+    engine.trust_host_key(&asked);
+    assert!(matches!(refused(server.port), SessionStatus::Connected(_)));
+    assert_eq!(engine.unknown_host_key("c"), None, "nothing left to ask");
+    let lines = std::fs::read_to_string(&known).unwrap();
+    assert_eq!(lines.matches("ssh-ed25519").count(), 1, "{lines}");
+
+    engine.disconnect("c");
+    assert!(matches!(refused(other.port), SessionStatus::Failed(_)));
+    assert_eq!(engine.unknown_host_key("c").unwrap().port, other.port);
 }
 
 #[tokio::test(flavor = "multi_thread")]

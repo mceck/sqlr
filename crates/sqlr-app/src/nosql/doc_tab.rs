@@ -283,11 +283,11 @@ impl DocTab {
 
     /// Whether the server refused the login every statement of the last run needed.
     pub(crate) fn run_failed(&self, engine: &Engine) -> bool {
+        let connect = engine.session_status(&self.conn);
         self.results.iter().all(|q| {
-            engine.doc_result(*q).is_none_or(|r| {
-                matches!(&r.read().status, QueryStatus::Failed(e)
-                    if e.kind == sqlr_core::ErrorKind::Auth)
-            })
+            engine
+                .doc_result(*q)
+                .is_none_or(|r| crate::login::met_refused_connect(&r.read().status, &connect))
         })
     }
 

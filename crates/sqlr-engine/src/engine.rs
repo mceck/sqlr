@@ -28,7 +28,7 @@ use crate::script::{ScriptId, ScriptOnError, ScriptRun, ScriptState, Scripts};
 use crate::session::{
     Abandoned, LoadState, Session, SessionIo, SessionKey, SessionStatus, Slot, StreamSlot,
 };
-use crate::ssh::{self, ConnectReport, SshContext, TunnelSlot};
+use crate::ssh::{self, ConnectReport, SshContext, TunnelSlot, UnknownHostKey};
 use crate::store::{ProfilesState, SharedSecretStore};
 use crate::transfer::{ExportSource, ImportOptions, TransferRun, Work};
 use crate::tx::{
@@ -386,6 +386,18 @@ impl Engine {
         *self.shared.ssh.known_hosts.lock() = Some(path);
     }
 
+    /// The SSH host key the connection's last connect was refused for: in no `known_hosts`,
+    /// and the connection does not trust new ones.
+    pub fn unknown_host_key(&self, conn_id: &str) -> Option<UnknownHostKey> {
+        self.shared.ssh.unknown(conn_id)
+    }
+
+    /// The person compared `key` with the server's: the next connect that meets it records
+    /// it and goes on.
+    pub fn trust_host_key(&self, key: &UnknownHostKey) {
+        self.shared.ssh.trust(key.clone());
+    }
+
     /// The keychain secrets of saved connections are read from, on connect and off the UI
     /// thread; without one only the secrets given to [`Engine::connect`] are used.
     pub fn set_secret_store(&self, store: Arc<dyn sqlr_store::SecretStore>) {
@@ -556,6 +568,7 @@ impl Engine {
 
     fn close_sessions(&self, conn_id: &str, reconnecting: bool) {
         self.shared.kv.forget(conn_id);
+        self.shared.ssh.forget_unknown(conn_id);
         self.shared.end_docs(conn_id);
         {
             let mut inner = self.shared.inner.lock();
