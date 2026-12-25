@@ -577,8 +577,33 @@ impl EditorState {
         self.inserted(&changes);
     }
 
-    /// Inserts a whole statement at the carets, apart from what is there.
+    /// Inserts a whole statement at the carets, apart from what is there: a caret inside
+    /// another statement puts it after that one, and a selection is replaced unless it
+    /// starts or ends inside one.
     pub fn insert_statement(&mut self, text: &str) {
+        let buf = self.model.buffer();
+        let syntax = &mut self.syntax;
+        // The end of the statement `at` is inside of, with its `;`.
+        let mut end_around = |at: usize| {
+            let range = syntax.statement_at(buf, at)?;
+            let mut rest = buf.rope().chars_at(range.end).enumerate();
+            let closing = rest.find(|(_, c)| !c.is_whitespace());
+            let end = match closing {
+                Some((skipped, ';')) => range.end + skipped + 1,
+                _ => range.end,
+            };
+            (range.start < at && at < end).then_some(end)
+        };
+        let carets = self.model.carets().iter().map(|caret| {
+            let (start, end) = caret.range();
+            let (start, end) = (buf.char_index(start), buf.char_index(end));
+            match (end_around(start), end_around(end)) {
+                (None, None) => *caret,
+                (_, around) => Caret::at(buf.pos_of_char(around.unwrap_or(end))),
+            }
+        });
+        let carets = carets.collect();
+        self.model.set_carets(carets);
         let changes = self.model.insert_statement(text, self.now);
         self.inserted(&changes);
     }
@@ -2152,5 +2177,49 @@ mod tests {
         state.model.replace_range(0..300, "short", 0.0);
         state.forget_removed_width(8.0);
         assert_eq!(state.max_width, 40.0);
+    }
+
+    /// `[` and `]` mark a selection, `|` a caret.
+    #[test]
+    fn an_inserted_statement_does_not_split_another() {
+        for (before, after) in [
+            (
+                "select a|\nfrom t;\nselect 2",
+                "select a\nfrom t;\n\nnew\n\nselect 2",
+            ),
+            ("sel|ect 1", "select 1\n\nnew"),
+            ("select 1|;", "select 1;\n\nnew"),
+            ("select 1 | ;", "select 1  ;\n\nnew"),
+            ("select 1;\n|select 2", "select 1;\n\nnew\n\nselect 2"),
+            // Two carets in one statement ask for one copy.
+            ("se|lect| 1; select 2", "select 1;\n\nnew\n\n select 2"),
+            // A whole statement is replaced, a piece of one is not.
+            ("[select 1;]\nselect 2", "new\n\nselect 2"),
+            ("select [a, b] from t", "select a, b from t\n\nnew"),
+        ] {
+            let mut chars = Vec::new();
+            let mut marks = Vec::new();
+            for c in before.chars() {
+                match c {
+                    '|' => marks.push((chars.len(), chars.len())),
+                    '[' => marks.push((chars.len(), chars.len())),
+                    ']' => marks.last_mut().unwrap().1 = chars.len(),
+                    c => chars.push(c),
+                }
+            }
+            let text: String = chars.iter().collect();
+            let mut state = EditorState::new(&text, sqlr_core::SqlSyntax::ansi());
+            let pos = |at| state.model.buffer().pos_of_char(at);
+            let carets = marks.iter().map(|&(a, h)| Caret {
+                anchor: pos(a),
+                head: pos(h),
+            });
+            let carets: Vec<Caret> = carets.collect();
+            state.set_carets(carets);
+            state.insert_statement("new");
+            assert_eq!(state.text(), after, "{before:?}");
+            state.model.apply(EditCommand::Undo, 1.0);
+            assert_eq!(state.text(), text, "one undo of {before:?}");
+        }
     }
 }
