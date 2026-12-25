@@ -27,7 +27,7 @@ use egui::text::{CCursor, CCursorRange, LayoutJob};
 use egui::{Color32, Event, Key, Modifiers, Rect, Sense, Stroke, TextEdit, pos2, vec2};
 use sqlr_core::{
     ActionId, Cell, ColumnKind, ColumnMeta, DataFormats, Dialect, DisplayHint, RowBuffer,
-    TableInfo, Value,
+    TableInfo, TableRef, Value,
 };
 
 pub use clipboard::set_grid_clipboard;
@@ -193,7 +193,7 @@ pub struct GridInput<'a> {
     /// Writes literals ("Filter by this value", SQL `INSERT` copies); ANSI without one.
     pub dialect: Option<&'a dyn Dialect>,
     /// The table SQL `INSERT` copies write into (`"result"` without one).
-    pub table: Option<&'a str>,
+    pub table: Option<&'a TableRef>,
     /// Its columns, when they are known.
     pub table_info: Option<&'a TableInfo>,
 }

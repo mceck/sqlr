@@ -64,7 +64,7 @@ img{max-width:100%}
 <p>SQLite and DuckDB URLs can identify local files. DuckDB also accepts <code>:memory:</code> for a database that disappears when its session ends.</p>
 <h2 id="configure-ssh-and-tls">Configure SSH and TLS</h2>
 <p>Use the <strong>SSH</strong> group to enable a tunnel. Supply the SSH host, user and authentication method: password, key file or SSH agent. A private key may need a passphrase. One optional jump host is supported, using the same authentication method for both hops.</p>
-<p>New SSH host keys are not trusted by default. Check the host identity before enabling <strong>Trust new host keys</strong>. Tunnel settings also apply to supported native dump and restore tools.</p>
+<p>The first time sqlr meets an SSH server it shows the fingerprint of its key: compare it with the one of your server, then choose <strong>Trust and connect</strong>. <strong>Trust new host keys</strong> skips this question for one connection. If a known key changes, sqlr refuses to connect and names the file to correct. Tunnel settings also apply to supported native dump and restore tools.</p>
 <p>Use the driver&#x27;s TLS or SSL fields to enable encryption and certificate verification. Most network drivers begin without TLS unless configured otherwise. PostgreSQL supports SSL modes through <code>verify-full</code>, with root and optional client certificates. TLS 1.0 and 1.1 are unsupported. Snowflake always uses verified HTTPS.</p>
 <h2 id="manage-saved-connections">Manage saved connections</h2>
 <p>Right-click a connection for connection, editing, duplication, refresh and removal actions. Group connections in folders and drag them into order. Duplication gives the copy a new name and resets agent exposure to <strong>None</strong>.</p>

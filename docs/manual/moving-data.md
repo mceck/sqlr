@@ -24,7 +24,7 @@ Copying into another grid creates a changeset: review the column mapping in **Pa
 4. Review the sample and format options.
 5. Start the export and watch its progress.
 
-You can export CSV, TSV, a JSON array, JSON Lines, SQL `INSERT` statements or a Markdown table. Delimited formats let you choose the header, delimiter, quote character, NULL text and line endings. SQL export also needs the destination table name.
+You can export CSV, TSV, a JSON array, JSON Lines, SQL `INSERT` statements or a Markdown table. Delimited formats let you choose the header, delimiter, quote character, NULL text and line endings. A CSV text that a spreadsheet would run as a formula gets an apostrophe in front; turn off **Keep spreadsheets from running formulas** when another program reads the file. SQL export also needs the destination table name.
 
 For a partially loaded result, choose between its loaded rows and rerunning the whole statement. The whole-statement option requires a read statement. Rerunning reads the database again, so the export can reflect changes made since the result appeared.
 

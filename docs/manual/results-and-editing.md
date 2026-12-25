@@ -30,7 +30,7 @@ NULL has a distinct muted rendering. Long values are shortened in the grid. Sele
 
 Drag a rectangle, click row numbers or headers, and use arrow keys to move the selection. Shift extends a range; ⌘-click adds separate ranges.
 
-**Copy** uses tab-separated text. **Copy as** offers TSV, CSV, JSON, SQL `INSERT` and Markdown. Copying between sqlr grids also preserves types, binary values and the distinction between NULL and empty text while the clipboard text remains unchanged.
+**Copy** uses tab-separated text. **Copy as** offers TSV, CSV, JSON, SQL `INSERT` and Markdown; the `INSERT` statements name the table with its schema. Copying between sqlr grids also preserves types, binary values and the distinction between NULL and empty text while the clipboard text remains unchanged.
 
 **Copy all results** reruns the read query, including its SQL filters and limits, to copy rows beyond those loaded. It is unavailable with pending edits. Large copies run as cancellable operations after confirmation. Clipboard content is capped at 128 MiB; use [export](moving-data.md) for larger datasets.
 

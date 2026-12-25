@@ -2,7 +2,7 @@
 
 use std::ops::RangeInclusive;
 
-use sqlr_core::{CsvOptions, TableInfo, TextFormat};
+use sqlr_core::{CsvOptions, TableInfo, TableRef, TextFormat};
 
 /// A rectangle of cells between `anchor` (where it started) and `cursor` (the cell the
 /// keyboard moves), as `(view row, column)`.
@@ -110,12 +110,12 @@ impl CopyFormat {
     }
 
     /// The encoder format. TSV names the columns only with `header` (whole columns
-    /// selected); CSV always does; SQL `INSERT`s go into `table` (`"result"` without one),
-    /// which `source` describes when it is known.
+    /// selected); CSV always does; SQL `INSERT`s go into `table`, with its schema (`"result"`
+    /// without one), which `source` describes when it is known.
     pub fn text_format(
         self,
         header: bool,
-        table: Option<&str>,
+        table: Option<&TableRef>,
         source: Option<&TableInfo>,
     ) -> TextFormat {
         match self {
@@ -126,8 +126,11 @@ impl CopyFormat {
             CopyFormat::Csv => TextFormat::Csv(CsvOptions::default()),
             CopyFormat::Json => TextFormat::Json,
             CopyFormat::SqlInsert => TextFormat::SqlInsert {
-                table: table.unwrap_or("result").to_string(),
-                source: source.cloned().map(Box::new),
+                table: table.map_or_else(|| "result".into(), sqlr_core::insert_target),
+                source: source
+                    .cloned()
+                    .or_else(|| table.cloned().map(TableInfo::unknown))
+                    .map(Box::new),
             },
             CopyFormat::Markdown => TextFormat::Markdown,
         }
@@ -143,6 +146,38 @@ mod tests {
             anchor: (r0, c0),
             cursor: (r1, c1),
         }
+    }
+
+    /// Without the schema the statements go to whatever schema is current where they run.
+    #[test]
+    fn inserts_name_the_table_with_its_schema() {
+        let table = TableRef {
+            database: Some("shop".into()),
+            schema: Some("sales".into()),
+            name: "orders".into(),
+        };
+        let columns = [sqlr_core::ColumnMeta::new(
+            "id",
+            "int",
+            sqlr_core::ColumnKind::Int,
+            sqlr_core::DisplayHint::Number,
+        )];
+        let copied = |table: Option<&TableRef>, info: Option<&TableInfo>| {
+            let format = CopyFormat::SqlInsert.text_format(false, table, info);
+            let mut out = String::new();
+            sqlr_core::Encoder::new(format, &columns, None)
+                .row(&[sqlr_core::Cell::Int(1)], &mut out);
+            out
+        };
+        let insert = "INSERT INTO \"sales\".\"orders\" (\"id\") VALUES (1);\n";
+        // Before and after the server has described the table.
+        assert_eq!(copied(Some(&table), None), insert);
+        let info = TableInfo::unknown(table.clone());
+        assert_eq!(copied(Some(&table), Some(&info)), insert);
+        assert_eq!(
+            copied(None, None),
+            "INSERT INTO \"result\" (\"id\") VALUES (1);\n"
+        );
     }
 
     #[test]

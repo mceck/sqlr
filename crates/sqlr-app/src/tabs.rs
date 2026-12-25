@@ -2253,7 +2253,6 @@ fn result_view(
                     }
                     None => {}
                 }
-                let table = edit.table.as_ref().map(|t| t.name.as_str());
                 let input = GridInput {
                     rows: &r.rows,
                     more_available: more,
@@ -2261,7 +2260,7 @@ fn result_view(
                         || r.cut_short
                         || matches!(status, QueryStatus::Running | QueryStatus::Cancelled),
                     dialect: cx.dialect,
-                    table,
+                    table: edit.table.as_ref(),
                     table_info: edit.info.as_deref(),
                 };
                 let output = data_grid(ui, grid, &input);

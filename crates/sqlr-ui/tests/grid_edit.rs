@@ -5,7 +5,9 @@ use std::sync::Arc;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use sqlr_core::{Cell, ChunkBuilder, ColumnKind, ColumnMeta, DisplayHint, RowBuffer, Value};
+use sqlr_core::{
+    Cell, ChunkBuilder, ColumnKind, ColumnMeta, DisplayHint, RowBuffer, TableRef, Value,
+};
 use sqlr_ui::{
     ChangesAction, EditBuffer, GridAction, GridInput, GridState, ResultBarAction, ResultBarView,
     data_grid, read_only_bar, result_bar,
@@ -38,6 +40,7 @@ fn sequential(n: usize) -> RowBuffer {
 
 struct App {
     state: GridState,
+    table: TableRef,
     rows: RowBuffer,
     more: bool,
     incomplete: bool,
@@ -50,6 +53,11 @@ fn harness_with(rows: RowBuffer, more: bool, edits: Option<EditBuffer>) -> Harne
     state.edits = edits;
     let app = App {
         state,
+        table: TableRef {
+            database: None,
+            schema: None,
+            name: "orders".into(),
+        },
         rows,
         more,
         incomplete: false,
@@ -66,7 +74,7 @@ fn harness_with(rows: RowBuffer, more: bool, edits: Option<EditBuffer>) -> Harne
                     more_available: app.more,
                     incomplete: app.incomplete,
                     dialect: None,
-                    table: Some("orders"),
+                    table: Some(&app.table),
                     table_info: None,
                 };
                 app.need_more = data_grid(ui, &mut app.state, &input).need_more;

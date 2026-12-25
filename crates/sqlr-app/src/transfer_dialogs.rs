@@ -141,6 +141,7 @@ struct CsvFields {
     header: bool,
     null_text: String,
     crlf: bool,
+    formula_guard: bool,
 }
 
 impl Default for CsvFields {
@@ -151,6 +152,7 @@ impl Default for CsvFields {
             header: true,
             null_text: String::new(),
             crlf: false,
+            formula_guard: true,
         }
     }
 }
@@ -167,6 +169,7 @@ impl CsvFields {
             header: self.header,
             null_text: self.null_text.clone(),
             crlf: self.crlf,
+            formula_guard: self.formula_guard,
         }
     }
 
@@ -219,6 +222,16 @@ impl CsvFields {
         if write {
             ui.label("");
             ui.checkbox(&mut self.crlf, "Windows line endings (CRLF)");
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(
+                &mut self.formula_guard,
+                "Keep spreadsheets from running formulas",
+            )
+            .on_hover_text(
+                "Puts an apostrophe before a text that starts with =, +, - or @. Turn it \
+                     off for a file that another program reads.",
+            );
             ui.end_row();
         }
     }
@@ -444,9 +457,17 @@ impl ExportDialog {
             ExportFormat::SqlInsert => TextFormat::SqlInsert {
                 table: self.table.clone(),
                 source: self.info.clone().or_else(|| {
-                    // Not described: its name at least is known.
-                    let (_, table) = self.of.as_ref()?;
-                    Some(Box::new(sqlr_core::TableInfo::unknown(table.clone())))
+                    // Not described: its name at least is known. What the dialog offers for
+                    // other rows is one name, though it may hold a dot.
+                    let table = match &self.of {
+                        Some((_, table)) => table.clone(),
+                        None => TableRef {
+                            database: None,
+                            schema: None,
+                            name: self.name.clone(),
+                        },
+                    };
+                    Some(Box::new(sqlr_core::TableInfo::unknown(table)))
                 }),
             },
             ExportFormat::Markdown => TextFormat::Markdown,
@@ -1853,6 +1874,49 @@ mod tests {
             SaveRejectsError::Cancelled.to_string(),
             "Saving the rejected rows was cancelled"
         );
+    }
+
+    /// The name offered for the rows of a query or a collection is one name; one that is
+    /// typed in its place can say the schema.
+    #[test]
+    fn the_inserts_go_to_the_table_that_was_typed() {
+        let mut dialog = ExportDialog::new("fs.files", None, None, false);
+        dialog.format = ExportFormat::SqlInsert;
+        let columns = [ColumnMeta::new(
+            "n",
+            "int",
+            ColumnKind::Int,
+            DisplayHint::Number,
+        )];
+        let written = |dialog: &ExportDialog| {
+            let mut out = String::new();
+            sqlr_core::Encoder::new(dialog.text_format(), &columns, None)
+                .row(&[sqlr_core::Cell::Int(1)], &mut out);
+            out
+        };
+        assert_eq!(
+            written(&dialog),
+            "INSERT INTO \"fs.files\" (\"n\") VALUES (1);\n"
+        );
+        dialog.table = "sales.orders".into();
+        assert_eq!(
+            written(&dialog),
+            "INSERT INTO \"sales\".\"orders\" (\"n\") VALUES (1);\n"
+        );
+    }
+
+    #[test]
+    fn a_csv_export_can_leave_formulas_as_they_are() {
+        use egui_kittest::kittest::Queryable as _;
+        let mut h = egui_kittest::Harness::new_ui_state(
+            |ui, csv: &mut CsvFields| csv.ui(ui, true),
+            CsvFields::default(),
+        );
+        assert!(h.state().options().formula_guard);
+        h.get_by_label("Keep spreadsheets from running formulas")
+            .click();
+        h.run();
+        assert!(!h.state().options().formula_guard);
     }
 
     #[test]

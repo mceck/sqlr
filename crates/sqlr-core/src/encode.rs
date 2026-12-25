@@ -33,6 +33,14 @@ pub struct CsvOptions {
     pub null_text: String,
     /// `\r\n` line endings instead of `\n`.
     pub crlf: bool,
+    /// Exports and copies put an apostrophe before a text that a spreadsheet would run as a
+    /// formula (see [`Encoder::with_spreadsheet_safe`]).
+    #[serde(default = "yes")]
+    pub formula_guard: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for CsvOptions {
@@ -43,6 +51,7 @@ impl Default for CsvOptions {
             header: true,
             null_text: String::new(),
             crlf: false,
+            formula_guard: true,
         }
     }
 }
@@ -76,8 +85,8 @@ pub enum TextFormat {
     JsonLines,
     /// One `INSERT` per row into `table`.
     SqlInsert {
-        /// The target table name: one identifier, or `schema.table` when `source` has a
-        /// schema (see [`insert_target`]).
+        /// The target table name: one identifier, or `schema.table` when `source` is known
+        /// and is not called so itself (see [`insert_target`]).
         table: String,
         /// The table the rows were read from, when it is known. While `table` still names it,
         /// the columns the server fills by itself are written so that the script runs.
@@ -267,12 +276,14 @@ impl InsertShape {
                     quote(&t.name)
                 ),
             },
-            // Written as the own name is: another schema's table.
-            Some(t) if t.schema.is_some() => match table.split_once('.') {
-                Some((schema, name)) => format!("{}.{}", quote(schema), quote(name)),
-                None => quote(table),
+            // Written as people write one: another table, maybe of another schema.
+            Some(_) => match table.split_once('.') {
+                Some((schema, name)) if !schema.is_empty() && !name.is_empty() => {
+                    format!("{}.{}", quote(schema), quote(name))
+                }
+                _ => quote(table),
             },
-            _ => quote(table),
+            None => quote(table),
         };
         // The column of the table written to that each result column was read from.
         let read_from: Vec<Option<&TableColumn>> = columns
@@ -729,6 +740,7 @@ fn csv_field_safe(o: &CsvOptions, text: Option<&str>, out: &mut String, safe: bo
         return;
     };
     if safe
+        && o.formula_guard
         && !text.starts_with('\'')
         && text
             .chars()
@@ -1093,6 +1105,37 @@ mod tests {
         );
     }
 
+    /// The rows of a query come from no known table: `source` holds the name offered for
+    /// them, which is one name whatever it contains.
+    #[test]
+    fn a_typed_target_can_name_its_schema() {
+        let columns = [ColumnMeta::new(
+            "n",
+            "int",
+            ColumnKind::Int,
+            DisplayHint::Number,
+        )];
+        let target = |table: &str| {
+            let format = TextFormat::SqlInsert {
+                table: table.into(),
+                source: Some(Box::new(TableInfo::unknown(TableRef {
+                    database: None,
+                    schema: None,
+                    name: "fs.files".into(),
+                }))),
+            };
+            let mut out = String::new();
+            Encoder::new(format, &columns, None).row(&[Cell::Int(1)], &mut out);
+            let rest = out.strip_prefix("INSERT INTO ").unwrap();
+            rest.split_once(" (").unwrap().0.to_string()
+        };
+        assert_eq!(target("sales.orders"), "\"sales\".\"orders\"");
+        assert_eq!(target("orders"), "\"orders\"");
+        assert_eq!(target("fs.files"), "\"fs.files\"");
+        assert_eq!(target("orders."), "\"orders.\"");
+        assert_eq!(target(".orders"), "\".orders\"");
+    }
+
     /// What a text format gives back: everything but NULL becomes text.
     fn as_text(rows: &[Vec<Value>]) -> Vec<Vec<Value>> {
         rows.iter()
@@ -1132,6 +1175,7 @@ mod tests {
             header: true,
             null_text: "\\N".into(),
             crlf: true,
+            formula_guard: true,
         };
         let text_formats = [
             TextFormat::Csv(CsvOptions::default()),
@@ -1213,6 +1257,32 @@ mod tests {
         assert_eq!(
             encode(TextFormat::Tsv, cols, &rows[..1]),
             "id\tv\n1\tplain\n"
+        );
+    }
+
+    #[test]
+    fn a_formula_start_can_be_written_as_it_is() {
+        let columns = [ColumnMeta::new(
+            "c",
+            "text",
+            ColumnKind::Text,
+            DisplayHint::Plain,
+        )];
+        let format = TextFormat::Csv(CsvOptions {
+            formula_guard: false,
+            ..CsvOptions::default()
+        });
+        let mut encoder = Encoder::new(format, &columns, None).with_spreadsheet_safe();
+        let mut out = String::new();
+        encoder.header(&mut out);
+        encoder.row(&[Cell::Text("=1+1")], &mut out);
+        assert_eq!(out, "c\n=1+1\n");
+        // Options saved before there was a choice keep the guard.
+        let mut old = serde_json::to_value(CsvOptions::default()).unwrap();
+        old.as_object_mut().unwrap().remove("formula_guard");
+        assert_eq!(
+            serde_json::from_value::<CsvOptions>(old).unwrap(),
+            CsvOptions::default()
         );
     }
 

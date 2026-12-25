@@ -718,7 +718,7 @@ impl SqlrApp {
             return;
         };
         let edit = t.edits.get(&q);
-        let table = edit.and_then(|e| e.table.as_ref()).map(|t| t.name.clone());
+        let table = edit.and_then(|e| e.table.clone());
         let info = edit.and_then(|e| e.info.clone());
         let Some(result) = self.engine.result(q) else {
             return;
@@ -730,7 +730,7 @@ impl SqlrApp {
         let pending = PendingCopy {
             q,
             source,
-            format: format.text_format(grid.whole_columns(), table.as_deref(), info.as_deref()),
+            format: format.text_format(grid.whole_columns(), table.as_ref(), info.as_deref()),
         };
         if pending.cells() > MAX_COPY_CELLS {
             self.copy_pending = Some(pending);
