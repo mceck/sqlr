@@ -17,6 +17,9 @@ pub enum ValueEditError {
     /// The text is not hex bytes.
     #[error("Not hex bytes: 0x followed by pairs of hex digits")]
     NotHex,
+    /// The text is no geometry.
+    #[error("Not a geometry: write it as POINT(1 2), or as hex bytes after 0x")]
+    NotGeometry,
     /// The text is not JSON.
     #[error("Invalid JSON: {message}")]
     InvalidJson {
@@ -117,6 +120,11 @@ pub enum ValueEditMode {
     Json,
     /// `0x` and hex digits, for bytes.
     Hex,
+    /// Well-known text, as the grid shows it; hex bytes too.
+    Geometry {
+        /// MySQL's bytes start with the SRID.
+        srid_first: bool,
+    },
 }
 
 /// A cell being edited in the value panel (values too long or multi-line for the grid's
@@ -186,6 +194,20 @@ impl ValueEdit {
     pub fn new(row: usize, col: usize, meta: &ColumnMeta, value: &sqlr_core::Value) -> Self {
         use sqlr_core::Value;
         let (mode, text) = match value {
+            Value::Bytes(b)
+                if meta.hint == DisplayHint::Geometry
+                    && b.len() <= PRETTY_MAX
+                    && let Some(text) = sqlr_core::geometry_text(b) =>
+            {
+                let srid_first = sqlr_core::geometry_has_srid_first(b);
+                (ValueEditMode::Geometry { srid_first }, text)
+            }
+            Value::Null
+                if meta.hint == DisplayHint::Geometry
+                    && meta.kind == sqlr_core::ColumnKind::Bytes =>
+            {
+                (ValueEditMode::Geometry { srid_first: false }, String::new())
+            }
             Value::Bytes(b) => (ValueEditMode::Hex, sqlr_core::hex_bytes(b)),
             _ if meta.kind == sqlr_core::ColumnKind::Bytes => (ValueEditMode::Hex, "0x".into()),
             Value::Text(t) if meta.hint == DisplayHint::Json => (
@@ -208,6 +230,16 @@ impl ValueEdit {
         }
     }
 
+    /// How the database writes a geometry, for a cell whose value does not show it.
+    pub fn geometry_srid_first(mut self, first: bool) -> Self {
+        if let ValueEditMode::Geometry { srid_first } = &mut self.mode
+            && self.original.is_empty()
+        {
+            *srid_first = first;
+        }
+        self
+    }
+
     /// Whether the text differs from the one the editor opened with.
     pub fn changed(&self) -> bool {
         self.text != self.original
@@ -226,6 +258,12 @@ impl ValueEdit {
             ValueEditMode::Hex => crate::grid::parse_hex(&self.text)
                 .map(sqlr_core::Value::Bytes)
                 .ok_or(ValueEditError::NotHex),
+            ValueEditMode::Geometry { srid_first } => {
+                sqlr_core::geometry_bytes(&self.text, srid_first)
+                    .or_else(|| crate::grid::parse_hex(&self.text))
+                    .map(sqlr_core::Value::Bytes)
+                    .ok_or(ValueEditError::NotGeometry)
+            }
             ValueEditMode::Json => match sqlr_core::json_error(&self.text) {
                 None => Ok(sqlr_core::Value::Text(self.text.clone())),
                 Some(err) => Err(ValueEditError::InvalidJson {
@@ -252,6 +290,7 @@ pub fn value_editor(
         ValueEditMode::Text => "text",
         ValueEditMode::Json => "JSON",
         ValueEditMode::Hex => "hex bytes",
+        ValueEditMode::Geometry { .. } => "a geometry",
     };
     let mut beautify = false;
     ui.horizontal(|ui| {

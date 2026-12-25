@@ -23,6 +23,160 @@ pub fn geometry_text(bytes: &[u8]) -> Option<String> {
     })
 }
 
+/// Whether `bytes` are a geometry with MySQL's SRID before it.
+pub fn geometry_has_srid_first(bytes: &[u8]) -> bool {
+    let mut reader = Reader { bytes, srid: None };
+    let whole = reader.geometry(&mut String::new(), true, 0).is_some() && reader.bytes.is_empty();
+    !whole && geometry_text(bytes).is_some()
+}
+
+/// The bytes of a geometry written as [`geometry_text`] shows it, or `None` when `text` is not
+/// one. The SRID goes before it as MySQL wants it when `srid_first`, and otherwise inside it.
+pub fn geometry_bytes(text: &str, srid_first: bool) -> Option<Vec<u8>> {
+    let text = text.trim();
+    let (srid, text) = match text.get(..5) {
+        Some(head) if head.eq_ignore_ascii_case("SRID=") => {
+            let (srid, rest) = text[5..].split_once(';')?;
+            (srid.trim().parse().ok()?, rest)
+        }
+        _ => (0u32, text),
+    };
+    let mut out = if srid_first {
+        srid.to_le_bytes().to_vec()
+    } else {
+        Vec::new()
+    };
+    let mut writer = Writer { text };
+    writer.geometry(&mut out, 0, (srid != 0 && !srid_first).then_some(srid))?;
+    writer.text.trim().is_empty().then_some(out)
+}
+
+/// Reads well-known text and writes little-endian binary.
+struct Writer<'a> {
+    text: &'a str,
+}
+
+impl Writer<'_> {
+    fn geometry(&mut self, out: &mut Vec<u8>, depth: usize, srid: Option<u32>) -> Option<()> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        let name = self.word().to_ascii_uppercase();
+        let mut kind = [
+            "POINT",
+            "LINESTRING",
+            "POLYGON",
+            "MULTIPOINT",
+            "MULTILINESTRING",
+            "MULTIPOLYGON",
+            "GEOMETRYCOLLECTION",
+        ]
+        .iter()
+        .zip(1u32..)
+        .find_map(|(n, kind)| (*n == name).then_some(kind))?;
+        let mut numbers = 2;
+        let before = self.text;
+        match self.word().to_ascii_uppercase().as_str() {
+            "Z" => (kind, numbers) = (kind + 1000, 3),
+            "M" => (kind, numbers) = (kind + 2000, 3),
+            "ZM" => (kind, numbers) = (kind + 3000, 4),
+            _ => self.text = before,
+        }
+        self.body(out, kind, numbers, depth, srid)
+    }
+
+    /// The part in parentheses of a geometry whose type is known.
+    fn body(
+        &mut self,
+        out: &mut Vec<u8>,
+        kind: u32,
+        numbers: usize,
+        depth: usize,
+        srid: Option<u32>,
+    ) -> Option<()> {
+        out.push(1);
+        let flag = if srid.is_some() { 0x2000_0000 } else { 0 };
+        out.extend((kind | flag).to_le_bytes());
+        out.extend(srid.map(u32::to_le_bytes).into_iter().flatten());
+        match kind % 1000 {
+            1 => {
+                self.expect('(')?;
+                self.point(out, numbers)?;
+                self.expect(')')
+            }
+            2 => self.list(out, |w, out| w.point(out, numbers)),
+            3 => self.list(out, |w, out| w.list(out, |w, out| w.point(out, numbers))),
+            7 => self.list(out, |w, out| w.geometry(out, depth + 1, None)),
+            // The parts of a MULTI… are not named; a point may go without its parentheses.
+            4 => self.list(out, |w, out| {
+                if w.text.trim_start().starts_with('(') {
+                    return w.body(out, kind - 3, numbers, depth, None);
+                }
+                out.push(1);
+                out.extend((kind - 3).to_le_bytes());
+                w.point(out, numbers)
+            }),
+            _ => self.list(out, |w, out| w.body(out, kind - 3, numbers, depth, None)),
+        }
+    }
+
+    fn point(&mut self, out: &mut Vec<u8>, numbers: usize) -> Option<()> {
+        for _ in 0..numbers {
+            self.text = self.text.trim_start();
+            let end = self
+                .text
+                .find(|c: char| !(c.is_ascii_alphanumeric() || "+-.".contains(c)))
+                .unwrap_or(self.text.len());
+            let number: f64 = self.text[..end].parse().ok()?;
+            self.text = &self.text[end..];
+            out.extend(number.is_finite().then_some(number)?.to_le_bytes());
+        }
+        Some(())
+    }
+
+    /// `(item, item, …)` or `EMPTY`, after its count.
+    fn list(
+        &mut self,
+        out: &mut Vec<u8>,
+        mut item: impl FnMut(&mut Self, &mut Vec<u8>) -> Option<()>,
+    ) -> Option<()> {
+        let at = out.len();
+        out.extend(0u32.to_le_bytes());
+        let before = self.text;
+        if self.word().eq_ignore_ascii_case("EMPTY") {
+            return Some(());
+        }
+        self.text = before;
+        self.expect('(')?;
+        let mut count = 0u32;
+        loop {
+            item(self, out)?;
+            count += 1;
+            if self.expect(',').is_none() {
+                break;
+            }
+        }
+        out[at..at + 4].copy_from_slice(&count.to_le_bytes());
+        self.expect(')')
+    }
+
+    fn word(&mut self) -> String {
+        self.text = self.text.trim_start();
+        let end = self
+            .text
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(self.text.len());
+        let (word, rest) = self.text.split_at(end);
+        self.text = rest;
+        word.to_string()
+    }
+
+    fn expect(&mut self, c: char) -> Option<()> {
+        self.text = self.text.trim_start().strip_prefix(c)?;
+        Some(())
+    }
+}
+
 /// Collections inside collections, at most.
 const MAX_DEPTH: usize = 16;
 
@@ -155,6 +309,47 @@ mod tests {
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
             .collect();
         geometry_text(&bytes)
+    }
+
+    #[test]
+    fn well_known_text_writes_the_bytes_it_was_read_from() {
+        for text in [
+            "POINT(1.5 -2)",
+            "LINESTRING(0 0,1 1)",
+            "POLYGON((0 0,4 0,4 4,0 0),(1 1,2 1,2 2,1 1))",
+            "MULTIPOINT((0 0),(1 2))",
+            "MULTILINESTRING((0 0,1 1),(2 2,3 3))",
+            "MULTIPOLYGON(((0 0,4 0,4 4,0 0)))",
+            "GEOMETRYCOLLECTION(POINT(1 2),LINESTRING(0 0,1 1))",
+            "GEOMETRYCOLLECTION EMPTY",
+            "POINT Z(1 2 3)",
+            "SRID=4326;POINT(1 2)",
+        ] {
+            for srid_first in [true, false] {
+                let bytes = geometry_bytes(text, srid_first).expect(text);
+                assert_eq!(geometry_text(&bytes).as_deref(), Some(text));
+                assert_eq!(geometry_has_srid_first(&bytes), srid_first, "{text}");
+            }
+        }
+        assert_eq!(
+            geometry_bytes(" point ( 1  2 ) ", true),
+            geometry_bytes("POINT(1 2)", true)
+        );
+        assert_eq!(
+            geometry_bytes("MULTIPOINT(0 0, 1 2)", true),
+            geometry_bytes("MULTIPOINT((0 0),(1 2))", true)
+        );
+        for wrong in [
+            "",
+            "POINT",
+            "POINT(1)",
+            "POINT(1 2",
+            "POINT(1 2) x",
+            "CIRCLE(1 2)",
+            "POINT(1 nan)",
+        ] {
+            assert_eq!(geometry_bytes(wrong, true), None, "{wrong}");
+        }
     }
 
     const POINT: &str = "0101000000000000000000f83f0000000000000040";

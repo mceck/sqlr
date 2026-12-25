@@ -346,6 +346,10 @@ pub trait Dialect: Send + Sync {
     fn updates_move_rows(&self) -> bool {
         false
     }
+    /// A geometry's bytes start with its SRID, as MySQL's do, instead of being plain WKB.
+    fn geometry_srid_first(&self) -> bool {
+        false
+    }
     /// `sql` re-run sorted by `order` (`(column, descending)`), NULLs last.
     fn wrap_order(&self, sql: &str, order: &[(String, bool)]) -> String {
         let keys: Vec<String> = order

@@ -1354,6 +1354,35 @@ fn value_editor_validates_json_and_hex() {
     let _ = &json;
 }
 
+#[test]
+fn a_geometry_is_edited_as_the_text_the_grid_shows() {
+    use sqlr_ui::ValueEdit;
+    let meta = ColumnMeta::new("g", "geometry", ColumnKind::Bytes, DisplayHint::Geometry);
+    let mysql = |text| Value::Bytes(sqlr_core::geometry_bytes(text, true).unwrap());
+    let mut edit = ValueEdit::new(0, 0, &meta, &mysql("POINT(1.5 2)"));
+    assert_eq!(edit.text, "POINT(1.5 2)");
+    edit.set_text("POINT(3 4)");
+    assert_eq!(edit.save(&meta), Ok(mysql("POINT(3 4)")));
+    edit.set_text("0x0102");
+    assert_eq!(edit.save(&meta), Ok(Value::Bytes(vec![1, 2])));
+    edit.set_text("POINT(3");
+    assert_eq!(
+        edit.save(&meta).unwrap_err().to_string(),
+        "Not a geometry: write it as POINT(1 2), or as hex bytes after 0x"
+    );
+
+    // An empty cell shows no form: the database's own is used.
+    let mut empty = ValueEdit::new(0, 0, &meta, &Value::Null).geometry_srid_first(true);
+    empty.set_text("POINT(3 4)");
+    assert_eq!(empty.save(&meta), Ok(mysql("POINT(3 4)")));
+
+    // PostGIS sends text, and takes text.
+    let text = ColumnMeta::new("g", "geometry", ColumnKind::Text, DisplayHint::Geometry);
+    let mut edit = ValueEdit::new(0, 0, &text, &Value::Null);
+    edit.set_text("POINT(3 4)");
+    assert_eq!(edit.save(&text), Ok(Value::Text("POINT(3 4)".into())));
+}
+
 /// Whether the painted text `text` is struck through; `None` when it is not painted.
 fn struck(h: &Harness<'static, App>, text: &str) -> Option<bool> {
     fn visit(shape: &egui::Shape, text: &str, found: &mut Option<bool>) {

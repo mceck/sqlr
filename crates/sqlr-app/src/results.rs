@@ -590,7 +590,13 @@ impl SqlrApp {
                     .as_ref()
                     .and_then(|e| e.value(&r.rows, row, col))
                     .unwrap_or(sqlr_core::Value::Null);
-                t.value_edit = Some((q, ValueEdit::new(row, col, meta, &value)));
+                let srid_first = t
+                    .conn
+                    .as_deref()
+                    .and_then(|c| self.dialects.get(c))
+                    .is_some_and(|d| d.geometry_srid_first());
+                let edit = ValueEdit::new(row, col, meta, &value).geometry_srid_first(srid_first);
+                t.value_edit = Some((q, edit));
                 drop(r);
                 self.show_value_panel = true;
             }

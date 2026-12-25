@@ -18,6 +18,10 @@ pub struct MyDialect {
 }
 
 impl Dialect for MyDialect {
+    fn geometry_srid_first(&self) -> bool {
+        true
+    }
+
     fn quote_ident(&self, ident: &str) -> String {
         format!("`{}`", ident.replace('`', "``"))
     }

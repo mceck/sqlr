@@ -116,4 +116,4 @@ pub use transfer::*;
 pub use url::*;
 pub use value::*;
 pub use wire::*;
-pub use wkb::geometry_text;
+pub use wkb::{geometry_bytes, geometry_has_srid_first, geometry_text};
