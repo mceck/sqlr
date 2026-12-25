@@ -64,6 +64,7 @@ fn editing_script(script: FakeScript) -> FakeScript {
         tables_folder: Some(tables.path.clone()),
         tree: vec![s, tables, orders],
         catalog: vec![SchemaCatalog {
+            routines: Vec::new(),
             schema: "s".into(),
             relations: vec![CatalogRelation {
                 name: "orders".into(),

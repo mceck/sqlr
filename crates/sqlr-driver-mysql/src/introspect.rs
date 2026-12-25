@@ -8,7 +8,7 @@ use sqlr_core::{
     TableRef, TriggerDef, ViewDef,
 };
 
-use crate::catalog::{int, rows, string, text};
+use crate::catalog::{int, is_json_check, rows, string, text};
 use crate::dialect::MyDialect;
 
 fn not_found(what: &str, name: &str) -> DriverError {
@@ -412,6 +412,32 @@ pub(crate) fn sort_indexes(def: &mut TableDef, indexes: Vec<RawIndex>) {
     def.constraints.extend(uniques);
 }
 
+/// MariaDB's `json` is an alias: `longtext` with a check of its own. The column reads as
+/// `json`, so that a change of the column keeps the check, which is no constraint of the
+/// table.
+pub(crate) fn json_types(def: &mut TableDef) {
+    let columns = &mut def.columns;
+    def.constraints.retain(|constraint| {
+        let ConstraintDef::Check {
+            name: Some(name),
+            expression,
+        } = constraint
+        else {
+            return true;
+        };
+        let column = columns
+            .iter_mut()
+            .find(|c| c.name == *name && matches!(c.type_name.as_str(), "longtext" | "json"))
+            .filter(|_| is_json_check(name, expression));
+        let Some(column) = column else {
+            return true;
+        };
+        column.type_name = "json".into();
+        column.collation = None;
+        false
+    });
+}
+
 pub(crate) async fn table(
     conn: &mut Conn,
     db: &str,
@@ -436,6 +462,9 @@ pub(crate) async fn table(
     def.constraints.extend(foreign_keys(conn, db, name).await?);
     def.constraints
         .extend(checks(conn, db, name, mariadb).await?);
+    if mariadb {
+        json_types(&mut def);
+    }
     def.triggers = triggers(conn, db, Some(name), None).await?;
     def.comment = text(&row, 2).filter(|c| !c.is_empty());
     if let Some(engine) = text(&row, 0) {

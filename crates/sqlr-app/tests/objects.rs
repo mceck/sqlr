@@ -108,6 +108,7 @@ fn harness_with(
         },
         default_schemas: vec!["s".into()],
         catalog: vec![sqlr_core::SchemaCatalog {
+            routines: Vec::new(),
             schema: "s".into(),
             relations: vec![sqlr_core::CatalogRelation {
                 name: "orders".into(),

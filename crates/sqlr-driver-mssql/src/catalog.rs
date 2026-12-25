@@ -59,6 +59,7 @@ pub(crate) async fn catalog(
         }
     }
     Ok(SchemaCatalog {
+        routines: Vec::new(),
         schema: schema.to_string(),
         relations,
     })

@@ -42,6 +42,7 @@ pub(crate) async fn catalog(
     }
     relations.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(SchemaCatalog {
+        routines: Vec::new(),
         schema: schema.to_string(),
         relations,
     })

@@ -152,7 +152,7 @@ impl DdlTab {
             // A routine reads as its author wrote it.
             if !matches!(
                 self.node.kind,
-                NodeKind::Function | NodeKind::Procedure | NodeKind::Trigger
+                NodeKind::Function | NodeKind::Procedure | NodeKind::Trigger | NodeKind::Event
             ) {
                 *text = formatted_ddl(syntax, text);
             }

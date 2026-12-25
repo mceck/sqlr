@@ -139,6 +139,8 @@ pub struct EditingForms {
     pub identities: Vec<Identity>,
     /// A column that gets a generated expression in the form is stored, not virtual.
     pub generated_stored: bool,
+    /// A primary key keeps the name it is given; `false` when the server names it.
+    pub primary_key_name: bool,
     /// Index methods to choose from (`btree`, `FULLTEXT`…); empty when there is no choice.
     pub index_methods: Vec<String>,
     /// An index can take only the first characters of a column.
@@ -231,6 +233,7 @@ impl Default for EditingForms {
                 Identity::AutoIncrement,
             ],
             generated_stored: false,
+            primary_key_name: true,
             index_methods: list(&["btree", "hash", "gin", "gist", "spgist", "brin"]),
             index_prefix: false,
             index_where: true,

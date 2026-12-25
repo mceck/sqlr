@@ -665,6 +665,7 @@ mod tests {
                 ..Default::default()
             }),
             catalog: vec![SchemaCatalog {
+                routines: Vec::new(),
                 schema: "s".into(),
                 relations,
             }],

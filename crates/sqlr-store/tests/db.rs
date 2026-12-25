@@ -214,6 +214,7 @@ fn snippets_upsert_and_delete() {
 fn catalog_cache_round_trip() {
     let db = Db::open_in_memory().unwrap();
     let cat = SchemaCatalog {
+        routines: Vec::new(),
         schema: "public".into(),
         relations: vec![CatalogRelation {
             name: "t".into(),

@@ -254,6 +254,7 @@ fn all_node_kinds() -> Vec<NodeKind> {
         NodeKind::Procedure,
         NodeKind::Sequence,
         NodeKind::Trigger,
+        NodeKind::Event,
     ];
     for kind in &all {
         match kind {
@@ -268,7 +269,8 @@ fn all_node_kinds() -> Vec<NodeKind> {
             | NodeKind::Function
             | NodeKind::Procedure
             | NodeKind::Sequence
-            | NodeKind::Trigger => {}
+            | NodeKind::Trigger
+            | NodeKind::Event => {}
         }
     }
     all

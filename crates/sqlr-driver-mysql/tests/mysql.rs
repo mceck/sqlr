@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use sqlr_core::{
     Cell, ColumnKind, Connection, ConnectionConfig, DisplayHint, Driver, ErrorKind, Execution,
-    Node, NodeKind, NodePath, RelationKind, RowStream, Secrets, TableRef, Value,
+    Node, NodeKind, NodePath, ObjectKind, RelationKind, RowStream, SchemaChange, Secrets, TableRef,
+    Value,
 };
 use sqlr_driver_mysql::MysqlDriver;
 use support::{Server, config, secrets, start, start_isolated, start_without_tls};
@@ -45,6 +46,9 @@ suite!(
     typed_values_matrix,
     origins_on_table_select,
     a_derived_table_never_passes_for_a_table_of_its_name,
+    a_view_over_another_database_keeps_its_own,
+    events_are_listed_with_their_ddl,
+    a_sequence_is_created_where_the_server_has_them,
     describe_keys,
     ddl_of_objects,
     execute_with_binds_every_value_kind,
@@ -246,7 +250,14 @@ async fn browse_tree_with_system_folder(server: Server) {
     assert!(!mysql_tables.is_empty());
 
     let folders = conn.browse(&path(&["shop"])).await.unwrap();
-    let mut expected = vec!["tables", "views", "functions", "procedures", "triggers"];
+    let mut expected = vec![
+        "tables",
+        "views",
+        "functions",
+        "procedures",
+        "triggers",
+        "events",
+    ];
     if server == Server::MariaDb {
         expected.push("sequences");
     }
@@ -691,6 +702,97 @@ async fn a_derived_table_never_passes_for_a_table_of_its_name(server: Server) {
     }
 }
 
+/// MariaDB names a view after itself but in the database of the table it reads: an edit
+/// would go to a table called like the view over there.
+async fn a_view_over_another_database_keeps_its_own(server: Server) {
+    let (_c, cfg, sec) = start(server).await;
+    let conn = connect(&cfg, &sec).await;
+    let here = conn.database_name().expect("a test database").to_string();
+    let there = format!("{here}_b");
+    let drop = format!("DROP DATABASE IF EXISTS `{there}`");
+    run(
+        &conn,
+        &[
+            &drop,
+            &format!("CREATE DATABASE `{there}`"),
+            &format!("CREATE TABLE `{there}`.t (id INT PRIMARY KEY)"),
+            // What an edit of the view's rows must never reach.
+            &format!("CREATE TABLE `{there}`.v (id INT PRIMARY KEY)"),
+            &format!("CREATE VIEW v AS SELECT * FROM `{there}`.t"),
+        ],
+    )
+    .await;
+    let source = async |sql: &str| {
+        let s = rows(&conn, sql).await;
+        let origin = s.columns()[0].origin.clone().map(|o| o.table);
+        collect(s).await;
+        origin.map(|t| (t.schema.unwrap_or_default(), t.name))
+    };
+    let wrong = Some((there.clone(), "v".to_string()));
+    let view = Some((here.clone(), "v".to_string()));
+    let view_of_here = format!("select * from `{here}`.v");
+    for sql in ["select * from v", &view_of_here] {
+        assert_eq!(source(sql).await, view, "{sql}");
+    }
+    let join = format!("select v.id from v join `{there}`.t using (id)");
+    for sql in [
+        "select * from (select * from v) x",
+        "select id from v",
+        "select v.id from v",
+        "select x.id from v x",
+        &join,
+    ] {
+        assert_ne!(source(sql).await, wrong, "{sql}");
+    }
+    // The table itself is still found, named in full or after USE.
+    let named = format!("select * from `{there}`.v");
+    assert_eq!(source(&named).await, wrong);
+    run(&conn, &[&format!("USE `{there}`")]).await;
+    assert_eq!(source("select * from v").await, wrong);
+    let back = format!("select * from `{here}`.v");
+    assert_eq!(source(&back).await, view);
+    run(&conn, &[&drop]).await;
+}
+
+async fn events_are_listed_with_their_ddl(server: Server) {
+    let (_c, cfg, sec) = start(server).await;
+    let conn = connect(&cfg, &sec).await;
+    let db = conn.database_name().unwrap().to_string();
+    run(
+        &conn,
+        &[
+            "CREATE EVENT `clean up` ON SCHEDULE EVERY 2 HOUR DISABLE DO SELECT 1",
+            "CREATE EVENT once ON SCHEDULE AT '2037-01-01 00:00:00' DO SELECT 1",
+        ],
+    )
+    .await;
+    let events = conn.browse(&path(&[&db, "events"])).await.unwrap();
+    assert_eq!(names(&events), ["clean up", "once"]);
+    assert!(events.iter().all(|e| e.kind == NodeKind::Event));
+    assert_eq!(events[0].detail.as_deref(), Some("every 2 hour · disabled"));
+    assert_eq!(events[1].detail.as_deref(), Some("at 2037-01-01 00:00:00"));
+    let rel = conn.relational().unwrap();
+    let ddl = rel.ddl(&events[0]).await.unwrap();
+    assert!(ddl.contains("EVERY 2 HOUR") && ddl.ends_with(';'), "{ddl}");
+    let drop = SchemaChange::Drop {
+        object: rel.object_ref(&events[0]).unwrap(),
+        cascade: false,
+    };
+    let sql = rel.dialect().ddl_gen().unwrap().ddl(&[drop]).unwrap();
+    run(&conn, &[&sql[0]]).await;
+    let left = conn.browse(&path(&[&db, "events"])).await.unwrap();
+    assert_eq!(names(&left), ["once"]);
+}
+
+/// One driver serves both servers: only MariaDB creates sequences.
+async fn a_sequence_is_created_where_the_server_has_them(server: Server) {
+    let (_c, cfg, sec) = start(server).await;
+    let conn = connect(&cfg, &sec).await;
+    let editing = conn.relational().unwrap().editing();
+    let creates = editing.is_some_and(|e| e.create.contains(&ObjectKind::Sequence));
+    assert_eq!(creates, server == Server::MariaDb);
+}
+
 async fn describe_keys(server: Server) {
     let (_c, cfg, sec) = start(server).await;
     let conn = connect(&cfg, &sec).await;
@@ -908,6 +1010,23 @@ async fn catalog_lists_relations(server: Server) {
         ]
     );
     assert_eq!(cat.relations[0].columns[1].type_name, "varchar(20)");
+    run(
+        &conn,
+        &[
+            "CREATE FUNCTION shop.total(n INT) RETURNS INT DETERMINISTIC RETURN n",
+            "CREATE PROCEDURE shop.tidy() SELECT 1",
+        ],
+    )
+    .await;
+    let cat = conn.relational().unwrap().catalog("shop").await.unwrap();
+    let routines: Vec<(&str, bool)> = cat
+        .routines
+        .iter()
+        .map(|r| (r.name.as_str(), r.procedure))
+        .collect();
+    for routine in [("tidy", true), ("total", false)] {
+        assert!(routines.contains(&routine), "{routines:?}");
+    }
     assert_eq!(
         conn.relational().unwrap().dialect().default_schemas(),
         ["test"]

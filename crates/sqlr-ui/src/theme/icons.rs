@@ -83,6 +83,7 @@ pub const MOVE_DOWN: &str = ph::ARROW_DOWN;
 // Palette groups and panels.
 pub const COMMAND: &str = ph::LIGHTNING;
 pub const SNIPPET: &str = ph::CODE_BLOCK;
+pub const CLOCK: &str = ph::CLOCK;
 pub const HISTORY: &str = ph::CLOCK_COUNTER_CLOCKWISE;
 pub const SEARCH: &str = ph::MAGNIFYING_GLASS;
 /// The toolbar's compact menu, when the window is too narrow for File … Help.
@@ -271,6 +272,7 @@ pub fn for_node(kind: NodeKind) -> (&'static str, fn(&Palette) -> Color32) {
         NodeKind::Procedure => (PROCEDURE, |p| p.icon_function),
         NodeKind::Sequence => (SEQUENCE, |p| p.icon_schema),
         NodeKind::Trigger => (TRIGGER, |p| p.icon_function),
+        NodeKind::Event => (CLOCK, |p| p.icon_function),
     }
 }
 
@@ -287,6 +289,7 @@ pub fn for_object(kind: ObjectKind) -> &'static str {
         ObjectKind::Function => FUNCTION,
         ObjectKind::Procedure => PROCEDURE,
         ObjectKind::Trigger => TRIGGER,
+        ObjectKind::Event => CLOCK,
         ObjectKind::Role => ROLE,
     }
 }

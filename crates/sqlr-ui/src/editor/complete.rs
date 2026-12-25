@@ -4,8 +4,8 @@
 //! [`CatalogNeed`] for the caller to request.
 
 use sqlr_core::{
-    CatalogNeed, CatalogRelation, LexState, RelationKind, SchemaCatalog, SqlSyntax, Token,
-    TokenKind,
+    CatalogNeed, CatalogRelation, CatalogRoutine, LexState, RelationKind, SchemaCatalog, SqlSyntax,
+    Token, TokenKind,
 };
 
 use crate::editor::scope::{RelationRef, StatementScope};
@@ -26,6 +26,8 @@ pub enum ContextKind {
         qualifier: String,
         quoted: bool,
     },
+    /// The procedure a `CALL` names.
+    Procedure,
     General,
 }
 
@@ -97,6 +99,8 @@ impl CompletionSource for NoCatalog {
 
 /// A relation name follows these keywords.
 const RELATION_KEYWORDS: [&str; 5] = ["FROM", "JOIN", "UPDATE", "INTO", "TABLE"];
+/// A procedure name follows these words.
+const CALL_WORDS: [&str; 3] = ["CALL", "EXEC", "EXECUTE"];
 /// The keywords that start a clause, for deciding what a `,` continues.
 const CLAUSE_KEYWORDS: [&str; 10] = [
     "SELECT", "FROM", "WHERE", "GROUP", "ORDER", "HAVING", "ON", "SET", "VALUES", "LIMIT",
@@ -168,6 +172,13 @@ pub(crate) fn analyze_context(
         [rest @ .., last] if text(last) == "," && clause_is_from(rest, &text, &is_keyword) => {
             ContextKind::Relation { schema: None }
         }
+        [.., last]
+            if CALL_WORDS
+                .iter()
+                .any(|w| text(last).eq_ignore_ascii_case(w)) =>
+        {
+            ContextKind::Procedure
+        }
         _ => ContextKind::General,
     };
     // Strip schema qualifiers to find the keyword introducing this relation.
@@ -238,14 +249,7 @@ pub fn candidates(
             for d in source.default_schemas() {
                 b.relations_of(d);
             }
-            match source.schemas() {
-                Some(list) => {
-                    for s in list {
-                        b.identifier(s, ItemKind::Schema, || "schema".into());
-                    }
-                }
-                None => b.need(CatalogNeed::Schemas),
-            }
+            b.schemas();
         }
         ContextKind::Relation { schema: Some(s) } => b.schema_relations(s, false),
         ContextKind::Member { qualifier, quoted } => {
@@ -263,7 +267,16 @@ pub fn candidates(
                 None => b.schema_relations(qualifier, *quoted),
             }
         }
+        ContextKind::Procedure => {
+            for d in source.default_schemas() {
+                b.routines_of(d, true);
+            }
+            b.schemas();
+        }
         ContextKind::General => {
+            for d in source.default_schemas() {
+                b.routines_of(d, false);
+            }
             let mut seen: Vec<&str> = Vec::new();
             for r in &scope.relations {
                 if is_cte(scope, r) {
@@ -339,20 +352,61 @@ impl<'a> Builder<'a> {
         });
     }
 
-    /// The tables and views of the schema written as `name` (with `quoted` as written):
+    fn schemas(&mut self) {
+        match self.source.schemas() {
+            Some(list) => {
+                for s in list {
+                    self.identifier(s, ItemKind::Schema, || "schema".into());
+                }
+            }
+            None => self.need(CatalogNeed::Schemas),
+        }
+    }
+
+    /// The functions, or the procedures, of the schema named exactly `schema`.
+    fn routines_of(&mut self, schema: &str, procedures: bool) {
+        match self.source.schema(schema) {
+            Some(cat) => {
+                for r in cat.routines.iter().filter(|r| r.procedure == procedures) {
+                    self.routine(r, &cat.schema);
+                }
+            }
+            None => self.need(CatalogNeed::Schema(schema.to_string())),
+        }
+    }
+
+    /// A routine is inserted with its parentheses, the caret between them.
+    fn routine(&mut self, r: &CatalogRoutine, schema: &str) {
+        let syntax = self.syntax;
+        self.push(&r.name, || CompletionItem {
+            label: r.name.clone(),
+            insert: format!("{}()", syntax.quote_if_needed(&r.name)),
+            kind: ItemKind::Function,
+            detail: format!(
+                "{} · {schema}",
+                if r.procedure { "procedure" } else { "function" }
+            ),
+            caret_back: 1,
+        });
+    }
+
+    /// The tables, views and routines of the schema written as `name` (with `quoted` as written):
     /// nothing if the loaded schema list has no such schema.
     fn schema_relations(&mut self, name: &str, quoted: bool) {
         match self.source.schemas() {
             Some(list) => {
                 if let Some(exact) = find_name(list.iter().map(String::as_str), name, quoted) {
-                    self.relations_of(exact);
+                    match self.source.schema(exact) {
+                        Some(cat) => self.add_members(cat),
+                        None => self.need(CatalogNeed::Schema(exact.to_string())),
+                    }
                 }
             }
             None => {
                 // Not known to be a schema yet: ask for the list, and use it if loaded anyway.
                 self.need(CatalogNeed::Schemas);
                 if let Some(cat) = self.source.schema(name) {
-                    self.add_relations(cat);
+                    self.add_members(cat);
                 }
             }
         }
@@ -373,6 +427,14 @@ impl<'a> Builder<'a> {
                 RelationKind::View | RelationKind::MaterializedView => ItemKind::View,
             };
             self.identifier(&rel.name, kind, || cat.schema.clone());
+        }
+    }
+
+    /// Everything a schema holds, after its name and a dot.
+    fn add_members(&mut self, cat: &SchemaCatalog) {
+        self.add_relations(cat);
+        for r in &cat.routines {
+            self.routine(r, &cat.schema);
         }
     }
 
@@ -605,6 +667,7 @@ mod tests {
         catalogs.insert(
             "public".to_string(),
             SchemaCatalog {
+                routines: Vec::new(),
                 schema: "public".into(),
                 relations,
             },
@@ -780,6 +843,7 @@ mod tests {
         src.catalogs.insert(
             "sales".into(),
             SchemaCatalog {
+                routines: Vec::new(),
                 schema: "sales".into(),
                 relations: vec![table("invoices", &[])],
             },
@@ -930,6 +994,39 @@ mod tests {
             &public_source(vec![table("at09", &[]), table("t0900", &[])]),
         );
         assert_eq!(labels(&c), ["t0900", "at09"]);
+    }
+
+    #[test]
+    fn the_databases_own_routines_are_offered_where_they_are_called() {
+        let mut source = public_source(vec![table("orders", &["id"])]);
+        let routine = |name: &str, procedure| CatalogRoutine {
+            name: name.into(),
+            procedure,
+        };
+        let public = source
+            .catalogs
+            .get_mut("public")
+            .expect("the stub's schema");
+        public.routines = vec![routine("order total", false), routine("order_close", true)];
+        let offered = |text: &str| {
+            let c = candidates(
+                &context_of(text),
+                &scope(Vec::new()),
+                &SqlSyntax::ansi(),
+                &source,
+            );
+            c.items
+                .iter()
+                .filter(|i| i.detail.contains(" · public"))
+                .map(|i| (i.insert.clone(), i.caret_back))
+                .collect::<Vec<_>>()
+        };
+        let function = ("\"order total\"()".to_string(), 1);
+        let procedure = ("order_close()".to_string(), 1);
+        assert_eq!(offered("SELECT ord"), std::slice::from_ref(&function));
+        assert_eq!(offered("CALL ord"), std::slice::from_ref(&procedure));
+        assert_eq!(offered("SELECT public.ord"), [function, procedure]);
+        assert!(offered("SELECT * FROM ord").is_empty());
     }
 
     #[test]

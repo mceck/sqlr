@@ -195,6 +195,7 @@ fn harness_with(
         tree: vec![s, tables, orders_node],
         default_schemas: vec!["s".into()],
         catalog: vec![SchemaCatalog {
+            routines: Vec::new(),
             schema: "s".into(),
             relations: vec![CatalogRelation {
                 name: "orders".into(),

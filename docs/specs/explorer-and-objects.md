@@ -62,7 +62,7 @@ Each Driver browses its own shape. The Bundled ones:
 | Driver | Shape |
 |---|---|
 | PostgreSQL | schema → `tables`, `views`, `materialized views`, `functions`, `sequences` → table → `columns`, `indexes`; views list their columns. With "Show all databases", every connectable database comes first (the current one first, marked `current`). |
-| MySQL / MariaDB | database → `tables`, `views`, `functions`, `procedures`, `triggers`, and `sequences` on MariaDB → table → `columns`, `indexes`. The root lists the connection's database (or every database with "Show all databases") and a `System` folder with `information_schema`, `mysql`, `performance_schema` and `sys`. |
+| MySQL / MariaDB | database → `tables`, `views`, `functions`, `procedures`, `triggers`, `events`, and `sequences` on MariaDB → table → `columns`, `indexes`. The root lists the connection's database (or every database with "Show all databases") and a `System` folder with `information_schema`, `mysql`, `performance_schema` and `sys`. |
 | SQLite | attached database (`main`, `temp`, attached files) → `tables`, `views`, `indexes`, `triggers` → objects → columns of tables and views. |
 | SQL Server | schema → `tables`, `views`, `functions`, `procedures`, `sequences` → table → `columns`, `indexes`, `triggers`. |
 | Oracle | schema → `tables`, `views`, `sequences`, `functions`, `procedures`, `triggers` → table → `columns`, `indexes`, `triggers`. |

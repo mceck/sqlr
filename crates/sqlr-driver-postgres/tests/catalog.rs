@@ -30,7 +30,11 @@ async fn catalog_lists_relations_and_columns() {
         .batch_execute(
             r#"CREATE SCHEMA "s p";
                CREATE TABLE "s p"."T 1"(id int, "Name" text);
-               CREATE VIEW "s p".v AS SELECT id FROM "s p"."T 1";"#,
+               CREATE VIEW "s p".v AS SELECT id FROM "s p"."T 1";
+               CREATE FUNCTION "s p".f(a int) RETURNS int LANGUAGE sql AS 'SELECT 1';
+               CREATE FUNCTION "s p".f(a text) RETURNS int LANGUAGE sql AS 'SELECT 1';
+               CREATE PROCEDURE "s p".p() LANGUAGE sql AS 'SELECT 1';
+               CREATE FUNCTION "s p".trg() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';"#,
         )
         .await
         .unwrap();
@@ -49,6 +53,12 @@ async fn catalog_lists_relations_and_columns() {
     assert_eq!((v.name.as_str(), v.kind), ("v", RelationKind::View));
     assert_eq!(v.columns.len(), 1);
     assert_eq!(v.columns[0].name, "id");
+    let routines: Vec<_> = cat
+        .routines
+        .iter()
+        .map(|r| (r.name.as_str(), r.procedure))
+        .collect();
+    assert_eq!(routines, [("f", false), ("p", true)]);
 }
 
 #[tokio::test]

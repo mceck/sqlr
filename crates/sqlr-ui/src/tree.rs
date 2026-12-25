@@ -163,6 +163,7 @@ pub fn kind_label(kind: ObjectKind) -> &'static str {
         ObjectKind::Function => "Function",
         ObjectKind::Procedure => "Procedure",
         ObjectKind::Trigger => "Trigger",
+        ObjectKind::Event => "Event",
         ObjectKind::Role => "Role",
     }
 }

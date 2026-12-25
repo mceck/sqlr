@@ -10,8 +10,8 @@ use std::sync::Arc;
 use mysql_async::prelude::Queryable;
 use mysql_async::{BinaryProtocol, Column, Conn, Params, QueryResult, Row, TextProtocol};
 use sqlr_core::{
-    ChunkBuilder, ColumnMeta, DriverError, ErrorKind, Execution, ResultChunk, RowStream,
-    trim_statement_in,
+    ChunkBuilder, ColumnMeta, DriverError, ErrorKind, Execution, LexState, ResultChunk, RowStream,
+    TokenKind, trim_statement_in,
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
@@ -43,6 +43,8 @@ pub(crate) struct Pending {
 pub(crate) struct QueryConn {
     pub(crate) conn: Conn,
     pending: Option<Pending>,
+    /// The database a `USE` chose, over the one the connection opened with.
+    used: Option<String>,
 }
 
 impl QueryConn {
@@ -50,6 +52,7 @@ impl QueryConn {
         Self {
             conn,
             pending: None,
+            used: None,
         }
     }
 
@@ -141,6 +144,21 @@ async fn collect_warnings(conn: &mut Conn, notices: &Notices) {
     }
 }
 
+/// The database a `USE` statement chooses.
+fn used_database(sql: &str) -> Option<String> {
+    let syntax = mysql_syntax();
+    let mut lexed = Vec::new();
+    syntax.lex(sql, LexState::Normal, &mut lexed);
+    let mut words = lexed
+        .iter()
+        .filter(|t| t.kind != TokenKind::Comment)
+        .map(|t| &sql[t.start..t.end]);
+    words
+        .next()
+        .filter(|word| word.eq_ignore_ascii_case("USE"))?;
+    words.next().map(|name| syntax.unquote(name).0)
+}
+
 pub(crate) async fn execute(
     query: Arc<Mutex<QueryConn>>,
     killer: Arc<Killer>,
@@ -178,6 +196,9 @@ pub(crate) async fn execute(
     };
 
     let Some(raw) = columns.filter(|c| !c.is_empty()) else {
+        if let Some(database) = used_database(sql) {
+            guard.used = Some(database);
+        }
         // An OK packet. Its counts are read before draining any further results.
         let affected = guard.conn.affected_rows();
         let warnings = guard.conn.get_warnings();
@@ -191,7 +212,8 @@ pub(crate) async fn execute(
     let (mut metas, decoders): (Vec<ColumnMeta>, Vec<Decode>) =
         raw.iter().map(types::column).unzip();
     if dialect.mariadb {
-        metas = types::without_derived_origins(metas, &raw, sql, dialect);
+        let current = guard.used.as_deref().or(dialect.database.as_deref());
+        metas = types::without_derived_origins(metas, &raw, sql, dialect, current);
     }
     guard.pending = Some(Pending {
         binary,

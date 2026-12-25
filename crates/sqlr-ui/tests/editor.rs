@@ -644,6 +644,7 @@ fn popup_updates_when_catalog_arrives() {
     h.state_mut().1.catalogs.insert(
         "public".into(),
         SchemaCatalog {
+            routines: Vec::new(),
             schema: "public".into(),
             relations: vec![CatalogRelation {
                 name: "orders".into(),
@@ -673,6 +674,7 @@ fn alias_source(name: &str, kind: RelationKind) -> StubSource {
         catalogs: HashMap::from([(
             "public".into(),
             SchemaCatalog {
+                routines: Vec::new(),
                 schema: "public".into(),
                 relations: vec![CatalogRelation {
                     name: name.into(),

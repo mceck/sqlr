@@ -775,3 +775,60 @@ async fn mariadb_sequences_and_versioned_tables() {
     .await;
     assert_eq!(names("sequences").await, ["counter"]);
 }
+
+/// MariaDB stores `json` as `longtext` with a check: it reads as `json` everywhere, and a
+/// change of the column keeps the check.
+#[tokio::test(flavor = "multi_thread")]
+async fn mariadb_json_columns_read_as_json() {
+    sqlr_testkit::skip_container_tests!("MARIADB");
+    let env = Env::new(
+        Server::MariaDb,
+        &[
+            "CREATE DATABASE shop",
+            "CREATE TABLE shop.docs (id INT PRIMARY KEY, j JSON, plain LONGTEXT, \
+             other LONGTEXT CHECK (json_valid(other) AND other <> ''))",
+        ],
+    )
+    .await;
+    let table = TableRef {
+        database: None,
+        schema: Some("shop".into()),
+        name: "docs".into(),
+    };
+    let rel = env.conn.relational().unwrap();
+    let described = rel.describe(&table).await.unwrap();
+    let types: Vec<&str> = described
+        .columns
+        .iter()
+        .map(|c| c.type_name.as_str())
+        .collect();
+    assert_eq!(types, ["int(11)", "json", "longtext", "longtext"]);
+    let catalog = rel.catalog("shop").await.unwrap();
+    assert_eq!(catalog.relations[0].columns[1].type_name, "json");
+    let path = ["shop", "tables", "docs", "columns"]
+        .iter()
+        .fold(sqlr_core::NodePath::root(), |p, s| p.child(s));
+    let nodes = env.conn.browse(&path).await.unwrap();
+    assert_eq!(nodes[1].detail.as_deref(), Some("json"));
+
+    let before = env.table("docs").await;
+    let checks = before
+        .constraints
+        .iter()
+        .filter(|c| matches!(c, ConstraintDef::Check { .. }))
+        .count();
+    assert_eq!(checks, 1, "only the check the user wrote: {before:?}");
+    let snapshot = env.introspect().load_schema(None, "shop").await.unwrap();
+    assert!(snapshot.objects.contains(&ObjectDef::Table(before.clone())));
+
+    let mut after = before.clone();
+    after.columns[1].comment = Some("a document".into());
+    env.apply(&diff_table(&before, &after)).await;
+    assert_eq!(env.table("docs").await, after);
+    assert!(
+        rel.execute("INSERT INTO shop.docs (id, j) VALUES (1, 'no json')")
+            .await
+            .is_err(),
+        "the change keeps the check"
+    );
+}

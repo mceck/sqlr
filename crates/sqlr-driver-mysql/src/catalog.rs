@@ -1,11 +1,13 @@
 //! Metadata from `information_schema` (always parameterized): the autocomplete catalog and
 //! table descriptions.
 
+use std::collections::HashSet;
+
 use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Params, Row, Value};
 use sqlr_core::{
-    CatalogColumn, CatalogRelation, DriverError, ErrorKind, RelationKind, SchemaCatalog,
-    TableColumn, TableInfo, TableRef,
+    CatalogColumn, CatalogRelation, CatalogRoutine, DriverError, ErrorKind, RelationKind,
+    SchemaCatalog, TableColumn, TableInfo, TableRef,
 };
 
 use crate::map_error;
@@ -58,7 +60,63 @@ LEFT JOIN information_schema.COLUMNS c
 WHERE t.TABLE_SCHEMA = ?
 ORDER BY t.TABLE_NAME, c.ORDINAL_POSITION";
 
-pub(crate) async fn catalog(conn: &mut Conn, schema: &str) -> Result<SchemaCatalog, DriverError> {
+const ROUTINES_SQL: &str = "\
+SELECT ROUTINE_NAME, ROUTINE_TYPE FROM information_schema.ROUTINES
+WHERE ROUTINE_SCHEMA = ? ORDER BY ROUTINE_NAME, ROUTINE_TYPE";
+
+const JSON_CHECKS_SQL: &str = "\
+SELECT TABLE_NAME, CONSTRAINT_NAME, CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS
+WHERE CONSTRAINT_SCHEMA = ?";
+
+/// Whether a MariaDB check is the one that a `json` column brings: MariaDB stores JSON as
+/// `longtext` with the check `json_valid(column)`, named as the column.
+pub(crate) fn is_json_check(name: &str, clause: &str) -> bool {
+    clause == format!("json_valid(`{}`)", name.replace('`', "``"))
+}
+
+/// The JSON columns of a MariaDB database, or of one of its tables, as (table, column).
+async fn json_columns(
+    conn: &mut Conn,
+    database: &str,
+    table: Option<&str>,
+) -> Result<HashSet<(String, String)>, DriverError> {
+    let found = match table {
+        Some(table) => {
+            let sql = format!("{JSON_CHECKS_SQL} AND TABLE_NAME = ?");
+            rows(conn, &sql, &[database, table]).await?
+        }
+        None => rows(conn, JSON_CHECKS_SQL, &[database]).await?,
+    };
+    Ok(found
+        .iter()
+        .filter(|r| is_json_check(&string(r, 1), &string(r, 2)))
+        .map(|r| (string(r, 0), string(r, 1)))
+        .collect())
+}
+
+/// The names of the JSON columns of one table: none on MySQL, whose `json` is a type.
+pub(crate) async fn json_columns_of(
+    conn: &mut Conn,
+    database: &str,
+    table: &str,
+    mariadb: bool,
+) -> Result<HashSet<String>, DriverError> {
+    if !mariadb {
+        return Ok(HashSet::new());
+    }
+    let found = json_columns(conn, database, Some(table)).await?;
+    Ok(found.into_iter().map(|(_, column)| column).collect())
+}
+
+pub(crate) async fn catalog(
+    conn: &mut Conn,
+    schema: &str,
+    mariadb: bool,
+) -> Result<SchemaCatalog, DriverError> {
+    let json = match mariadb {
+        true => json_columns(conn, schema, None).await?,
+        false => HashSet::new(),
+    };
     let mut relations: Vec<CatalogRelation> = Vec::new();
     for row in rows(conn, CATALOG_SQL, &[schema]).await? {
         let name = string(&row, 0);
@@ -74,13 +132,26 @@ pub(crate) async fn catalog(conn: &mut Conn, schema: &str) -> Result<SchemaCatal
             });
         }
         if let (Some(column), Some(rel)) = (text(&row, 2), relations.last_mut()) {
+            let mut type_name = string(&row, 3);
+            if type_name == "longtext" && json.contains(&(rel.name.clone(), column.clone())) {
+                type_name = "json".into();
+            }
             rel.columns.push(CatalogColumn {
                 name: column,
-                type_name: string(&row, 3),
+                type_name,
             });
         }
     }
+    let routines = rows(conn, ROUTINES_SQL, &[schema])
+        .await?
+        .iter()
+        .map(|row| CatalogRoutine {
+            name: string(row, 0),
+            procedure: string(row, 1) == "PROCEDURE",
+        })
+        .collect();
     Ok(SchemaCatalog {
+        routines,
         schema: schema.to_string(),
         relations,
     })
@@ -117,7 +188,9 @@ pub(crate) async fn describe(
     conn: &mut Conn,
     database: &str,
     table: &str,
+    mariadb: bool,
 ) -> Result<TableInfo, DriverError> {
+    let json = json_columns_of(conn, database, table, mariadb).await?;
     let columns: Vec<TableColumn> = rows(conn, COLUMNS_SQL, &[database, table])
         .await?
         .iter()
@@ -125,8 +198,11 @@ pub(crate) async fn describe(
             automatic: string(row, 4)
                 .to_ascii_lowercase()
                 .contains("auto_increment"),
+            type_name: match string(row, 1) {
+                t if t == "longtext" && json.contains(&string(row, 0)) => "json".into(),
+                t => t,
+            },
             name: string(row, 0),
-            type_name: string(row, 1),
             nullable: string(row, 2) == "YES",
             // MariaDB prints a missing default as the bare word NULL.
             default: text(row, 3).filter(|d| d != "NULL"),

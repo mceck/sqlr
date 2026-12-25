@@ -24,6 +24,7 @@ fn schema_node(name: &str) -> Node {
 
 fn users(schema: &str) -> SchemaCatalog {
     SchemaCatalog {
+        routines: Vec::new(),
         schema: schema.into(),
         relations: vec![CatalogRelation {
             name: "users".into(),

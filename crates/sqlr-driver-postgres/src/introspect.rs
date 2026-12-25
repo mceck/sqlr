@@ -64,6 +64,10 @@ pub(crate) async fn load_object(
             ErrorKind::Unsupported,
             "roles are loaded through administration",
         )),
+        ObjectKind::Event => Err(DriverError::new(
+            ErrorKind::Unsupported,
+            "PostgreSQL has no events",
+        )),
     }
 }
 

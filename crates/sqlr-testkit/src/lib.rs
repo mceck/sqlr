@@ -557,6 +557,7 @@ fn object_kind(kind: NodeKind) -> Option<ObjectKind> {
         NodeKind::Procedure => ObjectKind::Procedure,
         NodeKind::Sequence => ObjectKind::Sequence,
         NodeKind::Trigger => ObjectKind::Trigger,
+        NodeKind::Event => ObjectKind::Event,
         NodeKind::Folder | NodeKind::Column => return None,
     })
 }
@@ -571,6 +572,7 @@ fn node_kind(kind: ObjectKind) -> Option<NodeKind> {
         ObjectKind::Procedure => NodeKind::Procedure,
         ObjectKind::Index => NodeKind::Index,
         ObjectKind::Trigger => NodeKind::Trigger,
+        ObjectKind::Event => NodeKind::Event,
         ObjectKind::Schema => NodeKind::Schema,
         ObjectKind::Database => NodeKind::Database,
         ObjectKind::Role => return None,

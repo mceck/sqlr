@@ -238,7 +238,9 @@ fn kind_word(kind: ObjectKind) -> Option<&'static str> {
         ObjectKind::Procedure => "procedure",
         ObjectKind::Schema => "schema",
         ObjectKind::Database => "database",
-        ObjectKind::Index | ObjectKind::Trigger | ObjectKind::Role => return None,
+        ObjectKind::Index | ObjectKind::Trigger | ObjectKind::Event | ObjectKind::Role => {
+            return None;
+        }
     })
 }
 
@@ -308,7 +310,9 @@ fn grant_target(d: &PgDialect, object: &ObjectRef) -> Option<String> {
         ObjectKind::Procedure => routine("PROCEDURE"),
         ObjectKind::Schema => format!("SCHEMA {}", d.quote_ident(&object.name)),
         ObjectKind::Database => format!("DATABASE {}", d.quote_ident(&object.name)),
-        ObjectKind::Index | ObjectKind::Trigger | ObjectKind::Role => return None,
+        ObjectKind::Index | ObjectKind::Trigger | ObjectKind::Event | ObjectKind::Role => {
+            return None;
+        }
     })
 }
 

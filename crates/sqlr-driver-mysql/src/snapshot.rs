@@ -15,8 +15,8 @@ use crate::catalog::{rows, string, text};
 use crate::dialect::MyDialect;
 use crate::introspect::{
     COLUMNS_SQL, FOREIGN_KEYS_SQL, RawIndex, charset_of, column_from_row, database,
-    index_expression, partitions, push_fk_row, push_index_row, sequence, sort_indexes, table_ref,
-    trigger_from_row, versioning,
+    index_expression, json_types, partitions, push_fk_row, push_index_row, sequence, sort_indexes,
+    table_ref, trigger_from_row, versioning,
 };
 
 fn columns_sql() -> String {
@@ -154,6 +154,9 @@ pub(crate) async fn load_schema(
                     .extend(foreign_keys.remove(&name).unwrap_or_default());
                 def.constraints
                     .extend(checks.remove(&name).unwrap_or_default());
+                if mariadb {
+                    json_types(&mut def);
+                }
                 def.triggers = triggers.remove(&name).unwrap_or_default();
                 def.comment = text(rel, 3).filter(|c| !c.is_empty());
                 if let Some(engine) = text(rel, 4) {

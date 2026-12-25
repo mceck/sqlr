@@ -71,6 +71,8 @@ pub enum NodeKind {
     Sequence,
     /// A trigger.
     Trigger,
+    /// A scheduled event.
+    Event,
 }
 
 impl NodeKind {

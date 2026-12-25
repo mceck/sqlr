@@ -8,7 +8,7 @@
 use mysql_async::Conn;
 use sqlr_core::{DriverError, ErrorKind, Node, NodeKind, NodePath};
 
-use crate::catalog::{int, rows, string, text};
+use crate::catalog::{int, json_columns_of, rows, string, text};
 
 /// Path segment of the "System" folder. A NUL is never part of a database name, so it
 /// cannot collide with one.
@@ -17,12 +17,13 @@ pub(crate) const SYSTEM_FOLDER: &str = "\u{0}system";
 const SYSTEM_SCHEMAS: [&str; 4] = ["information_schema", "mysql", "performance_schema", "sys"];
 
 /// A database's folders. Only MariaDB has sequences.
-const FOLDERS: [&str; 6] = [
+const FOLDERS: [&str; 7] = [
     "tables",
     "views",
     "functions",
     "procedures",
     "triggers",
+    "events",
     "sequences",
 ];
 
@@ -75,15 +76,18 @@ pub(crate) async fn browse(
     match segs.as_slice() {
         [] => root(conn, current, show_all).await,
         [SYSTEM_FOLDER] => system(conn).await,
-        [_] => Ok(folders(path, &FOLDERS[..if mariadb { 6 } else { 5 }])),
+        [_] => Ok(folders(path, &FOLDERS[..if mariadb { 7 } else { 6 }])),
         [db, "tables"] => tables(conn, path, db).await,
         [db, "views"] => views(conn, path, db).await,
         [db, "functions"] => routines(conn, path, db, "FUNCTION", NodeKind::Function).await,
         [db, "procedures"] => routines(conn, path, db, "PROCEDURE", NodeKind::Procedure).await,
         [db, "triggers"] => triggers(conn, path, db).await,
+        [db, "events"] => events(conn, path, db).await,
         [db, "sequences"] => sequences(conn, path, db).await,
         [_, "tables", _] => Ok(folders(path, &["columns", "indexes"])),
-        [db, "tables", t, "columns"] | [db, "views", t] => columns(conn, path, db, t).await,
+        [db, "tables", t, "columns"] | [db, "views", t] => {
+            columns(conn, path, db, t, mariadb).await
+        }
         [db, "tables", t, "indexes"] => indexes(conn, path, db, t).await,
         _ => Err(unsupported(path)),
     }
@@ -226,12 +230,40 @@ async fn triggers(conn: &mut Conn, path: &NodePath, db: &str) -> Result<Vec<Node
         .collect())
 }
 
+/// Events, each with when it runs and, unless it is enabled, its status.
+async fn events(conn: &mut Conn, path: &NodePath, db: &str) -> Result<Vec<Node>, DriverError> {
+    let rows = rows(
+        conn,
+        "SELECT EVENT_NAME, INTERVAL_VALUE, INTERVAL_FIELD, CAST(EXECUTE_AT AS CHAR), STATUS \
+         FROM information_schema.EVENTS WHERE EVENT_SCHEMA = ? ORDER BY EVENT_NAME",
+        &[db],
+    )
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let mut detail = match (text(r, 1), text(r, 3)) {
+                (Some(every), _) => format!("every {every} {}", string(r, 2).to_lowercase()),
+                (None, Some(at)) => format!("at {at}"),
+                (None, None) => String::new(),
+            };
+            let status = string(r, 4);
+            if status != "ENABLED" {
+                detail.push_str(&format!(" · {}", status.replace('_', " ").to_lowercase()));
+            }
+            node(path, string(r, 0), NodeKind::Event, false, Some(detail))
+        })
+        .collect())
+}
+
 async fn columns(
     conn: &mut Conn,
     path: &NodePath,
     db: &str,
     table: &str,
+    mariadb: bool,
 ) -> Result<Vec<Node>, DriverError> {
+    let json = json_columns_of(conn, db, table, mariadb).await?;
     let rows = rows(
         conn,
         "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY \
@@ -244,6 +276,9 @@ async fn columns(
         .iter()
         .map(|r| {
             let mut detail = string(r, 1);
+            if detail == "longtext" && json.contains(&string(r, 0)) {
+                detail = "json".into();
+            }
             if string(r, 3) == "PRI" {
                 detail.push_str(" PK");
             }

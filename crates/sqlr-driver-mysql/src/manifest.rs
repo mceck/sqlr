@@ -121,9 +121,10 @@ fn base_manifest() -> DriverManifest {
 fn editing() -> ObjectEditing {
     use ObjectKind::*;
     let creatable = vec![Database, Table, View, Index, Function, Procedure, Trigger];
-    // Only MariaDB shows sequences. It cannot be told from MySQL here, so none is created.
+    // Only MariaDB shows sequences. It cannot be told from MySQL before connecting, so none
+    // is created here: see [`mariadb_editing`].
     let mut drop = creatable.clone();
-    drop.push(Sequence);
+    drop.extend([Sequence, Event]);
     ObjectEditing {
         alter: vec![Database, Table, View, Function, Procedure],
         drop,
@@ -175,12 +176,21 @@ fn editing() -> ObjectEditing {
     }
 }
 
+/// What a MariaDB server adds: sequences.
+pub(crate) fn mariadb_editing() -> ObjectEditing {
+    let mut editing = editing();
+    editing.create.push(ObjectKind::Sequence);
+    editing
+}
+
 /// The options of the index, foreign key and trigger forms.
 fn forms() -> sqlr_core::EditingForms {
     let list = |items: &[&str]| items.iter().map(|i| i.to_string()).collect::<Vec<_>>();
     sqlr_core::EditingForms {
         identities: vec![sqlr_core::Identity::AutoIncrement],
         generated_stored: false,
+        // The server calls it PRIMARY, whatever the statement says.
+        primary_key_name: false,
         index_methods: list(&["BTREE", "HASH", "FULLTEXT", "SPATIAL"]),
         index_prefix: true,
         index_where: false,

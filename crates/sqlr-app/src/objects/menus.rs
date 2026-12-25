@@ -71,7 +71,8 @@ pub(crate) fn node_menu(
         };
     };
     let kind = object.kind;
-    let generate = if kind == ObjectKind::Role {
+    // An event is read as its DDL only: there is no definition to write a template from.
+    let generate = if matches!(kind, ObjectKind::Role | ObjectKind::Event) {
         Vec::new()
     } else {
         templates_for(kind)

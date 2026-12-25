@@ -414,6 +414,10 @@ impl MyDialect {
     /// A sequence of MariaDB.
     fn create_sequence(&self, s: &SequenceDef) -> String {
         let mut out = format!("CREATE SEQUENCE {}", self.qualified(&s.sequence));
+        // From MariaDB 11.5; an older server refuses it.
+        if let Some(data_type) = &s.data_type {
+            out.push_str(&format!(" AS {data_type}"));
+        }
         let parts = [
             ("START WITH", s.start),
             ("MINVALUE", s.min_value),
@@ -541,7 +545,8 @@ impl MyDialect {
                 | ObjectKind::Function
                 | ObjectKind::Procedure
                 | ObjectKind::Sequence
-                | ObjectKind::Trigger => format!(
+                | ObjectKind::Trigger
+                | ObjectKind::Event => format!(
                     "DROP {} {}",
                     object.kind.keyword(),
                     self.qualified(&object.table_ref())

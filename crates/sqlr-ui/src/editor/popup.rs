@@ -78,7 +78,7 @@ impl Analysis {
             _ if typed_dot => false,
             ContextKind::Off => false,
             ContextKind::General => n >= 2,
-            ContextKind::Relation { .. } => n >= 1,
+            ContextKind::Relation { .. } | ContextKind::Procedure => n >= 1,
         }
     }
 }

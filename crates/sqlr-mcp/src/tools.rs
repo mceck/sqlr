@@ -282,6 +282,7 @@ fn node_kind(kind: NodeKind) -> &'static str {
         NodeKind::Procedure => "procedure",
         NodeKind::Sequence => "sequence",
         NodeKind::Trigger => "trigger",
+        NodeKind::Event => "event",
     }
 }
 

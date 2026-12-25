@@ -152,15 +152,23 @@ fn origin(col: &Column) -> Option<ColumnOrigin> {
 /// real table of that name. In a statement that has one, an origin whose table has no alias of
 /// its own is replaced by what the statement proves, or by none. So is one without a database,
 /// which it reports for a derived table that is stored first: the table may be in another one.
+/// So is one of a table the statement does not name: a view is reported under its own name but
+/// in the database of the table it reads. `current` is the session's database.
 pub(crate) fn without_derived_origins(
     metas: Vec<ColumnMeta>,
     raw: &[Column],
     sql: &str,
     dialect: &dyn Dialect,
+    current: Option<&str>,
 ) -> Vec<ColumnMeta> {
     let has_derived = has_derived_table(sql, dialect);
+    let named = NamedTables::of(sql, dialect, current);
     let doubtful = |c: &Column| {
-        c.schema_str().is_empty() || (has_derived && c.table_str() == c.org_table_str())
+        let (schema, table) = (c.schema_str(), c.org_table_str());
+        !table.is_empty()
+            && (schema.is_empty()
+                || (has_derived && c.table_str() == table)
+                || !named.contains(&schema, &table))
     };
     if !raw.iter().any(doubtful) {
         return metas;
@@ -176,13 +184,60 @@ pub(crate) fn without_derived_origins(
         if let Some(o) = &mut origin
             && o.table.schema.is_none()
         {
-            // The database, when there is one, is the real one for a derived table too.
+            // An unqualified name is one of the session's database.
             let schema = col.schema_str();
-            o.table.schema = (!schema.is_empty()).then(|| schema.into_owned());
+            o.table.schema = current
+                .map(str::to_string)
+                .or_else(|| (!schema.is_empty()).then(|| schema.into_owned()));
         }
         out.push(meta.with_origin(origin));
     }
     out
+}
+
+/// The names a query reads that can be tables, with the database each is in.
+struct NamedTables {
+    /// `false` for a statement that is no query (a `CALL` returns the rows of tables it does
+    /// not name): every table counts as named.
+    query: bool,
+    names: Vec<(Option<String>, String)>,
+}
+
+impl NamedTables {
+    fn of(sql: &str, dialect: &dyn Dialect, current: Option<&str>) -> Self {
+        let syntax = dialect.syntax();
+        let mut lexed = Vec::new();
+        syntax.lex(sql, LexState::Normal, &mut lexed);
+        let tokens: Vec<&str> = lexed
+            .iter()
+            .filter(|t| t.kind != TokenKind::Comment)
+            .map(|t| &sql[t.start..t.end])
+            .collect();
+        let query = tokens.iter().find(|t| **t != "(").is_some_and(|t| {
+            ["SELECT", "WITH", "TABLE"]
+                .iter()
+                .any(|w| t.eq_ignore_ascii_case(w))
+        });
+        let name = |i: usize| syntax.unquote(tokens[i]).0;
+        let names = (0..tokens.len())
+            // A name before a dot qualifies what follows it.
+            .filter(|i| tokens[*i] != "." && tokens.get(i + 1) != Some(&"."))
+            .map(|i| match i.checked_sub(2) {
+                Some(schema) if tokens[i - 1] == "." => (Some(name(schema)), name(i)),
+                _ => (current.map(str::to_string), name(i)),
+            })
+            .collect();
+        Self { query, names }
+    }
+
+    /// Names are compared without regard to case: the server decides whether it matters.
+    fn contains(&self, schema: &str, table: &str) -> bool {
+        !self.query
+            || self.names.iter().any(|(s, t)| {
+                t.eq_ignore_ascii_case(table)
+                    && s.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(schema))
+            })
+    }
 }
 
 /// Whether `sql` reads from a subquery or a `WITH` name. A subquery elsewhere (`IN (…)`, a

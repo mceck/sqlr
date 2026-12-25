@@ -225,6 +225,7 @@ impl StubSource {
         catalogs.insert(
             "public".to_string(),
             SchemaCatalog {
+                routines: Vec::new(),
                 schema: "public".into(),
                 relations,
             },

@@ -197,6 +197,7 @@ pub(crate) fn catalog(conn: &Connection, schema: &str) -> Result<SchemaCatalog, 
         }
     }
     Ok(SchemaCatalog {
+        routines: Vec::new(),
         schema: schema.to_string(),
         relations,
     })

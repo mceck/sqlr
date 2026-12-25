@@ -32,6 +32,8 @@ pub enum ObjectKind {
     Procedure,
     /// A trigger.
     Trigger,
+    /// A scheduled event; only its DDL is read.
+    Event,
     /// A role or user.
     Role,
 }
@@ -50,6 +52,7 @@ impl ObjectKind {
             ObjectKind::Function => "FUNCTION",
             ObjectKind::Procedure => "PROCEDURE",
             ObjectKind::Trigger => "TRIGGER",
+            ObjectKind::Event => "EVENT",
             ObjectKind::Role => "ROLE",
         }
     }

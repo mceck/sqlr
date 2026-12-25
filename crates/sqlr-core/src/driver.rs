@@ -184,6 +184,11 @@ pub trait RelationalConn: Send + Sync {
     fn object_ref(&self, _node: &Node) -> Option<ObjectRef> {
         None
     }
+    /// What can be edited on this server, when it differs from the driver's manifest: one
+    /// driver can serve servers with different objects.
+    fn editing(&self) -> Option<crate::ObjectEditing> {
+        None
+    }
     /// Object definitions, for object editors.
     fn introspect(&self) -> Option<&dyn Introspect> {
         None

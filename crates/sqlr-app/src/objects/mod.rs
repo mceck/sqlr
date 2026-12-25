@@ -173,14 +173,14 @@ impl SqlrApp {
     /// The driver's object editing support for `conn`.
     pub(crate) fn editing_for(&self, conn: &str) -> Option<ObjectEditing> {
         let cfg = self.connection(conn)?;
-        self.engine.manifest(&cfg.driver)?.editing
+        self.engine.object_editing(conn, &cfg.driver)
     }
 
     /// Object editing support of every saved connection whose driver has it.
     pub(crate) fn editing_by_conn(&self) -> std::collections::HashMap<String, ObjectEditing> {
         self.connections
             .iter()
-            .filter_map(|c| Some((c.id.clone(), self.engine.manifest(&c.driver)?.editing?)))
+            .filter_map(|c| Some((c.id.clone(), self.engine.object_editing(&c.id, &c.driver)?)))
             .collect()
     }
 

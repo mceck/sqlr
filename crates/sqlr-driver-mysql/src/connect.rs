@@ -459,7 +459,7 @@ impl RelationalConn for MyConnection {
     async fn describe(&self, table: &TableRef) -> Result<TableInfo, DriverError> {
         let database = self.table_database(table)?;
         let mut meta = self.meta.lock().await;
-        catalog::describe(&mut meta, database, &table.name).await
+        catalog::describe(&mut meta, database, &table.name, self.dialect.mariadb).await
     }
 
     /// Paths are `[database]`, `[database, folder, name]` and
@@ -489,10 +489,39 @@ impl RelationalConn for MyConnection {
             (NodeKind::Function, [_, "functions", _]) => ObjectKind::Function,
             (NodeKind::Procedure, [_, "procedures", _]) => ObjectKind::Procedure,
             (NodeKind::Trigger, [_, "triggers", _]) => ObjectKind::Trigger,
+            (NodeKind::Event, [_, "events", _]) => ObjectKind::Event,
             (NodeKind::Sequence, [_, "sequences", _]) => ObjectKind::Sequence,
             _ => return None,
         };
         Some(object(kind, segs[0], segs[2], None))
+    }
+
+    /// An event has no definition to edit: its DDL is the server's own.
+    async fn ddl(&self, node: &Node) -> Result<String, DriverError> {
+        let object = self
+            .object_ref(node)
+            .ok_or_else(|| DriverError::new(ErrorKind::Unsupported, "This node has no DDL"))?;
+        let mut meta = self.meta.lock().await;
+        if object.kind == ObjectKind::Event {
+            let event = sqlr_core::Dialect::qualified(&self.dialect, &object.table_ref());
+            let rows = catalog::rows(&mut meta, &format!("SHOW CREATE EVENT {event}"), &[]).await?;
+            // The columns are Event, sql_mode, time_zone, Create Event.
+            let sql = rows.first().and_then(|row| catalog::text(row, 3));
+            return sql.map(|sql| format!("{sql};")).ok_or_else(|| {
+                DriverError::new(
+                    ErrorKind::Permission,
+                    "The server does not show the event's definition to this user",
+                )
+            });
+        }
+        let database = self.database.as_deref();
+        let def =
+            introspect::load_object(&mut meta, &object, database, self.dialect.mariadb).await?;
+        sqlr_core::DdlGen::create_ddl(&self.dialect, &def)
+    }
+
+    fn editing(&self) -> Option<sqlr_core::ObjectEditing> {
+        self.dialect.mariadb.then(crate::manifest::mariadb_editing)
     }
 
     fn introspect(&self) -> Option<&dyn Introspect> {
@@ -513,7 +542,7 @@ impl RelationalConn for MyConnection {
 
     async fn catalog(&self, schema: &str) -> Result<SchemaCatalog, DriverError> {
         let mut meta = self.meta.lock().await;
-        catalog::catalog(&mut meta, schema).await
+        catalog::catalog(&mut meta, schema, self.dialect.mariadb).await
     }
 }
 

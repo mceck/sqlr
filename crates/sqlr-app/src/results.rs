@@ -970,6 +970,7 @@ mod changeset_error_tests {
         let mut drivers = sqlr_engine::DriverRegistry::default();
         drivers.register(FakeDriver::new(FakeScript {
             catalog: vec![SchemaCatalog {
+                routines: Vec::new(),
                 schema: "s".into(),
                 relations: vec![
                     relation("t", RelationKind::Table),

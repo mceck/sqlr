@@ -65,13 +65,25 @@ pub struct CatalogRelation {
     pub columns: Vec<CatalogColumn>,
 }
 
-/// All relations of one schema, sorted by name.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// A function or procedure of a cached schema.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogRoutine {
+    /// Its name, without arguments: overloads are listed once.
+    pub name: String,
+    /// It is called with `CALL`, not inside an expression.
+    pub procedure: bool,
+}
+
+/// All relations of one schema, sorted by name, and its routines.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SchemaCatalog {
     /// Schema name.
     pub schema: String,
     /// The schema's relations.
     pub relations: Vec<CatalogRelation>,
+    /// Its functions and procedures, sorted by name; empty when the driver lists none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routines: Vec<CatalogRoutine>,
 }
 
 /// A catalog piece autocomplete is missing and wants loaded.
@@ -90,6 +102,7 @@ mod tests {
     #[test]
     fn schema_catalog_serde_round_trip() {
         let cat = SchemaCatalog {
+            routines: Vec::new(),
             schema: "public".into(),
             relations: vec![CatalogRelation {
                 name: "v_users".into(),

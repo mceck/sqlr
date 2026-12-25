@@ -357,6 +357,15 @@ impl Engine {
         self.meta_conn(conn).ok()?.relational()?.object_ref(node)
     }
 
+    /// What can be edited on `conn`, served by `driver`: what the connected server says, or
+    /// the driver's manifest.
+    pub fn object_editing(&self, conn: &str, driver: &str) -> Option<sqlr_core::ObjectEditing> {
+        self.meta_conn(conn)
+            .ok()
+            .and_then(|c| c.relational()?.editing())
+            .or_else(|| self.manifest(driver)?.editing)
+    }
+
     /// The server database objects under `path` belong to, when it is not the connection's
     /// own.
     pub fn database_for_path(&self, conn: &str, path: &NodePath) -> Option<String> {

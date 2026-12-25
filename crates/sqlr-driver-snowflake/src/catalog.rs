@@ -126,6 +126,7 @@ impl SnowflakeConnection {
             });
         }
         Ok(SchemaCatalog {
+            routines: Vec::new(),
             schema: schema.into(),
             relations,
         })

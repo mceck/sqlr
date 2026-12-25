@@ -1,6 +1,8 @@
 //! Schema catalog for autocomplete.
 
-use sqlr_core::{CatalogColumn, CatalogRelation, DriverError, RelationKind, SchemaCatalog};
+use sqlr_core::{
+    CatalogColumn, CatalogRelation, CatalogRoutine, DriverError, RelationKind, SchemaCatalog,
+};
 use tokio_postgres::Client;
 
 use crate::map_error;
@@ -11,6 +13,13 @@ FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
 WHERE n.nspname = $1 AND c.relkind IN ('r','p','v','m')
 ORDER BY c.relname, a.attnum";
+
+/// Aggregate and window functions included; a trigger function is never written in a query.
+const ROUTINES_SQL: &str = "\
+SELECT DISTINCT p.proname::text, p.prokind = 'p'
+FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = $1 AND p.prorettype <> 'trigger'::regtype
+ORDER BY 1, 2";
 
 pub(crate) async fn catalog(meta: &Client, schema: &str) -> Result<SchemaCatalog, DriverError> {
     let rows = meta
@@ -40,7 +49,18 @@ pub(crate) async fn catalog(meta: &Client, schema: &str) -> Result<SchemaCatalog
             });
         }
     }
+    let routines = meta
+        .query(ROUTINES_SQL, &[&schema])
+        .await
+        .map_err(map_error)?
+        .iter()
+        .map(|row| CatalogRoutine {
+            name: row.get(0),
+            procedure: row.get(1),
+        })
+        .collect();
     Ok(SchemaCatalog {
+        routines,
         schema: schema.to_string(),
         relations,
     })

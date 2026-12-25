@@ -211,7 +211,7 @@ impl CreateDialog {
                 name,
                 options: Vec::new(),
             }),
-            ObjectKind::Role => return None,
+            ObjectKind::Role | ObjectKind::Event => return None,
         })
     }
 }

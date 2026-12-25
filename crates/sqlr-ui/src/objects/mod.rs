@@ -674,6 +674,7 @@ pub fn kind_icon(kind: ObjectKind) -> (&'static str, fn(&theme::Palette) -> Colo
         ObjectKind::Function => NodeKind::Function,
         ObjectKind::Procedure => NodeKind::Procedure,
         ObjectKind::Trigger => NodeKind::Trigger,
+        ObjectKind::Event => NodeKind::Event,
         ObjectKind::Role => NodeKind::Schema,
     };
     icons::for_node(node)
@@ -1281,7 +1282,7 @@ fn content(
             )
         }
         (ObjectSubTab::Constraints, ObjectDef::Table(t)) => {
-            constraints::constraints_tab(ui, t, constraint, &ctx.syntax)
+            constraints::constraints_tab(ui, t, constraint, &editing.forms, &ctx.syntax)
         }
         (ObjectSubTab::ForeignKeys, ObjectDef::Table(t)) => {
             return foreign_keys::foreign_keys_tab(ui, t, foreign_key, &editing.forms, ctx);
