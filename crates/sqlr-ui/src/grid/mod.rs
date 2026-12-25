@@ -1399,6 +1399,25 @@ fn keyboard(
             (Key::Home, (0, isize::MIN / 2)),
             (Key::End, (0, isize::MAX / 2)),
         ];
+        const FIRST: isize = isize::MIN / 2;
+        const LAST: isize = isize::MAX / 2;
+        // With Command, to the edges of the result.
+        let edges = [
+            (Key::ArrowUp, (FIRST, 0)),
+            (Key::ArrowDown, (LAST, 0)),
+            (Key::ArrowLeft, (0, FIRST)),
+            (Key::ArrowRight, (0, LAST)),
+            (Key::Home, (FIRST, FIRST)),
+            (Key::End, (LAST, LAST)),
+        ];
+        for (key, delta) in edges {
+            if i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, key) {
+                step = Some(delta);
+                extend = true;
+            } else if i.consume_key(Modifiers::COMMAND, key) {
+                step = Some(delta);
+            }
+        }
         for (key, delta) in keys {
             if i.consume_key(Modifiers::SHIFT, key) {
                 step = Some(delta);

@@ -269,6 +269,34 @@ fn first_cell_pos(h: &Harness<'static, App>) -> Pos2 {
     h.get_by_label("0").rect().center()
 }
 
+/// The ends of a long result are one key away.
+#[test]
+fn command_and_an_arrow_go_to_the_edges() {
+    let mut h = harness(5000, false);
+    let pos = first_cell_pos(&h);
+    click(&mut h, pos);
+    let cols = h.state().rows.columns().len();
+    let mut go = |modifiers: Modifiers, key: Key| {
+        h.key_press_modifiers(modifiers, key);
+        h.run_steps(3);
+        let state = &h.state().state;
+        (state.selection.cursor, state.last_visible_rows.clone())
+    };
+    let command = Modifiers::COMMAND;
+    let (cursor, seen) = go(command, Key::ArrowDown);
+    assert_eq!(cursor, (4999, 0));
+    assert!(seen.contains(&4999), "{seen:?}");
+    assert_eq!(go(command, Key::ArrowRight).0, (4999, cols - 1));
+    assert_eq!(go(command, Key::ArrowUp).0, (0, cols - 1));
+    assert_eq!(go(command, Key::ArrowLeft).0, (0, 0));
+    assert_eq!(go(command, Key::End).0, (4999, cols - 1));
+    assert_eq!(go(command, Key::Home).0, (0, 0));
+    // With Shift it selects up to there.
+    go(command | Modifiers::SHIFT, Key::ArrowDown);
+    let selection = h.state().state.selection;
+    assert_eq!((selection.anchor, selection.cursor), ((0, 0), (4999, 0)));
+}
+
 #[test]
 fn click_selects_cell() {
     let mut h = harness(50, false);
