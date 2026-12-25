@@ -1831,6 +1831,16 @@ impl TransferWizard {
                     ui.label(format!("Updated by key: {}", self.upsert_text));
                     ui.end_row();
                 }
+                let from_oracle = self.source_kind != SourceKind::File
+                    && self.driver_of(conns, &self.s_conn) == "oracle";
+                if self.table_target()
+                    && self.driver_of(conns, &self.t_conn) == "oracle"
+                    && !from_oracle
+                {
+                    muted(ui, "Empty text and bytes");
+                    ui.label("Written as NULL: Oracle does not tell them apart");
+                    ui.end_row();
+                }
                 if self.options.skip_bad_rows {
                     muted(ui, "Bad rows");
                     ui.label("Skipped and reported");
@@ -2719,6 +2729,36 @@ mod tests {
         h.state_mut().run = Some(JobId(1));
         h.run_steps(2);
         assert!(h.query_by_label("New table").is_none());
+    }
+
+    #[test]
+    fn the_review_says_that_oracle_has_no_empty_text() {
+        use egui_kittest::kittest::Queryable;
+        for (source, target, said) in [
+            ("sqlite", "oracle", true),
+            ("sqlite", "postgres", false),
+            ("oracle", "oracle", false),
+        ] {
+            let mut conns = conns();
+            conns[0].driver = source.into();
+            conns[1].driver = target.into();
+            let mut wizard = TransferWizard::new(&conns);
+            wizard.s_conn = "a".into();
+            wizard.s_table = "src".into();
+            wizard.t_conn = "b".into();
+            wizard.t_table = "dst".into();
+            wizard.probe = Some((wizard.source_key(), probe()));
+            let engine = engine();
+            let mut h = egui_kittest::Harness::builder()
+                .with_size((1200.0, 900.0))
+                .build_ui_state(
+                    |ui, wizard: &mut TransferWizard| wizard.review_ui(ui, &engine, &conns),
+                    wizard,
+                );
+            h.run_steps(2);
+            let line = h.query_by_label("Written as NULL: Oracle does not tell them apart");
+            assert_eq!(line.is_some(), said, "{source} to {target}");
+        }
     }
 
     /// The name of the file is no table: the rows say where they come from.
