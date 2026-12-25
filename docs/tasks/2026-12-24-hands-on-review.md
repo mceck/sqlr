@@ -150,11 +150,11 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [ ] S1 Each section: every control, its description, limits, wrong value, reset
 - [x] S2 Search; levels (global, profile, connection) and where a value comes from
 - [x] S3 Data formats: presets, custom, wrong pattern, example
-- [ ] S4 Keymap: search, record, conflict, reset; Shortcuts window
-- [ ] S5 About, updates (none, failure without network)
+- [x] S4 Keymap: search, record, conflict, reset; Shortcuts window
+- [x] S5 About, updates (none, failure without network)
 - [ ] S6 Driver Manager: installed, available, install, update, remove, failure, archive from disk with review
-- [ ] S7 Diagnostics: list, empty, details, review, copy, save, delete; Report a Problem
-- [ ] S8 Terminal: open, several tabs, colors, copy and paste, resize, exit, wrong shell
+- [x] S7 Diagnostics: list, details, review of a bundle, kinds in words; old incidents go by themselves, there is no delete; Report a Problem
+- [x] S8 Terminal: open, several tabs, colors, copy and paste, resize, exit, wrong shell
 - [x] S9 Agents: enable, port in use, copy endpoint, rotate token, install and remove for an agent
 - [ ] S10 Agent requests: approve, refuse, expire, window in the background, several waiting
 
@@ -419,3 +419,10 @@ Ticked when fixed.
 - [x] PostgreSQL: the CREATE TABLE of a serial column named a sequence that did not exist. Import called a workbook "not UTF-8".
 - [x] The dot of a connection stays green while a tab says that nothing is listening.
 - [x] No key goes from the SQL editor to the grid or the tree.
+- [x] Settings: the safety flags of a profile looked off at the level of a connection; a section that is the same for every connection could not be edited there.
+- [x] The search of the Shortcuts window did not take the keyboard; ⌘F did nothing from the grid.
+- [x] Terminal: closing it, restarting it or quitting ended a running command without a question.
+- [x] Diagnostics: incidents were named by their internal kind. A damaged driver archive was "not usable" with a technical reason.
+- [x] Agents that went away without a word held their session: after eight, every new one was refused for up to 30 minutes.
+- [x] Without a network the update check showed the address of a request, and a driver download said that the release has no driver files.
+- [x] Agent requests: a destructive one had the color of any write.
