@@ -86,3 +86,16 @@ fn mapping_auto_by_name_and_skip() {
     let h = harness(kept.clone());
     assert_eq!(h.state().mapping, kept);
 }
+
+/// A column that no name pairs goes to one that is still free, not to the first again.
+#[test]
+fn a_ticked_column_proposes_a_free_target() {
+    let mut h = harness(vec![
+        ColumnMapping::new(0, None),
+        ColumnMapping::new(1, Some("name".into())),
+        ColumnMapping::new(2, None),
+    ]);
+    h.get_by_label("extra").click();
+    h.run_steps(2);
+    assert_eq!(h.state().mapping[2].target.as_deref(), Some("id"));
+}

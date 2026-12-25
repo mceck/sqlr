@@ -83,6 +83,7 @@ pub fn mapping_table(
             }
             ui.end_row();
             for (i, column) in source.iter().enumerate() {
+                let taken: Vec<String> = mapping.iter().filter_map(|m| m.target.clone()).collect();
                 let Some(m) = mapping.get_mut(i) else {
                     continue;
                 };
@@ -94,11 +95,13 @@ pub fn mapping_table(
                     } else if targets.is_empty() {
                         Some(column.name.clone())
                     } else {
+                        // Its own name, or else a column nothing goes to yet.
                         targets
                             .iter()
                             .find(|t| t.name.eq_ignore_ascii_case(&column.name))
+                            .or_else(|| targets.iter().find(|t| !taken.contains(&t.name)))
+                            .or(targets.first())
                             .map(|t| t.name.clone())
-                            .or_else(|| targets.first().map(|t| t.name.clone()))
                     };
                 }
                 ui.horizontal(|ui| {

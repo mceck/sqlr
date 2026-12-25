@@ -727,7 +727,8 @@ impl TransferWizard {
             } else if !self.mapping.iter().any(|m| m.target.is_some()) {
                 Some("Map at least one column".to_string())
             } else {
-                None
+                self.mapped_twice()
+                    .map(|name| format!("Column \"{name}\" is mapped twice"))
             };
             steps.push(WizardStep::new("Mapping", missing));
         }
@@ -750,6 +751,13 @@ impl TransferWizard {
         };
         steps.push(WizardStep::new("Review", blocked));
         steps
+    }
+
+    /// A target column that two source columns go to.
+    fn mapped_twice(&self) -> Option<&str> {
+        let mut names = self.mapping.iter().filter_map(|m| m.target.as_deref());
+        let mut seen = std::collections::HashSet::new();
+        names.find(|name| !seen.insert(*name))
     }
 
     /// What the Source step still needs, if anything.

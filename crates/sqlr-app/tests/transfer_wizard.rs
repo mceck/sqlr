@@ -216,6 +216,30 @@ fn the_wizard_names_the_connections_it_does_not_list() {
     h.get_by_label(note);
 }
 
+/// Two source columns for one target column are said where they are chosen, not after the run.
+#[test]
+fn a_column_mapped_twice_stops_the_mapping_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(dir.path());
+    open_wizard(&mut h);
+    wait_for_label(&mut h, "3 columns, first 3 rows");
+    h.get_by_label("Next").click();
+    h.run_steps(3);
+    wait_for_label_containing(&mut h, "Table exists");
+    h.get_by_label("Next").click();
+    wait_for_label(&mut h, "score");
+    h.run_steps(3);
+    let target = |n: &egui_kittest::Node<'_>| n.accesskit_node().role() == Role::ComboBox;
+    h.query_all_by_value("name").find(target).unwrap().click();
+    h.run_steps(3);
+    h.get_all_by_role_and_label(Role::Button, "id")
+        .last()
+        .unwrap()
+        .click();
+    h.run_steps(3);
+    h.get_by_label("Column \"id\" is mapped twice");
+}
+
 /// Rows that exist are found by the target's own key, unless other columns are chosen.
 #[test]
 fn updating_rows_starts_from_the_targets_key() {
