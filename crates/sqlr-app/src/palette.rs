@@ -885,11 +885,8 @@ impl SqlrApp {
             return;
         }
         match command {
-            AppCommand::NewTab => {
-                // Like the tab bar's "+".
-                let conn = self.default_tab_connection();
-                self.new_tab(None, conn, "");
-            }
+            // Like the tab bar's "+".
+            AppCommand::NewTab => self.new_blank_tab(),
             AppCommand::CloseTab => {
                 if let Some(key) = self.active_key() {
                     self.request_close_tab(key);

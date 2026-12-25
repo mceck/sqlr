@@ -207,6 +207,29 @@ fn mongo_tab_find_and_switch_views() {
     });
 }
 
+/// A blank tab beside a document connection runs its statements: one of SQL would find no
+/// connection to choose.
+#[test]
+fn cmd_t_opens_a_tab_of_the_document_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = app(dir.path());
+    h.key_press_modifiers(Modifiers::COMMAND, egui::Key::T);
+    h.run_steps(5);
+    run_text(&mut h, "db.users.find({})");
+    wait_for_label(&mut h, "2 documents");
+    assert_eq!(driver.runs().len(), 1);
+
+    // On the database of the tab in front.
+    expand_to_users(&mut h);
+    double_click(&mut h, "users");
+    step_until(&mut h, "the data", |_| driver.runs().len() == 2);
+    h.key_press_modifiers(Modifiers::COMMAND, egui::Key::T);
+    h.run_steps(5);
+    run_text(&mut h, "db.users.countDocuments({})");
+    step_until(&mut h, "the count", |_| driver.runs().len() == 3);
+    assert_eq!(driver.runs()[2].0.as_deref(), Some("app"));
+}
+
 /// Opens `users` with `text` in its editor in place of the statement it opened with, and
 /// runs it.
 fn run_text(h: &mut Harness<'static, SqlrApp>, text: &str) {

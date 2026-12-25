@@ -91,17 +91,44 @@ impl SqlrApp {
                 redis.console_with("");
                 return;
             }
-            // On the database at hand, as "New query" in the explorer.
-            let database = self
-                .active_tab()
-                .filter(|t| t.doc.is_some())
-                .and_then(|t| t.database.clone());
-            match database {
-                Some(db) => self.new_doc_query(c, &db),
-                None => self.new_editor_tab_on(c),
-            }
+            self.new_nosql_tab(c);
             return;
         }
         self.new_tab(None, conn, "");
+    }
+
+    /// A tab of `conn`'s own statements, on the database at hand as "New query" in the
+    /// explorer.
+    fn new_nosql_tab(&mut self, conn: &str) {
+        let database = self
+            .active_tab()
+            .filter(|t| t.doc.is_some() && t.conn.as_deref() == Some(conn))
+            .and_then(|t| t.database.clone());
+        match database {
+            Some(db) => self.new_doc_query(conn, &db),
+            None => self.new_editor_tab_on(conn),
+        }
+    }
+
+    /// A blank tab (`⌘T`, or + on the tab bar) on the connection selected in the explorer,
+    /// else the active tab's, else the only one, and of the kind it runs.
+    pub(crate) fn new_blank_tab(&mut self) {
+        let selected = self.tree.selected.as_ref().map(|(c, _)| c.clone());
+        let active = self.active_tab().and_then(|t| t.conn.clone());
+        let conn = [selected, active]
+            .into_iter()
+            .flatten()
+            .find(|c| self.connection(c).is_some())
+            .or_else(|| self.default_tab_connection())
+            .or_else(|| match self.connections.as_slice() {
+                [only] => Some(only.id.clone()),
+                _ => None,
+            });
+        match conn.as_deref().filter(|c| self.is_nosql(c)) {
+            Some(c) => self.new_nosql_tab(c),
+            None => {
+                self.new_tab(None, conn, "");
+            }
+        }
     }
 }

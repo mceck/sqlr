@@ -1368,10 +1368,7 @@ impl SqlrApp {
                         tab.database = Some(database);
                     }
                 }
-                TabCommand::Add => {
-                    let conn = self.default_tab_connection();
-                    self.new_tab(None, conn, "");
-                }
+                TabCommand::Add => self.new_blank_tab(),
                 TabCommand::Redis { tab, command } => self.run_redis_command(tab, command),
                 TabCommand::Object { key, action } => self.object_action(key, action),
                 TabCommand::Doc { tab, command } => self.run_doc_command(tab, command),
