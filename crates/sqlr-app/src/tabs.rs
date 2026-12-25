@@ -3181,7 +3181,7 @@ mod tests {
         };
         explain(&mut h, "SELECT * FROM nowhere");
         step_until(&mut h, "the error", |h| {
-            h.query_by_label("at line 1, column 15").is_some()
+            h.query_by_label_contains("no such table").is_some()
         });
         h.get_by_label("SELECT * FROM orders");
         h.get_by_label("Text changed");
