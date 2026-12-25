@@ -28,6 +28,16 @@ pub(crate) enum CompareEvent {
     },
 }
 
+/// `conns` with the connected ones first: a connection that is down asks for its password as
+/// soon as the dialog opens.
+fn connected_first(
+    mut conns: Vec<ConnChoice>,
+    connected: impl Fn(&str) -> bool,
+) -> Vec<ConnChoice> {
+    conns.sort_by_key(|c| !connected(&c.id));
+    conns
+}
+
 pub(crate) struct CompareDialog {
     s_conn: String,
     s_database: String,
@@ -527,6 +537,12 @@ impl SqlrApp {
             );
             return;
         }
+        let conns = connected_first(conns, |id| {
+            matches!(
+                self.engine.session_status(id),
+                Some(SessionStatus::Connected(_))
+            )
+        });
         self.compare_dialog = Some(CompareDialog::new(&conns, conn, database, schema));
     }
 
@@ -586,6 +602,14 @@ mod tests {
             ("c", "main")
         );
         assert_eq!(dialog.compare_blocked(&conns), None);
+    }
+
+    #[test]
+    fn the_target_proposed_is_a_connected_one_when_there_is_one() {
+        let conns = conns(&[("a", "sqlite"), ("down", "sqlite"), ("up", "sqlite")]);
+        let conns = connected_first(conns, |id| id != "down");
+        let dialog = CompareDialog::new(&conns, Some("a"), None, Some("main".into()));
+        assert_eq!(dialog.t_conn, "up");
     }
 
     #[test]
