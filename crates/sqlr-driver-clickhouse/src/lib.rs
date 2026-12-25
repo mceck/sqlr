@@ -129,8 +129,10 @@ impl Driver for ClickHouseDriver {
             .with_database(&database)
             .with_user(value("user").unwrap_or("default"))
             .with_password(&password)
-            .with_setting("output_format_json_quote_64bit_integers", "1")
-            .with_setting("output_format_json_quote_decimals", "1")
+            // Numbers stay numbers inside arrays, maps and JSON: the rows are read as text,
+            // which loses no digit.
+            .with_setting("output_format_json_quote_64bit_integers", "0")
+            .with_setting("output_format_json_quote_decimals", "0")
             .with_setting("output_format_json_quote_denormals", "1")
             .with_setting("output_format_decimal_trailing_zeros", "1")
             .with_product_info("sqlr", env!("CARGO_PKG_VERSION"));

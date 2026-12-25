@@ -1,5 +1,6 @@
 use super::*;
 use clickhouse::query::BytesCursor;
+use serde_json::value::RawValue;
 use tokio::io::AsyncBufReadExt;
 
 pub(super) struct ClickHouseStream {
@@ -95,7 +96,7 @@ impl RowStream for ClickHouseStream {
                 self.finish();
                 break;
             };
-            let row: Vec<serde_json::Value> = serde_json::from_str(&line).map_err(|_| invalid())?;
+            let row: Vec<&RawValue> = serde_json::from_str(&line).map_err(|_| invalid())?;
             if row.len() != self.columns.len() {
                 return Err(invalid());
             }
@@ -156,13 +157,17 @@ fn column_type(ty: &str) -> (ColumnKind, DisplayHint) {
         _ => (ColumnKind::Text, DisplayHint::Plain),
     }
 }
-fn decode(value: &serde_json::Value, kind: ColumnKind) -> Result<Value, DriverError> {
-    if value.is_null() {
+/// A cell as the server wrote it: a string without its quotes, anything else as it is.
+fn decode(value: &RawValue, kind: ColumnKind) -> Result<Value, DriverError> {
+    let raw = value.get();
+    if raw == "null" {
         return Ok(Value::Null);
     }
-    let text = value
-        .as_str()
-        .map_or_else(|| value.to_string(), str::to_owned);
+    let text: String = if raw.starts_with('"') {
+        serde_json::from_str(raw).map_err(|_| invalid())?
+    } else {
+        raw.to_string()
+    };
     match kind {
         ColumnKind::Bool => match text.as_str() {
             "true" | "1" => Ok(Value::Bool(true)),

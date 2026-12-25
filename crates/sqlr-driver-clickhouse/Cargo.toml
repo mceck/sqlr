@@ -11,7 +11,7 @@ async-trait.workspace = true
 clickhouse = { version = "0.15.3", default-features = false, features = ["lz4", "rustls-tls-ring", "rustls-tls-native-roots"] }
 parking_lot.workspace = true
 tracing.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 tokio = { workspace = true, features = ["sync", "time", "rt"] }
 uuid = { workspace = true, features = ["v4"] }
 

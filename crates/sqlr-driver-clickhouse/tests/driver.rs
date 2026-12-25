@@ -620,5 +620,40 @@ async fn a_decimal_keeps_its_scale() {
     let chunk = stream.next_chunk(1).await.unwrap().unwrap();
     assert_eq!(chunk.cell(0, 0), Cell::Text("1200.50"));
     assert_eq!(chunk.cell(0, 1), Cell::Text("0.00"));
-    assert_eq!(chunk.cell(0, 2), Cell::Text("[\"1.50\"]"));
+    assert_eq!(chunk.cell(0, 2), Cell::Text("[1.50]"));
+}
+
+#[tokio::test]
+async fn numbers_inside_a_value_are_numbers() {
+    sqlr_testkit::skip_container_tests!("CLICKHOUSE");
+    let conn = connect().await;
+    let Execution::Rows(mut rows) = conn
+        .relational()
+        .unwrap()
+        .execute(
+            "SELECT [9223372036854775807, 1]::Array(Int64) AS a, map('k', 2::UInt64) AS m, \
+             tuple(3::Int64, 1.50::Decimal(9, 2), nan) AS t, \
+             CAST('{\"b\":[1,2],\"s\":\"x\\\\\"y\"}' AS JSON) AS j, 'say \"hi\"' AS s, \
+             340282366920938463463374607431768211455::UInt128 AS big, \
+             NULL::Nullable(Int64) AS n, inf AS f",
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("rows")
+    };
+    let chunk = rows.next_chunk(1).await.unwrap().unwrap();
+    let text = |c: usize| chunk.cell(0, c);
+    assert_eq!(text(0), Cell::Text("[9223372036854775807,1]"));
+    assert_eq!(text(1), Cell::Text(r#"{"k":2}"#));
+    assert_eq!(text(2), Cell::Text(r#"[3,1.50,"nan"]"#));
+    assert_eq!(text(3), Cell::Text(r#"{"b":[1,2],"s":"x\"y"}"#));
+    assert_eq!(text(4), Cell::Text(r#"say "hi""#));
+    assert_eq!(
+        text(5),
+        Cell::Text("340282366920938463463374607431768211455")
+    );
+    assert_eq!(text(6), Cell::Null);
+    assert_eq!(text(7), Cell::Float(f64::INFINITY));
+    rows.close().await.unwrap();
 }
