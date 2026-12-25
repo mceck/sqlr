@@ -29,6 +29,8 @@ pub struct HistoryPanelState {
     reveal: bool,
     /// The `(search, conn_filter)` of the last emitted `Search`; `None` before the first.
     issued: Option<(String, Option<String>)>,
+    /// The pass the panel was last drawn in, to know when it opens.
+    drawn: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -55,6 +57,9 @@ pub fn history_panel(
 ) -> Vec<HistoryAction> {
     let mut actions = Vec::new();
     let mut to_list = false;
+    let pass = ui.ctx().cumulative_pass_nr();
+    let opened = state.drawn.is_none_or(|last| pass > last + 1);
+    state.drawn = Some(pass);
     ui.horizontal_wrapped(|ui| {
         let search = crate::text_menu::text_edit(
             ui,
@@ -62,6 +67,9 @@ pub fn history_panel(
                 .hint_text("Search history")
                 .desired_width(ui.available_width().min(320.0)),
         );
+        if opened {
+            search.request_focus();
+        }
         to_list = search.has_focus() && ui.input(|i| i.key_pressed(Key::ArrowDown));
         let current = state
             .conn_filter

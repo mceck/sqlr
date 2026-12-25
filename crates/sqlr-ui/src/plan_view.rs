@@ -27,6 +27,13 @@ const INSPECTOR_W: f32 = 292.0;
 const HOT_PATH_H: f32 = 10.0;
 /// At most this many warnings are listed under the summary; the inspector shows the rest.
 const SUMMARY_WARNINGS: usize = 4;
+/// Height of one listed warning, spacing included.
+const WARNING_H: f32 = 24.0;
+/// Height the time bar and the first nodes keep in a short pane: the warnings give way.
+const TREE_MIN_H: f32 = 190.0;
+/// The chips that say what a plan is made of need this width; short of it, the first one
+/// tells the rest when hovered.
+const COMPOSITION_W: f32 = 380.0;
 /// The room the header keeps for the chips and the toolbar beside the statement.
 const HEADER_ACTIONS_W: f32 = 200.0;
 /// What a plan of another statement adds to it: "Text changed" and "Recompute".
@@ -211,6 +218,12 @@ fn header(
             .filter(|i| i.level == PlanIssueLevel::Warning)
             .count();
         if warnings > 0 {
+            let all: Vec<&str> = insights
+                .issues
+                .iter()
+                .filter(|i| i.level == PlanIssueLevel::Warning)
+                .map(|i| i.message.as_str())
+                .collect();
             icons::paint(ui, icons::WARNING, p.warning);
             ui.label(
                 RichText::new(if warnings == 1 {
@@ -220,7 +233,8 @@ fn header(
                 })
                 .small()
                 .color(p.warning),
-            );
+            )
+            .on_hover_text(all.join("\n"));
         }
         composition(ui, p, insights);
         if !insights.timed {
@@ -272,9 +286,24 @@ fn state_chip(ui: &mut Ui, timed: bool) {
 
 /// Composition chips: what the plan is made of, in one line.
 fn composition(ui: &mut Ui, p: &Palette, insights: &PlanInsights) {
+    let parts = [
+        (insights.joins, "join", "joins", PlanRole::Join),
+        (insights.scans, "scan", "scans", PlanRole::Scan),
+        (insights.sorts, "sort", "sorts", PlanRole::Sort),
+        (
+            insights.aggregates,
+            "aggregate",
+            "aggregates",
+            PlanRole::Aggregate,
+        ),
+    ];
+    let named = |count: usize, one: &str, many: &str| {
+        format!("{count} {}", if count == 1 { one } else { many })
+    };
+    let room = ui.available_width() >= COMPOSITION_W;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = Spacing::S;
-        chip(
+        let operators = chip(
             ui,
             &format!(
                 "{} {}",
@@ -288,17 +317,17 @@ fn composition(ui: &mut Ui, p: &Palette, insights: &PlanInsights) {
             p.text_muted,
             p.text_muted.gamma_multiply(0.12),
         );
-        let parts = [
-            (insights.joins, "join", "joins", PlanRole::Join),
-            (insights.scans, "scan", "scans", PlanRole::Scan),
-            (insights.sorts, "sort", "sorts", PlanRole::Sort),
-            (
-                insights.aggregates,
-                "aggregate",
-                "aggregates",
-                PlanRole::Aggregate,
-            ),
-        ];
+        if !room {
+            let rest: Vec<String> = parts
+                .iter()
+                .filter(|(count, ..)| *count > 0)
+                .map(|(count, one, many, _)| named(*count, one, many))
+                .collect();
+            if !rest.is_empty() {
+                operators.on_hover_text(rest.join(", "));
+            }
+            return;
+        }
         for (count, one, many, role) in parts {
             if count == 0 {
                 continue;
@@ -313,14 +342,7 @@ fn composition(ui: &mut Ui, p: &Palette, insights: &PlanInsights) {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 3.0;
                         icons::paint(ui, icon, fg);
-                        ui.label(
-                            RichText::new(format!(
-                                "{count} {}",
-                                if count == 1 { one } else { many }
-                            ))
-                            .small()
-                            .color(fg),
-                        );
+                        ui.label(RichText::new(named(count, one, many)).small().color(fg));
                     });
                 });
         }
@@ -333,7 +355,9 @@ fn issues(ui: &mut Ui, p: &Palette, insights: &PlanInsights) {
         .iter()
         .filter(|i| i.level == PlanIssueLevel::Warning)
         .collect();
-    for issue in warnings.iter().take(SUMMARY_WARNINGS) {
+    let room = ((ui.available_height() - TREE_MIN_H) / WARNING_H).max(0.0) as usize;
+    let shown = room.min(SUMMARY_WARNINGS);
+    for issue in warnings.iter().take(shown) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = Spacing::S;
             icons::paint(ui, icons::WARNING, p.warning);
@@ -345,8 +369,9 @@ fn issues(ui: &mut Ui, p: &Palette, insights: &PlanInsights) {
             .on_hover_text(&issue.message);
         });
     }
-    let hidden = warnings.len().saturating_sub(SUMMARY_WARNINGS);
-    if hidden > 0 {
+    let hidden = warnings.len().saturating_sub(shown);
+    // With none listed, their count in the line above names them all when hovered.
+    if hidden > 0 && shown > 0 {
         theme::hint(ui, &format!("+{hidden} more in the node details"));
     }
 }

@@ -483,6 +483,22 @@ fn history_columns_line_up() {
 }
 
 #[test]
+fn an_opened_history_takes_the_typing_in_its_search() {
+    let mut h = history_harness(Some(vec![entry(1, "select a", HistoryOutcome::Rows(1))]));
+    h.event(egui::Event::Text("ord".into()));
+    h.run_steps(2);
+    assert_eq!(h.state().state.search, "ord");
+    // Only when it opens: the keyboard can go elsewhere while the panel stays.
+    h.ctx.memory_mut(|m| {
+        if let Some(id) = m.focused() {
+            m.surrender_focus(id);
+        }
+    });
+    h.run_steps(2);
+    assert!(h.ctx.memory(|m| m.focused()).is_none());
+}
+
+#[test]
 fn history_works_from_the_keyboard() {
     let mut h = history_harness(Some(vec![
         entry(1, "select a", HistoryOutcome::Rows(1)),

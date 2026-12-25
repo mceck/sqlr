@@ -68,6 +68,52 @@ fn harness_with(
     h
 }
 
+/// A chain of `depth` nodes, each with a warning.
+fn warned_plan(depth: usize) -> PlanTree {
+    let mut node = String::new();
+    for i in 0..depth {
+        let inner = if i == 0 {
+            String::new()
+        } else {
+            format!(", \"Plans\": [{node}]")
+        };
+        node = format!(
+            "{{\"Node Type\": \"Sort\", \"Startup Cost\": 0.0, \"Total Cost\": 9.0, \
+             \"Plan Rows\": 475, \"Actual Rows\": 0, \"Actual Loops\": 1, \
+             \"Actual Total Time\": {}.0{inner}}}",
+            i + 1
+        );
+    }
+    parse_pg_json(&format!(
+        "[{{\"Plan\": {node}, \"Planning Time\": 3.2, \"Execution Time\": 5.5}}]"
+    ))
+    .unwrap()
+}
+
+/// The pane a 900x600 window leaves: the warnings and the chips give way to the tree.
+#[test]
+fn the_plan_stays_in_sight_in_a_short_and_narrow_pane() {
+    let mut h = harness_with(warned_plan(5), "SELECT 1", false, false);
+    // With room, four warnings are listed.
+    h.get_by_label("+1 more in the node details");
+    h.set_size(vec2(610.0, 285.0));
+    h.run_steps(4);
+    let first = h
+        .query_all_by_label("Select Sort")
+        .next()
+        .expect("the first node")
+        .rect();
+    assert!(
+        first.bottom() <= 285.0,
+        "the tree is out of sight: {first:?}"
+    );
+    let chip = h.get_by_label("5 operators").rect();
+    assert!(chip.right() <= 610.0, "{chip:?}");
+    for chip in h.query_all_by_label("5 sorts") {
+        assert!(chip.rect().right() <= 610.0, "{:?}", chip.rect());
+    }
+}
+
 fn harness() -> Harness<'static, App> {
     harness_with(
         parse_pg_json(PLAN).unwrap(),
