@@ -149,6 +149,16 @@ pub fn er_canvas(
         Stroke::new(1.0, p.border_input),
         egui::StrokeKind::Inside,
     );
+    if model.tables.is_empty() {
+        painter.text(
+            canvas.center(),
+            Align2::CENTER_CENTER,
+            "This schema has no tables",
+            FontId::proportional(13.0),
+            p.text_muted,
+        );
+        return action;
+    }
     if view.fit && !layout.positions.is_empty() {
         view.fit = false;
         let (mut w, mut h) = (1f32, 1f32);
@@ -329,10 +339,35 @@ pub fn er_canvas(
                     p.text_muted,
                 );
             }
+        } else {
+            paint_name(&painter, screen, &t.table.name, p.text);
         }
     }
     let _ = Color32::TRANSPARENT;
     action
+}
+
+/// The table's name in a box too small for its columns, on as many lines as fit.
+fn paint_name(painter: &egui::Painter, screen: Rect, name: &str, color: Color32) {
+    const SIZE: f32 = 9.0;
+    let inside = screen.shrink(2.0);
+    if inside.width() < SIZE || inside.height() < SIZE {
+        return;
+    }
+    let mut job = egui::text::LayoutJob::simple(
+        name.into(),
+        FontId::proportional(SIZE),
+        color,
+        inside.width(),
+    );
+    job.wrap.max_rows = (inside.height() / (SIZE * 1.3)).max(1.0) as usize;
+    job.wrap.break_anywhere = !name.contains([' ', '_', '-']);
+    job.halign = egui::Align::Center;
+    let galley = painter.layout_job(job);
+    let top = inside.center().y - galley.size().y / 2.0;
+    painter
+        .with_clip_rect(screen.intersect(painter.clip_rect()))
+        .galley(pos2(inside.center().x, top), galley, color);
 }
 
 fn paint_edge(

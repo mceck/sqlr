@@ -160,3 +160,40 @@ fn the_texts_of_a_column_do_not_touch_when_zoomed_out() {
     assert!(mark.right() < name.left(), "{mark:?} {name:?}");
     assert!(name.right() < kind.left(), "{name:?} {kind:?}");
 }
+
+/// Zoomed out, a box still says which table it is, inside its own edges.
+#[test]
+fn a_small_box_keeps_the_name_of_its_table() {
+    let mut h = harness(1);
+    let app = h.state_mut();
+    app.model.tables[0].table.name = "a_rather_long_name_of_a_table".into();
+    app.layout = er_layout(&app.model, &|t| er_measure(t, ColumnsShown::All));
+    app.view.fit = false;
+    app.view.zoom = 0.38;
+    h.run_steps(2);
+    let shapes = &h.output().shapes;
+    let texts: Vec<_> = shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.visual_bounding_rect())),
+            _ => None,
+        })
+        .collect();
+    let (_, name) = texts
+        .iter()
+        .find(|(t, _)| t == "a_rather_long_name_of_a_table")
+        .unwrap_or_else(|| panic!("the name is not drawn: {texts:?}"));
+    let (width, _) = er_measure(&h.state().model.tables[0], ColumnsShown::All);
+    assert!(name.width() <= width * 0.38, "{name:?} in {width}");
+}
+
+#[test]
+fn a_schema_without_tables_says_so() {
+    let mut h = harness(0);
+    h.run_steps(2);
+    let shapes = &h.output().shapes;
+    assert!(shapes.iter().any(|s| matches!(
+        &s.shape,
+        egui::Shape::Text(t) if t.galley.text() == "This schema has no tables"
+    )));
+}

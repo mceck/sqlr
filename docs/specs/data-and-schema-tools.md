@@ -313,6 +313,8 @@ An ER diagram opens from a schema in the Explorer, the Tools menu or the Palette
 
 The layout is layered from the foreign-key graph: tables are placed in layers so that a referenced table sits before its referencing tables, sibling order is settled over four barycenter passes, cycles are broken by reversing the edge to the later-named table, and the result is deterministic. Table order within a layer is alphabetical before the passes. Tables with no foreign key to another table fill rows below the layers, in alphabetical order.
 
+Zoomed out below 45%, a box shows only the name of its table, at a size that can still be read. A schema without tables says so.
+
 The user can drag a table; the layout is saved per Connection, database and schema, keyed also by the sorted table names, so a diagram reopens where it was left; a table that has grown over another since then moves that one down. Relayout discards the saved positions for that diagram. Export writes an SVG file through the save dialog, and a Toast says where it is or why it failed. A double-click on a table opens its data. Refresh (`⌘R`) reads the tables again and keeps the saved layout; a diagram that did not load shows the error with **Retry**. An identical set of tables opens the same diagram tab instead of a second one.
 
 ### Explain plans
