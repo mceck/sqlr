@@ -10,10 +10,10 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{By, NodeT, Queryable};
 use sqlr_app::{AppDeps, SqlrApp};
 use sqlr_core::{
-    AdminSupport, CatalogColumn, CatalogRelation, ColumnDef, ConnectionConfig, Grant, LockInfo,
-    Node, NodeKind, NodePath, ObjectDef, ObjectEditing, ObjectKind, ObjectRef, RelationKind,
-    RoleDef, RoleField, SchemaCatalog, Secrets, ServerProperty, SessionInfo, TableDef, TableRef,
-    TableStats,
+    AdminSupport, CatalogColumn, CatalogRelation, ColumnDef, ConnectionConfig, DriverError,
+    ErrorKind, Grant, LockInfo, Node, NodeKind, NodePath, ObjectDef, ObjectEditing, ObjectKind,
+    ObjectRef, RelationKind, RoleDef, RoleField, SchemaCatalog, Secrets, ServerProperty,
+    SessionInfo, TableDef, TableRef, TableStats,
 };
 use sqlr_engine::{DriverRegistry, Engine};
 use sqlr_store::{ConnectionRepo, MemorySecretStore, Settings};
@@ -96,6 +96,7 @@ fn full_admin() -> FakeAdmin {
             object: Some("orders".into()),
             granted: false,
         }],
+        locks_error: None,
         properties: vec![
             ServerProperty {
                 name: "max_connections".into(),
@@ -638,6 +639,30 @@ fn the_sessions_tab_fits_a_small_window() {
     let lock = h.get_by_label("ShareLock").rect();
     let status = h.get_by_label("MCP 0").rect();
     assert!(lock.bottom() < status.top(), "{lock:?} {status:?}");
+}
+
+/// "No session waits" would be a guess when the server does not show the locks. What an
+/// action said stays, too: the refusal comes back with every refresh.
+#[test]
+fn locks_that_cannot_be_read_say_so_in_their_pane() {
+    let refused = "SELECT command denied to user 'low' for table 'data_locks'";
+    let mut admin = full_admin();
+    admin.locks_error = Some(DriverError::new(ErrorKind::Other, refused));
+    let (mut h, _driver, _dir) = harness(admin);
+    open_sessions(&mut h);
+    wait_for_label(&mut h, refused);
+    let pane = h.get_by_label("Blocking").rect();
+    assert!(h.get_by_label(refused).rect().top() > pane.top());
+    assert!(h.query_by_label("No session waits for another").is_none());
+    assert!(h.query_by_label("0 locks").is_none());
+
+    select_session(&mut h, "7");
+    h.get_by_label("Terminate").click_accesskit();
+    click_in_modal(&mut h, "Terminate the session");
+    wait_for_label(&mut h, "Terminated session 7");
+    h.get_by_label("Refresh").click_accesskit();
+    h.run_steps(20);
+    h.get_by_label("Terminated session 7");
 }
 
 /// Tab stops once at a session, and a button that is off says what it needs.

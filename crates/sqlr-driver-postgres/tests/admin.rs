@@ -301,6 +301,31 @@ async fn sessions_include_own_marked() {
     assert!(sessions.iter().all(|s| !s.state.is_empty()));
 }
 
+/// The server hides what the others do from a login without rights, not that they are there.
+#[tokio::test(flavor = "multi_thread")]
+async fn sessions_of_others_are_listed_without_rights() {
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    let env = Env::new("CREATE ROLE low LOGIN PASSWORD 'low'").await;
+    let mut cfg = env.cfg.clone();
+    cfg.values.insert("user".into(), "low".into());
+    let conn = PostgresDriver::new()
+        .connect(&cfg, &secrets("low"))
+        .await
+        .unwrap();
+    let admin = conn.relational().unwrap().admin().unwrap();
+    let sessions = admin.sessions().await.unwrap();
+    let raw_pid = Env::pid(&env.raw).await;
+    let other = sessions.iter().find(|s| s.id == raw_pid).expect("listed");
+    assert_eq!(other.user, "postgres");
+    assert_eq!(other.state, "hidden");
+    assert!(!other.own);
+    // No background process slips in: those have no database.
+    assert!(
+        sessions.iter().all(|s| s.database.is_some()),
+        "{sessions:?}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn other_database_connections_are_own() {
     sqlr_testkit::skip_container_tests!("POSTGRES");

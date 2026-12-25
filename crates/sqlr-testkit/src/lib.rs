@@ -329,6 +329,8 @@ pub struct FakeAdmin {
     pub grants: Vec<Grant>,
     pub sessions: Vec<SessionInfo>,
     pub locks: Vec<LockInfo>,
+    /// When set, the locks are refused with this, as to a login without the rights.
+    pub locks_error: Option<DriverError>,
     pub properties: Vec<ServerProperty>,
     pub sizes: Vec<(String, i64)>,
     /// Filtered by schema.
@@ -1480,7 +1482,10 @@ impl Admin for FakeConnection {
 
     async fn locks(&self) -> Result<Vec<LockInfo>, DriverError> {
         self.record("locks".into());
-        Ok(self.admin_script().locks.clone())
+        match &self.admin_script().locks_error {
+            Some(e) => Err(e.clone()),
+            None => Ok(self.admin_script().locks.clone()),
+        }
     }
 
     async fn cancel_session(&self, id: &str, started_ms: Option<i64>) -> Result<(), DriverError> {

@@ -364,17 +364,21 @@ fn grant_ddl(d: &PgDialect, add: &[Grant], revoke: &[Grant]) -> Vec<String> {
     out
 }
 
+/// A login without `pg_read_all_stats` is shown of the other users' sessions only that they
+/// are there: their state and even their kind are null. A background process without a kind
+/// has no database either.
 const SESSIONS_SQL: &str = "\
 SELECT a.pid, COALESCE(a.usename::text, ''), a.datname::text,
        NULLIF(concat_ws(' @ ', NULLIF(a.application_name, ''),
                         host(a.client_addr) || COALESCE(':' || a.client_port, '')), ''),
-       COALESCE(a.state, a.backend_type),
+       COALESCE(a.state, a.backend_type, 'hidden'),
        CASE WHEN a.wait_event IS NOT NULL THEN a.wait_event_type || ': ' || a.wait_event END,
        a.query,
        (extract(epoch FROM a.backend_start) * 1000)::int8,
        (extract(epoch FROM a.query_start) * 1000)::int8
 FROM pg_stat_activity a
 WHERE a.backend_type = 'client backend'
+   OR (a.backend_type IS NULL AND a.usename IS NOT NULL AND a.datname IS NOT NULL)
 ORDER BY a.pid";
 
 async fn sessions(client: &Client, own: &[i32]) -> Result<Vec<SessionInfo>, DriverError> {

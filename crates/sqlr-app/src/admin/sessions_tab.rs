@@ -2,7 +2,7 @@
 //! engine for a sessions and a locks snapshot every interval: the timer is the tab's frame
 //! clock, the reads are engine jobs. A hidden or closed tab is not drawn, so it stops.
 
-use egui::Id;
+use egui::{Id, RichText};
 use sqlr_core::{AdminSupport, LockInfo, SessionInfo};
 use sqlr_engine::{AdminQuery, AdminSnapshot, Engine, JobId, JobOutcome};
 use sqlr_ui::theme::{self, Spacing};
@@ -18,6 +18,8 @@ pub struct SessionsTab {
     locks: Vec<LockInfo>,
     sessions_job: Option<JobId>,
     locks_job: Option<JobId>,
+    /// Why the server did not show the locks when last asked.
+    locks_error: Option<String>,
     /// A cancel or terminate the tab follows.
     pub action: Option<JobId>,
     /// When the last refresh started, on the frame clock.
@@ -38,6 +40,7 @@ impl SessionsTab {
             locks: Vec::new(),
             sessions_job: None,
             locks_job: None,
+            locks_error: None,
             action: None,
             last: None,
             doing: String::new(),
@@ -107,8 +110,11 @@ impl SessionsTab {
         }
         if let Some(outcome) = take(engine, &mut self.locks_job) {
             match outcome {
-                JobOutcome::Admin(AdminSnapshot::Locks(l)) => self.locks = l,
-                JobOutcome::Failed(e) => self.state.message = Some((e.message, true)),
+                JobOutcome::Admin(AdminSnapshot::Locks(l)) => {
+                    self.locks = l;
+                    self.locks_error = None;
+                }
+                JobOutcome::Failed(e) => self.locks_error = Some(e.message),
                 _ => {}
             }
         }
@@ -154,7 +160,11 @@ impl SessionsTab {
                 .min_size(80.0)
                 .show(ui, |ui| {
                     ui.add_space(Spacing::S);
-                    if let Some(session) = locks_view(ui, &self.locks) {
+                    if let Some(e) = &self.locks_error {
+                        ui.label(RichText::new("Blocking").strong());
+                        ui.colored_label(theme::palette(ui.ctx()).error, e);
+                        ui.take_available_space();
+                    } else if let Some(session) = locks_view(ui, &self.locks) {
                         self.state.selected = Some(session);
                     }
                 });
