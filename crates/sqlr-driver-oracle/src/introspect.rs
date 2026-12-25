@@ -45,14 +45,15 @@ fn columns_sql(default_vc: bool) -> String {
     )
 }
 
+/// The columns of a constraint name their table, so the referenced constraint itself is not
+/// read: joining `all_constraints` to itself takes Oracle ten seconds.
 const CONSTRAINTS_SQL: &str = "\
 SELECT c.table_name, c.constraint_name, c.constraint_type, cc.column_name, \
-       rc.owner, rc.table_name, rcc.column_name, c.delete_rule, c.search_condition_vc \
+       rcc.owner, rcc.table_name, rcc.column_name, c.delete_rule, c.search_condition_vc \
 FROM all_constraints c \
 LEFT JOIN all_cons_columns cc ON cc.owner = c.owner AND cc.constraint_name = c.constraint_name \
-LEFT JOIN all_constraints rc ON rc.owner = c.r_owner AND rc.constraint_name = c.r_constraint_name \
-LEFT JOIN all_cons_columns rcc ON rcc.owner = rc.owner \
-      AND rcc.constraint_name = rc.constraint_name AND rcc.position = cc.position \
+LEFT JOIN all_cons_columns rcc ON rcc.owner = c.r_owner \
+      AND rcc.constraint_name = c.r_constraint_name AND rcc.position = cc.position \
 WHERE c.owner = :1 AND c.constraint_type IN ('P', 'U', 'R', 'C') \
 ORDER BY c.table_name, c.constraint_name, cc.position";
 
