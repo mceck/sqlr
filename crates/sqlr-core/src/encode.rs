@@ -228,6 +228,14 @@ pub struct Encoder<'d> {
 struct InsertShape {
     /// `INSERT INTO t (a, b) VALUES (`.
     prefix: String,
+    /// The quoted name of the table.
+    target: String,
+    /// What stands between the columns and `VALUES`.
+    clause: &'static str,
+    /// The name of each column in the table, as it is.
+    names: Vec<String>,
+    /// The columns the server numbers.
+    numbered: Vec<bool>,
     /// Columns left out, which the server computes or numbers.
     skipped: Vec<bool>,
     /// The statements around the rows that let them bring their own identity values.
@@ -297,21 +305,44 @@ impl InsertShape {
             // Nothing else was asked for: the values are worth more than the statement.
             skipped.fill(false);
         }
-        let names: Vec<String> = columns
-            .iter()
-            .zip(&read_from)
-            .zip(&skipped)
-            .filter(|(_, skipped)| !**skipped)
-            .map(|((c, read), _)| quote(read.map_or(&c.name, |read| &read.name)))
-            .collect();
-        Self {
-            prefix: format!(
-                "INSERT INTO {target} ({}){clause} VALUES (",
-                names.join(", ")
-            ),
+        let names = columns.iter().zip(&read_from);
+        let names = names.map(|(c, read)| read.map_or(&c.name, |read| &read.name).clone());
+        let mut shape = Self {
+            prefix: String::new(),
+            target,
+            clause,
+            names: names.collect(),
+            numbered: read_from.iter().map(numbered).collect(),
             skipped,
             around: around.unwrap_or_default(),
-        }
+        };
+        shape.prefix = shape.prefix_without(&[], dialect).unwrap_or_default();
+        shape
+    }
+
+    /// Whether column `i` is not in the statement of a row with these cells left out.
+    fn leaves_out(&self, i: usize, left_out: &[bool]) -> bool {
+        let marked = |flags: &[bool]| flags.get(i).is_some_and(|f| *f);
+        marked(&self.skipped) || marked(left_out)
+    }
+
+    /// `INSERT INTO t (a, b) VALUES (` without the columns of `left_out`; `None` when no
+    /// column is left.
+    fn prefix_without(&self, left_out: &[bool], dialect: Option<&dyn Dialect>) -> Option<String> {
+        let names: Vec<String> = (self.names.iter().enumerate())
+            .filter(|(i, _)| !self.leaves_out(*i, left_out))
+            .map(|(_, name)| match dialect {
+                Some(d) => d.quote_ident(name),
+                None => quote_ansi(name),
+            })
+            .collect();
+        let (target, clause) = (&self.target, self.clause);
+        (!names.is_empty()).then(|| {
+            format!(
+                "INSERT INTO {target} ({}){clause} VALUES (",
+                names.join(", ")
+            )
+        })
     }
 }
 
@@ -546,15 +577,7 @@ impl<'d> Encoder<'d> {
                 out.push('\n');
             }
             TextFormat::SqlInsert { .. } => {
-                out.push_str(&self.insert.prefix);
-                let written = cells.iter().zip(&self.insert.skipped);
-                for (i, (cell, _)) in written.filter(|(_, skipped)| !**skipped).enumerate() {
-                    if i > 0 {
-                        out.push_str(", ");
-                    }
-                    self.sql_literal(*cell, out);
-                }
-                out.push_str(");\n");
+                self.insert_row(&self.insert.prefix, cells, &[], out);
             }
             TextFormat::Markdown => {
                 out.push('|');
@@ -571,6 +594,51 @@ impl<'d> Encoder<'d> {
             TextFormat::Csv(_) | TextFormat::Tsv => unreachable!("handled above"),
         }
         self.rows += 1;
+    }
+
+    /// [`Self::row`] without the cells marked in `left_out`, where the format can say so: an
+    /// `INSERT` does not name their columns, so they get their default. Elsewhere they are
+    /// written as given.
+    pub fn row_leaving_out(&mut self, cells: &[Cell<'_>], left_out: &[bool], out: &mut String) {
+        if !matches!(self.format, TextFormat::SqlInsert { .. }) || !left_out.contains(&true) {
+            return self.row(cells, out);
+        }
+        let insert = &self.insert;
+        // A server that lets the rows bring their numbers takes none without one meanwhile.
+        let mut numbered = insert.numbered.iter().zip(left_out);
+        let apart = !insert.around.0.is_empty() && numbered.any(|(n, left)| *n && *left);
+        if apart {
+            statements(&insert.around.1, out);
+        }
+        match insert.prefix_without(left_out, self.dialect) {
+            Some(prefix) => self.insert_row(&prefix, cells, left_out, out),
+            None => {
+                let column = insert.names.first().map_or("", String::as_str);
+                out.push_str(&match self.dialect {
+                    Some(d) => d.insert_defaults_with_column_sql(&insert.target, column),
+                    None => format!("INSERT INTO {} DEFAULT VALUES", insert.target),
+                });
+                out.push_str(";\n");
+            }
+        }
+        if apart {
+            statements(&insert.around.0, out);
+        }
+        self.rows += 1;
+    }
+
+    fn insert_row(&self, prefix: &str, cells: &[Cell<'_>], left_out: &[bool], out: &mut String) {
+        out.push_str(prefix);
+        let written = (cells.iter().enumerate())
+            .filter(|(i, _)| !self.insert.leaves_out(*i, left_out))
+            .enumerate();
+        for (n, (_, cell)) in written {
+            if n > 0 {
+                out.push_str(", ");
+            }
+            self.sql_literal(*cell, out);
+        }
+        out.push_str(");\n");
     }
 
     /// Writes what closes the output: the JSON `]`, the statement that puts the session back.
@@ -981,6 +1049,48 @@ mod tests {
             ["total"]
         );
         assert_eq!(insert_leaves_out(&info, &columns, None), ["id", "total"]);
+    }
+
+    #[test]
+    fn an_insert_leaves_out_the_cells_left_to_their_default() {
+        let info = orders_info();
+        let read = |column: &str| {
+            ColumnMeta::new(column, "int", ColumnKind::Int, DisplayHint::Number).with_origin(Some(
+                crate::chunk::ColumnOrigin {
+                    table: info.table.clone(),
+                    column: column.into(),
+                },
+            ))
+        };
+        let script = |left_out: &[bool], dialect: Option<&dyn Dialect>| {
+            let format = TextFormat::SqlInsert {
+                table: "orders".into(),
+                source: Some(Box::new(info.clone())),
+            };
+            let mut encoder = Encoder::new(format, &[read("id"), read("qty")], dialect);
+            let mut out = String::new();
+            encoder.header(&mut out);
+            encoder.row_leaving_out(&[Cell::Null, Cell::Int(2)], left_out, &mut out);
+            encoder.row(&[Cell::Int(1), Cell::Int(2)], &mut out);
+            encoder.footer(&mut out);
+            out
+        };
+        let whole = "INSERT INTO \"orders\" (\"id\", \"qty\") OVERRIDING VALUES (1, 2);\n";
+        assert_eq!(
+            script(&[true, false], Some(&Overrides)),
+            format!("INSERT INTO \"orders\" (\"qty\") OVERRIDING VALUES (2);\n{whole}")
+        );
+        assert_eq!(
+            script(&[true, true], Some(&Overrides)),
+            format!("INSERT INTO \"orders\" DEFAULT VALUES;\n{whole}")
+        );
+        // SQL Server takes no row without its number while the others bring theirs.
+        assert_eq!(
+            script(&[true, false], Some(&Numbers)),
+            "ON \"orders\";\nOFF \"orders\";\n\
+             INSERT INTO \"orders\" (\"qty\") VALUES (2);\nON \"orders\";\n\
+             INSERT INTO \"orders\" (\"id\", \"qty\") VALUES (1, 2);\nOFF \"orders\";\n"
+        );
     }
 
     /// What a text format gives back: everything but NULL becomes text.

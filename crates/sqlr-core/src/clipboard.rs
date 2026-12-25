@@ -54,7 +54,8 @@ pub struct ClipboardSource {
     pub cols: Vec<usize>,
     /// The selected rectangles.
     pub regions: Vec<ClipboardRegion>,
-    /// Pending cell edits by (view row, column), which replace the stored value.
+    /// Pending cell edits by (source row, column), which replace the stored value. A cell of
+    /// an inserted row that has none is left to its default.
     pub overrides: BTreeMap<(usize, usize), Value>,
 }
 
@@ -88,6 +89,16 @@ impl<'d> ClipboardBuilder<'d> {
 
     /// Appends a row, failing when its width is wrong or the clipboard exceeds `MAX_CLIPBOARD_BYTES`.
     pub fn push(&mut self, row: Vec<Option<Value>>) -> Result<(), ClipboardError> {
+        self.push_leaving_out(row, &[])
+    }
+
+    /// [`Self::push`] for a row whose `defaults` cells have no value yet: an `INSERT` leaves
+    /// them out, the other formats write their NULL.
+    fn push_leaving_out(
+        &mut self,
+        row: Vec<Option<Value>>,
+        defaults: &[bool],
+    ) -> Result<(), ClipboardError> {
         if row.len() != self.data.columns.len() {
             return Err(ClipboardError::RowWidth);
         }
@@ -106,7 +117,8 @@ impl<'d> ClipboardBuilder<'d> {
             .iter()
             .map(|v| v.as_ref().map_or(Cell::Null, Value::as_cell))
             .collect();
-        self.encoder.row(&cells, &mut self.data.text);
+        self.encoder
+            .row_leaving_out(&cells, defaults, &mut self.data.text);
         if self.value_bytes.saturating_add(self.data.text.len()) > MAX_CLIPBOARD_BYTES {
             return Err(ClipboardError::TooLarge);
         }
@@ -154,6 +166,7 @@ impl ClipboardSource {
             if !progress(builder.rows(), builder.bytes()) {
                 return Ok(None);
             }
+            let mut defaults = Vec::with_capacity(self.cols.len());
             let row = self
                 .cols
                 .iter()
@@ -162,16 +175,16 @@ impl ClipboardSource {
                         .regions
                         .iter()
                         .any(|r| r.rows.contains(&view) && r.cols.contains(&col));
-                    selected.then(|| {
-                        self.overrides
-                            .get(&(source, col))
-                            .cloned()
-                            .or_else(|| self.rows.cell(source, col).map(Value::from_cell))
-                            .unwrap_or(Value::Null)
-                    })
+                    let value = self
+                        .overrides
+                        .get(&(source, col))
+                        .cloned()
+                        .or_else(|| self.rows.cell(source, col).map(Value::from_cell));
+                    defaults.push(selected && value.is_none());
+                    selected.then(|| value.unwrap_or(Value::Null))
                 })
                 .collect();
-            builder.push(row)?;
+            builder.push_leaving_out(row, &defaults)?;
         }
         progress(builder.rows(), builder.bytes())
             .then(|| builder.finish())
@@ -244,6 +257,40 @@ mod tests {
                 .encode(TextFormat::Tsv, None, |_, _| false)
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn an_insert_tells_a_default_from_null() {
+        let columns: std::sync::Arc<[ColumnMeta]> = vec![
+            ColumnMeta::new("id", "int", ColumnKind::Int, DisplayHint::Number),
+            ColumnMeta::new("name", "text", ColumnKind::Text, DisplayHint::Plain),
+        ]
+        .into();
+        // An inserted row that is not applied yet: only its name was set, to NULL.
+        let added = 1 << 40;
+        let source = ClipboardSource {
+            rows: RowBuffer::new(columns),
+            order: vec![(0, added)],
+            cols: vec![0, 1],
+            regions: vec![ClipboardRegion {
+                rows: 0..=0,
+                cols: 0..=1,
+            }],
+            overrides: [((added, 1), Value::Null)].into(),
+        };
+        let copy = |format| source.encode(format, None, |_, _| true).unwrap().unwrap();
+        let insert = TextFormat::SqlInsert {
+            table: "t".into(),
+            source: None,
+        };
+        assert_eq!(
+            copy(insert).text,
+            "INSERT INTO \"t\" (\"name\") VALUES (NULL);\n"
+        );
+        assert_eq!(
+            copy(TextFormat::JsonLines).text,
+            "{\"id\":null,\"name\":null}\n"
         );
     }
 

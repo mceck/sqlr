@@ -339,7 +339,10 @@ impl EditBuffer {
             .collect();
         for (r, cells) in &self.inserted {
             for (c, value) in cells.iter().enumerate() {
-                values.insert((*r, c), value.clone().unwrap_or(Value::Null));
+                // One without a value shows DEFAULT, which is not NULL.
+                if let Some(value) = value {
+                    values.insert((*r, c), value.clone());
+                }
             }
         }
         values
