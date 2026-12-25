@@ -1658,7 +1658,7 @@ struct Tally {
 impl Tally {
     fn kept_note(&self) -> String {
         match self.committed {
-            0 => "; nothing was imported".to_string(),
+            0 => "; nothing was written".to_string(),
             n => format!(
                 "; {} committed by earlier batches stay",
                 sqlr_core::counted(n, "row")

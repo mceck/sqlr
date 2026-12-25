@@ -601,6 +601,51 @@ fn generate_data_preview_then_run() {
     wait_for_label_containing(&mut h, "Wrote 100 rows");
 }
 
+/// In a small window the generators alone fill the dialog.
+#[test]
+fn generate_data_brings_what_it_made_into_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(dir.path());
+    h.get_by_label("Expand db-b").click();
+    wait_for_label(&mut h, "Collapse main");
+    wait_for_label(&mut h, "Expand tables");
+    h.get_by_label("Expand tables").click();
+    wait_for_label(&mut h, "src");
+    context_menu_sub(&mut h, "src", "Import/Export", "Generate data…");
+    wait_for_label(&mut h, "Write name");
+    h.set_size(egui::vec2(640.0, 330.0));
+    h.run_steps(5);
+    let shown = |h: &Harness<'static, SqlrApp>, label: &str| {
+        let (text, footer) = (
+            h.get_by_label_contains(label).rect(),
+            h.get_by_label("Insert 100 rows").rect(),
+        );
+        assert!(text.bottom() < footer.top(), "{label}: {text:?} {footer:?}");
+    };
+    h.get_by_label("Preview").click();
+    h.run_steps(60);
+    let first = h.get_all_by_label("name").last().unwrap().rect();
+    assert!(first.bottom() < h.get_by_label("Insert 100 rows").rect().top());
+    h.get_by_label("Insert 100 rows").click();
+    h.run_steps(3);
+    h.get_by_label("Insert rows").click();
+    wait_for_label_containing(&mut h, "Wrote 100 rows");
+    h.run_steps(60);
+    shown(&h, "Wrote 100 rows");
+
+    // With no column to write there is nothing to do, and the dialog says so.
+    h.set_size(egui::vec2(1200.0, 800.0));
+    h.run_steps(5);
+    for name in ["Write id", "Write name", "Write score"] {
+        h.get_by_label(name).click();
+        h.run_steps(2);
+    }
+    h.get_by_label("Include at least one column");
+    for button in ["Preview", "Insert 100 rows"] {
+        assert!(h.get_by_label(button).accesskit_node().is_disabled());
+    }
+}
+
 #[test]
 fn grid_clipboard_transfers_between_databases_with_mapping_and_new_ids() {
     let dir = tempfile::tempdir().unwrap();

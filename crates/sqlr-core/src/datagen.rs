@@ -466,10 +466,17 @@ pub fn default_generator(column: &TableColumn, fk: Option<&ConstraintDef>) -> Ge
         raw = inner;
     }
     let ty = raw.to_lowercase();
+    if ty.contains('[') {
+        return if column.nullable || column.default.is_some() {
+            Generator::Default
+        } else {
+            Generator::Constant("{}".into())
+        };
+    }
     let size = type_size(&ty);
     let base_type = ty.split(['(', ' ']).next().unwrap_or(&ty);
     // A JSON column needs a JSON document: plain text is rejected by the server.
-    if (base_type == "json" || base_type == "jsonb") && !ty.contains('[') {
+    if base_type == "json" || base_type == "jsonb" {
         return Generator::Json { fields: 3 };
     }
     // The values an `enum('a','b')`, a `set` or an `Enum8('a' = 1)` accepts.
@@ -557,14 +564,13 @@ pub fn default_generator(column: &TableColumn, fk: Option<&ConstraintDef>) -> Ge
             decimals: 2,
         };
     }
-    if base_type == "time" && !ty.contains('[') {
+    if base_type == "time" {
         let times = ["08:30:00", "11:15:00", "14:45:00", "19:05:00", "23:59:59"];
         return Generator::OneOf(times.map(String::from).to_vec());
     }
     // Words do not fit an interval, a point, an array or a type of the user: such a column is
     // left to the database when it can be.
-    let holds_words = !ty.contains('[')
-        && (is_text || ty.is_empty() || ty.contains("clob") || ty.contains("any"));
+    let holds_words = is_text || ty.is_empty() || ty.contains("clob") || ty.contains("any");
     if !holds_words && (column.nullable || column.default.is_some()) {
         return Generator::Default;
     }
@@ -998,6 +1004,26 @@ mod tests {
         for ty in ["interval", "point", "text[]", "int4range", "bytea", "mood"] {
             assert_eq!(g("other", ty, None), Generator::Default, "{ty}");
         }
+        // One value of the element type is no array.
+        for ty in [
+            "integer[]",
+            "numeric(10,2)[]",
+            "boolean[]",
+            "date[]",
+            "uuid[]",
+        ] {
+            assert_eq!(g("other", ty, None), Generator::Default, "{ty}");
+            let required = TableColumn {
+                nullable: false,
+                ..col("other", ty, None)
+            };
+            assert_eq!(
+                default_generator(&required, None),
+                Generator::Constant("{}".into()),
+                "{ty}"
+            );
+        }
+        assert_eq!(g("emails", "text[]", None), Generator::Default);
         let required = TableColumn {
             nullable: false,
             ..col("other", "mood", None)

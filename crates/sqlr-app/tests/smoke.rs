@@ -3131,10 +3131,10 @@ fn a_failed_import_shows_its_message_in_a_scrolled_dialog() {
     h.run_steps(30);
     h.get_by_label("Run import").click_accesskit();
     step_until(&mut h, "the error", |h| {
-        h.query_by_label_contains("nothing was imported").is_some()
+        h.query_by_label_contains("nothing was written").is_some()
     });
     h.run_steps(60);
-    let message = h.get_by_label_contains("nothing was imported").rect();
+    let message = h.get_by_label_contains("nothing was written").rect();
     let title = h.get_by_label("Import into orders").rect();
     assert!(
         message.top() > title.bottom(),

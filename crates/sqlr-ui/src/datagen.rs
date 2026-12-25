@@ -17,10 +17,21 @@ pub struct LookupTable {
     pub columns: Vec<String>,
 }
 
-/// The generator kinds a column can switch to, by label.
+/// What the table shows of a column beside its generator.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DatagenColumn {
+    /// The type name, as the server prints it.
+    pub type_name: String,
+    /// The column accepts NULL.
+    pub nullable: bool,
+    /// The generator the column started with, which it gets back when it is included again.
+    pub start: Generator,
+}
+
 /// Builds the generator a menu entry stands for.
 type MakeGenerator = fn() -> Generator;
 
+/// The generator kinds a column can switch to, by label.
 const CHOICES: [(&str, MakeGenerator); 21] = [
     ("Sequence", || Generator::Sequence { start: 1, step: 1 }),
     ("Integer range", || Generator::IntRange {
@@ -215,13 +226,13 @@ fn moment<'a>(
         .custom_parser(move |typed| parse(typed).map(|v| v as f64))
 }
 
-/// Draws one row per column of `columns` (`types`: each column's name and type, for display;
+/// Draws one row per column of `columns` (`about`: the same columns in the same order;
 /// `lookups`: the tables a "From table" generator can read values from); returns `true` when
 /// the user changed something.
 pub fn datagen_table(
     ui: &mut egui::Ui,
     columns: &mut [ColumnGen],
-    types: &[(String, String)],
+    about: &[DatagenColumn],
     lookups: &[LookupTable],
 ) -> bool {
     let mut changed = false;
@@ -242,7 +253,7 @@ pub fn datagen_table(
                 ui.label(RichText::new(heading).strong());
             }
             ui.end_row();
-            for (i, c) in columns.iter_mut().enumerate() {
+            for (i, (c, about)) in columns.iter_mut().zip(about).enumerate() {
                 let name = c.column.clone();
                 let mut write = c.generator != Generator::Default;
                 let check = ui.checkbox(&mut write, name.as_str());
@@ -251,17 +262,13 @@ pub fn datagen_table(
                 });
                 if check.clicked() {
                     changed = true;
-                    c.generator = if write {
-                        Generator::Sequence { start: 1, step: 1 }
-                    } else {
-                        Generator::Default
+                    c.generator = match &about.start {
+                        _ if !write => Generator::Default,
+                        Generator::Default => Generator::Sequence { start: 1, step: 1 },
+                        start => start.clone(),
                     };
                 }
-                let ty = types
-                    .iter()
-                    .find(|(n, _)| *n == c.column)
-                    .map_or("", |(_, t)| t.as_str());
-                ui.label(RichText::new(ty).small().color(muted));
+                ui.label(RichText::new(&about.type_name).small().color(muted));
                 if c.generator == Generator::Default {
                     ui.add_enabled_ui(false, |ui| {
                         ComboBox::from_id_salt(("fixed_generator", i))
@@ -271,6 +278,7 @@ pub fn datagen_table(
                 } else {
                     ComboBox::from_id_salt(("datagen-kind", i))
                         .selected_text(generator_label(&c.generator))
+                        .height(360.0)
                         .show_ui(ui, |ui| {
                             for (label, make) in CHOICES {
                                 let current = generator_label(&c.generator) == label;
@@ -289,25 +297,39 @@ pub fn datagen_table(
                         });
                 }
                 changed |= options(ui, &mut c.generator, lookups, i);
+                let written = c.generator != Generator::Default;
                 let mut percent = c.null_ratio * 100.0;
                 if ui
-                    .add(
+                    .add_enabled(
+                        written && about.nullable,
                         DragValue::new(&mut percent)
                             .range(0.0..=100.0)
                             .speed(1.0)
                             .suffix(" %")
                             .fixed_decimals(0),
                     )
+                    .on_disabled_hover_text(if about.nullable {
+                        "The database fills this column"
+                    } else {
+                        "This column does not accept NULL"
+                    })
                     .changed()
                 {
                     c.null_ratio = percent / 100.0;
                     changed = true;
                 }
-                let unique = ui.checkbox(&mut c.unique, "");
+                let unique = ui
+                    .add_enabled(written, egui::Checkbox::without_text(&mut c.unique))
+                    .on_disabled_hover_text("The database fills this column");
                 let label = c.column.clone();
                 let on = c.unique;
                 unique.widget_info(|| {
-                    WidgetInfo::selected(WidgetType::Checkbox, true, on, format!("Unique {label}"))
+                    WidgetInfo::selected(
+                        WidgetType::Checkbox,
+                        written,
+                        on,
+                        format!("Unique {label}"),
+                    )
                 });
                 changed |= unique.changed();
                 ui.end_row();
@@ -384,15 +406,21 @@ fn options(ui: &mut egui::Ui, g: &mut Generator, lookups: &[LookupTable], index:
                 .changed();
         }
         Generator::OneOf(options) => {
-            let mut text = options.join(", ");
-            if ui
-                .add(
-                    TextEdit::singleline(&mut text)
-                        .desired_width(140.0)
-                        .hint_text("a, b, c"),
-                )
-                .changed()
-            {
+            // The text stays as typed while the field has the focus: joined again, a comma
+            // with nothing after it yet would go away.
+            let id = ui.id().with(("one-of", index));
+            let typed = ui.data(|d| d.get_temp::<String>(id));
+            let mut text = typed
+                .filter(|_| ui.memory(|m| m.has_focus(id)))
+                .unwrap_or_else(|| options.join(", "));
+            let edit = ui.add(
+                TextEdit::singleline(&mut text)
+                    .id(id)
+                    .desired_width(140.0)
+                    .hint_text("a, b, c"),
+            );
+            ui.data_mut(|d| d.insert_temp(id, text.clone()));
+            if edit.changed() {
                 *options = text
                     .split(',')
                     .map(|s| s.trim().to_string())

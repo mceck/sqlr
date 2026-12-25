@@ -12,7 +12,7 @@ use sqlr_core::{
 };
 use sqlr_engine::{Engine, JobId, JobOutcome, JobProgress, LoadState};
 use sqlr_ui::theme::{self, Spacing};
-use sqlr_ui::{LookupTable, ToastKind, datagen_table};
+use sqlr_ui::{DatagenColumn, LookupTable, ToastKind, datagen_table};
 
 use crate::app::SqlrApp;
 use crate::background::{Background, JobDialog, RUN_IN_BACKGROUND, Step};
@@ -26,6 +26,12 @@ fn shortened(text: &str, max: usize) -> String {
     }
 }
 
+/// What has just come below the generators.
+enum News {
+    Outcome,
+    Preview,
+}
+
 pub(crate) enum DatagenEvent {
     None,
     Close,
@@ -37,7 +43,9 @@ pub(crate) struct DatagenDialog {
     table: TableRef,
     load: Option<JobId>,
     columns: Vec<ColumnGen>,
-    types: Vec<(String, String)>,
+    about: Vec<DatagenColumn>,
+    /// The outcome or the preview has just come: bring it into view.
+    news: Option<News>,
     rows: u64,
     seed: u64,
     preview: Option<Result<Vec<Vec<Value>>, DatagenError>>,
@@ -135,7 +143,8 @@ impl DatagenDialog {
             load: Some(engine.load_object(conn, object)),
             table,
             columns: Vec::new(),
-            types: Vec::new(),
+            about: Vec::new(),
+            news: None,
             rows: 100,
             seed: 42,
             preview: None,
@@ -174,6 +183,7 @@ impl DatagenDialog {
 
     /// 20 rows, with made-up keys standing in for a referenced table's.
     fn make_preview(&mut self) {
+        self.news = Some(News::Preview);
         let mut pools = BTreeMap::new();
         for c in &self.columns {
             if let Generator::ForeignKey { table, column } = &c.generator {
@@ -236,11 +246,11 @@ impl DatagenDialog {
                 }
             }
         }
-        if !self.types.is_empty() {
+        if !self.columns.is_empty() {
             add_lookup(
                 &mut lookups,
                 self.table.clone(),
-                self.types.iter().map(|(name, _)| name.clone()),
+                self.columns.iter().map(|c| c.column.clone()),
             );
         }
         for c in &self.columns {
@@ -267,10 +277,15 @@ impl DatagenDialog {
             match outcome {
                 JobOutcome::Object(ObjectDef::Table(def)) => {
                     self.columns = initial_columns(&def, self.table.database.as_deref());
-                    self.types = def
+                    self.about = def
                         .columns
                         .iter()
-                        .map(|c| (c.name.clone(), c.type_name.clone()))
+                        .zip(&self.columns)
+                        .map(|(c, start)| DatagenColumn {
+                            type_name: c.type_name.clone(),
+                            nullable: c.nullable,
+                            start: start.generator.clone(),
+                        })
                         .collect();
                 }
                 JobOutcome::Failed(e) => self.error = Some(e.message),
@@ -284,6 +299,7 @@ impl DatagenDialog {
             if let Some(outcome) = state.outcome {
                 engine.forget_job(id);
                 self.run = None;
+                self.news = Some(News::Outcome);
                 self.outcome = Some(match outcome {
                     JobOutcome::Imported {
                         written,
@@ -360,10 +376,11 @@ impl DatagenDialog {
                 );
                 ui.add_space(Spacing::M);
                 egui::ScrollArea::both().max_height(260.0).show(ui, |ui| {
-                    if datagen_table(ui, &mut self.columns, &self.types, &lookups) {
+                    if datagen_table(ui, &mut self.columns, &self.about, &lookups) {
                         self.preview = None;
                     }
                 });
+                let outcome_top = ui.cursor().min;
                 match &self.outcome {
                     Some(Ok(m)) => {
                         ui.colored_label(p.success, m);
@@ -389,6 +406,21 @@ impl DatagenDialog {
                     }
                     None => {}
                 }
+                if self.preview.is_some() {
+                    ui.add_space(Spacing::L);
+                    theme::section_title(ui, "Preview");
+                    if self
+                        .columns
+                        .iter()
+                        .any(|c| matches!(c.generator, Generator::ForeignKey { .. }))
+                    {
+                        theme::hint(
+                            ui,
+                            "The values taken from another table are examples; the insert picks real ones.",
+                        );
+                    }
+                }
+                let preview_top = ui.cursor().min;
                 match &self.preview {
                     Some(Ok(rows)) => {
                         egui::ScrollArea::both()
@@ -419,6 +451,12 @@ impl DatagenDialog {
                     }
                     None => {}
                 }
+                let (top, bottom) = match self.news.take() {
+                    Some(News::Outcome) => (outcome_top, preview_top),
+                    Some(News::Preview) => (preview_top, ui.cursor().min),
+                    None => return,
+                };
+                ui.scroll_to_rect(egui::Rect::from_min_max(top, bottom), None);
             });
             let ready = self.error.is_none() && self.load.is_none();
             d.footer(|f| {
@@ -426,7 +464,9 @@ impl DatagenDialog {
                     f.cancel_as("Close");
                     return;
                 }
-                if f.secondary("Preview", true) {
+                let blocked = (!self.columns.iter().any(|c| c.generator != Generator::Default))
+                    .then_some("Include at least one column");
+                if f.secondary("Preview", blocked.is_none()) {
                     self.make_preview();
                 }
                 if let Some(id) = self.run {
@@ -438,7 +478,7 @@ impl DatagenDialog {
                     f.cancel_as(RUN_IN_BACKGROUND);
                     return;
                 }
-                if f.primary(&format!("Insert {}", sqlr_core::counted(self.rows, "row")), None) { self.confirm_insert = true; }
+                if f.primary(&format!("Insert {}", sqlr_core::counted(self.rows, "row")), blocked) { self.confirm_insert = true; }
                 f.cancel_as(if self.outcome.is_some() {
                     "Close"
                 } else {

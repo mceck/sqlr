@@ -51,7 +51,7 @@ pub use chrome::{
     tool_button,
 };
 pub use console::{ConsoleState, RespLine, RespLineKind, console, resp_lines};
-pub use datagen::{LookupTable, datagen_table, generator_label};
+pub use datagen::{DatagenColumn, LookupTable, datagen_table, generator_label};
 pub use diff_tree::{DiffRow, DiffRowKind, diff_rows, diff_tree, text_diff};
 pub use doc_tree::{DocAction, DocTreeState, doc_tree};
 pub use driver_manager::{

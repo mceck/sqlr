@@ -782,7 +782,7 @@ fn a_line_with_too_many_values_is_skipped_like_a_bad_row() {
     };
     assert_eq!(
         e.message,
-        "Line 3 has 3 fields, expected 2; nothing was imported"
+        "Line 3 has 3 fields, expected 2; nothing was written"
     );
     let outcome = import(true);
     let JobOutcome::Imported {
@@ -932,7 +932,7 @@ fn bad_rows_without_savepoints_are_skipped_until_the_server_refuses_one() {
         panic!("a refused row stops the import");
     };
     assert!(e.message.starts_with("Line 3: "), "{}", e.message);
-    assert!(e.message.ends_with("nothing was imported"), "{}", e.message);
+    assert!(e.message.ends_with("nothing was written"), "{}", e.message);
     assert!(e.message.contains("without savepoints"), "{}", e.message);
 }
 
