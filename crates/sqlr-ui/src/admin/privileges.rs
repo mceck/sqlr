@@ -165,6 +165,24 @@ impl PrivilegeGridState {
         (add, revoke)
     }
 
+    /// The cells that changed, and what each is to be.
+    pub fn edits(&self) -> Vec<(ObjectRef, String, PrivilegeCell)> {
+        let mut changed: Vec<&Key> = self.before.keys().chain(self.after.keys()).collect();
+        changed.retain(|k| self.before.get(*k) != self.after.get(*k));
+        changed.sort_by_key(|k| order(k));
+        changed.dedup();
+        changed
+            .into_iter()
+            .map(|k| {
+                (
+                    k.1.clone(),
+                    k.2.clone(),
+                    PrivilegeCell::of(self.after.get(k)),
+                )
+            })
+            .collect()
+    }
+
     /// How many cells changed.
     pub fn pending(&self) -> usize {
         self.before

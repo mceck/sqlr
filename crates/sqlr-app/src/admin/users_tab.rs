@@ -15,8 +15,8 @@ use sqlr_engine::{
 };
 use sqlr_ui::theme::{self, Spacing, icons};
 use sqlr_ui::{
-    PrivilegeGridState, PrivilegeRow, RoleEditorState, privilege_grid, role_form, role_list,
-    sql_view,
+    PrivilegeCell, PrivilegeGridState, PrivilegeRow, RoleEditorState, privilege_grid, role_form,
+    role_list, sql_view,
 };
 
 use super::{AdminCommand, take};
@@ -75,6 +75,10 @@ pub struct UsersTab {
     /// The grid's schema.
     schema: Option<String>,
     pub apply: Option<JobId>,
+    /// The statement of `apply` that holds the typed password.
+    password_at: Option<usize>,
+    /// What an apply that stopped halfway left to do, until the role is read again.
+    rest: Option<Rest>,
     /// `(text, is_error)`.
     message: Option<(String, bool)>,
     /// The height of the message drawn last, kept free once it is gone: the first change
@@ -89,6 +93,15 @@ pub struct UsersTab {
     rows: Option<(RowsKey, Arc<Vec<PrivilegeRow>>)>,
     /// How many times the rows were built (tests).
     pub(crate) rows_built: usize,
+}
+
+/// The edits of an apply that stopped halfway: the statements before the refused one stay
+/// applied, so what is pending is what still differs from the role as it is now.
+struct Rest {
+    after: RoleDef,
+    /// The role's name after the apply and before it: a rename may have run or not.
+    names: Vec<String>,
+    cells: Vec<(ObjectRef, String, PrivilegeCell)>,
 }
 
 /// What the grid's rows depend on: the catalog revision, the schema, the loaded grants'
@@ -114,6 +127,8 @@ impl UsersTab {
             grid,
             schema: None,
             apply: None,
+            password_at: None,
+            rest: None,
             message: None,
             message_height: 0.0,
             message_edits: None,
@@ -138,7 +153,12 @@ impl UsersTab {
 
     /// Whether Apply and Revert act now: edits are pending and no apply runs.
     pub fn editable_now(&self) -> bool {
-        self.pending() > 0 && self.apply.is_none()
+        self.pending() > 0 && !self.busy()
+    }
+
+    /// An apply runs, or the role is read again after one that stopped halfway.
+    fn busy(&self) -> bool {
+        self.apply.is_some() || self.rest.is_some()
     }
 
     /// Drops the role's and the grid's edits, as Revert does.
@@ -162,6 +182,7 @@ impl UsersTab {
         let Some(role) = self.roles.iter().find(|r| r.grantee() == grantee) else {
             return;
         };
+        self.rest = None;
         self.selected = Some(grantee.to_string());
         self.editor = Some(RoleEditorState::new(role.clone()));
         self.set_loaded(Vec::new());
@@ -179,6 +200,7 @@ impl UsersTab {
     }
 
     fn new_role(&mut self) {
+        self.rest = None;
         self.selected = None;
         self.editor = Some(RoleEditorState::new_role(self.support.hosts));
         self.set_loaded(Vec::new());
@@ -193,6 +215,7 @@ impl UsersTab {
             UsersDiscard::Select(grantee) => self.select(engine, &grantee),
             UsersDiscard::NewRole => self.new_role(),
             UsersDiscard::Reload => {
+                self.rest = None;
                 self.reselect = self.selected.clone();
                 self.editor = None;
                 self.selected = None;
@@ -221,6 +244,10 @@ impl UsersTab {
     /// Forgets a message about something else than what is pending now: what was applied once
     /// there is something new to apply, and what was refused once the edits are others.
     fn settle_message(&mut self) {
+        // The edits are being put back: that is not an edit of the user.
+        if self.rest.is_some() {
+            return;
+        }
         let Some((_, error)) = &self.message else {
             self.message_edits = None;
             return;
@@ -240,22 +267,70 @@ impl UsersTab {
         }
     }
 
+    /// Reads the role again after an apply that stopped with `applied` statements done.
+    fn keep_the_rest(&mut self, engine: &Engine, applied: usize) {
+        let Some(editor) = &self.editor else {
+            return;
+        };
+        let mut after = editor.after.clone();
+        if self.password_at.is_some_and(|at| at < applied) {
+            after.password = None;
+        }
+        let before = editor.before.as_ref().map(RoleDef::grantee);
+        self.rest = Some(Rest {
+            names: std::iter::once(after.grantee()).chain(before).collect(),
+            cells: self.grid.edits(),
+            after,
+        });
+        self.roles_job = Some(engine.admin_snapshot(&self.conn, AdminQuery::Roles));
+    }
+
+    /// Opens the role as it is now with the rest of its edits; the grid's come with the grants.
+    fn resume(&mut self, engine: &Engine, rest: Rest) {
+        let known = |name: &&String| self.roles.iter().any(|r| r.grantee() == **name);
+        let Some(name) = rest.names.iter().find(known).cloned() else {
+            return;
+        };
+        let preview = self.preview;
+        self.select(engine, &name);
+        self.preview = preview;
+        if let Some(role) = self.editor.take().and_then(|e| e.before) {
+            self.editor = Some(RoleEditorState::with_edits(role, rest.after.clone()));
+        }
+        if self.support.grants {
+            self.rest = Some(rest);
+        }
+    }
+
     fn poll(&mut self, engine: &Engine) {
         if let Some(outcome) = take(engine, &mut self.roles_job) {
             match outcome {
                 JobOutcome::Admin(AdminSnapshot::Roles(roles)) => {
                     self.roles = roles;
+                    if let Some(rest) = self.rest.take() {
+                        self.resume(engine, rest);
+                    }
                     if let Some(grantee) = self.reselect.take() {
                         self.select(engine, &grantee);
                     }
                 }
-                JobOutcome::Failed(e) => self.message = Some((e.message, true)),
+                JobOutcome::Failed(e) => {
+                    self.rest = None;
+                    self.message = Some((e.message, true));
+                }
                 _ => {}
             }
         }
         if let Some(outcome) = take(engine, &mut self.grants_job) {
+            let rest = self.rest.take();
             match outcome {
-                JobOutcome::Admin(AdminSnapshot::Grants(grants)) => self.set_loaded(grants),
+                JobOutcome::Admin(AdminSnapshot::Grants(grants)) => {
+                    self.set_loaded(grants);
+                    let grantee = self.grid_grantee();
+                    for (object, privilege, to) in rest.into_iter().flat_map(|r| r.cells) {
+                        self.grid.set(&grantee, &object, &privilege, to);
+                    }
+                }
                 JobOutcome::Failed(e) => self.message = Some((e.message, true)),
                 _ => {}
             }
@@ -271,7 +346,12 @@ impl UsersTab {
                     self.preview = false;
                     self.roles_job = Some(engine.admin_snapshot(&self.conn, AdminQuery::Roles));
                 }
-                JobOutcome::DdlApplied(report) => self.message = Some((report.summary(), true)),
+                JobOutcome::DdlApplied(report) => {
+                    self.message = Some((report.summary(), true));
+                    if report.applied() > 0 {
+                        self.keep_the_rest(engine, report.applied());
+                    }
+                }
                 JobOutcome::Failed(e) => self.message = Some((e.message, true)),
                 JobOutcome::Cancelled => {
                     self.message = Some(("Cancelled: nothing was applied".into(), true))
@@ -339,6 +419,10 @@ impl UsersTab {
     pub fn start_apply(&mut self, engine: &Engine, statements: Vec<String>, options: ApplyOptions) {
         self.message = None;
         self.message_edits = None;
+        self.password_at = options.masking.as_ref().and_then(|m| {
+            let mut pairs = statements.iter().zip(&m.shown);
+            pairs.position(|(run, shown)| run != shown)
+        });
         self.apply = Some(engine.apply_ddl(&SessionKey::meta(&self.conn), statements, options));
     }
 
@@ -538,7 +622,7 @@ impl UsersTab {
                 return;
             };
             let pending = self.pending();
-            let busy = self.apply.is_some();
+            let busy = self.busy();
             let existing = editor.before.clone();
             let blocked = super::tab_actions_blocked(engine, &self.conn, key, true);
             ui.horizontal_wrapped(|ui| {

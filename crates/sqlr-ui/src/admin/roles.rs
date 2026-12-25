@@ -30,6 +30,21 @@ impl RoleEditorState {
         }
     }
 
+    /// A form on a loaded role with the edits that make it `after` still to apply.
+    pub fn with_edits(role: RoleDef, mut after: RoleDef) -> Self {
+        let same = |a: &[String], b: &[String]| a.iter().all(|r| b.contains(r));
+        if same(&role.member_of, &after.member_of) && same(&after.member_of, &role.member_of) {
+            after.member_of.clone_from(&role.member_of);
+        }
+        let password = after.password.as_ref().map(|p| p.expose().to_string());
+        Self {
+            before: Some(role),
+            after,
+            password: password.unwrap_or_default(),
+            focus_name: false,
+        }
+    }
+
     /// A form for a new role that can log in; with `hosts` (MySQL), for any host.
     pub fn new_role(hosts: bool) -> Self {
         Self {

@@ -153,12 +153,38 @@ fn harness(
     harness_with(admin, false, None)
 }
 
+/// A harness whose server has no transactional DDL and refuses the statements that hold
+/// `refused`: those before it stay applied.
+fn harness_step_by_step(
+    admin: FakeAdmin,
+    refused: &str,
+) -> (
+    Harness<'static, SqlrApp>,
+    Arc<FakeDriver>,
+    tempfile::TempDir,
+) {
+    harness_on(admin, false, Some(refused), false)
+}
+
 /// A harness whose connection uses a read-only profile when `read_only`, and whose server
 /// refuses the statements that hold `refused`.
 fn harness_with(
     admin: FakeAdmin,
     read_only: bool,
     refused: Option<&str>,
+) -> (
+    Harness<'static, SqlrApp>,
+    Arc<FakeDriver>,
+    tempfile::TempDir,
+) {
+    harness_on(admin, read_only, refused, true)
+}
+
+fn harness_on(
+    admin: FakeAdmin,
+    read_only: bool,
+    refused: Option<&str>,
+    transactional_ddl: bool,
 ) -> (
     Harness<'static, SqlrApp>,
     Arc<FakeDriver>,
@@ -187,7 +213,7 @@ fn harness_with(
             alter: vec![ObjectKind::Table],
             drop: vec![ObjectKind::Table],
             rename: vec![ObjectKind::Table],
-            transactional_ddl: true,
+            transactional_ddl,
             column_types: vec!["integer".into()],
             comments: false,
             column_order: false,
@@ -536,6 +562,52 @@ fn edit_reader(h: &mut Harness<'static, SqlrApp>) {
     h.get_by_label("Login").click();
     h.run_steps(2);
     wait_for_label(h, "1 pending change");
+}
+
+/// Without transactional DDL the statements before a refused one stay applied: what is left to
+/// do is the rest, not everything again.
+#[test]
+fn an_apply_stopped_halfway_leaves_the_rest_to_do() {
+    let mut admin = full_admin();
+    // What the server lists once `CREATE ROLE` has run.
+    admin.roles.push(RoleDef {
+        name: "writer".into(),
+        login: true,
+        inherit: true,
+        ..Default::default()
+    });
+    let (mut h, driver, _dir) = harness_step_by_step(admin, "GRANT reader");
+    open_users(&mut h);
+    h.get_by_label("New role").click();
+    h.run_steps(5);
+    h.event(egui::Event::Text("writer".into()));
+    h.run_steps(2);
+    let member = h.get_all_by_label("reader").last().unwrap();
+    member.click();
+    h.run_steps(2);
+    h.get_by_label("INSERT on s.orders").click();
+    h.run_steps(2);
+    let stopped = "Statement 2 of 3 failed";
+    h.get_by_label("Apply").click();
+    step_until(&mut h, "the refusal", |h| {
+        h.query_by_label_contains(stopped).is_some()
+    });
+    let ran = |sql: &str| driver.executed().iter().filter(|s| s.contains(sql)).count();
+    let reads = || {
+        let calls = driver.admin_calls();
+        calls.iter().filter(|c| *c == "grants writer").count()
+    };
+    step_until(&mut h, "the role to be read again", |_| reads() == 1);
+    h.run_steps(10);
+    // The reason stays, and both changes that are missing.
+    h.get_by_label_contains(stopped);
+    h.get_by_label("2 pending changes");
+
+    h.get_by_label("Apply").click();
+    step_until(&mut h, "the second apply", |_| {
+        ran("GRANT reader TO writer") == 2
+    });
+    assert_eq!(ran("CREATE ROLE writer"), 1);
 }
 
 #[test]
