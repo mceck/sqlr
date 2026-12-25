@@ -2763,6 +2763,25 @@ fn a_script_with_a_failure_brings_its_error_forward() {
     h.get_by_label_contains("Statement 2:");
 }
 
+/// The error of a long script is in sight, not below the lines of what went well.
+#[test]
+fn the_error_of_a_long_script_is_in_sight() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_script(
+        &dir,
+        FakeScript {
+            fail_matching: Some("boom".into()),
+            ..Default::default()
+        },
+    );
+    open_orders(&mut h);
+    replace_text(&mut h, &format!("{}select boom;", "select 1;\n".repeat(60)));
+    press(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter);
+    wait_for_label(&mut h, "Output (1 error)");
+    h.run_steps(60);
+    h.get_by_label_contains("Statement 61:");
+}
+
 #[test]
 fn running_without_a_connection_opens_the_list_to_choose_one() {
     let dir = tempfile::tempdir().unwrap();

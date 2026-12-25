@@ -65,7 +65,7 @@ A script is split into statements by the Dialect, then run in order on the tab's
 
 - Every statement that returns rows gets its own result tab; every statement writes a line to the Output pane: "Statement `k`: `N` rows · `t` ms", "Statement `k`: `N` rows affected · `t` ms", "Statement `k`: 2 results (`N` rows, `M` rows) · `t` ms", or "Statement `k`: `<error>`" followed by the position in the tab ("line 2, column 8"), which moves the caret there when clicked. A long line wraps, here and in Messages.
 - On error the script **stops** by default ("Script stopped after statement `k`") or **continues**, by the setting `general.stop_script_on_error` (on by default, settable per profile and per Connection).
-- A script with a failed statement ends on its Output pane, whose tab counts the failures ("Output (1 error)"), even when other statements returned rows.
+- A script with a failed statement ends on its Output pane, whose tab counts the failures ("Output (1 error)"), even when other statements returned rows. The pane opens on the line of the first error.
 - Stop cancels the running statement and runs no more ("Script cancelled"). Closing the script closes every Result it produced.
 - The Messages of all statements are gathered in run order. The script is one Operation; it ends Done with or without errors, or Cancelled.
 

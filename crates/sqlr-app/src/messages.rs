@@ -71,6 +71,7 @@ pub(crate) fn messages_view(
         ui,
         id,
         CLOCK_WIDTH,
+        None,
         messages.len(),
         |i| &messages[i].text,
         row,
@@ -82,11 +83,12 @@ const CLOCK_WIDTH: f32 = 90.0;
 
 /// A log: one row per entry, as high as its wrapped text needs. Only the rows in view are
 /// drawn, and only a text that may not fit on one line is measured. `taken` is the width
-/// that a row uses for anything but its text.
+/// that a row uses for anything but its text; `show` is a row to scroll to.
 pub(crate) fn log_rows<'a>(
     ui: &mut egui::Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
     taken: f32,
+    show: Option<usize>,
     count: usize,
     text: impl Fn(usize) -> &'a str,
     mut row: impl FnMut(&mut egui::Ui, usize),
@@ -115,11 +117,14 @@ pub(crate) fn log_rows<'a>(
                     );
                     line.max(galley.size().y + Spacing::S)
                 };
+                let rect = egui::Rect::from_min_size(
+                    area.min + egui::vec2(Spacing::M, y),
+                    egui::vec2(area.width() - 2.0 * Spacing::M, height),
+                );
+                if show == Some(i) {
+                    ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                }
                 if y + height >= viewport.min.y && y <= viewport.max.y {
-                    let rect = egui::Rect::from_min_size(
-                        area.min + egui::vec2(Spacing::M, y),
-                        egui::vec2(area.width() - 2.0 * Spacing::M, height),
-                    );
                     let layout = egui::Layout::left_to_right(egui::Align::Center);
                     let builder = egui::UiBuilder::new()
                         .id_salt(i)

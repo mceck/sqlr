@@ -277,6 +277,8 @@ pub struct QueryTab {
     /// Error sources of the run already turned into markers: 1 once a failed single query
     /// was marked, else the script output lines read.
     marked: usize,
+    /// The line of the Output pane to scroll to when it is next drawn.
+    output_row: Option<usize>,
     /// Per statement of the run (0 for a single query), the 1-based line and column its
     /// server error pointed at in the buffer when it arrived. Later edits don't move it.
     error_at: HashMap<usize, (usize, usize)>,
@@ -331,6 +333,7 @@ impl QueryTab {
             page_size,
             dirty: false,
             marked: 0,
+            output_row: None,
             error_at: HashMap::new(),
             redis: None,
             object: None,
@@ -560,6 +563,7 @@ impl QueryTab {
         self.edits.clear();
         self.value_edit = None;
         self.marked = 0;
+        self.output_row = None;
         self.error_at.clear();
         self.editor.set_markers(Vec::new());
         self.editor.close_completion();
@@ -831,11 +835,11 @@ impl QueryTab {
                 let s = script.read();
                 // The first failure brings its message forward: the result of a statement
                 // before it would look like the whole script went well.
-                let failed =
-                    |lines: &[sqlr_engine::OutputLine]| lines.iter().any(|l| l.error.is_some());
-                failure = self.marked < s.output.len()
-                    && failed(&s.output[self.marked..])
-                    && !failed(&s.output[..self.marked]);
+                let first = s.output.iter().position(|l| l.error.is_some());
+                failure = first.is_some_and(|line| line >= self.marked);
+                if failure {
+                    self.output_row = first;
+                }
                 for line in s.output.iter().skip(self.marked) {
                     if let Some(e) = &line.error
                         && let (Some(pos), Some(origin)) = (e.position, origins.get(line.statement))
@@ -2040,6 +2044,7 @@ fn script_view(
         _ => {
             // Drawing the log calls no engine method, so the guard may be held.
             let s = script.read();
+            let show = tab.output_row.take();
             let mut go_to = None;
             let row = |ui: &mut egui::Ui, i: usize| {
                 let line = &s.output[i];
@@ -2067,6 +2072,7 @@ fn script_view(
                 ui,
                 ("script_output", tab.key),
                 OUTPUT_LINK_WIDTH + 30.0,
+                show,
                 s.output.len(),
                 |i| &s.output[i].text,
                 row,
