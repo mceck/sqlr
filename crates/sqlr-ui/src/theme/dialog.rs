@@ -19,7 +19,8 @@
 //!
 //! Keyboard: Escape (or ✕, or Cancel) closes; Enter presses the enabled primary when no
 //! widget holds the keyboard focus (a single-line field gives it up on Enter). A dialog with
-//! a [`DialogFooter::danger`] primary focuses Cancel when it opens.
+//! a [`DialogFooter::danger`] primary focuses Cancel when it opens;
+//! [`Dialog::fields_keep_enter`] leaves the Enter of a field to the field.
 
 use std::hash::Hash;
 
@@ -52,6 +53,7 @@ pub struct Dialog<'a> {
     body_margin: Margin,
     modal: bool,
     dismiss_on_backdrop: bool,
+    fields_keep_enter: bool,
     danger: bool,
 }
 
@@ -79,6 +81,7 @@ impl<'a> Dialog<'a> {
             body_margin: Margin::same(BODY_INSET),
             modal: true,
             dismiss_on_backdrop: false,
+            fields_keep_enter: false,
             danger: false,
         }
     }
@@ -130,6 +133,13 @@ impl<'a> Dialog<'a> {
         self
     }
 
+    /// Enter in a field only ends its edit: for a window of many settings, where it would
+    /// save them all.
+    pub fn fields_keep_enter(mut self) -> Self {
+        self.fields_keep_enter = true;
+        self
+    }
+
     /// Tints the header badge with the error color: the dialog confirms a destructive action.
     pub fn danger(mut self) -> Self {
         self.danger = true;
@@ -143,6 +153,7 @@ impl<'a> Dialog<'a> {
         ctx: &egui::Context,
         add_contents: impl FnOnce(&mut DialogUi<'_>) -> R,
     ) -> DialogResponse<R> {
+        let editing = self.fields_keep_enter && ctx.memory(|m| m.focused().is_some());
         let screen = ctx.content_rect();
         let width = self
             .width
@@ -180,7 +191,7 @@ impl<'a> Dialog<'a> {
                 body_height: self.body_height,
                 body_margin: self.body_margin,
                 closed: close,
-                keyboard: is_top && !first_frame,
+                keyboard: is_top && !first_frame && !editing,
                 first_frame,
                 body_h: 0.0,
             };

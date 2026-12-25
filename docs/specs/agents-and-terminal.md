@@ -498,8 +498,8 @@ The MCP surface excludes the terminal entirely: no tool reads, writes, starts or
 
 **Approval dialog**
 
-- Centered and modal, titled "Agent request", with the client and MCP session, the target Connection, profile, database and exposure, the risk label and the exact statement in a scrollable monospace block. Configuration deletes replace the statement with the target and consequences.
-- Deny is focused when the request appears, Escape and close deny, Allow is visually primary but not preselected, and the countdown keeps the layout steady.
+- Centered and modal, titled "Agent request", with the client and the start of its MCP session id, the target Connection, profile, database and exposure, the risk label and the exact statement in a scrollable monospace block. Configuration deletes replace the statement with the target and consequences.
+- Deny is focused when the request appears, also when it follows another; Escape and close deny; Allow is visually primary but not preselected, and can be clicked 0.7 s after the request appeared, so that the click meant for the request before it (or for the window) does not answer it. The footer says how many more requests wait, and the countdown keeps the layout steady.
 - A request that arrives in the background brings the window to the front and signals in the Dock or taskbar.
 - No remember option is offered.
 

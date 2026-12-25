@@ -860,7 +860,7 @@ fn build_defs() -> Vec<SettingDef> {
             "formats.number_grouping",
             "Data formats",
             "Digit grouping",
-            "Separator between the thousands of whole numbers.",
+            "Separator between the thousands.",
             &["thousands", "separator", "number"],
             K::Choice(GROUPINGS),
             choice("none"),

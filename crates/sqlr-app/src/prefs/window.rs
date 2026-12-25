@@ -2,7 +2,7 @@
 //! the level (global, profile or connection) the values are edited at. Changes apply live;
 //! Cancel puts everything back.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use egui::{
     Align, Color32, ComboBox, CornerRadius, Frame, Id, Layout, Margin, Stroke, WidgetInfo,
@@ -232,6 +232,7 @@ impl PrefsWindow {
             .body_height(600.0)
             .min_body_height(260.0)
             .body_margin(Margin::ZERO)
+            .fields_keep_enter()
             .show(ctx, |d| {
                 d.body(|ui| {
                     if saving {
@@ -357,7 +358,8 @@ impl PrefsWindow {
                     icons::UNDO,
                     "Discard changes",
                     "Discard",
-                ),
+                )
+                .dismiss("Keep editing"),
                 |ui| {
                     ui.label("What you changed in the settings is not saved.");
                 },
@@ -529,20 +531,24 @@ impl PrefsWindow {
                     crate::agents::McpStatus::Stopped => p.text_disabled,
                     _ => p.error,
                 };
-                ui.label(
-                    egui::RichText::new(self.mcp.status.label())
-                        .strong()
-                        .color(color),
-                );
+                let status = self.mcp.error.as_deref();
+                let status = status.unwrap_or_else(|| self.mcp.status.label());
+                ui.label(egui::RichText::new(status).strong().color(color));
+                if self.mcp.error.is_some() && ui.small_button("Retry").clicked() {
+                    self.retry_mcp = true;
+                }
                 if let Some(url) = &self.mcp.url {
                     ui.label(egui::RichText::new(url).monospace().small());
                     if ui.small_button("Copy endpoint").clicked() {
                         ui.ctx().copy_text(url.clone());
                     }
                     ui.label(
-                        egui::RichText::new(format!("{} active session(s)", self.mcp.sessions))
-                            .small()
-                            .weak(),
+                        egui::RichText::new(sqlr_core::counted(
+                            self.mcp.sessions,
+                            "active session",
+                        ))
+                        .small()
+                        .weak(),
                     );
                 }
             });
@@ -576,15 +582,6 @@ impl PrefsWindow {
                 ui,
                 "The server listens on 127.0.0.1 only. Enabling it exposes no connection: set agent access on each connection.",
             );
-            if let Some(error) = &self.mcp.error {
-                ui.add_space(Spacing::XS);
-                ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(p.error, error);
-                    if ui.button("Retry").clicked() {
-                        self.retry_mcp = true;
-                    }
-                });
-            }
         }
         if self.section == "Terminal" {
             ui.add_space(Spacing::M);
@@ -644,7 +641,7 @@ impl PrefsWindow {
                     Some(AgentAction::Install) if !row.recorded => {
                         self.agent_confirm = Some(AgentConfirm {
                             kind: row.kind,
-                            file: row.file.clone(),
+                            file: row.display_file.clone(),
                             update: row.state == AgentState::Outdated,
                         });
                     }
@@ -689,13 +686,14 @@ impl PrefsWindow {
         let name = confirm.kind.name();
         let action = if confirm.update { "Update" } else { "Install" };
         let title = format!("{action} sqlr in {name}");
-        let file = confirm.file.display().to_string();
+        let file = &confirm.file;
         let spec = crate::confirm::ConfirmSpec::new(
             Id::new("agent_install_confirm"),
             icons::VIEW,
             &title,
             action,
         )
+        .harmless()
         .width(520.0);
         let answer = crate::confirm::confirm_modal(
             ctx,
@@ -954,7 +952,7 @@ const SKILLS_URL: &str = "https://github.com/mceck/sqlr/tree/main/skills";
 /// An Install or Update waiting for the person's consent to write the token.
 struct AgentConfirm {
     kind: AgentKind,
-    file: PathBuf,
+    file: String,
     update: bool,
 }
 
@@ -1130,11 +1128,8 @@ fn agents_access_row(ui: &mut egui::Ui, row: &AgentAccessRow) -> Option<AgentAcc
                         ui.set_width(text_width);
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = Spacing::S;
-                            ui.label(
-                                egui::RichText::new(icons::DOT)
-                                    .size(8.0)
-                                    .color(agent_access_color(&p, row.access)),
-                            );
+                            let color = agent_access_color(&p, row.access);
+                            theme::dot(ui, color, "Agent access");
                             ui.add(
                                 egui::Label::new(
                                     egui::RichText::new(&row.name).size(12.5).color(p.text),

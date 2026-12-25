@@ -69,7 +69,7 @@ The chip carries the Connection's color and state: connected, connecting, failed
 
 #### Toasts
 
-Toasts appear in the bottom-right corner, at most three at a time, 320 pixels wide, with a 3-pixel colored bar on the left, a message and a Dismiss button. Information and success toasts fade out after 4 seconds, errors after 8 seconds, with a 0.6-second fade. An error stays while the pointer is over it. The same notice or error sent again restarts its time instead of standing twice.
+Toasts appear in the bottom-right corner (over an open dialog, at the top in the middle, where they cover none of its buttons), at most three at a time, 320 pixels wide, with a 3-pixel colored bar on the left, a message and a Dismiss button. Information and success toasts fade out after 4 seconds, errors after 8 seconds, with a 0.6-second fade. An error stays while the pointer is over it. The same notice or error sent again restarts its time instead of standing twice.
 
 #### Status bar
 
@@ -123,7 +123,7 @@ Settings opens with `⌘,`, from the toolbar, from the application menu or from 
 
 Search matches every word typed against a setting's identifier, section, label, description and keywords, and lists the matching settings with their section.
 
-Apply writes the changed settings and the Keymap through the settings store on a background thread and keeps the window open. Save does the same and closes. Cancel restores the values the window opened with; Escape and ✕ ask first when something is not saved. While two actions share a shortcut, Save and Apply are disabled with the reason, and the Keymap section names the shortcut and the actions.
+Apply writes the changed settings and the Keymap through the settings store on a background thread and keeps the window open. Save does the same and closes. Cancel restores the values the window opened with; Escape and ✕ ask first when something is not saved. Enter in a field ends its edit and saves nothing. While two actions share a shortcut, Save and Apply are disabled with the reason, and the Keymap section names the shortcut and the actions.
 
 A section with settings that accept more than one level shows a scope picker: Global, each Connection profile, and each Connection, defaulting to Global. Changing a value at a lower level stores an override; a dot marks it and a Reset action removes it. Each row says which level its value comes from. Settings that accept only the global level are locked at a lower level, with a note. Safety flags are shown locked on at the level where they are on.
 

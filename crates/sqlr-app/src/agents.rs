@@ -300,6 +300,9 @@ impl AgentHost for AppHostClient {
     }
 }
 
+/// Seconds a request is on screen before it can be allowed.
+const ALLOW_AFTER: f64 = 0.7;
+
 pub struct PendingApproval {
     pub request: ApprovalRequest,
     pub reply: Option<oneshot::Sender<ToolResult<()>>>,
@@ -1352,7 +1355,6 @@ impl SqlrApp {
             reply: Some(reply),
             deadline: Instant::now() + Duration::from_secs(60),
         });
-        self.approval_focus_pending = true;
         self.approval_alert.request_arrived();
     }
 
@@ -1439,11 +1441,27 @@ impl SqlrApp {
             None
         };
         let p = sqlr_ui::theme::palette(ctx);
-        let subtitle = format!(
-            "{} (MCP session {})",
-            request.client_name, request.session_id
-        );
-        let focus_deny = std::mem::take(&mut self.approval_focus_pending);
+        // Enough to tell two sessions of one client apart.
+        let session: String = request.session_id.chars().take(8).collect();
+        let subtitle = format!("{} · MCP session {session}", request.client_name);
+        // A request takes the place of the one before: a click meant for that one, or for
+        // the window under it, must not allow this one.
+        let now = ctx.input(|i| i.time);
+        let deadline = pending.deadline;
+        let focus_deny = self.approval_shown.is_none_or(|(of, _)| of != deadline);
+        if focus_deny {
+            self.approval_shown = Some((deadline, now));
+        }
+        let since = self.approval_shown.map_or(0.0, |(_, since)| now - since);
+        let too_early = since < ALLOW_AFTER;
+        if too_early {
+            ctx.request_repaint_after(Duration::from_secs_f64(ALLOW_AFTER - since));
+        }
+        let waiting = match self.pending_approvals.len() - 1 {
+            0 => String::new(),
+            1 => " 1 more request is waiting.".to_string(),
+            n => format!(" {n} more requests are waiting."),
+        };
         let response = sqlr_ui::theme::Dialog::new(
             "agent_approval",
             sqlr_ui::theme::icons::MCP,
@@ -1481,7 +1499,7 @@ impl SqlrApp {
                     egui::ScrollArea::vertical()
                         .id_salt("agent_statement")
                         .max_height(260.0)
-                        .auto_shrink([false, false])
+                        .auto_shrink([false, true])
                         .show(ui, |ui| {
                             ui.add(
                                 egui::Label::new(
@@ -1506,12 +1524,12 @@ impl SqlrApp {
                 f.without_enter();
                 f.left().label(
                     egui::RichText::new(format!(
-                        "Denied automatically in {remaining}s if you do not answer."
+                        "Denied automatically in {remaining}s if you do not answer.{waiting}"
                     ))
                     .small()
                     .weak(),
                 );
-                if f.primary("Allow", None) {
+                if f.primary("Allow", too_early.then_some("")) {
                     decision = Some(Ok(()));
                 }
                 f.cancel_as("Deny");

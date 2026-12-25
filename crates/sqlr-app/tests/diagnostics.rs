@@ -135,6 +135,9 @@ fn a_previous_panic_shows_the_full_banner_and_dismiss_is_remembered() {
         Some(id.as_str())
     );
 
+    // The banner is behind the window.
+    h.get_by_label("Close Diagnostics").click();
+    h.run_steps(3);
     h.get_by_label("Dismiss").click();
     h.run_steps(2);
     assert!(h.state().diagnostics_ui_for_tests().notice.is_none());

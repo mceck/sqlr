@@ -12,7 +12,6 @@ use sqlr_core::{ConnectionConfig, Secrets};
 use sqlr_engine::{DriverRegistry, Engine};
 use sqlr_store::{ConnectionRepo, MemorySecretStore, Settings};
 use sqlr_testkit::{FakeDriver, FakeScript};
-use sqlr_ui::theme::icons;
 
 fn app(dir: &Path) -> Harness<'static, SqlrApp> {
     let mut drivers = DriverRegistry::default();
@@ -143,11 +142,11 @@ fn prefs_override_per_connection_shows_dot() {
     // Only settings that can differ per connection are listed, with no dot yet.
     h.get_by_label(STOP_ON_ERROR);
     assert!(h.query_by_label("Theme").is_none() && h.query_by_label("Line numbers").is_none());
-    assert!(h.query_by_label(icons::DOT).is_none());
+    assert!(h.query_by_label("Changed here").is_none());
 
     h.get_by_label(STOP_ON_ERROR).click();
     h.run_steps(3);
-    h.get_by_label(icons::DOT);
+    h.get_by_label("Changed here");
     assert_eq!(
         h.state()
             .setting_text("general.stop_script_on_error", Some("c1")),
@@ -162,7 +161,7 @@ fn prefs_override_per_connection_shows_dot() {
     // Reset clears the override and its dot.
     h.get_by_label("Reset").click();
     h.run_steps(3);
-    assert!(h.query_by_label(icons::DOT).is_none());
+    assert!(h.query_by_label("Changed here").is_none());
     assert_eq!(
         h.state()
             .setting_text("general.stop_script_on_error", Some("c1")),
@@ -234,7 +233,7 @@ fn escape_asks_before_dropping_changed_settings() {
     h.key_press(egui::Key::Escape);
     h.run_steps(5);
     h.get_by_label("What you changed in the settings is not saved.");
-    h.get_all_by_label("Cancel").last().unwrap().click();
+    h.get_by_label("Keep editing").click();
     h.run_steps(5);
     h.get_by_label("Unsaved changes");
     h.key_press(egui::Key::Escape);
@@ -243,6 +242,26 @@ fn escape_asks_before_dropping_changed_settings() {
     h.run_steps(5);
     assert!(h.query_by_label("Apply").is_none(), "the window closed");
     assert!(h.ctx.global_style().visuals.dark_mode);
+}
+
+/// Enter ends the edit of a field; it does not save and close everything.
+#[test]
+fn enter_in_a_field_keeps_the_settings_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = app(dir.path());
+    open_preferences(&mut h);
+    h.get_by_label(STOP_ON_ERROR).click();
+    h.run_steps(2);
+    // The search field has the keyboard again.
+    let search = egui_kittest::kittest::By::new()
+        .role(egui::accesskit::Role::TextInput)
+        .predicate(|n| n.placeholder() == Some("Search settings"));
+    h.get(search).click();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(5);
+    h.get_by_label("Unsaved changes");
+    assert!(!dir.path().join("settings.toml").exists());
 }
 
 #[test]

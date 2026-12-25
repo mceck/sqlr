@@ -1,7 +1,7 @@
 //! Controls of the preferences window: one editor per setting type and the marker of an
 //! overridden value. They edit a [`SettingValue`] and know nothing about where it is stored.
 
-use egui::{DragValue, RichText, Ui};
+use egui::{DragValue, Ui};
 use sqlr_core::{SettingDef, SettingKind, SettingValue};
 
 use crate::theme::{self, Spacing, icons};
@@ -193,8 +193,7 @@ pub fn setting_editor(ui: &mut Ui, def: &SettingDef, value: &mut SettingValue) -
 /// The dot beside a value that is set at the level being edited.
 pub fn override_dot(ui: &mut Ui, tooltip: &str) {
     let p = theme::palette(ui.ctx());
-    ui.label(RichText::new(icons::DOT).size(9.0).color(p.accent))
-        .on_hover_text(tooltip);
+    theme::dot(ui, p.accent, "Changed here").on_hover_text(tooltip);
 }
 
 #[derive(Clone)]

@@ -233,6 +233,15 @@ pub fn hint(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).small().color(muted));
 }
 
+/// A small round mark. `name` is what a screen reader says for it.
+pub fn dot(ui: &mut egui::Ui, color: egui::Color32, name: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 3.0, color);
+    let name = name.to_string();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &name));
+    response
+}
+
 /// The label column of a settings/data-source grid. Unlike [`field_label`], it sits to the
 /// left of its field and uses the normal text color.
 pub fn grid_label(ui: &mut egui::Ui, text: &str) -> Response {

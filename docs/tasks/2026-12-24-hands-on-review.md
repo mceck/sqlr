@@ -382,3 +382,7 @@ Ticked when fixed.
 - [x] ClickHouse: a connection without TLS read the certificates of the computer first, and failed when they could not be read.
 - [x] Palette: "New connection" offered "New query tab on the current connection" first; the demo database was only on the welcome screen.
 - [x] Connection form: it opened scrolled where it was left; unknown URL parameters vanished in silence; an unknown scheme was said to be for another driver; "Discard changes" did not say which connection; "+" on a new connection did nothing.
+- [x] Agent requests: the one waiting next opened under the pointer, so a double click on Allow allowed it unread; Deny had no focus on it and nothing said that more were waiting.
+- [x] Toasts covered the buttons of an open dialog, or went behind it after a click.
+- [x] Settings: Enter in a number or in the search saved and closed the window; the mark of a changed value was a hollow square; a busy MCP port was told twice.
+- [x] Results: numbers of a column without a type (SQLite `count(*)`) stood on the left.

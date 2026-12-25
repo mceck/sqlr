@@ -156,6 +156,46 @@ fn toasts_expire_and_cap_at_three() {
     assert!(h.query_by_label("three").is_none());
 }
 
+/// Over a dialog a toast covers none of its buttons, and can be dismissed.
+#[test]
+fn a_toast_leaves_the_buttons_of_a_dialog_free() {
+    use sqlr_ui::theme::{Dialog, icons};
+    let mut toasts = Toasts::default();
+    toasts.push(ToastKind::Info, "Restart VS Code to load sqlr");
+    let mut h = Harness::builder()
+        .with_size((1000.0, 800.0))
+        .build_ui_state(
+            |ui, t: &mut Toasts| {
+                Dialog::new("over", icons::SETTINGS, "Settings")
+                    .width(880.0)
+                    .body_height(600.0)
+                    .show(ui.ctx(), |d| {
+                        d.body(|ui| {
+                            ui.label("Body");
+                        });
+                        d.footer(|f| {
+                            f.primary("Save", None);
+                            f.cancel();
+                        });
+                    });
+                t.show(ui.ctx());
+            },
+            toasts,
+        );
+    h.run_steps(6);
+    // A click on the dialog does not send the toast behind it.
+    h.get_by_label("Body").click();
+    h.run_steps(3);
+    let toast = h.get_by_label("Restart VS Code to load sqlr").rect();
+    for button in ["Save", "Cancel", "Close Settings"] {
+        let rect = h.get_by_label(button).rect();
+        assert!(!rect.expand(8.0).intersects(toast), "{button} is under it");
+    }
+    h.get_by_label("Dismiss").click();
+    h.run_steps(3);
+    assert!(h.state().texts().is_empty());
+}
+
 #[test]
 fn dismissing_the_last_toast_does_not_panic() {
     // With nothing left to fade, the wake-up time is "never": it must not become a Duration.

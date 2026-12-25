@@ -1,4 +1,4 @@
-//! Short-lived notices stacked at the bottom right of the window.
+//! Short-lived notices stacked at the bottom right of the window, or at its top over a dialog.
 
 use std::collections::VecDeque;
 
@@ -86,11 +86,29 @@ impl Toasts {
             return;
         }
         let p = theme::palette(ctx);
-        let offset = vec2(-Spacing::XL, -(2.0 * Spacing::STATUS + Spacing::M));
+        // Over a dialog they stand at the top, on it: at the bottom are its buttons.
+        let dialog = ctx.memory(|m| m.top_modal_layer().is_some());
+        let (id, align, offset, order) = if dialog {
+            let offset = vec2(0.0, Spacing::S);
+            (
+                "sqlr_toasts_dialog",
+                Align2::CENTER_TOP,
+                offset,
+                Order::Tooltip,
+            )
+        } else {
+            let offset = vec2(-Spacing::XL, -(2.0 * Spacing::STATUS + Spacing::M));
+            (
+                "sqlr_toasts",
+                Align2::RIGHT_BOTTOM,
+                offset,
+                Order::Foreground,
+            )
+        };
         let mut dismissed = Vec::new();
-        egui::Area::new(Id::new("sqlr_toasts"))
-            .anchor(Align2::RIGHT_BOTTOM, offset)
-            .order(Order::Foreground)
+        egui::Area::new(Id::new(id))
+            .anchor(align, offset)
+            .order(order)
             .show(ctx, |ui| {
                 ui.set_width(Spacing::TOAST_WIDTH);
                 ui.spacing_mut().item_spacing.y = Spacing::S;

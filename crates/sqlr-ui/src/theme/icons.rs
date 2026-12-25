@@ -68,7 +68,6 @@ pub const SOFT_WRAP: &str = ph::TEXT_ALIGN_LEFT;
 pub const FORMAT: &str = ph::MAGIC_WAND;
 pub const GO_TO: &str = ph::LIST_MAGNIFYING_GLASS;
 // Status bar and outcomes.
-pub const DOT: &str = ph::CIRCLE;
 pub const ROWS: &str = ph::ROWS;
 pub const TIMER: &str = ph::TIMER;
 pub const WARNING: &str = ph::WARNING;

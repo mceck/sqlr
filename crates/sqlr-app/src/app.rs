@@ -312,8 +312,8 @@ pub struct SqlrApp {
     pub(crate) host_tx: std::sync::mpsc::Sender<crate::agents::HostTask>,
     /// Agent approvals waiting for the person, oldest first.
     pub(crate) pending_approvals: std::collections::VecDeque<crate::agents::PendingApproval>,
-    /// Focus the Deny button when the next approval draws.
-    pub(crate) approval_focus_pending: bool,
+    /// The approval on screen, by its deadline, and the `input.time` it appeared at.
+    pub(crate) approval_shown: Option<(std::time::Instant, f64)>,
     /// Brings the window forward when a request arrives while it is in the background.
     pub(crate) approval_alert: crate::approval_alert::ApprovalAlert,
     /// Connection writes waiting for the store's answer, by connection id.
@@ -487,7 +487,7 @@ impl SqlrApp {
             host_jobs: host_rx,
             host_tx,
             pending_approvals: Default::default(),
-            approval_focus_pending: false,
+            approval_shown: None,
             approval_alert: Default::default(),
             pending_connection_writes: HashMap::new(),
             terminal: Default::default(),
@@ -1065,9 +1065,9 @@ impl SqlrApp {
                     format!("{}: {error}", self.mcp.status.label())
                 } else {
                     format!(
-                        "{}: {} active session(s){}",
+                        "{}: {}{}",
                         self.mcp.status.label(),
-                        self.mcp.sessions(),
+                        sqlr_core::counted(self.mcp.sessions(), "active session"),
                         self.mcp
                             .url()
                             .map_or(String::new(), |url| format!(" · {url}"))

@@ -149,9 +149,10 @@ fn the_agent_list_shows_each_state_and_installs_after_one_confirmation() {
     // The first write to the file asks once, naming the file and the token.
     click(&mut harness, "Cursor: Install");
     let cursor = fixture.home.join(".cursor").join("mcp.json");
+    let shown = std::path::Path::new("~").join(".cursor").join("mcp.json");
     harness.get_by_label_contains(&format!(
         "into {}. The file will hold the sqlr MCP token",
-        cursor.display()
+        shown.display()
     ));
     assert!(
         !cursor.exists(),

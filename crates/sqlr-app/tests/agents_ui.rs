@@ -319,6 +319,46 @@ fn the_approval_dialog_shows_the_statement_and_escape_denies() {
     assert_eq!(result.unwrap_err().code, "denied");
 }
 
+/// Clicks Allow once a request is on screen long enough to be read.
+fn allow(harness: &mut Harness<'static, SqlrApp>) {
+    let time = harness.ctx.input(|i| i.time);
+    while harness.ctx.input(|i| i.time) < time + 1.0 {
+        harness.step();
+    }
+    harness.get_by_label("Allow").click();
+}
+
+/// The click that allows one request must not allow the next, which opens in its place.
+#[test]
+fn a_double_click_on_allow_answers_one_request() {
+    use egui_kittest::kittest::NodeT;
+    let dir = tempfile::tempdir().unwrap();
+    let app = app(dir.path());
+    let mut harness = Harness::builder()
+        .with_size((1200.0, 820.0))
+        .with_step_dt(0.05)
+        .build_ui_state(|ui, app: &mut SqlrApp| app.ui(ui), app);
+    harness.run_steps(3);
+    let mut first = harness.state_mut().queue_approval_for_tests();
+    let mut second = harness.state_mut().queue_approval_for_tests();
+    harness.run_steps(2);
+    harness.get_by_label_contains("1 more request is waiting");
+    allow(&mut harness);
+    harness.run_steps(2);
+    assert!(first.try_recv().expect("the first is answered").is_ok());
+
+    // The safe answer has the focus for the new request too.
+    assert!(harness.get_by_label("Deny").accesskit_node().is_focused());
+    // The second click of a double click.
+    harness.get_by_label("Allow").click();
+    harness.run_steps(2);
+    assert!(second.try_recv().is_err(), "nothing answered the second");
+    assert!(harness.query_by_label_contains("waiting").is_none());
+    allow(&mut harness);
+    harness.run_steps(2);
+    assert!(second.try_recv().expect("the second is answered").is_ok());
+}
+
 /// One hidden-window tick of `app`, as eframe runs it while the window is in the background;
 /// answers the commands sent to the window.
 fn background_tick(
@@ -648,7 +688,7 @@ fn agent_tab_runs_wait_on_the_approval_dialog_and_run_once() {
         serde_json::json!({"tab_id":tab,"target":"script"}),
     );
     step_until_label(&mut harness, "Agent request");
-    harness.get_by_label("Allow").click();
+    allow(&mut harness);
     let allowed = agent.finish(&mut harness, pending);
     assert_eq!(allowed["tab_id"], tab, "{allowed}");
     assert_eq!(

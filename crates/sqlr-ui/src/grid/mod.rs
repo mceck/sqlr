@@ -859,9 +859,12 @@ fn text_display(s: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-fn is_right_aligned(meta: &ColumnMeta) -> bool {
+/// Numbers stand to the right: in a column of numbers, and where a column without a type
+/// (a `count(*)` of SQLite) holds one.
+fn is_right_aligned(meta: &ColumnMeta, cell: Option<Cell<'_>>) -> bool {
     matches!(meta.kind, ColumnKind::Int | ColumnKind::Float)
         || matches!(meta.hint, DisplayHint::Number | DisplayHint::Decimal)
+        || meta.kind == ColumnKind::Mixed && matches!(cell, Some(Cell::Int(_) | Cell::Float(_)))
 }
 
 fn layout_key(
@@ -1938,7 +1941,7 @@ fn paint_rows(
                 },
             );
             let galley = ui.fonts_mut(|f| f.layout_job(job));
-            let x = if is_right_aligned(meta) && !italics {
+            let x = if is_right_aligned(meta, cell) && !italics {
                 rect.right() - CELL_PADDING - galley.size().x
             } else {
                 rect.left() + CELL_PADDING
@@ -2463,6 +2466,19 @@ mod format_tests {
         assert_eq!(state.source(0), Some(1));
         state.refresh_view(&make(&[1, 2]), true);
         assert_eq!(state.source(0), Some(0));
+    }
+
+    #[test]
+    fn a_number_stands_right_also_without_a_declared_type() {
+        let column = |kind, hint| ColumnMeta::new("n", "", kind, hint);
+        let mixed = column(ColumnKind::Mixed, DisplayHint::Plain);
+        assert!(is_right_aligned(&mixed, Some(Cell::Int(3))));
+        assert!(is_right_aligned(&mixed, Some(Cell::Float(0.5))));
+        assert!(!is_right_aligned(&mixed, Some(Cell::Text("3"))));
+        assert!(!is_right_aligned(&mixed, None));
+        // What the column is said to hold goes first.
+        let number = column(ColumnKind::Text, DisplayHint::Decimal);
+        assert!(is_right_aligned(&number, Some(Cell::Text("3.10"))));
     }
 
     #[test]
