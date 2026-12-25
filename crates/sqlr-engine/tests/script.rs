@@ -1,13 +1,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use sqlr_core::{HistoryQuery, Secrets};
+use sqlr_core::{ColumnKind, ColumnMeta, DisplayHint, HistoryQuery, Secrets, Value};
 use sqlr_engine::{
     DriverRegistry, Engine, OutputLine, QueryId, QueryStatus, ScriptId, ScriptOnError, ScriptState,
     SessionStatus,
 };
 use sqlr_store::Db;
-use sqlr_testkit::{FakeDriver, FakeScript};
+use sqlr_testkit::{FakeDriver, FakeResult, FakeScript};
 
 use crate::support;
 use support::{TIMEOUT, config, dev, no_repaint, wait_until};
@@ -373,4 +373,98 @@ fn script_queries_list_every_started_statement_in_order() {
     assert_eq!(queries, rows);
     engine.close_script(id);
     assert!(engine.script_queries(id).is_empty());
+}
+
+/// A `FakeResult` of one text column `name` and `rows`.
+fn result(name: &str, rows: &[&str]) -> FakeResult {
+    FakeResult {
+        columns: vec![ColumnMeta::new(
+            name,
+            "text",
+            ColumnKind::Text,
+            DisplayHint::Plain,
+        )],
+        rows: rows
+            .iter()
+            .map(|r| vec![Value::Text((*r).into())])
+            .collect(),
+    }
+}
+
+fn several() -> FakeScript {
+    FakeScript {
+        result: Some(result("a", &["1", "2"])),
+        more_results: vec![result("b", &[]), result("c", &["x", "y", "z"])],
+        ..Default::default()
+    }
+}
+
+/// Column name, rows and status of `q` and of the results after it.
+fn chain(engine: &Engine, q: QueryId) -> Vec<(String, usize, QueryStatus)> {
+    let mut all = Vec::new();
+    let mut next = Some(q);
+    while let Some(result) = next.and_then(|q| engine.result(q)) {
+        let r = result.read();
+        let name = r
+            .rows
+            .columns()
+            .first()
+            .map_or(String::new(), |c| c.name.clone());
+        all.push((name, r.rows.row_count(), r.status.clone()));
+        next = r.next;
+    }
+    all
+}
+
+#[test]
+fn a_statement_that_returns_several_results_keeps_them_all() {
+    let db = Arc::new(Db::open_in_memory().unwrap());
+    let (engine, _fake) = connected_on(several(), db.clone());
+    let id = engine.execute_script(
+        "c",
+        statements(&["select p", "select q"]),
+        500,
+        ScriptOnError::Stop,
+    );
+    let s = finished(&engine, id);
+    assert_line(&s.output[0], 0, "3 results (2 rows, 0 rows, 3 rows)");
+    assert_eq!(s.results.len(), 2);
+    let ready = QueryStatus::Ready { more: false };
+    let expected = [
+        ("a".to_string(), 2, ready.clone()),
+        ("b".to_string(), 0, ready.clone()),
+        ("c".to_string(), 3, ready),
+    ];
+    let first = s.results[0].1;
+    assert_eq!(chain(&engine, first), expected);
+    // One statement is one History entry.
+    let entries = || db.search_history(&HistoryQuery::default()).unwrap().len();
+    assert!(wait_until(TIMEOUT, || entries() == 2), "{}", entries());
+    // Closing the statement's result closes the others.
+    let last = {
+        let first = engine.result(first).unwrap();
+        let second = first.read().next.unwrap();
+        engine.result(second).unwrap().read().next.unwrap()
+    };
+    engine.close_script(id);
+    assert!(engine.result(last).is_none());
+}
+
+/// The next result comes when the one before it was read to its end.
+#[test]
+fn the_next_result_follows_the_last_page_of_the_one_before() {
+    let (engine, _fake) = connected(several());
+    let q = engine.execute("c", "select p".into(), 1);
+    let more = QueryStatus::Ready { more: true };
+    assert!(wait_until(TIMEOUT, || chain(&engine, q).len() == 1
+        && chain(&engine, q)[0].2 == more));
+    engine.fetch_all(q);
+    let ready = QueryStatus::Ready { more: false };
+    assert!(wait_until(TIMEOUT, || {
+        let all = chain(&engine, q);
+        all.len() == 3 && all[0].2 == ready
+    }));
+    let all = chain(&engine, q);
+    assert_eq!(all[0].1, 2);
+    assert_eq!((all[2].1, all[2].2.clone()), (1, more));
 }

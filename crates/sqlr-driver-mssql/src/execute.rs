@@ -104,6 +104,8 @@ struct Text<'a> {
 type PageReply = oneshot::Sender<Result<Option<ResultChunk>, DriverError>>;
 enum Request {
     Fetch(usize, PageReply),
+    /// Move to the next result: its columns, or `None` after the last.
+    Next(oneshot::Sender<Result<Option<Arc<[ColumnMeta]>>, DriverError>>),
     Close(oneshot::Sender<Result<(), DriverError>>),
 }
 struct Cleanup {
@@ -143,14 +145,7 @@ async fn serve_rows(
             item = stream.try_next() => item,
         };
         match next {
-            Ok(Some(QueryItem::Metadata(meta))) if meta.result_index() == 0 => {
-                break meta
-                    .columns()
-                    .iter()
-                    .map(types::column_meta)
-                    .collect::<Vec<_>>()
-                    .into();
-            }
+            Ok(Some(QueryItem::Metadata(meta))) => break columns_of(&meta),
             Ok(Some(_)) => {}
             Ok(None) => {
                 let _ = initial.send(Ok(None));
@@ -168,7 +163,7 @@ async fn serve_rows(
             }
         }
     };
-    let columns: Arc<[ColumnMeta]> = columns;
+    let mut columns: Arc<[ColumnMeta]> = columns;
     if initial.send(Ok(Some(columns.clone()))).is_err() {
         return Cleanup {
             result: Ok(()),
@@ -176,23 +171,16 @@ async fn serve_rows(
         };
     }
     let failed = |e| locate(e, text.given);
-    // A statement can return several results (a procedure, `SELECT 1 SELECT 2`), and only
-    // the first one has a place: the others are counted, not lost in silence.
-    let mut others = 0;
-    let report = |others: usize| {
-        if others > 0 {
-            messages.push(format!(
-                "Only the first result is shown: the statement returned {others} more. Run its \
-                 SELECT statements one by one to see them."
-            ));
-        }
-    };
+    // A statement can return several results (a procedure, `SELECT 1 SELECT 2`). The columns
+    // of the next one, met while this one was read to its end.
+    let mut next: Option<Arc<[ColumnMeta]>> = None;
     while let Some(request) = requests.recv().await {
         match request {
             Request::Close(reply) => {
                 // Draining is bounded and preserves all side effects in a batch. Explicit
                 // query cancellation still uses the connection's existing cancel handle.
                 // Tiberius Attention cannot reliably resynchronise a partial RPC response.
+                let mut others = usize::from(next.is_some());
                 let result = async {
                     while let Some(item) = stream.try_next().await.map_err(failed)? {
                         others += usize::from(matches!(item, QueryItem::Metadata(_)));
@@ -200,11 +188,51 @@ async fn serve_rows(
                     Ok(())
                 }
                 .await;
-                report(others);
+                // Not lost in silence.
+                if others > 0 {
+                    messages.push(format!(
+                        "The statement returned {} that are not shown",
+                        sqlr_core::counted(others as u64, "more result")
+                    ));
+                }
                 return Cleanup {
                     result,
                     close: Some(reply),
                 };
+            }
+            Request::Next(mut reply) => {
+                let following = async {
+                    while next.is_none() {
+                        match stream.try_next().await.map_err(failed)? {
+                            Some(QueryItem::Metadata(meta)) => next = Some(columns_of(&meta)),
+                            Some(QueryItem::Row(_)) => {}
+                            None => break,
+                        }
+                    }
+                    Ok(next.take())
+                };
+                let result = tokio::select! {
+                    _ = reply.closed() => return Cleanup {result:Ok(()),close:None},
+                    result = following => result,
+                };
+                let last = !matches!(result, Ok(Some(_)));
+                if let Ok(Some(following)) = &result {
+                    columns = following.clone();
+                }
+                if reply.send(result).is_err() || last {
+                    return Cleanup {
+                        result: Ok(()),
+                        close: None,
+                    };
+                }
+            }
+            Request::Fetch(_, reply) if next.is_some() => {
+                if reply.send(Ok(None)).is_err() {
+                    return Cleanup {
+                        result: Ok(()),
+                        close: None,
+                    };
+                }
             }
             Request::Fetch(max, mut reply) => {
                 let mut builder = ChunkBuilder::new(columns.clone());
@@ -212,7 +240,7 @@ async fn serve_rows(
                 let page = async {
                     while builder.len() < max.max(1) {
                         match stream.try_next().await.map_err(failed)? {
-                            Some(QueryItem::Row(row)) if row.result_index() == 0 => {
+                            Some(QueryItem::Row(row)) => {
                                 let values: Vec<_> = row
                                     .cells()
                                     .zip(columns.iter())
@@ -224,8 +252,10 @@ async fn serve_rows(
                                     DriverError::new(ErrorKind::Protocol, e.to_string())
                                 })?;
                             }
-                            Some(QueryItem::Metadata(_)) => others += 1,
-                            Some(QueryItem::Row(_)) => {}
+                            Some(QueryItem::Metadata(meta)) => {
+                                next = Some(columns_of(&meta));
+                                break;
+                            }
                             None => {
                                 exhausted = true;
                                 break;
@@ -242,9 +272,6 @@ async fn serve_rows(
                     _ = reply.closed() => return Cleanup {result:Ok(()),close:None},
                     result = page => result,
                 };
-                if exhausted {
-                    report(others);
-                }
                 let stop = result.is_err();
                 if reply.send(result).is_err() || stop {
                     return Cleanup {
@@ -266,6 +293,10 @@ async fn serve_rows(
         result: Ok(()),
         close: None,
     }
+}
+
+fn columns_of(meta: &tiberius::ResultMetadata) -> Arc<[ColumnMeta]> {
+    meta.columns().iter().map(types::column_meta).collect()
 }
 
 fn stopped() -> DriverError {
@@ -438,6 +469,23 @@ impl RowStream for MsRows {
             return Ok(None);
         }
         receive.await.map_err(|_| stopped())?
+    }
+    async fn next_result(&mut self) -> Result<bool, DriverError> {
+        let Some(requests) = &self.requests else {
+            return Ok(false);
+        };
+        let (reply, receive) = oneshot::channel();
+        let next = if requests.send(Request::Next(reply)).await.is_ok() {
+            receive.await.map_err(|_| stopped())??
+        } else {
+            None
+        };
+        let Some(columns) = next else {
+            self.requests = None;
+            return Ok(false);
+        };
+        self.columns = columns;
+        Ok(true)
     }
     async fn close(&mut self) -> Result<(), DriverError> {
         if let Some(requests) = self.requests.take() {

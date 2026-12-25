@@ -43,11 +43,24 @@ pub struct QueryResult {
     /// The rows were read after a write of the same transaction, which was then rolled
     /// back (or lost with the connection): they may show values that never came to be.
     pub undone: bool,
+    /// The statement's next result, when it returned several and this one was read to its
+    /// end. It is fetched like any other, and closed and cancelled with this one.
+    pub next: Option<QueryId>,
+    /// Its place among the results of its statement; 0 for the first, usually the only one.
+    pub nth: usize,
     /// The statement's outcome, server notices and transaction notes, oldest first.
     pub messages: Vec<RunMessage>,
     // Chunk-owned leases retain this accounting through snapshots after result close.
     pub(crate) memory: crate::result_memory::Reservation,
     pub(crate) spill: std::sync::Arc<crate::result_spill::SpillStore>,
+}
+
+impl QueryResult {
+    /// One of several results of its statement, which cannot be run again (sorted, filtered
+    /// or exported whole) for this one alone.
+    pub fn one_of_several(&self) -> bool {
+        self.nth > 0 || self.next.is_some()
+    }
 }
 
 /// What a statement that returned no rows did: "3 rows affected", or "Done" for one that

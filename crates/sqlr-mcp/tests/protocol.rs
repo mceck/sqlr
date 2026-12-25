@@ -2830,3 +2830,34 @@ async fn document_mcp_queries_use_the_sidecar_connection() {
         true
     );
 }
+
+/// A procedure can return several results: each answer names the one after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_statement_s_next_result_has_an_id() {
+    use sqlr_core::{ColumnKind, ColumnMeta, DisplayHint, Value as Cell};
+    use sqlr_testkit::{FakeDriver, FakeResult, FakeScript};
+    let result = |n: i64| FakeResult {
+        columns: vec![ColumnMeta::new(
+            "n",
+            "int",
+            ColumnKind::Int,
+            DisplayHint::Number,
+        )],
+        rows: vec![vec![Cell::Int(n)]],
+    };
+    let state = driver_state(
+        FakeDriver::new(FakeScript {
+            result: Some(result(1)),
+            more_results: vec![result(2)],
+            ..Default::default()
+        }),
+        AgentAccess::Read,
+    );
+    let args = json!({"connection_id":"c1","query":"select p"});
+    let first = direct_tool(&state, "run_query", args).await;
+    assert_eq!(first["tabular"]["rows"], json!([[1]]), "{first}");
+    let next = json!({"query_id": first["next_query_id"]});
+    let second = direct_tool(&state, "get_query_result", next).await;
+    assert_eq!(second["tabular"]["rows"], json!([[2]]), "{second}");
+    assert!(second.get("next_query_id").is_none(), "{second}");
+}

@@ -894,7 +894,7 @@ async fn run_sql_query(
     wait_query(state.engine.as_ref(), q, deadline).await;
     let (status, elapsed, error, page) =
         results::tabular_page(state.engine.as_ref(), q, 0, max_rows).await?;
-    let value = results::outcome_json(
+    let mut value = results::outcome_json(
         "tabular",
         &status,
         Some(&query_id),
@@ -905,7 +905,17 @@ async fn run_sql_query(
         None,
         None,
     );
+    add_next_result(state, ctx, q, &mut value);
     Ok(CallToolResult::structured(value))
+}
+
+/// Names the statement's next result, when it returned several (a procedure).
+fn add_next_result(state: &ServerState, ctx: &ToolContext, q: QueryId, value: &mut Value) {
+    let next = state.engine.result(q).and_then(|r| r.read().next);
+    if let (Some(next), Some(object)) = (next, value.as_object_mut()) {
+        let id = state.results.id_of(&ctx.session_id, next);
+        object.insert("next_query_id".into(), json!(id));
+    }
 }
 
 #[expect(
@@ -1117,6 +1127,9 @@ async fn get_query_result(
         }
     };
     let mut value = value;
+    if kind == results::ResultKind::Tabular {
+        add_next_result(state, ctx, q, &mut value);
+    }
     if let Some(object) = value.as_object_mut() {
         object.insert("offset".into(), json!(offset));
     }

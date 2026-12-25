@@ -112,7 +112,8 @@ impl Scripts {
 /// How one statement ended, read from its result.
 struct Settled {
     status: QueryStatus,
-    rows: usize,
+    /// The rows of each of its results.
+    rows: Vec<usize>,
     /// What it did, when it returned no rows.
     outcome: Option<String>,
     ms: u128,
@@ -246,6 +247,9 @@ impl Shared {
             s.messages.extend(end.messages.iter().cloned());
             let mut stop = false;
             let mut was_cancelled = false;
+            if end.outcome.is_none() && !end.rows.is_empty() {
+                s.results.push((i, q));
+            }
             match end.status {
                 QueryStatus::Failed(e) => {
                     let detail = e.detail.clone();
@@ -276,8 +280,15 @@ impl Shared {
                     let what = match end.outcome {
                         Some(outcome) => outcome,
                         None => {
-                            s.results.push((i, q));
-                            sqlr_core::counted(end.rows, "row")
+                            let rows: Vec<_> = end
+                                .rows
+                                .iter()
+                                .map(|n| sqlr_core::counted(*n, "row"))
+                                .collect();
+                            match rows.len() {
+                                1 => rows.concat(),
+                                n => format!("{n} results ({})", rows.join(", ")),
+                            }
                         }
                     };
                     s.output.push(OutputLine {
@@ -333,13 +344,29 @@ impl Shared {
     fn settled(&self, q: QueryId) -> Option<Settled> {
         let result = self.result(q)?;
         let r = result.read();
-        Some(Settled {
+        let mut settled = Settled {
             status: r.status.clone(),
-            rows: r.rows.row_count(),
+            rows: Vec::new(),
             outcome: r.affected.map(|n| crate::result::outcome_text(&r.sql, n)),
             ms: r.elapsed.as_millis(),
             messages: r.messages.clone(),
-        })
+        };
+        if matches!(r.status, QueryStatus::Ready { .. }) {
+            settled.rows.push(r.rows.row_count());
+        }
+        // A later result that failed is the statement's failure; the ones before it stay.
+        let mut next = r.next;
+        while let Some(result) = next.and_then(|id| self.result(id)) {
+            let r = result.read();
+            settled.messages.extend(r.messages.iter().cloned());
+            if matches!(r.status, QueryStatus::Failed(_) | QueryStatus::Cancelled) {
+                settled.status = r.status.clone();
+            } else {
+                settled.rows.push(r.rows.row_count());
+            }
+            next = r.next;
+        }
+        Some(settled)
     }
 }
 

@@ -114,7 +114,7 @@ pub static TOOLS: std::sync::LazyLock<Vec<ToolSpec>> = std::sync::LazyLock::new(
         },
         ToolSpec {
             name: "run_query",
-            description: "Execute one SQL statement or driver-native command on an exposed connection without using an editor tab. Inspect the driver/catalog first. Returns kind, status and data; use query_id, when present, to poll/page with get_query_result, then close_result. A timed-out key-value command may return running without an ID: report the uncertain outcome, do not resubmit it. Writes follow exposure/profile approvals; use run_query_tab for an existing editor script.",
+            description: "Execute one SQL statement or driver-native command on an exposed connection without using an editor tab. Inspect the driver/catalog first. Returns kind, status and data; use query_id, when present, to poll/page with get_query_result, then close_result. next_query_id, when present, is the statement's next result (a procedure can return several): read it with get_query_result. A timed-out key-value command may return running without an ID: report the uncertain outcome, do not resubmit it. Writes follow exposure/profile approvals; use run_query_tab for an existing editor script.",
             schema: json!({
                 "type": "object",
                 "required": ["connection_id", "query"],

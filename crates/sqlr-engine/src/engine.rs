@@ -59,6 +59,8 @@ pub const DEFAULT_ROW_CAP: usize = 100_000;
 const DEFAULT_RESULT_BYTES: usize = 128 << 20;
 const DEFAULT_TOTAL_RESULT_BYTES: usize = 512 << 20;
 const MAX_FETCH_CHUNK_ROWS: usize = 1024;
+/// The results of one statement that are kept (a loop can return any number).
+const MAX_STATEMENT_RESULTS: usize = 50;
 
 pub struct Engine {
     drivers: DriverRegistry,
@@ -1308,6 +1310,19 @@ impl Engine {
         running.then(|| inner.results.get(&q).map(|e| e.started.elapsed()))?
     }
 
+    /// `q` and the results that follow it in the same statement, as far as they arrived.
+    pub fn results_from(&self, q: QueryId) -> Vec<QueryId> {
+        let mut all = vec![q];
+        while let Some(next) = all
+            .last()
+            .and_then(|q| self.result(*q))
+            .and_then(|r| r.read().next)
+        {
+            all.push(next);
+        }
+        all
+    }
+
     /// A snapshot of the connection's own catalog; cheap to take every frame.
     pub fn catalog(&self, conn_id: &str) -> Option<Arc<ConnCatalog>> {
         self.catalog_in(conn_id, None)
@@ -2336,6 +2351,8 @@ impl Shared {
             cut_short: false,
             capped: false,
             undone: false,
+            next: None,
+            nth: 0,
             messages: Vec::new(),
         };
         // The time of the whole run, the request included.
@@ -2475,6 +2492,8 @@ impl Shared {
                 cut_short: false,
                 capped: false,
                 undone: false,
+                next: None,
+                nth: 0,
                 messages: Vec::new(),
             };
             let connected = io.is_some();
@@ -2538,16 +2557,20 @@ impl Shared {
             }
             // A task that has not started the query yet sees this flag and skips it.
             entry.cancel_requested = true;
-            match inner
-                .sessions
-                .get(&entry.key)
-                .filter(|s| s.active == Some(q))
-            {
+            let key = entry.key.clone();
+            // The first page of a later result of the statement is read while this one waits.
+            let mut next = entry.result.read_recursive().next;
+            while let Some(entry) = next.and_then(|id| inner.results.get_mut(&id)) {
+                let r = entry.result.read_recursive();
+                entry.cancel_requested |= r.status == QueryStatus::Running;
+                next = r.next;
+            }
+            match inner.sessions.get(&key).filter(|s| s.active == Some(q)) {
                 Some(session) => {
                     if let Some(handle) = session.cancel.clone() {
                         self.send(Command::Cancel(handle));
                         self.send(Command::WatchCancel {
-                            key: entry.key.clone(),
+                            key,
                             io: session.io.clone(),
                             q,
                         });
@@ -2565,9 +2588,10 @@ impl Shared {
         }
     }
 
-    /// Forgets the result, interrupting it if running and closing its stream.
+    /// Forgets the result and the ones that follow it, interrupting it if running and
+    /// closing its stream.
     pub(crate) fn close_query(&self, q: QueryId) {
-        {
+        let next = {
             let mut inner = self.inner.lock();
             let Some(entry) = inner.results.remove(&q) else {
                 return;
@@ -2590,6 +2614,11 @@ impl Shared {
             if let Some(io) = entry.io {
                 self.send(Command::CloseStream { io, only: Some(q) });
             }
+            entry.result.read_recursive().next
+        };
+        // The other results of the statement go with it.
+        if let Some(next) = next {
+            self.close_query(next);
         }
         self.repaint();
     }
@@ -3915,7 +3944,7 @@ impl Shared {
         let cap = self.row_cap_for(&key.conn);
         loop {
             let mut truncated = false;
-            let end = if !all {
+            let mut end = if !all {
                 self.fetch_page(q, slot, None).await
             } else {
                 let remaining = cap.saturating_sub(self.row_count(q));
@@ -3938,6 +3967,16 @@ impl Shared {
                     }
                 }
             };
+            if matches!(end, PageEnd::Exhausted) && !truncated {
+                match self.next_result(q, slot, &mut notes).await {
+                    // `q` settles last, so whoever waits for the statement sees them all.
+                    Ok(Some(next)) => {
+                        Box::pin(self.fetch_pages(next, slot, key, io, false, Vec::new())).await;
+                    }
+                    Ok(None) => {}
+                    Err(e) => end = PageEnd::Failed(e),
+                }
+            }
             let more = matches!(end, PageEnd::More);
             let said = if more {
                 let stream = slot.as_mut().filter(|(owner, _)| *owner == q);
@@ -3997,6 +4036,77 @@ impl Shared {
                 return;
             }
         }
+    }
+
+    /// Hands the stream of `q`, read to its end, to the next result of the statement, when
+    /// there is one. What the server said until then goes to `notes`.
+    async fn next_result(
+        &self,
+        q: QueryId,
+        slot: &mut StreamSlot,
+        notes: &mut Vec<RunMessage>,
+    ) -> Result<Option<QueryId>, DriverError> {
+        let nth = self.result(q).map_or(0, |r| r.read().nth + 1);
+        if nth >= MAX_STATEMENT_RESULTS || self.stop(q).is_some() {
+            return Ok(None);
+        }
+        let Some((owner, stream)) = slot.as_mut().filter(|(owner, _)| *owner == q) else {
+            return Ok(None);
+        };
+        notes.extend(notices(stream.take_notices()));
+        if !stream.next_result().await? {
+            return Ok(None);
+        }
+        let mut inner = self.inner.lock();
+        // Closed meanwhile: the stream is closed with it.
+        if !inner.results.contains_key(&q) {
+            return Ok(None);
+        }
+        inner.next_query += 1;
+        let next = QueryId(inner.next_query);
+        let Some(first) = inner.results.get(&q) else {
+            return Ok(None);
+        };
+        let result = {
+            let mut r = first.result.write();
+            r.next = Some(next);
+            QueryResult {
+                memory: crate::result_memory::Reservation::new(self.result_budget.clone()),
+                spill: Arc::new(crate::result_spill::SpillStore::default()),
+                sql: r.sql.clone(),
+                database: r.database.clone(),
+                status: QueryStatus::Running,
+                rows: RowBuffer::new(stream.columns()),
+                affected: None,
+                elapsed: Duration::ZERO,
+                page_size: r.page_size,
+                cut_short: false,
+                capped: false,
+                undone: false,
+                next: None,
+                nth,
+                messages: Vec::new(),
+            }
+        };
+        let entry = ResultEntry {
+            result: Arc::new(RwLock::new(result)),
+            key: first.key.clone(),
+            io: first.io.clone(),
+            started: Instant::now(),
+            started_at_ms: now_ms(),
+            cancel_requested: first.cancel_requested,
+            superseded_by: first.superseded_by,
+            recorded: false,
+            settled: Arc::new(Notify::new()),
+            outside_tx: first.outside_tx,
+            saw_writes: first.saw_writes,
+            retried: true,
+            rebounded: true,
+            ran_on: first.ran_on.clone(),
+        };
+        inner.results.insert(next, entry);
+        *owner = next;
+        Ok(Some(next))
     }
 
     /// A fetch was cancelled inside a user transaction. On a server where an error aborts
@@ -4462,7 +4572,11 @@ impl Shared {
                         _ => None,
                     };
                 }
-                first.map(|(conn_id, at, settled)| (history_entry(conn_id, at, &r), settled))
+                first.map(|(conn_id, at, settled)| {
+                    // The statement is one entry, whatever number of results it returned.
+                    let entry = (r.nth == 0).then(|| history_entry(conn_id, at, &r));
+                    (entry.flatten(), settled)
+                })
             };
             if let Some((conn, kind, message, sql, database, elapsed_ms)) = failure {
                 let sql = self

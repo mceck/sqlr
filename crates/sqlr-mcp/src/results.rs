@@ -69,6 +69,17 @@ impl Results {
         id
     }
 
+    /// The id of `owner`'s tabular result `engine`, given out now when it has none yet.
+    pub fn id_of(&self, owner: &str, engine: QueryId) -> String {
+        let known = self
+            .entries
+            .lock()
+            .iter()
+            .find(|(_, e)| e.owner == owner && e.engine == Some(engine))
+            .map(|(id, _)| id.clone());
+        known.unwrap_or_else(|| self.insert(owner, ResultKind::Tabular, engine, None))
+    }
+
     pub fn insert_reply(&self, owner: &str, value: &RespValue) -> String {
         let next = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let id = format!("r{}-{}", std::process::id(), next);

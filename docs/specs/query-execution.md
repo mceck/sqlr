@@ -63,7 +63,7 @@ Document and key-value statements run through their Families' own paths with the
 
 A script is split into statements by the Dialect, then run in order on the tab's Session, each as its own query with its own Result and History entry. Each statement waits for the previous one's first page or outcome, then takes the Session's stream over, so an earlier Result with rows left ends cut short.
 
-- Every statement that returns rows gets its own result tab; every statement writes a line to the Output pane: "Statement `k`: `N` rows · `t` ms", "Statement `k`: `N` rows affected · `t` ms", or "Statement `k`: `<error>`" followed by the position in the tab ("line 2, column 8"), which moves the caret there when clicked. A long line wraps, here and in Messages.
+- Every statement that returns rows gets its own result tab; every statement writes a line to the Output pane: "Statement `k`: `N` rows · `t` ms", "Statement `k`: `N` rows affected · `t` ms", "Statement `k`: 2 results (`N` rows, `M` rows) · `t` ms", or "Statement `k`: `<error>`" followed by the position in the tab ("line 2, column 8"), which moves the caret there when clicked. A long line wraps, here and in Messages.
 - On error the script **stops** by default ("Script stopped after statement `k`") or **continues**, by the setting `general.stop_script_on_error` (on by default, settable per profile and per Connection).
 - A script with a failed statement ends on its Output pane, whose tab counts the failures ("Output (1 error)"), even when other statements returned rows.
 - Stop cancels the running statement and runs no more ("Script cancelled"). Closing the script closes every Result it produced.
@@ -77,6 +77,8 @@ A script is split into statements by the Dialect, then run in order on the tab's
 - Pages read inside an open transaction belong to it, so they see its uncommitted changes.
 - **Statuses**: Running, Ready (with or without more rows), Cancelled, Failed with the error. A Result ends cut short when a later statement on its Session took its stream, or its Session disconnected or was lost.
 - **Closing** a Result (closing its tab, rerunning the tab, closing a script) interrupts it when running, closes its stream and releases its chunk ownership. Snapshots and background readers keep their data until they finish.
+
+- **Several results.** One statement can return more than one (a SQL Server procedure). Each is a Result of its own, linked to the one before: when a Result is read to its end, the stream moves to the next one and its first page is fetched before the statement counts as done. The rest appear once the ones before them have no rows left to fetch. The statement stays one History entry, and Stop and closing take them all. At most 50 are kept; the driver counts the others under Messages. Such a Result cannot be sorted, filtered or copied whole by the server, nor exported by running the statement again: that would return the first one.
 
 ### Memory budgets
 

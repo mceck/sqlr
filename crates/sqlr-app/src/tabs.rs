@@ -57,6 +57,8 @@ pub enum ScriptPane {
 pub enum SinglePane {
     #[default]
     Result,
+    /// The `n`th result of a statement that returned several, from 1.
+    Later(usize),
     Messages,
     Plan,
 }
@@ -344,14 +346,16 @@ impl QueryTab {
     /// The result the tab shows: the single query, or the selected script result.
     pub fn shown_query(&self, engine: &Engine) -> Option<QueryId> {
         match self.run.as_ref()? {
-            TabRun::Single { q, .. } => Some(*q),
+            TabRun::Single { q, .. } => match self.pane {
+                SinglePane::Later(n) => engine.results_from(*q).get(n).copied(),
+                _ => Some(*q),
+            },
             TabRun::Script { id, pane, .. } => {
                 let ScriptPane::Result(n) = pane else {
                     return None;
                 };
-                let script = engine.script(*id)?;
-                let s = script.read();
-                s.results.get(*n).map(|(_, q)| *q)
+                let results = script_results(engine, *id);
+                results.get(*n).map(|(_, q)| *q)
             }
         }
     }
@@ -416,9 +420,7 @@ impl QueryTab {
         }
         match &self.run {
             None => false,
-            Some(TabRun::Single { q, .. }) => engine
-                .result(*q)
-                .is_some_and(|r| r.read().status == QueryStatus::Running),
+            Some(TabRun::Single { q, .. }) => running_result(engine, *q).is_some(),
             Some(TabRun::Script { id, .. }) => engine.script(*id).is_some_and(|s| !s.read().done),
         }
     }
@@ -436,7 +438,11 @@ impl QueryTab {
         }
         match &self.run {
             None => {}
-            Some(TabRun::Single { q, .. }) => engine.cancel(*q),
+            Some(TabRun::Single { q, .. }) => {
+                if let Some(q) = running_result(engine, *q) {
+                    engine.cancel(q);
+                }
+            }
             Some(TabRun::Script { id, .. }) => engine.cancel_script(*id),
         }
     }
@@ -795,12 +801,19 @@ impl QueryTab {
                 let Some(origin) = *origin else {
                     return;
                 };
-                let Some(result) = engine.result(*q) else {
-                    return;
-                };
-                let r = result.read();
-                if let QueryStatus::Failed(e) = &r.status {
+                for (n, q) in engine.results_from(*q).into_iter().enumerate() {
+                    let Some(result) = engine.result(q) else {
+                        return;
+                    };
+                    let r = result.read();
+                    let QueryStatus::Failed(e) = &r.status else {
+                        continue;
+                    };
                     self.marked = 1;
+                    // The results before it would look like the whole statement went well.
+                    if n > 0 {
+                        self.pane = SinglePane::Later(n);
+                    }
                     if let Some(pos) = e.position {
                         let at = self.line_col(origin + pos);
                         self.error_at.insert(0, at);
@@ -836,8 +849,8 @@ impl QueryTab {
                     }
                 }
                 self.marked = s.output.len();
-                let results = s.results.clone();
                 drop(s);
+                let results = script_results(engine, *id);
                 // A rows result can also fail later, on a fetch: locate that error too.
                 for (statement, q) in results {
                     if self.error_at.contains_key(&statement) {
@@ -881,6 +894,29 @@ impl QueryTab {
     fn line_col(&self, at: usize) -> (usize, usize) {
         line_col(&self.editor, at)
     }
+}
+
+/// The result of `q`'s statement that is being read now.
+fn running_result(engine: &Engine, q: QueryId) -> Option<QueryId> {
+    let running = |q: &QueryId| {
+        engine
+            .result(*q)
+            .is_some_and(|r| r.read().status == QueryStatus::Running)
+    };
+    engine.results_from(q).into_iter().find(running)
+}
+
+/// Every rows result of a script with its statement's index: a statement can return several.
+fn script_results(engine: &Engine, id: ScriptId) -> Vec<(usize, QueryId)> {
+    let Some(script) = engine.script(id) else {
+        return Vec::new();
+    };
+    // Copied out: no script guard is held while the engine is called.
+    let results = script.read().results.clone();
+    results
+        .into_iter()
+        .flat_map(|(i, q)| engine.results_from(q).into_iter().map(move |q| (i, q)))
+        .collect()
 }
 
 /// Whether Explain Analyze of `sql` changes data, which the user confirms first. A database
@@ -1663,35 +1699,48 @@ fn messages_label(messages: &[sqlr_engine::RunMessage]) -> String {
 fn single_view(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>, q: Option<QueryId>) {
     let has_plan = tab.plan.has_content();
     let run = q.is_some();
-    let failed = q
-        .and_then(|q| cx.engine.result(q))
-        .is_some_and(|r| matches!(r.read().status, QueryStatus::Failed(_)));
-    let mut labels = vec![
-        (
-            if failed { "Error" } else { "Result 1" }.to_string(),
-            tab.pane == SinglePane::Result && run,
-            run,
-        ),
-        (
-            q.and_then(|q| cx.engine.result(q)).map_or_else(
-                || messages_label(&[]),
-                |r| messages_label(&r.read().messages),
-            ),
-            tab.pane == SinglePane::Messages && run,
-            run,
-        ),
-    ];
+    let results = q.map_or_else(Vec::new, |q| cx.engine.results_from(q));
+    let messages: Vec<_> = results
+        .iter()
+        .filter_map(|q| cx.engine.result(*q))
+        .flat_map(|r| r.read().messages.clone())
+        .collect();
+    let mut panes = vec![SinglePane::Result];
+    panes.extend((1..results.len()).map(SinglePane::Later));
+    panes.push(SinglePane::Messages);
     if has_plan {
-        labels.push(("Plan".to_string(), tab.pane == SinglePane::Plan, true));
+        panes.push(SinglePane::Plan);
     }
+    let labels: Vec<_> = panes
+        .iter()
+        .map(|pane| {
+            let result = |n: usize| {
+                let failed = results
+                    .get(n)
+                    .and_then(|q| cx.engine.result(*q))
+                    .is_some_and(|r| matches!(r.read().status, QueryStatus::Failed(_)));
+                match (failed, n) {
+                    (true, 0) => "Error".to_string(),
+                    (true, n) => format!("Error {}", n + 1),
+                    (false, n) => format!("Result {}", n + 1),
+                }
+            };
+            let label = match pane {
+                SinglePane::Result => result(0),
+                SinglePane::Later(n) => result(*n),
+                SinglePane::Messages => messages_label(&messages),
+                SinglePane::Plan => return ("Plan".to_string(), tab.pane == *pane, true),
+            };
+            (label, tab.pane == *pane && run, run)
+        })
+        .collect();
     let picked = pane_strip(ui, &labels, EXPLAIN_ROOM, |ui| {
         explain_controls(ui, tab, cx)
     });
-    match picked {
-        Some(0) if run => tab.pane = SinglePane::Result,
-        Some(1) if run => tab.pane = SinglePane::Messages,
-        Some(2) if has_plan => tab.pane = SinglePane::Plan,
-        _ => {}
+    if let Some(pane) = picked.map(|i| panes[i])
+        && (run || pane == SinglePane::Plan)
+    {
+        tab.pane = pane;
     }
     ui.separator();
     match tab.pane {
@@ -1701,15 +1750,13 @@ fn single_view(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>, q: Op
                 let text = crate::tabs::run_hint(ui.ctx());
                 hint(ui, &text)
             }
-            Some(q) if tab.pane == SinglePane::Messages => {
-                let messages = cx
-                    .engine
-                    .result(q)
-                    .map(|r| r.read().messages.clone())
-                    .unwrap_or_default();
+            Some(_) if tab.pane == SinglePane::Messages => {
                 messages_view(ui, ("messages", tab.key), &messages);
             }
-            Some(q) => result_view(ui, tab, cx, q, 0),
+            Some(q) => {
+                let shown = tab.shown_query(cx.engine).unwrap_or(q);
+                result_view(ui, tab, cx, shown, 0);
+            }
         },
     }
 }
@@ -1881,11 +1928,11 @@ fn script_view(
         return;
     };
     // Copied out so no script guard is held while a result is drawn (that calls the engine).
-    let (results, running, failures, messages) = {
+    let results = script_results(engine, id);
+    let (running, failures, messages) = {
         let s = script.read();
-        let results: Vec<(usize, QueryId)> = s.results.clone();
         let failures = s.output.iter().filter(|l| l.error.is_some()).count();
-        (results, s.running, failures, messages_label(&s.messages))
+        (s.running, failures, messages_label(&s.messages))
     };
     let muted = theme::palette(ui.ctx()).text_muted;
     let shown = match pane {
@@ -2691,13 +2738,18 @@ fn trimmed(target: RunRequest) -> Option<RunRequest> {
 }
 
 impl QueryTab {
-    /// The engine results of the most recent run: one per executed statement, in order.
+    /// The engine results of the most recent run: every one of each executed statement, in
+    /// order.
     pub fn last_run_ids(&self, engine: &Engine) -> Vec<QueryId> {
-        match &self.run {
+        let statements = match &self.run {
             None => Vec::new(),
             Some(TabRun::Single { q, .. }) => vec![*q],
             Some(TabRun::Script { id, .. }) => engine.script_queries(*id),
-        }
+        };
+        statements
+            .into_iter()
+            .flat_map(|q| engine.results_from(q))
+            .collect()
     }
 
     /// What a run of `target` executes, from the current buffer: the whole buffer, one of

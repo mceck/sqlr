@@ -302,6 +302,8 @@ pub struct FakeScript {
     pub notices: Vec<String>,
     /// When set, every `SELECT` returns these columns and rows instead of the "n" rows.
     pub result: Option<FakeResult>,
+    /// The results a rows statement returns after its first one.
+    pub more_results: Vec<FakeResult>,
     /// When set, `check_origin` fails with this error.
     pub origin_error: Option<DriverError>,
     /// The manifest declares `editable_results`.
@@ -1168,6 +1170,7 @@ impl RelationalConn for FakeConnection {
                 columns: Arc::from(result.columns.clone()),
                 rows: result.rows.clone(),
                 next_row: 0,
+                more: self.shared.script.more_results.clone().into_iter(),
             })));
         }
         let columns: Arc<[ColumnMeta]> = Arc::from(vec![ColumnMeta::new(
@@ -1641,6 +1644,7 @@ fn one_row() -> Box<dyn RowStream> {
         columns: vec![column].into(),
         rows: vec![vec![Value::Text("ann".into())]],
         next_row: 0,
+        more: Vec::new().into_iter(),
     })
 }
 
@@ -1649,6 +1653,8 @@ struct ScriptedStream {
     columns: Arc<[ColumnMeta]>,
     rows: Vec<Vec<Value>>,
     next_row: usize,
+    /// The results after this one.
+    more: std::vec::IntoIter<FakeResult>,
 }
 
 #[async_trait::async_trait]
@@ -1670,6 +1676,16 @@ impl RowStream for ScriptedStream {
         }
         self.next_row = end;
         Ok(Some(b.finish()))
+    }
+
+    async fn next_result(&mut self) -> Result<bool, DriverError> {
+        let Some(next) = self.more.next() else {
+            return Ok(false);
+        };
+        self.columns = next.columns.into();
+        self.rows = next.rows;
+        self.next_row = 0;
+        Ok(true)
     }
 
     async fn close(&mut self) -> Result<(), DriverError> {

@@ -1217,6 +1217,48 @@ fn script_runs_on_the_tab_database() {
     );
 }
 
+/// A procedure can return several results: each has its place, run alone or in a script.
+#[test]
+fn every_result_of_a_statement_is_shown() {
+    let result = |name: &str, rows: &[&str]| sqlr_testkit::FakeResult {
+        columns: vec![sqlr_core::ColumnMeta::new(
+            name,
+            "text",
+            sqlr_core::ColumnKind::Text,
+            sqlr_core::DisplayHint::Plain,
+        )],
+        rows: rows
+            .iter()
+            .map(|r| vec![sqlr_core::Value::Text((*r).into())])
+            .collect(),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_script(
+        &dir,
+        FakeScript {
+            result: Some(result("a", &["first"])),
+            more_results: vec![result("b", &["second"]), result("c", &["third"])],
+            tree: vec![node(&NodePath::root(), "other", NodeKind::Database, true)],
+            databases: vec!["other".into()],
+            ..Default::default()
+        },
+    );
+    h.get_by_label("Expand fake-conn").click();
+    wait_for_label(&mut h, "other");
+    context_menu(&mut h, "other", "New query");
+    replace_text(&mut h, "select p");
+    for modifiers in [Modifiers::COMMAND, Modifiers::COMMAND | Modifiers::SHIFT] {
+        press(&mut h, modifiers, Key::Enter);
+        wait_for_label(&mut h, "Result 3");
+        for (label, shown) in [("Result 3", "third"), ("Result 2", "second")] {
+            h.get_by_label(label).click();
+            wait_for_label(&mut h, shown);
+        }
+        h.get_by_label("Messages").click();
+        wait_for_label(&mut h, "Result 1");
+    }
+}
+
 #[test]
 fn startup_notice_shows_as_a_toast() {
     let dir = tempfile::tempdir().unwrap();

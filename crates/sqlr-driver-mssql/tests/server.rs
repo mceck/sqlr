@@ -503,9 +503,7 @@ async fn the_server_s_messages_and_error_places_reach_the_caller() {
         panic!("a result");
     };
     while rows.next_chunk(10).await.unwrap().is_some() {}
-    let said = rows.take_notices();
-    assert_eq!(said[..2], ["before", "after"], "{said:?}");
-    assert!(said[2].contains("returned 1 more"), "{said:?}");
+    assert_eq!(rows.take_notices(), ["before", "after"]);
 
     let error = |sql: &'static str| async move {
         match rel.execute(sql).await {
@@ -519,6 +517,45 @@ async fn the_server_s_messages_and_error_places_reach_the_caller() {
     assert!(e.message.ends_with("(Msg 208, line 1)"), "{e:?}");
     let e = error("SELEC 1").await;
     assert_eq!(e.position, Some(0), "{e:?}");
+}
+
+/// Every result of a batch can be read in turn; the ones left when it closes are counted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_statement_s_results_are_read_one_after_another() {
+    sqlr_testkit::skip_container_tests!();
+    let (_lock, conn) = server().await;
+    let rel = conn.relational().unwrap();
+    let sql = "SELECT 1 AS a UNION ALL SELECT 2; SELECT 'x' AS b, 3 AS c WHERE 1 = 0; \
+               SELECT 'y' AS d; SELECT 4 AS e";
+    let open = async || match rel.execute(sql).await.unwrap() {
+        Execution::Rows(rows) => rows,
+        Execution::Affected(_) => panic!("rows"),
+    };
+    let mut rows = open().await;
+    let mut seen = Vec::new();
+    loop {
+        let names: Vec<_> = rows.columns().iter().map(|c| c.name.clone()).collect();
+        let mut count = 0;
+        // One row at a time, so the end of a result falls between two pages too.
+        while let Some(chunk) = rows.next_chunk(1).await.unwrap() {
+            count += chunk.len();
+        }
+        seen.push((names.join(","), count));
+        if !rows.next_result().await.unwrap() {
+            break;
+        }
+    }
+    let expected = [("a", 2), ("b,c", 0), ("d", 1), ("e", 1)];
+    assert_eq!(seen, expected.map(|(n, c)| (n.to_string(), c)));
+    assert!(rows.take_notices().is_empty());
+    drop(rows);
+
+    let mut rows = open().await;
+    while rows.next_chunk(10).await.unwrap().is_some() {}
+    assert!(rows.next_result().await.unwrap());
+    rows.close().await.unwrap();
+    let said = rows.take_notices();
+    assert!(said[0].contains("2 more results"), "{said:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

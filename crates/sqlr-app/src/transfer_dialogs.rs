@@ -1616,18 +1616,18 @@ impl SqlrApp {
                 TableRef { database, ..table },
             )
         });
-        let Some((sql, rows, more)) = self.engine.result(q).map(|r| {
+        let Some((sql, rows, more, several)) = self.engine.result(q).map(|r| {
             let r = r.read();
             let more = r.status == sqlr_engine::QueryStatus::Ready { more: true };
-            (r.sql.clone(), r.rows.row_count(), more)
+            (r.sql.clone(), r.rows.row_count(), more, r.one_of_several())
         }) else {
             return;
         };
         // Only a statement that only reads may run again (the engine refuses others too).
-        let reads = self
-            .dialects
-            .get(&conn)
-            .is_some_and(|d| d.syntax().classify_script(&sql) == sqlr_core::StatementClass::Read);
+        let reads = !several
+            && self.dialects.get(&conn).is_some_and(|d| {
+                d.syntax().classify_script(&sql) == sqlr_core::StatementClass::Read
+            });
         let rerun = reads.then(|| Rerun {
             key: SessionKey::meta(&conn),
             database,

@@ -266,6 +266,14 @@ impl RowStream for WithOrigins {
         let chunk = self.stream.next_chunk(max_rows).await?;
         Ok(chunk.map(|c| c.with_columns(self.columns.clone())))
     }
+    async fn next_result(&mut self) -> Result<bool, DriverError> {
+        let more = self.stream.next_result().await?;
+        // The statement says nothing about where the columns of a later result come from.
+        if more {
+            self.columns = self.stream.columns();
+        }
+        Ok(more)
+    }
     async fn close(&mut self) -> Result<(), DriverError> {
         self.stream.close().await
     }

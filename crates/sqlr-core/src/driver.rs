@@ -224,6 +224,11 @@ pub trait RowStream: Send {
     fn columns(&self) -> Arc<[ColumnMeta]>;
     /// Next chunk of at most `max_rows` rows; `Ok(None)` once the result is exhausted.
     async fn next_chunk(&mut self, max_rows: usize) -> Result<Option<ResultChunk>, DriverError>;
+    /// Moves to the statement's next result (a procedure can return several) once this one
+    /// is exhausted; `columns` are then that result's. `false` when it was the last.
+    async fn next_result(&mut self) -> Result<bool, DriverError> {
+        Ok(false)
+    }
     /// Releases server resources (cursor, transaction). Idempotent.
     async fn close(&mut self) -> Result<(), DriverError>;
     /// What the server said since the last call, while the rows were read.

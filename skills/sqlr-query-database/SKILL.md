@@ -44,6 +44,7 @@ The answer is a tagged Result:
 - `kind`: `tabular`, `document` or `reply`, and only that member is present;
 - `status`: `ready`, `running`, `cancelled` or `failed`; a failed statement still returns a successful tool call with `error` filled in;
 - `truncated`: more rows exist; page them with `get_query_result` using `offset` and `limit`;
+- `next_query_id`: the statement returned another result (a procedure can); read it with `get_query_result`;
 - `query_id`: keep it to page, to `cancel_query`, and to `close_result` when you are done.
 
 Values: SQL `NULL` is JSON `null`; decimals, dates, UUIDs and similar are strings exactly as sqlr displays them; binary is base64.

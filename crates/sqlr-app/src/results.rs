@@ -649,6 +649,10 @@ impl SqlrApp {
         let Some(conn) = t.conn.clone() else {
             return;
         };
+        if engine.result(q).is_some_and(|r| r.read().one_of_several()) {
+            self.notify_as(ToastKind::Info, ONE_OF_SEVERAL);
+            return;
+        }
         // A re-run replaces the result, and its pending edits with it.
         let pending = t
             .grids
@@ -746,9 +750,16 @@ impl SqlrApp {
             return;
         };
         let database = t.database.clone();
-        let Some(sql) = self.engine.result(q).map(|r| r.read().sql.clone()) else {
+        let Some((sql, several)) = self.engine.result(q).map(|r| {
+            let r = r.read();
+            (r.sql.clone(), r.one_of_several())
+        }) else {
             return;
         };
+        if several {
+            self.notify_as(ToastKind::Info, ONE_OF_SEVERAL);
+            return;
+        }
         let id = self
             .engine
             .copy_query(&sqlr_engine::SessionKey::meta(&conn), database, sql);
@@ -931,6 +942,10 @@ fn has_order_by(sql: &str) -> bool {
         .any(|w| w[0].eq_ignore_ascii_case("order") && w[1].eq_ignore_ascii_case("by"))
 }
 
+/// Why a result of a statement with several cannot be sorted, filtered or copied by the
+/// server: running the statement again would return the first one.
+const ONE_OF_SEVERAL: &str = "This is one of several results of the statement: it has no filter, \
+     and all its rows must be loaded to sort or copy them";
 /// The first rows say in which order the server returned them.
 const ORDER_SAMPLE: usize = 10_000;
 

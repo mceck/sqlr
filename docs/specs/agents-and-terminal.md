@@ -186,6 +186,7 @@ The result envelope is a tagged union:
   "kind": "tabular | document | reply",
   "status": "ready | running | cancelled | failed",
   "query_id": "opaque string",
+  "next_query_id": "opaque string, only when the statement returned another result",
   "elapsed_ms": 0,
   "truncated": false,
   "error": {"code": "string", "message": "string"},

@@ -294,7 +294,9 @@ impl SqlrApp {
 
 /// The result a tab shows in its Result pane, if any.
 fn shown_result(tab: &crate::tabs::QueryTab, engine: &sqlr_engine::Engine) -> Option<QueryId> {
-    if matches!(tab.run, Some(TabRun::Single { .. })) && tab.pane != SinglePane::Result {
+    if matches!(tab.run, Some(TabRun::Single { .. }))
+        && !matches!(tab.pane, SinglePane::Result | SinglePane::Later(_))
+    {
         return None;
     }
     tab.shown_query(engine)
