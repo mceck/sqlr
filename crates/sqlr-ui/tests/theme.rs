@@ -454,3 +454,16 @@ fn disabling_a_row_limit_keeps_the_previous_limit_for_reenable() {
     h.run_steps(2);
     assert_eq!(h.state().as_i64(), 500);
 }
+
+/// An entry that can be chosen reads as text; a muted one looks disabled.
+#[test]
+fn menu_entries_have_the_color_of_text() {
+    for p in [Palette::dark(), Palette::light()] {
+        in_frame(&egui::Context::default(), |ctx| {
+            theme::apply(ctx, &p, 13.0);
+            let mut style = egui::Style::default();
+            theme::menu_style(ctx).apply(&mut style);
+            assert_eq!(style.visuals.widgets.inactive.fg_stroke.color, p.text);
+        });
+    }
+}

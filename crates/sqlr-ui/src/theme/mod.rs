@@ -45,7 +45,7 @@ pub fn menu_style(ctx: &egui::Context) -> egui::style::StyleModifier {
             .text_styles
             .insert(TextStyle::Body, FontId::proportional(13.0));
         let v = &mut style.visuals;
-        v.widgets.inactive.fg_stroke = Stroke::new(1.0, p.text_muted);
+        v.widgets.inactive.fg_stroke = Stroke::new(1.0, p.text);
         v.widgets.hovered.fg_stroke = Stroke::new(1.0, p.text);
         v.widgets.active.fg_stroke = Stroke::new(1.0, p.text);
         v.widgets.open.fg_stroke = Stroke::new(1.0, p.text);
