@@ -429,3 +429,4 @@ Ticked when fixed.
 - [x] macOS: no Window menu, so ⌘M, Zoom and full screen were missing from the menus; Explorer and Terminal did not show their keys.
 - [x] "Delete" in the menus of a connection and of a snippet did not tell that it asks first; the Driver Manager was titled "Drivers"; the setting for destructive statements did not name UPDATE without WHERE; About had the icon of a warning.
 - [x] The question before quitting read "Quit and stop: an export?".
+- [x] Oracle: a large page took seconds (20 MB: 13 s), because its answer was read again from the start at every packet.
