@@ -47,21 +47,21 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 
 ### Connections
 
-- [ ] C1 New connection by form, for every driver: defaults, required fields, port out of range, alignment, order of Tab
+- [x] C1 New connection by form, for every driver: defaults, required fields, port out of range, alignment, order of Tab
 - [x] C2 Connection URL: every scheme, password moved to its field, unknown parameter, wrong scheme, malformed
-- [ ] C3 Test connection: running, success with version, failure, cancelled, required fields empty
-- [ ] C4 Save; Save and connect; Save password off
-- [ ] C5 Changing driver in the form keeps what is common; drafts of several connections; Discard changes
+- [x] C3 Test connection: running, success with version, failure, cancelled, required fields empty
+- [x] C4 Save; Save and connect; Save password off
+- [x] C5 Changing driver in the form keeps what is common; drafts of several connections; Discard changes
 - [x] C6 Edit a connected connection; rename; color; profile; agent access
 - [ ] C7 Duplicate, delete (with tabs open), copy URL
-- [ ] C8 Folders: create, nest, rename, delete with content, drag connection and folder, move from the menu
+- [x] C8 Folders: create, nest, rename, delete with content, drag connection and folder, move from the menu
 - [ ] C9 Failed connection: refused port, unknown host, wrong database, wrong password then the right one, timeout, cancelled; Retry, Edit, Details, Copy error
 - [x] C10 Lost connection while idle, while running and with an open transaction; the server comes back
 - [x] C11 SSH: password, key, agent, jump host, unknown and changed host key, wrong login
 - [x] C12 TLS: each mode, missing file, untrusted certificate
 - [x] C13 Demo database: first time, again, reset
-- [ ] C14 Import from every client, with a wrong file, with nothing to import, with duplicates
-- [ ] C15 Export in every format, with and without credentials
+- [x] C14 Import from every client, with a wrong file, with nothing to import, with duplicates
+- [x] C15 Export in every format, with and without credentials
 - [x] C16 Profiles: edit, reset, add, delete one in use
 - [x] C17 Vault: password asked, saved once it works, vault that cannot be read
 
@@ -142,7 +142,7 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [ ] T8 Restore: each format, objects that exist, hints and retries, cancelled
 - [x] T9 Operations: running, finished, failed, cancel, details, empty
 - [ ] T10 Users and roles: list, new, edit, privileges, drop, no rights
-- [ ] T11 Sessions and locks: refresh, pause, filter, cancel query, terminate, a blocking tree
+- [x] T11 Sessions and locks: refresh, pause, filter, cancel query, terminate, a blocking tree
 - [x] T12 Server properties: search, edit, database sizes, table statistics
 
 ### Settings, help, agents
@@ -187,17 +187,17 @@ The same tour on each server. A cell is `✓` when tried and right, `✓*` when 
 
 #### Only in one driver
 
-- [ ] SQLite: attached databases, table rebuild, file missing or locked or not a database, create if missing, integrity check, properties
+- [x] SQLite: attached databases, table rebuild, file missing or locked or not a database, create if missing, integrity check, properties
 - [x] PostgreSQL: Show all databases; partitions; materialized view and its refresh; enum, domain, array, jsonb, range, uuid, bytea, interval, geometry; identity and generated columns; partial and expression index; functions, procedures with notices, triggers; `COPY`; roles, grants on each kind; `LISTEN`; extension objects; custom, directory and tar dumps
 - [x] MySQL: Show all databases and System folder; `AFTER` column order; engine and collation; unsigned, enum, set, bit, year, zero dates, json; functions, procedures, triggers, `DELIMITER`; users `user@host`; tree plan; definers
 - [x] MariaDB: roles without a host, sequences, its JSON, its plan
-- [ ] SQL Server: `GO` batches, `PRINT` messages, `IDENTITY`, schemas, `money`, `datetimeoffset`, `uniqueidentifier`, `xml`, stop that ends the session, showplan, several results of one statement
-- [ ] Oracle: `/` and PL/SQL blocks, `DBMS_OUTPUT`, no server cancel, upper-case names, `NUMBER`, `CLOB`, `TIMESTAMP WITH TIME ZONE`, empty string as NULL, service and SID, text plan
+- [x] SQL Server: `GO` batches, `PRINT` messages, `IDENTITY`, schemas, `money`, `datetimeoffset`, `uniqueidentifier`, `xml`, stop that ends the session, showplan, several results of one statement
+- [x] Oracle: `/` and PL/SQL blocks, `DBMS_OUTPUT`, no server cancel, upper-case names, `NUMBER`, `CLOB`, `TIMESTAMP WITH TIME ZONE`, empty string as NULL, service and SID, text plan
 - [x] ClickHouse: no transactions, read-only grid and its reason, arrays, tuples, maps, `Nullable`, `LowCardinality`, wide integers, engines, `SETTINGS`, written rows
 - [x] DuckDB: driver not installed, install, in-memory, file, read-only file, nested types, reading a CSV and a Parquet file, transactions
 - [ ] MongoDB: install, `find`, chains, `aggregate`, counts, writes, `runCommand`, unsupported syntax and its position, table, tree and JSON views, edit, insert and delete a document, wrong JSON, indexes, views, system collections, dump and restore, server with login
 - [x] Redis: databases, prefixes, each value type, edit, add and remove elements, TTL, rename, new key, delete several, more than 10,000 keys, console, read-only, server with login
-- [ ] Elasticsearch: indices, aliases, data streams, search with paging, aggregations, bulk, ES|QL and SQL, versions 7 and 8, login, three views, edit and delete, wrong request and its error
+- [x] Elasticsearch: indices, aliases, data streams, search with paging, aggregations, bulk, ES|QL and SQL, versions 7 and 8, login, three views, edit and delete, wrong request and its error
 - [x] Snowflake, SAP HANA, Db2, H2 and generic JDBC: form, required fields, URL and the failure of a connection; there is no server to test against
 
 ## Findings
@@ -337,18 +337,20 @@ Ticked when fixed.
 - [x] At a UI scale of 200% the window could be made too small for its dialogs' buttons.
 - [x] The question before a write said "modifies data" of a misspelled SELECT.
 - [ ] MariaDB: JSON is plain text in results, since the server does not mark it; before the first connection the editor uses MySQL's dialect. By design.
-- [ ] MySQL, MariaDB: only the first result set of a procedure is shown (Messages says how many more there were); no choice between stored and virtual for a generated column; global privileges are not listed (the page says so).
+- [x] MySQL, MariaDB: only the first result set of a procedure was shown.
+- [ ] MySQL, MariaDB: no choice between stored and virtual for a generated column; global privileges are not listed (the page says so).
 - [ ] PostgreSQL: no folder for types. Two profiles of one database count as two databases in a comparison.
 - [ ] Files: dates and decimals go to Parquet as text; an empty text comes back as NULL from CSV and XLSX.
 - [x] SQLite: renaming a column, changing its type and adding a column in one Apply failed on a table with a partial index, view or trigger that names the column.
 - [x] SQLite: a rebuild that also deletes a column did not name it in the question.
 - [x] MongoDB: collections could not be created or renamed from the menus; UUIDs showed as base64; the Tree view had no keyboard; a failed Fetch more replaced the documents already loaded; after the driver process died each tab failed once.
-- [ ] MongoDB: a save does not check whether the document changed meanwhile; UUIDs of the old subtype 3 stay base64; a tab open on a renamed collection keeps its text; with the server away a run takes about 30 seconds to say so.
+- [x] MongoDB: a save did not check whether the document changed meanwhile; UUIDs of the old subtype 3 were base64.
+- [ ] MongoDB: a tab open on a renamed collection keeps its text; with the server away a run takes about 30 seconds to say so.
 - [x] Elasticsearch: saving did not check whether the document changed meanwhile and dropped a changed `_id` without a word; numbers above signed 64 bits showed as text; the tree did not refresh after a script created an index.
 - [x] MongoDB, Redis: "Connected" while the server is gone, until something is run.
 - [x] Redis: a New key draft was lost when the name is taken; Escape dropped the focus of the console.
 - [x] The Delete key did nothing on selected rows; a restored active tab was not scrolled into view.
-- [ ] On a document tab Explain, Format SQL, Commit and Rollback look enabled.
+- [x] On a document tab Explain, Format SQL, Commit and Rollback look enabled.
 - [x] No New sequence on MariaDB, no folder for MySQL events, no functions in completion; a dump replaces a file without asking.
 - [x] Any edit of a connection, even its color, asked for the password again; one typed in the form with "Save password" off was dropped.
 - [x] Drop of a database: PostgreSQL offered a Cascade it does not have; its sessions could only be ended one by one, each with a question; the old error stayed after they were gone; the editor of the dropped database stayed open.
@@ -373,7 +375,7 @@ Ticked when fixed.
 - [x] DuckDB: results could not be edited, JSON and Parquet were missing, errors had no place, savepoints were offered.
 - [x] A URL whose driver was missing was lost; Db2 and H2 had no field for the jar; Snowflake said "HTTPS request failed" for everything; a connection kept the old driver after a new install.
 - [x] ClickHouse: numbers inside JSON, arrays and maps were strings. Oracle: the table editor and the DDL took up to 13 seconds.
-- [ ] SQL Server: hierarchyid, geography and geometry show as hex; large `money` is rounded; triggers have no form.
+- [ ] SQL Server: hierarchyid, geography and geometry show as hex; `money` above 900 billion shows only the digits its client delivers; triggers have no form.
 - [ ] Oracle: no packages, synonyms or row counts in the tree; named time zones show in UTC; collections, objects and cursors are placeholders.
 - [ ] DuckDB: a syntax error marks a manual transaction as failed; no object editors, DDL or Compare (the sidecar protocol does not carry them).
 - [x] Dialogs: a white strip between the header or the footer and its line.
@@ -431,3 +433,14 @@ Ticked when fixed.
 - [x] The question before quitting read "Quit and stop: an export?".
 - [x] Oracle: a large page took seconds (20 MB: 13 s), because its answer was read again from the start at every packet.
 - [x] A URL pasted after one with `sslmode=require` kept that mode without showing it; PostgreSQL did not say where the SSL mode is changed when the server has no TLS.
+- [x] Transfer: every time with a zone failed from PostgreSQL to SQL Server and from Oracle to MySQL and DuckDB; a ClickHouse table with bytes that are not text could not be read; new Oracle tables counted bytes instead of characters; a column mapped twice, or an option the target does not have, was told only after the run; the connections left out of the lists were not named.
+- [x] **SQL Server: "Skip bad rows" lost the whole load at the first value that does not convert.**
+- [x] "Copy as INSERT" did not name the schema and wrote NULL where a new row shows DEFAULT; the CSV formula guard could not be switched off.
+- [x] A statement inserted from the history split the one at the caret.
+- [x] Generate data: a comma could not be typed in "One of", arrays started with a value no server takes, a column taken out and put back lost its generator.
+- [x] Small windows: the outcome of a dump, a restore and of generated data was out of sight; the actions and privileges of Users and roles could not be reached; the locks covered the sessions.
+- [x] PostgreSQL: a login without rights did not see that other sessions exist, and "No session waits" was said when the locks could not be read.
+- [x] Oracle: a block that only prints said "1 row affected". Oracle, SQL Server: comparing with a schema that does not exist showed it as empty, with everything to create.
+- [x] MongoDB, Elasticsearch: ⌘T beside such a connection opened a SQL tab with no connection to choose. Elasticsearch: with the server gone the tab showed the HTTP client's text.
+- [ ] Transfer: a saved transfer (preset) does not exist; DuckDB and SAP HANA cannot update rows by key (the sidecar protocol does not carry it).
+- [ ] Not seen: MongoDB dump and restore, since its tools are not on this machine.
