@@ -52,14 +52,14 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [ ] C3 Test connection: running, success with version, failure, cancelled, required fields empty
 - [ ] C4 Save; Save and connect; Save password off
 - [ ] C5 Changing driver in the form keeps what is common; drafts of several connections; Discard changes
-- [ ] C6 Edit a connected connection; rename; color; profile; agent access
+- [x] C6 Edit a connected connection; rename; color; profile; agent access
 - [ ] C7 Duplicate, delete (with tabs open), copy URL
 - [ ] C8 Folders: create, nest, rename, delete with content, drag connection and folder, move from the menu
 - [ ] C9 Failed connection: refused port, unknown host, wrong database, wrong password then the right one, timeout, cancelled; Retry, Edit, Details, Copy error
 - [x] C10 Lost connection while idle, while running and with an open transaction; the server comes back
 - [x] C11 SSH: password, key, agent, jump host, unknown and changed host key, wrong login
 - [x] C12 TLS: each mode, missing file, untrusted certificate
-- [ ] C13 Demo database: first time, again, reset
+- [x] C13 Demo database: first time, again, reset
 - [ ] C14 Import from every client, with a wrong file, with nothing to import, with duplicates
 - [ ] C15 Export in every format, with and without credentials
 - [x] C16 Profiles: edit, reset, add, delete one in use

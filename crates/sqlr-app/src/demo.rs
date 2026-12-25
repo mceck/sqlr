@@ -496,7 +496,7 @@ impl SqlrApp {
                     setup.stage = Stage::Probing;
                     Some(setup)
                 }
-                Some(SessionStatus::Failed(e)) => self.demo_failed(&setup, &e.message),
+                Some(SessionStatus::Failed(e)) => self.demo_unreadable(&setup, &e.message),
                 _ => Some(setup),
             },
             Stage::Probing => {
@@ -507,7 +507,7 @@ impl SqlrApp {
                 };
                 let (tables, views) = match (tables, views) {
                     (Ok(t), Ok(v)) => (t, v),
-                    (Err(e), _) | (_, Err(e)) => return self.demo_failed(&setup, &e.message),
+                    (Err(e), _) | (_, Err(e)) => return self.demo_unreadable(&setup, &e.message),
                 };
                 match probe(&tables, &views) {
                     Probe::Ready => Some(self.demo_ready(setup)),
@@ -524,16 +524,7 @@ impl SqlrApp {
                         setup.stage = Stage::Generating(job);
                         Some(setup)
                     }
-                    Probe::Foreign if !setup.alternate => {
-                        // Someone else's demo.sqlite: never touched; ours goes next to it.
-                        self.engine.disconnect(&setup.temp);
-                        let path = self.data_dir.join(ALTERNATE);
-                        Some(self.start_probe(path, true))
-                    }
-                    Probe::Foreign => self.demo_failed(
-                        &setup,
-                        &format!("{FILE} and {ALTERNATE} hold other data; neither was changed"),
-                    ),
+                    Probe::Foreign => self.demo_beside(&setup),
                 }
             }
             Stage::Generating(job) => {
@@ -558,7 +549,13 @@ impl SqlrApp {
                 let saved = self
                     .connection(DEMO_ID)
                     .is_some_and(|c| c.values.get("path").map(String::as_str) == Some(&*path));
-                if !saved {
+                // A Demo that moved to another file reconnects first: a query sent before
+                // would find it disconnected.
+                let reconnects = self
+                    .reconnect_on_listing
+                    .iter()
+                    .any(|(id, _)| id == DEMO_ID);
+                if !saved || reconnects {
                     return Some(setup);
                 }
                 self.reveal_connection(DEMO_ID);
@@ -569,7 +566,11 @@ impl SqlrApp {
                         && t.editor.text() == DEMO_QUERY
                 });
                 match open {
-                    Some(path) => self.focus_path(path),
+                    Some(path) => {
+                        self.focus_path(path);
+                        // A tab of the last session has no rows yet.
+                        self.run_active();
+                    }
                     None => self.open_and_run(DEMO_NAME.to_string(), DEMO_ID, None, DEMO_QUERY),
                 }
                 None
@@ -609,6 +610,25 @@ impl SqlrApp {
         }
         setup.stage = Stage::Saving;
         setup
+    }
+
+    /// Someone else's `demo.sqlite` is never touched: ours goes next to it.
+    fn demo_beside(&mut self, setup: &DemoSetup) -> Option<DemoSetup> {
+        if setup.alternate {
+            let message = format!("{FILE} and {ALTERNATE} hold other data; neither was changed");
+            return self.demo_failed(setup, &message);
+        }
+        self.engine.disconnect(&setup.temp);
+        Some(self.start_probe(self.data_dir.join(ALTERNATE), true))
+    }
+
+    /// The file could not be opened or read.
+    fn demo_unreadable(&mut self, setup: &DemoSetup, message: &str) -> Option<DemoSetup> {
+        // SQLite's words for a file that is something else.
+        if message.contains("not a database") {
+            return self.demo_beside(setup);
+        }
+        self.demo_failed(setup, message)
     }
 
     fn demo_failed(&mut self, setup: &DemoSetup, message: &str) -> Option<DemoSetup> {

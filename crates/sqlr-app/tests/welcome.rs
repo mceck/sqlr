@@ -224,6 +224,19 @@ fn demo_database_opens_and_queries() {
         .count();
     assert_eq!(demos, 1);
     assert_eq!(count(&file, "orders"), 2000);
+
+    // A file that is no database is not ours: it stays, and the open Demo connection moves
+    // to the other file before its query runs.
+    close_all_tabs(&mut h);
+    std::fs::remove_file(&file).unwrap();
+    std::fs::write(&file, "not a database, whatever its name says it is").unwrap();
+    h.get_by_label("Open demo database").click();
+    step_until(&mut h, "the demo in the other file", |h| {
+        h.state().tab_titles().len() == 1 && h.query_by_label_contains("100 rows").is_some()
+    });
+    let other = dir.path().join("data").join("demo-sqlr.sqlite");
+    assert_eq!(count(&other, "orders"), 2000);
+    assert!(std::fs::read(&file).unwrap().starts_with(b"not a database"));
 }
 
 #[test]
