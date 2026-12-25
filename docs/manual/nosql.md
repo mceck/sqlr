@@ -42,7 +42,15 @@ Use **Insert document** for a new document, and the document's delete action to 
 
 The editor accepts console requests consisting of an HTTP method, a path and an optional JSON body, in the style of the Elasticsearch console. Choose the target index in the path and use its query DSL for searches.
 
-Search results use the same **Table**, **Tree** and **JSON** views as MongoDB. **ES|QL** and Elasticsearch **SQL** queries return tabular results in the normal grid. Supported Elasticsearch versions are 7.17 and 8.x.
+Search results use the same **Table**, **Tree** and **JSON** views as MongoDB. Start a query with `ESQL` or `SQL` to use those languages; the result opens in the normal grid:
+
+```text
+ESQL FROM orders | STATS total = SUM(amount) BY country | SORT total DESC
+
+SQL SELECT country, COUNT(*) FROM orders GROUP BY country
+```
+
+`POST /_query` and `POST /_sql`, as Kibana writes them, answer in the grid too. ES|QL needs Elasticsearch 8.11 or later. Supported Elasticsearch versions are 7.17 and 8.x.
 
 Document changes use their index and ID. Refresh a document before editing when another user may have changed it. Index creation and deletion are available in the explorer, with settings and mappings in JSON.
 

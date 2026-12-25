@@ -134,6 +134,28 @@ fn search_index(path: &str) -> Option<String> {
     }
 }
 
+/// A request written out as Kibana does (`POST /_query`, `POST /_sql`) whose answer is a
+/// table, like that of `ESQL …` and `SQL …`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tabular {
+    Esql,
+    Sql,
+}
+
+impl Tabular {
+    fn of(path: &str, body: Option<&Json>) -> Option<Self> {
+        // Asked for by column, the values are not rows.
+        if body.is_some_and(|b| b["columnar"] == true) {
+            return None;
+        }
+        match segments(path).as_slice() {
+            ["_query"] => Some(Self::Esql),
+            ["_sql"] => Some(Self::Sql),
+            _ => None,
+        }
+    }
+}
+
 /// Elasticsearch's default `index.max_result_window`: larger sizes page with a point in time.
 const MAX_RESULT_WINDOW: u64 = 10_000;
 
@@ -440,6 +462,7 @@ impl crate::EsConnection {
             }
             EsRequest::Http { method, path, body } => {
                 let (p, params) = split_path(&path);
+                let table = Tabular::of(p, body.as_ref());
                 if matches!(method.as_str(), "GET" | "POST")
                     && !params.iter().any(|(k, _)| k == "scroll")
                     && let Some(index) = search_index(p)
@@ -468,6 +491,15 @@ impl crate::EsConnection {
                 let json = resp.into_result()?;
                 if json.is_null() && !text.trim().is_empty() && text.trim() != "null" {
                     return Ok(DocExecution::Value(DocValue::String(text)));
+                }
+                if json["columns"].is_array()
+                    && let Some(table) = table
+                {
+                    let client = client.clone();
+                    return Ok(DocExecution::Rows(Box::new(match table {
+                        Tabular::Esql => EsRows::esql(client, &json),
+                        Tabular::Sql => EsRows::sql(client, &json),
+                    })));
                 }
                 match written_of(&json)? {
                     Some(w) => Ok(w),
@@ -571,6 +603,26 @@ mod tests {
 
     fn class(text: &str) -> StatementClass {
         classify(&parse_one(text).unwrap())
+    }
+
+    #[test]
+    fn a_tabular_request_written_out_is_a_table_too() {
+        let of = |path, body: Json| Tabular::of(path, Some(&body));
+        let query = json!({ "query": "FROM logs" });
+        assert_eq!(of("/_query", query.clone()), Some(Tabular::Esql));
+        assert_eq!(of("_sql", query.clone()), Some(Tabular::Sql));
+        assert_eq!(
+            of("/_sql", json!({ "query": "SELECT 1", "columnar": true })),
+            None
+        );
+        for path in [
+            "/_sql/translate",
+            "/_sql/close",
+            "/logs/_search",
+            "/_query/async",
+        ] {
+            assert_eq!(of(path, query.clone()), None, "{path}");
+        }
     }
 
     #[test]

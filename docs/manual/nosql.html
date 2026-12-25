@@ -67,7 +67,11 @@ img{max-width:100%}
 <p>Use <strong>Insert document</strong> for a new document, and the document&#x27;s delete action to remove existing ones. MongoDB index actions are available from the collection&#x27;s explorer menu. Index creation offers key directions, a name, uniqueness, expiry in seconds and a partial filter when applicable.</p>
 <h2 id="query-elasticsearch">Query Elasticsearch</h2>
 <p>The editor accepts console requests consisting of an HTTP method, a path and an optional JSON body, in the style of the Elasticsearch console. Choose the target index in the path and use its query DSL for searches.</p>
-<p>Search results use the same <strong>Table</strong>, <strong>Tree</strong> and <strong>JSON</strong> views as MongoDB. <strong>ES|QL</strong> and Elasticsearch <strong>SQL</strong> queries return tabular results in the normal grid. Supported Elasticsearch versions are 7.17 and 8.x.</p>
+<p>Search results use the same <strong>Table</strong>, <strong>Tree</strong> and <strong>JSON</strong> views as MongoDB. Start a query with <code>ESQL</code> or <code>SQL</code> to use those languages; the result opens in the normal grid:</p>
+<pre><code>ESQL FROM orders | STATS total = SUM(amount) BY country | SORT total DESC
+
+SQL SELECT country, COUNT(*) FROM orders GROUP BY country</code></pre>
+<p><code>POST /_query</code> and <code>POST /_sql</code>, as Kibana writes them, answer in the grid too. ES|QL needs Elasticsearch 8.11 or later. Supported Elasticsearch versions are 7.17 and 8.x.</p>
 <p>Document changes use their index and ID. Refresh a document before editing when another user may have changed it. Index creation and deletion are available in the explorer, with settings and mappings in JSON.</p>
 <p>Large search results page using a point in time and <code>search_after</code>. If the result expires or paging fails, rerun the query to start a new result.</p>
 <h2 id="browse-redis-keys">Browse Redis keys</h2>
