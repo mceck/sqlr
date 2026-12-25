@@ -2072,3 +2072,22 @@ fn an_editor_closed_without_typing_changes_nothing() {
         Some(Value::Text(String::new()))
     );
 }
+
+#[test]
+fn escape_closes_the_column_list_and_leaves_the_keyboard_in_the_filter() {
+    let mut h = harness_with(sequential(5), true, None);
+    h.get_by_role(egui::accesskit::Role::TextInput).click();
+    h.run_steps(2);
+    h.event(Event::Text("na".into()));
+    h.run_steps(2);
+    h.get_by_label("name");
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    h.event(Event::Text("n".into()));
+    h.run_steps(2);
+    assert_eq!(h.state().state.where_filter, "nan");
+    // With no list to close it leaves the field, as any other.
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    h.event(Event::Text("n".into()));
+    h.run_steps(2);
+    assert_eq!(h.state().state.where_filter, "nan");
+}

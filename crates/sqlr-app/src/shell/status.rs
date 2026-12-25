@@ -172,6 +172,16 @@ pub enum StatusAction {
 pub struct StatusBarState {
     /// The value being edited in the "Custom…" popup, while it is open.
     custom: Option<usize>,
+    /// Its field has had the keyboard.
+    custom_focused: bool,
+}
+
+impl StatusBarState {
+    /// Opens the "Custom…" popup on `size`.
+    fn ask_custom(&mut self, size: usize) {
+        self.custom = Some(size);
+        self.custom_focused = false;
+    }
 }
 
 /// The widest a text segment of the left group grows before its ellipsis.
@@ -321,7 +331,7 @@ fn left_group(
                 }
                 let custom = !PRESETS.contains(&page_size);
                 if ui.selectable_label(custom, "Custom…").clicked() {
-                    state.custom = Some(page_size);
+                    state.ask_custom(page_size);
                 }
             })
             .response
@@ -534,8 +544,16 @@ pub fn status_bar(
             .show(ui.ctx(), |d| {
                 d.body(|ui| {
                     ui.horizontal(|ui| {
-                        ui.label("Rows per fetch");
-                        ui.add(DragValue::new(value).range(PAGE_SIZES));
+                        let label = ui.label("Rows per fetch");
+                        let field = ui
+                            .add(DragValue::new(value).range(PAGE_SIZES))
+                            .labelled_by(label.id);
+                        if !std::mem::replace(&mut state.custom_focused, true) {
+                            field.request_focus();
+                            // The first digit typed replaces the size in use.
+                            let digits = value.to_string().len();
+                            sqlr_ui::select_all(ui.ctx(), field.id, digits);
+                        }
                     });
                 });
                 d.footer(|f| {
@@ -772,6 +790,33 @@ mod tests {
             h.run_steps(6);
             h.get_by_label("Cancel job");
         }
+    }
+
+    #[test]
+    fn a_custom_page_size_is_typed_at_once() {
+        use egui_kittest::kittest::Queryable;
+        let mut state = StatusBarState::default();
+        state.ask_custom(200);
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1000.0, 600.0))
+            .build_ui_state(
+                |ui, action: &mut Option<StatusAction>| {
+                    let view = StatusView::default();
+                    *action = status_bar(ui, &mut state, &view).or(action.take());
+                },
+                None,
+            );
+        h.run_steps(3);
+        h.event(egui::Event::Text("37".into()));
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        assert!(h.query_by_label("Custom fetch size").is_none(), "closed");
+        assert!(
+            matches!(h.state(), Some(StatusAction::SetPageSize(37))),
+            "{:?}",
+            h.state()
+        );
     }
 
     #[test]

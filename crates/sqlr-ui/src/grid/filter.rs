@@ -110,6 +110,11 @@ pub(crate) fn bar(ui: &mut egui::Ui, state: &mut GridState, input: &GridInput<'_
     // The focus this frame decides whether the completion shortcut belongs to the field.
     let focused = ui.ctx().memory(|memory| memory.has_focus(id));
     if !focused {
+        // Escape takes the focus before this field is asked: when it closes the list, the
+        // condition is still being written.
+        if completion.open && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            *refocus = true;
+        }
         completion.close();
     }
 
@@ -127,18 +132,15 @@ pub(crate) fn bar(ui: &mut egui::Ui, state: &mut GridState, input: &GridInput<'_
     if completion.open {
         // Consumed before the single-line field sees them: it would otherwise move the caret
         // or surrender focus on ↵.
-        let (up, down, enter, tab, escape) = ui.input_mut(|i| {
+        let (up, down, enter, tab) = ui.input_mut(|i| {
             (
                 i.consume_key(Modifiers::NONE, Key::ArrowUp),
                 i.consume_key(Modifiers::NONE, Key::ArrowDown),
                 i.consume_key(Modifiers::NONE, Key::Enter),
                 i.consume_key(Modifiers::NONE, Key::Tab),
-                i.consume_key(Modifiers::NONE, Key::Escape),
             )
         });
-        if escape {
-            completion.close();
-        } else if let Some(q) = &before {
+        if let Some(q) = &before {
             if up {
                 completion.move_selection(-1, q.items.len());
             }

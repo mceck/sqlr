@@ -163,6 +163,7 @@ pub(crate) fn refresh_editability(
             }
         }
     }
+    grid.read_only.clone_from(&edit.read_only);
 }
 
 /// Whether `table` is a table, which can be given a key, and not a view. The catalog knows:

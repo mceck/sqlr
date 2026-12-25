@@ -111,6 +111,8 @@ pub struct GridState {
     /// (`Some(false)`): a cell opened reports [`GridAction::EditCell`], and the menu offers
     /// what documents take.
     pub documents: Option<bool>,
+    /// Why the result cannot be edited, for the menu.
+    pub read_only: Option<String>,
     /// Pending edits; `Some` when the result can be edited.
     pub edits: Option<EditBuffer>,
     /// Rows inside the viewport during the last frame (without overscan).
@@ -2234,7 +2236,11 @@ fn context_menu(ui: &mut egui::Ui, state: &GridState, allow_copy_all: bool) -> O
     } else if state.documents.is_some() {
         theme::hint(ui, "Read-only documents");
     } else {
-        theme::hint(ui, "Read-only result — open a table to edit");
+        let reason = state.read_only.as_deref();
+        theme::hint(
+            ui,
+            &reason.map_or("Read-only result".into(), |why| format!("Read-only: {why}")),
+        );
     }
     ui.separator();
     if menu_item(ui, true, icons::PANEL, "Open in value panel") {

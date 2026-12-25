@@ -460,6 +460,15 @@ fn read_only_context_menu_offers_copy_without_disabled_edit_actions() {
     assert!(h.query_by_label("Delete row").is_none());
 }
 
+#[test]
+fn the_menu_says_why_a_result_cannot_be_edited() {
+    let mut h = harness(2, false);
+    h.state_mut().state.read_only = Some("session is read-only".into());
+    h.get_by_label("0").click_secondary();
+    h.run_steps(2);
+    h.get_by_label("Read-only: session is read-only");
+}
+
 /// Drivers hand decimals over as text: the sum has them too, to the last digit.
 #[test]
 fn the_sum_of_a_selection_has_its_decimals() {

@@ -53,7 +53,7 @@ pub fn focus_and_select(response: &Response, text: &str) {
 }
 
 /// Selects the whole text of the field `id`, so typing replaces it.
-pub(crate) fn select_all(ctx: &Context, id: Id, chars: usize) {
+pub fn select_all(ctx: &Context, id: Id, chars: usize) {
     let mut state = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
     state
         .cursor
