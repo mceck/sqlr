@@ -149,6 +149,8 @@ impl SessionsTab {
             egui::Panel::bottom(Id::new(("locks", key)))
                 .resizable(true)
                 .default_size(220.0)
+                // In a low window the sessions, with their toolbar on three lines, come first.
+                .max_size((ui.available_height() - 200.0).max(80.0))
                 .min_size(80.0)
                 .show(ui, |ui| {
                     ui.add_space(Spacing::S);

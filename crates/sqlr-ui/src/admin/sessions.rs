@@ -192,7 +192,10 @@ pub fn sessions_table(
         group_break(ui, 130.0);
         let id = selected.clone();
         let has = id.is_some() && state.actions_blocked.is_none();
-        let blocked = state.actions_blocked.clone().unwrap_or_default();
+        let blocked = state
+            .actions_blocked
+            .clone()
+            .unwrap_or_else(|| "Select a session first".into());
         let cancel = icons::button(ui, has, icons::STOP, Some(p.warning), "Cancel query")
             .on_hover_text("Cancel the selected session's running query")
             .on_disabled_hover_text(&blocked);
@@ -249,7 +252,8 @@ pub fn sessions_table(
                     ui.cursor().min,
                     egui::vec2(ui.available_width(), ROW),
                 );
-                let hit = ui.interact(place, ui.id().with(("session", &s.id)), Sense::click());
+                // The id is what the keyboard stops at.
+                let hit = ui.interact(place, ui.id().with(("session", &s.id)), Sense::CLICK);
                 if hit.clicked() {
                     state.selected = Some(s.id.clone());
                 }

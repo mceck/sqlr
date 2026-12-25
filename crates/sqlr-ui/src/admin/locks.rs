@@ -66,8 +66,21 @@ const W_OBJECT: f32 = 240.0;
 const W_STATUS: f32 = 80.0;
 const W_BLOCKED: f32 = 160.0;
 
-/// Draws the blocking tree and the lock list; returns a session clicked in the tree.
+/// The least height of the lock list, below a tree that fills the pane.
+const MIN_LIST_HEIGHT: f32 = 5.0 * ROW;
+
+/// Draws the blocking tree and the lock list; returns a session clicked in the tree. They
+/// scroll together when the pane is too low for both.
 pub fn locks_view(ui: &mut egui::Ui, locks: &[LockInfo]) -> Option<String> {
+    let height = ui.available_height();
+    let page = egui::ScrollArea::vertical()
+        .id_salt("locks_page")
+        .auto_shrink([false, false]);
+    page.show(ui, |ui| tree_and_list(ui, locks, height)).inner
+}
+
+/// `height` is that of the pane.
+fn tree_and_list(ui: &mut egui::Ui, locks: &[LockInfo], height: f32) -> Option<String> {
     let mut clicked = None;
     let p = theme::palette(ui.ctx());
     let tree = blocking_tree(locks);
@@ -112,8 +125,10 @@ pub fn locks_view(ui: &mut egui::Ui, locks: &[LockInfo]) -> Option<String> {
         heading(ui, W_BLOCKED, "Waits for");
     });
     ui.spacing_mut().item_spacing.y = 0.0;
+    let left = height - (ui.cursor().top() - ui.min_rect().top());
     let list = egui::ScrollArea::both()
         .id_salt("locks_list")
+        .max_height(left.max(MIN_LIST_HEIGHT))
         .auto_shrink([false, false])
         .show_rows(ui, ROW, locks.len(), |ui, range| {
             for l in &locks[range] {

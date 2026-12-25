@@ -613,6 +613,47 @@ fn open_sessions(h: &mut Harness<'static, SqlrApp>) {
     wait_for_label(h, "this connection");
 }
 
+/// The locks give way to the sessions in a low window, and their pane scrolls as a whole.
+#[test]
+fn the_sessions_tab_fits_a_small_window() {
+    let (mut h, _driver, _dir) = harness(full_admin());
+    open_sessions(&mut h);
+    h.set_size(egui::vec2(640.0, 400.0));
+    h.run_steps(10);
+    let locks = h.get_by_label("Blocking").rect();
+    for label in ["Refresh", "Terminate", "1"] {
+        let rect = h.get_by_label(label).rect();
+        assert!(rect.bottom() <= locks.top(), "{label}: {rect:?} {locks:?}");
+    }
+    for _ in 0..10 {
+        h.event(egui::Event::PointerMoved(locks.center()));
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -200.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(20);
+    }
+    let lock = h.get_by_label("ShareLock").rect();
+    let status = h.get_by_label("MCP 0").rect();
+    assert!(lock.bottom() < status.top(), "{lock:?} {status:?}");
+}
+
+/// Tab stops once at a session, and a button that is off says what it needs.
+#[test]
+fn a_session_is_one_stop_and_the_actions_say_what_they_need() {
+    let (mut h, _driver, _dir) = harness(full_admin());
+    open_sessions(&mut h);
+    h.get_by_label("Terminate").hover();
+    wait_for_label(&mut h, "Select a session first");
+    h.get_by_label("1").focus();
+    h.run_steps(3);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(3);
+    assert!(h.get_by_label("7").is_focused());
+}
+
 #[test]
 fn terminate_confirms_twice_for_own_session() {
     let (mut h, driver, _dir) = harness(full_admin());
