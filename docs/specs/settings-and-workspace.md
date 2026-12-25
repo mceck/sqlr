@@ -88,7 +88,7 @@ On the right: the command palette shortcut hint, the MCP status and session coun
 
 The terminal toggle shows or hides the panel while its shells keep running. The terminal header holds selectable, closable tabs in place of the shell status and path summary. Each tab has a context menu to close it or the tabs to its left or right, using the clicked tab as the reference. Tab labels use the launched executable's name without numbering, and keep that name while the session runs. A + creates a new tab with the configured launcher; selecting a coding agent in Settings adds a second + with a terminal icon for a plain login shell. The actions appear in the order +, + shell when available, Restart, downward chevron. The chevron hides the panel while every shell keeps running. Closing the final tab hides the panel; reopening it starts a fresh tab.
 
-Segments are dropped by priority as the window narrows, keeping the Connection state, the running state and the caret position last.
+Segments are dropped by priority as the window narrows: the name and Driver of the Connection, which the toolbar shows too, go first, keeping the Connection state, the running state and the caret position last.
 
 ### Welcome screen
 

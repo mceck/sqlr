@@ -181,6 +181,12 @@ const SEGMENT_MAX: f32 = 260.0;
 const FETCH_WIDTH: f32 = 140.0;
 const AGAIN_WIDTH: f32 = 105.0;
 
+/// The least of the connection's name worth showing.
+const NAME_MIN: f32 = 70.0;
+
+/// Room for a job's line and its Cancel.
+const JOB_WIDTH: f32 = 260.0;
+
 /// Room for "Operations (12)" and its spinner.
 const OPERATIONS_WIDTH: f32 = 130.0;
 
@@ -225,14 +231,12 @@ fn left_group(
         (Some(_), true) => FETCH_WIDTH + if again { AGAIN_WIDTH } else { 0.0 },
         _ => 0.0,
     };
-    // The connection's name, which the toolbar has too, gives way to everything else.
-    let name_reserve = reserve
-        + paging
-        + if view.transaction.is_some() {
-            290.0
-        } else {
-            0.0
-        };
+    // The connection's name, which the toolbar has too, gives way to everything else: what
+    // comes after it took so much room in the last frame.
+    let rest_id = ui.id().with("status_after_name");
+    let name_reserve = ui
+        .data(|d| d.get_temp::<f32>(rest_id))
+        .unwrap_or(reserve + paging);
     let segment = |ui: &mut egui::Ui, text: &str, color| segment_leaving(ui, text, color, 0.0);
     let squeezed = |ui: &mut egui::Ui, text: &str, color| segment_leaving(ui, text, color, reserve);
     if let Some(conn) = &view.conn {
@@ -241,13 +245,17 @@ fn left_group(
         ui.painter().circle_filled(rect.center(), 4.0, color);
         dot.on_hover_text(format!("{}: {word}", conn.name));
         segment(ui, word, Some(palette.text));
-        segment_leaving(
-            ui,
-            &format!("· {} · {}", conn.name, conn.driver),
-            None,
-            name_reserve,
-        );
+        // A few letters of it would say nothing.
+        if fits(ui, name_reserve + NAME_MIN) {
+            segment_leaving(
+                ui,
+                &format!("· {} · {}", conn.name, conn.driver),
+                None,
+                name_reserve,
+            );
+        }
     }
+    let after_name = ui.cursor().left();
     if let Some(tx) = &view.transaction
         && fits(ui, 60.0 + reserve)
     {
@@ -322,6 +330,8 @@ fn left_group(
             *action = Some(StatusAction::RunAgain);
         }
     }
+    let job_width = if view.job.is_some() { JOB_WIDTH } else { 0.0 };
+    ui.data_mut(|d| d.insert_temp(rest_id, wanted + job_width - after_name));
     if let Some(job) = view.job
         && fits(ui, 140.0)
     {
@@ -611,9 +621,54 @@ mod tests {
                     assert!(node.rect().right() <= terminal, "{label} at {width}");
                 }
             }
-            if width >= 1250 {
+            if width >= 1100 {
                 h.get_by_label("Load all rows");
             }
+        }
+    }
+
+    /// A transaction, a long time, a selection and a result with more rows, all at once in a
+    /// window of the usual size: the connection's name is what gives way.
+    #[test]
+    fn the_connection_name_gives_way_to_the_paging_buttons() {
+        use egui_kittest::kittest::Queryable;
+        let info = ResultInfo {
+            elapsed: Duration::from_millis(701),
+            ..info(QueryStatus::Ready { more: true }, 200, None)
+        };
+        let mut state = StatusBarState::default();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size((1280.0, 40.0))
+            .build_ui(|ui| {
+                let view = StatusView {
+                    conn: Some(ConnInfo {
+                        name: "uxtour rinominata".into(),
+                        driver: "PostgreSQL".into(),
+                        status: None,
+                    }),
+                    transaction: Some(TxLine {
+                        text: "Transaction: 2 statements · since 09:37".into(),
+                        failed: false,
+                    }),
+                    caret: Some((1, 1)),
+                    page_size: Some(200),
+                    info: Some(&info),
+                    selection: Some("9 cells · Sum 22.5"),
+                    mcp: Some(McpView {
+                        enabled: true,
+                        running: true,
+                        failed: false,
+                        sessions: 0,
+                        detail: String::new(),
+                    }),
+                    ..StatusView::default()
+                };
+                status_bar(ui, &mut state, &view);
+            });
+        for _ in 0..4 {
+            h.run_steps(2);
+            h.get_by_label("Load all rows");
+            h.get_by_label("9 cells · Sum 22.5");
         }
     }
 
