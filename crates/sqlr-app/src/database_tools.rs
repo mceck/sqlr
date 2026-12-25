@@ -89,6 +89,8 @@ struct ToolDialog {
     total: Option<u64>,
     log: Vec<String>,
     outcome: Option<Result<String, JobFailure>>,
+    /// The outcome has just come: bring it into view.
+    news: bool,
     background: Background,
 }
 
@@ -106,6 +108,7 @@ impl ToolDialog {
             total: None,
             log: Vec::new(),
             outcome: None,
+            news: false,
             background: Background::default(),
         }
     }
@@ -118,6 +121,7 @@ impl ToolDialog {
         let Some(state) = engine.job(id) else {
             self.job = None;
             self.outcome = Some(Err(JobFailure::Disappeared));
+            self.news = true;
             return;
         };
         self.progress = state.progress;
@@ -128,6 +132,7 @@ impl ToolDialog {
         };
         engine.forget_job(id);
         self.job = None;
+        self.news = true;
         self.outcome = Some(match outcome {
             JobOutcome::Dumped { path } => Ok(format!("Dumped to {}", path.display())),
             JobOutcome::Restored { path } => {
@@ -258,6 +263,15 @@ impl ToolDialog {
             });
     }
 
+    /// Scrolls to what was drawn since `top` once, when an outcome has just come: below the
+    /// options it would go unseen in a small window.
+    fn reveal(&mut self, ui: &egui::Ui, top: egui::Pos2) {
+        if std::mem::take(&mut self.news) {
+            let bottom = ui.cursor().min + vec2(0.0, Spacing::XL);
+            ui.scroll_to_rect(egui::Rect::from_min_max(top, bottom), None);
+        }
+    }
+
     fn outcome_ui(&self, ui: &mut egui::Ui) {
         let Some(outcome) = &self.outcome else {
             return;
@@ -327,6 +341,31 @@ fn dependent(ui: &mut egui::Ui, enabled: bool, add: impl FnOnce(&mut egui::Ui)) 
         ui.add_space(22.0);
         ui.add_enabled_ui(enabled, add);
     });
+}
+
+/// The program to run instead of the one that is found, and what to add to its command line.
+fn tool_fields(ui: &mut egui::Ui, executable: &mut String, extra_args: &mut String) {
+    egui::Grid::new("tool_fields")
+        .num_columns(2)
+        .spacing([Spacing::L, Spacing::S])
+        .show(ui, |ui| {
+            ui.label("Executable");
+            ui.add(
+                TextEdit::singleline(executable)
+                    .desired_width(400.0)
+                    .hint_text("Found automatically"),
+            )
+            .on_hover_text("Empty searches PATH, Homebrew, Postgres.app and /usr/local/bin");
+            ui.end_row();
+            ui.label("Extra arguments");
+            ui.add(
+                TextEdit::singleline(extra_args)
+                    .desired_width(400.0)
+                    .hint_text("Optional"),
+            )
+            .on_hover_text("Arguments are shown in the log: do not put passwords here.");
+            ui.end_row();
+        });
 }
 
 /// A text field for the encoding, empty meaning the server's.
@@ -637,7 +676,9 @@ impl DumpDialog {
         }
         self.advanced(ui);
         self.state.log_ui(ui);
+        let top = ui.cursor().min;
         self.state.outcome_ui(ui);
+        self.state.reveal(ui, top);
     }
 
     fn postgres_options(&mut self, ui: &mut egui::Ui) {
@@ -757,24 +798,11 @@ impl DumpDialog {
     fn advanced(&mut self, ui: &mut egui::Ui) {
         let header = egui::CollapsingHeader::new("Advanced").id_salt("dump_advanced");
         theme::collapsing(ui, header, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Executable");
-                ui.add(
-                    TextEdit::singleline(&mut self.options.executable)
-                        .desired_width(320.0)
-                        .hint_text("auto-detect"),
-                )
-                .on_hover_text("Empty searches PATH, Homebrew, Postgres.app and /usr/local/bin");
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Extra arguments");
-                ui.add(
-                    TextEdit::singleline(&mut self.options.extra_args)
-                        .desired_width(420.0)
-                        .hint_text("optional"),
-                )
-                .on_hover_text("Arguments are shown in the log: do not put passwords here.");
-            });
+            tool_fields(
+                ui,
+                &mut self.options.executable,
+                &mut self.options.extra_args,
+            );
         });
     }
 }
@@ -1103,8 +1131,10 @@ impl RestoreDialog {
         self.advanced(ui);
         self.state.progress_ui(ui);
         self.state.log_ui(ui);
+        let top = ui.cursor().min;
         self.state.outcome_ui(ui);
         self.retry_ui(ui);
+        self.state.reveal(ui, top);
     }
 
     /// "Detected: …" once the engine answered, the formats hint before, and the warning for
@@ -1310,23 +1340,11 @@ impl RestoreDialog {
     fn advanced(&mut self, ui: &mut egui::Ui) {
         let header = egui::CollapsingHeader::new("Advanced").id_salt("restore_advanced");
         theme::collapsing(ui, header, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Executable");
-                ui.add(
-                    TextEdit::singleline(&mut self.options.executable)
-                        .desired_width(320.0)
-                        .hint_text("auto-detect"),
-                );
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Extra arguments");
-                ui.add(
-                    TextEdit::singleline(&mut self.options.extra_args)
-                        .desired_width(420.0)
-                        .hint_text("optional"),
-                )
-                .on_hover_text("Arguments are shown in the log: do not put passwords here.");
-            });
+            tool_fields(
+                ui,
+                &mut self.options.executable,
+                &mut self.options.extra_args,
+            );
         });
     }
 }
@@ -1430,6 +1448,30 @@ mod tests {
         // No renderer consumes the font atlas upload here.
         out.textures_delta.clear();
         let _ = engine;
+    }
+
+    /// The options alone fill a small window; the outcome comes below them.
+    #[test]
+    fn an_outcome_is_brought_into_view() {
+        use egui_kittest::kittest::Queryable;
+        let engine = engine();
+        let mut dialog = DumpDialog::new("c", "c", "shop", "postgres").unwrap();
+        dialog.state.path = "/tmp/shop.sql".into();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(640.0, 400.0))
+            .build_ui_state(
+                |ui, dialog: &mut DumpDialog| {
+                    dialog.show(ui.ctx(), &engine, None);
+                },
+                dialog,
+            );
+        h.run_steps(3);
+        // A job the engine does not know ends as one that disappeared.
+        h.state_mut().state.job = Some(JobId(99));
+        h.run_steps(60);
+        let outcome = h.get_by_label(&JobFailure::Disappeared.to_string()).rect();
+        let footer = h.get_by_label("Dump").rect();
+        assert!(outcome.bottom() < footer.top(), "{outcome:?} {footer:?}");
     }
 
     #[test]

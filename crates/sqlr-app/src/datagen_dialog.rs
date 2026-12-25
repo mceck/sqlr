@@ -456,7 +456,8 @@ impl DatagenDialog {
                     Some(News::Preview) => (preview_top, ui.cursor().min),
                     None => return,
                 };
-                ui.scroll_to_rect(egui::Rect::from_min_max(top, bottom), None);
+                let shown = egui::Rect::from_min_max(top, bottom + egui::vec2(0.0, Spacing::XL));
+                ui.scroll_to_rect(shown, None);
             });
             let ready = self.error.is_none() && self.load.is_none();
             d.footer(|f| {

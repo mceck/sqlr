@@ -387,6 +387,7 @@ One rule covers the dump, restore, import, transfer and data generation dialogs.
 
 - The dialog hides and the Job goes on. The status bar shows it ("Restore of shop…") with its Cancel, and Operations lists it.
 - A Job that succeeds, or is stopped, ends in a Toast with its outcome. After a failure, or an import that rejected rows, the dialog shows itself again with its message, log and actions.
+- When the Job ends the dialog scrolls to its outcome, which in a small window is below the options.
 - Opening the same tool while one is hidden shows the running one.
 - Quitting names the running Jobs and asks before stopping them. They are then cancelled like with Cancel, and have up to 2 s to end their tool and remove their partial file.
 
