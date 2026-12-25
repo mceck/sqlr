@@ -1482,6 +1482,20 @@ fn console_input(ui: &mut egui::Ui, state: &mut ConsoleState, p: &Palette) -> Op
         });
         let run = run.clicked();
         name_edit(&response, "Console input");
+        // Escape closes the popup or does nothing: the console keeps the keyboard.
+        if response.has_focus() {
+            ui.memory_mut(|m| {
+                m.set_focus_lock_filter(
+                    id,
+                    egui::EventFilter {
+                        tab: true,
+                        horizontal_arrows: true,
+                        vertical_arrows: true,
+                        escape: true,
+                    },
+                );
+            });
+        }
         if state.focus || refocus {
             response.request_focus();
             state.focus = false;

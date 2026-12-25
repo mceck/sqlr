@@ -824,6 +824,23 @@ fn console_history_keeps_the_draft() {
 }
 
 #[test]
+fn escape_leaves_the_keyboard_to_the_console() {
+    let mut h = console_harness(&[], Vec::new());
+    let input = |h: &Harness<'static, Console>| {
+        h.get_by_role_and_label(Role::TextInput, "Console input")
+            .is_focused()
+    };
+    h.get_by_role_and_label(Role::TextInput, "Console input")
+        .type_text("zz");
+    h.run_steps(2);
+    for _ in 0..2 {
+        h.key_press(Key::Escape);
+        h.run_steps(2);
+        assert!(input(&h));
+    }
+}
+
+#[test]
 fn console_enter_returns_the_line_and_clears_the_input() {
     let mut h = console_harness(&[], Vec::new());
     h.get_by_role_and_label(Role::TextInput, "Console input")

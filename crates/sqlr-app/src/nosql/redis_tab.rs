@@ -10,7 +10,7 @@ use sqlr_core::{
     Family, KvEdit, KvNodePath, Node, StatementClass, display_key, redact_command,
     split_command_line,
 };
-use sqlr_engine::{Engine, SessionStatus};
+use sqlr_engine::{Engine, JobOutcome, SessionStatus};
 use sqlr_ui::theme::{self, Spacing, icons};
 use sqlr_ui::{
     ConsoleState, KeyBrowserAction, KeyBrowserState, KeyList, KvViewAction, KvViewState,
@@ -29,6 +29,13 @@ enum Mode {
     Console,
 }
 
+struct Creating {
+    key: Vec<u8>,
+    draft: NewKeyDraft,
+    /// `None` until the edit started (it may wait for a confirmation).
+    job: Option<sqlr_engine::JobId>,
+}
+
 pub(crate) struct RedisTab {
     db: u32,
     mode: Mode,
@@ -41,6 +48,8 @@ pub(crate) struct RedisTab {
     leaving: Option<Vec<u8>>,
     value: KvViewState,
     new_key: Option<NewKeyDraft>,
+    /// The key being created: its form comes back with the reason when that fails.
+    creating: Option<Creating>,
     console: ConsoleState,
     separator: String,
 }
@@ -56,6 +65,7 @@ impl RedisTab {
             leaving: None,
             value: KvViewState::default(),
             new_key: None,
+            creating: None,
             console: ConsoleState::default(),
             separator,
         }
@@ -79,6 +89,41 @@ impl RedisTab {
         }
         self.browser.show(&key);
         self.selected = Some(key);
+    }
+
+    /// The edit that creates `key` started as `job`.
+    fn creating_as(&mut self, key: &[u8], job: sqlr_engine::JobId) {
+        if let Some(c) = &mut self.creating
+            && c.key == key
+            && c.job.is_none()
+        {
+            c.job = Some(job);
+        }
+    }
+
+    /// Ends the creation of a key: the new key is shown, or the form comes back.
+    fn poll_creating(&mut self, engine: &Engine, conn: &str) {
+        let Some(job) = self.creating.as_ref().and_then(|c| c.job) else {
+            return;
+        };
+        let outcome = engine.job(job).map(|j| j.outcome);
+        if matches!(outcome, Some(None)) {
+            return;
+        }
+        let Some(Creating { key, mut draft, .. }) = self.creating.take() else {
+            return;
+        };
+        if let Some(Some(JobOutcome::Failed(e))) = outcome {
+            draft.error = Some(e.message);
+            draft.focused = false;
+            self.new_key = Some(draft);
+            // The key of that name, if it was open, is not the one that failed.
+            if self.selected.as_ref() == Some(&key) {
+                engine.kv_open(conn, self.db, &key);
+            }
+        } else {
+            self.select(key);
+        }
     }
 
     /// The key shown was renamed: what is typed for it stays.
@@ -321,8 +366,14 @@ fn keys_ui(
         Some(KeyBrowserAction::NewKey) => r.new_key = Some(NewKeyDraft::default()),
         None => {}
     }
+    r.poll_creating(engine, conn);
+    let draft = r.new_key.clone();
     if let Some((key, edit)) = new_key_dialog(ui.ctx(), &mut r.new_key) {
-        r.select(key.clone());
+        r.creating = draft.map(|draft| Creating {
+            key: key.clone(),
+            draft,
+            job: None,
+        });
         commands.push(TabCommand::Redis {
             tab,
             command: RedisCommand::Edit {
@@ -649,7 +700,13 @@ impl SqlrApp {
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
         // The prompt names the database: a command in the console may run on any of them.
         let name = format!("{} db{}", cfg.name, command.db());
-        match confirmation_for(&profile, &name, &classes, &refs) {
+        // A read-only session refuses a write whatever is answered: no question first.
+        let read_only = self
+            .engine
+            .transaction(&sqlr_engine::SessionKey::meta(&conn))
+            .map_or(profile.read_only, |tx| tx.read_only);
+        let question = confirmation_for(&profile, &name, &classes, &refs);
+        match question.filter(|_| !read_only) {
             Some((prompt, statements)) => {
                 self.confirm = Some(PendingRun {
                     tab,
@@ -701,7 +758,18 @@ impl SqlrApp {
                 key,
                 edit,
             } => {
-                self.engine.kv_edit(&conn, db, &key, edit);
+                let creates = matches!(edit, KvEdit::Create(_));
+                let job = self.engine.kv_edit(&conn, db, &key, edit);
+                if creates {
+                    for (_, tab) in self.dock.iter_all_tabs_mut() {
+                        if let Some(r) = tab.redis.as_deref_mut()
+                            && tab.conn.as_deref() == Some(conn.as_str())
+                            && r.db == db
+                        {
+                            r.creating_as(&key, job);
+                        }
+                    }
+                }
             }
             RedisCommand::Delete { conn, db, keys } => {
                 self.engine.kv_delete(&conn, db, keys);

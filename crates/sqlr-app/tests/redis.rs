@@ -440,6 +440,28 @@ fn read_only_switch_on_a_redis_tab_refuses_a_console_write() {
     assert!(driver.commands().is_empty(), "{:?}", driver.commands());
 }
 
+/// A write the session refuses is not asked about first.
+#[test]
+fn a_read_only_console_refuses_without_a_question() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = app(dir.path(), Some("production"));
+    h.get_by_label("Expand redis-conn").click();
+    console_input(&mut h);
+    if !driver.read_only() {
+        h.get_by_label("Read-only").click();
+        step_until(&mut h, "read-only to reach the driver", |_| {
+            driver.read_only()
+        });
+    }
+    console_input(&mut h);
+    run_line(&mut h, "FLUSHDB");
+    step_until(&mut h, "the refusal", |h| {
+        assert!(h.query_by_label_contains("Check this before").is_none());
+        h.query_by_label_contains("read-only").is_some()
+    });
+    assert!(driver.commands().is_empty(), "{:?}", driver.commands());
+}
+
 #[test]
 fn a_read_only_redis_tab_offers_no_edits() {
     let dir = tempfile::tempdir().unwrap();
@@ -539,6 +561,33 @@ fn a_restored_browser_opens_on_the_console_it_was_asked_for() {
     h.get_by_label("New query tab").click();
     wait_for_label(&mut h, "Redis console");
     assert_eq!(h.state().tab_titles(), ["after", "redis-conn (db0)"]);
+}
+
+/// A name that is taken: the form is still there with what was typed.
+#[test]
+fn a_refused_new_key_keeps_its_form() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _) = app(dir.path(), None);
+    h.get_by_label("Expand redis-conn").click();
+    wait_for_label(&mut h, "session");
+    h.get_by_label("New key").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::TextInput, "Key name")
+        .type_text("session");
+    h.get_by_role_and_label(Role::TextInput, "Value").focus();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, "Value")
+        .type_text("typed");
+    h.run_steps(2);
+    h.get_by_label("Create").click();
+    wait_for_label(&mut h, "The key already exists");
+    let value = h.get_by_role_and_label(Role::TextInput, "Value").value();
+    assert_eq!(value.as_deref(), Some("typed"));
+    h.get_by_role_and_label(Role::TextInput, "Key name")
+        .type_text("2");
+    h.run_steps(2);
+    h.get_by_label("Create").click();
+    wait_for_label(&mut h, "Delete key");
 }
 
 use crate::visual;

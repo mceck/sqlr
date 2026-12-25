@@ -142,7 +142,7 @@ impl SqlrApp {
         let read_only = self
             .engine
             .transaction(&self.engine.session(&conn, Some(tab)))
-            .is_some_and(|tx| tx.read_only);
+            .map_or(profile.read_only, |tx| tx.read_only);
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
         let question = confirmation_for(&profile, &cfg.name, &classes, &refs);
         match question.filter(|_| !read_only) {
