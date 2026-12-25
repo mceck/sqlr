@@ -17,6 +17,8 @@ pub struct SessionsTab {
     sessions: Vec<SessionInfo>,
     locks: Vec<LockInfo>,
     sessions_job: Option<JobId>,
+    /// Asks once what the list leaves out for this login.
+    note_job: Option<JobId>,
     locks_job: Option<JobId>,
     /// Why the server did not show the locks when last asked.
     locks_error: Option<String>,
@@ -39,6 +41,7 @@ impl SessionsTab {
             sessions: Vec::new(),
             locks: Vec::new(),
             sessions_job: None,
+            note_job: None,
             locks_job: None,
             locks_error: None,
             action: None,
@@ -49,10 +52,15 @@ impl SessionsTab {
     }
 
     pub fn jobs(&self) -> Vec<JobId> {
-        [self.sessions_job, self.locks_job, self.action]
-            .into_iter()
-            .flatten()
-            .collect()
+        [
+            self.sessions_job,
+            self.note_job,
+            self.locks_job,
+            self.action,
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     /// The selected session's query, for the value panel.
@@ -72,6 +80,9 @@ impl SessionsTab {
     }
 
     fn refresh(&mut self, engine: &Engine, now: f64) {
+        if self.last.is_none() && self.support.sessions {
+            self.note_job = Some(engine.admin_snapshot(&self.conn, AdminQuery::SessionsNote));
+        }
         self.last = Some(now);
         self.read(engine);
     }
@@ -107,6 +118,11 @@ impl SessionsTab {
                 }
                 _ => {}
             }
+        }
+        if let Some(JobOutcome::Admin(AdminSnapshot::SessionsNote(note))) =
+            take(engine, &mut self.note_job)
+        {
+            self.state.note = note;
         }
         if let Some(outcome) = take(engine, &mut self.locks_job) {
             match outcome {

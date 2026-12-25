@@ -28,6 +28,8 @@ pub enum AdminQuery {
         object: Option<ObjectRef>,
     },
     Sessions,
+    /// What the sessions leave out for this login ([`Admin::sessions_note`]).
+    SessionsNote,
     Locks,
     Properties,
     DatabaseSizes,
@@ -44,6 +46,7 @@ pub enum AdminSnapshot {
     Grants(Vec<Grant>),
     /// Sessions; `own` marks every session of this app on the connection.
     Sessions(Vec<SessionInfo>),
+    SessionsNote(Option<String>),
     Locks(Vec<LockInfo>),
     Properties(Vec<ServerProperty>),
     DatabaseSizes(Vec<(String, i64)>),
@@ -264,6 +267,7 @@ async fn snapshot(admin: &dyn Admin, query: AdminQuery) -> Result<AdminSnapshot,
             AdminSnapshot::Grants(admin.grants(grantee.as_deref(), object.as_ref()).await?)
         }
         AdminQuery::Sessions => AdminSnapshot::Sessions(admin.sessions().await?),
+        AdminQuery::SessionsNote => AdminSnapshot::SessionsNote(admin.sessions_note().await?),
         AdminQuery::Locks => AdminSnapshot::Locks(admin.locks().await?),
         AdminQuery::Properties => AdminSnapshot::Properties(admin.properties().await?),
         AdminQuery::DatabaseSizes => AdminSnapshot::DatabaseSizes(admin.database_sizes().await?),

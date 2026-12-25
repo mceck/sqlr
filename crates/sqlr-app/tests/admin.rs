@@ -96,7 +96,6 @@ fn full_admin() -> FakeAdmin {
             object: Some("orders".into()),
             granted: false,
         }],
-        locks_error: None,
         properties: vec![
             ServerProperty {
                 name: "max_connections".into(),
@@ -126,6 +125,7 @@ fn full_admin() -> FakeAdmin {
             extra: vec![("Last analyze".into(), "yesterday".into())],
         }],
         current_user: Some("me".into()),
+        ..Default::default()
     }
 }
 
@@ -663,6 +663,18 @@ fn locks_that_cannot_be_read_say_so_in_their_pane() {
     h.get_by_label("Refresh").click_accesskit();
     h.run_steps(20);
     h.get_by_label("Terminated session 7");
+}
+
+/// The list a login without the rights gets looks complete: the tab says that it is not, and
+/// says it again once a message has gone.
+#[test]
+fn sessions_the_login_cannot_see_are_mentioned() {
+    let note = "Only this login's sessions are listed: PROCESS is needed to see the others.";
+    let mut admin = full_admin();
+    admin.sessions_note = Some(note.into());
+    let (mut h, _driver, _dir) = harness(admin);
+    open_sessions(&mut h);
+    wait_for_label(&mut h, note);
 }
 
 /// Tab stops once at a session, and a button that is off says what it needs.

@@ -342,6 +342,11 @@ pub trait Admin: Send + Sync {
     async fn sessions(&self) -> Result<Vec<SessionInfo>, DriverError> {
         Err(unsupported("sessions"))
     }
+    /// What [`Admin::sessions`] leaves out for this login, in words for the user; `None` when
+    /// it lists every session.
+    async fn sessions_note(&self) -> Result<Option<String>, DriverError> {
+        Ok(None)
+    }
     /// The locks held and awaited.
     async fn locks(&self) -> Result<Vec<LockInfo>, DriverError> {
         Err(unsupported("locks"))

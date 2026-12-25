@@ -328,6 +328,8 @@ pub struct FakeAdmin {
     /// Filtered by grantee and by object name.
     pub grants: Vec<Grant>,
     pub sessions: Vec<SessionInfo>,
+    /// What the sessions leave out, as for a login without the rights.
+    pub sessions_note: Option<String>,
     pub locks: Vec<LockInfo>,
     /// When set, the locks are refused with this, as to a login without the rights.
     pub locks_error: Option<DriverError>,
@@ -1478,6 +1480,10 @@ impl Admin for FakeConnection {
                 ..s.clone()
             })
             .collect())
+    }
+
+    async fn sessions_note(&self) -> Result<Option<String>, DriverError> {
+        Ok(self.admin_script().sessions_note.clone())
     }
 
     async fn locks(&self) -> Result<Vec<LockInfo>, DriverError> {

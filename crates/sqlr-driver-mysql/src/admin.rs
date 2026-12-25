@@ -548,6 +548,19 @@ async fn sessions(conn: &mut Conn, own: &[u32]) -> Result<Vec<SessionInfo>, Driv
     Ok(out)
 }
 
+/// Whether `grant`, a line of `SHOW GRANTS`, gives `PROCESS`: a global privilege.
+fn gives_process(grant: &str) -> bool {
+    let Some((privileges, _)) = grant
+        .strip_prefix("GRANT ")
+        .and_then(|rest| rest.split_once(" ON *.* TO "))
+    else {
+        return false;
+    };
+    privileges
+        .split(',')
+        .any(|p| matches!(p.trim(), "PROCESS" | "ALL PRIVILEGES"))
+}
+
 const MYSQL_LOCKS_SQL: &str = "\
 SELECT t.PROCESSLIST_ID, l.LOCK_TYPE, l.LOCK_MODE, l.OBJECT_SCHEMA, l.OBJECT_NAME,
        l.LOCK_STATUS,
@@ -765,6 +778,17 @@ impl Admin for MyConnection {
         let mut meta = self.meta.lock().await;
         let own = self.own_ids();
         sessions(&mut meta, &own).await
+    }
+
+    /// Without `PROCESS` the server lists the login's own sessions, and says nothing of the
+    /// others. `SHOW GRANTS` has also what the active roles give.
+    async fn sessions_note(&self) -> Result<Option<String>, DriverError> {
+        let mut meta = self.meta.lock().await;
+        let grants = rows(&mut meta, "SHOW GRANTS", &[]).await?;
+        let sees_all = grants.iter().any(|r| gives_process(&string(r, 0)));
+        Ok((!sees_all).then(|| {
+            "Only this login's sessions are listed: PROCESS is needed to see the others.".into()
+        }))
     }
 
     async fn locks(&self) -> Result<Vec<LockInfo>, DriverError> {

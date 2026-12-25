@@ -13,6 +13,7 @@ use sqlr_core::{
     ObjectRef, Password, RoleDef, TableRef,
 };
 use sqlr_driver_mysql::MysqlDriver;
+use sqlr_testkit::unique_name;
 use support::{Container, Server, secrets, start_isolated};
 
 macro_rules! suite {
@@ -40,6 +41,7 @@ suite!(
     grants_round_trip,
     sessions_include_own_marked,
     side_connections_are_own,
+    a_login_without_process_is_told,
     cancel_and_terminate_other_session,
     locks_show_blocking_chain,
     properties_and_sizes,
@@ -105,6 +107,17 @@ impl Env {
                 Err(e) => panic!("{sql}\n{e:?}"),
             }
         }
+    }
+
+    /// A connection of the driver as `user`, with no database chosen.
+    async fn connect_as(&self, user: &str, password: &str) -> Arc<dyn Connection> {
+        let mut cfg = self.cfg.clone();
+        cfg.values.insert("user".into(), user.into());
+        cfg.values.remove("database");
+        MysqlDriver::new()
+            .connect(&cfg, &secrets(password))
+            .await
+            .unwrap_or_else(|e| panic!("connect as {user}: {e:?}"))
     }
 
     /// Another client connection, as root.
@@ -358,6 +371,51 @@ async fn sessions_include_own_marked(server: Server) {
     assert_eq!(other.user, "root");
     assert_eq!(other.database.as_deref(), Some("test"));
     assert!(other.is_idle(), "{other:?}");
+}
+
+/// A login without `PROCESS` sees its own sessions only, and hears why; the right counts
+/// also when it comes from a role.
+async fn a_login_without_process_is_told(server: Server) {
+    let role = unique_name("r");
+    let (plain, member) = (unique_name("p"), unique_name("m"));
+    let (role_name, default_role) = match server {
+        Server::MySql => (
+            format!("{role}@'%'"),
+            format!("SET DEFAULT ROLE {role} TO {member}@'%'"),
+        ),
+        Server::MariaDb => (
+            role.clone(),
+            format!("SET DEFAULT ROLE {role} FOR {member}@'%'"),
+        ),
+    };
+    let env = Env::new(server, &[] as &[&str]).await;
+    assert_eq!(env.admin().sessions_note().await.unwrap(), None);
+    let mut raw = env.raw().await;
+    for sql in [
+        format!("CREATE USER {plain}@'%' IDENTIFIED BY 'pw'"),
+        format!("CREATE USER {member}@'%' IDENTIFIED BY 'pw'"),
+        format!("CREATE ROLE {role_name}"),
+        format!("GRANT PROCESS ON *.* TO {role_name}"),
+        format!("GRANT {role_name} TO {member}@'%'"),
+        default_role,
+    ] {
+        raw.query_drop(sql).await.unwrap();
+    }
+    let plain_conn = env.connect_as(&plain, "pw").await;
+    let admin = plain_conn.relational().unwrap().admin().unwrap();
+    assert_eq!(
+        admin.sessions_note().await.unwrap().as_deref(),
+        Some("Only this login's sessions are listed: PROCESS is needed to see the others.")
+    );
+    let member_conn = env.connect_as(&member, "pw").await;
+    let admin = member_conn.relational().unwrap().admin().unwrap();
+    assert_eq!(admin.sessions_note().await.unwrap(), None);
+    for sql in [
+        format!("DROP USER {plain}@'%', {member}@'%'"),
+        format!("DROP ROLE {role_name}"),
+    ] {
+        raw.query_drop(sql).await.unwrap();
+    }
 }
 
 async fn side_connections_are_own(server: Server) {

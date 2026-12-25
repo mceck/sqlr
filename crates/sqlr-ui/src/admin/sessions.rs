@@ -31,6 +31,9 @@ pub struct SessionsState {
     /// What the last action or read said, next to the number of sessions: `(text, is_error)`. The table
     /// below must not move, or a click made for one session would land on another.
     pub message: Option<(String, bool)>,
+    /// What the list leaves out for this login; shown in the place of `message` when there is
+    /// none.
+    pub note: Option<String>,
 }
 
 impl Default for SessionsState {
@@ -44,6 +47,7 @@ impl Default for SessionsState {
             interval_s: 2,
             actions_blocked: None,
             message: None,
+            note: None,
         }
     }
 }
@@ -221,6 +225,9 @@ pub fn sessions_table(
             let color = if *error { p.error } else { p.success };
             ui.add(egui::Label::new(RichText::new(text).color(color)).truncate())
                 .on_hover_text(text);
+        } else if let Some(note) = &state.note {
+            ui.add(egui::Label::new(RichText::new(note).color(p.text_muted)).truncate())
+                .on_hover_text(note);
         }
     });
     ui.add_space(Spacing::S);
