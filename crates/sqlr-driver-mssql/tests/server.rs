@@ -598,8 +598,9 @@ async fn a_schema_is_created_for_its_owner() {
     sqlr_testkit::skip_container_tests!();
     let (_c, conn) = server().await;
     let rel = conn.relational().unwrap();
+    let name = sqlr_testkit::unique_name("stock");
     let def = ObjectDef::Schema(sqlr_core::SchemaDef {
-        name: "stock".into(),
+        name: name.clone(),
         owner: Some("guest".into()),
         comment: None,
     });
@@ -613,8 +614,9 @@ async fn a_schema_is_created_for_its_owner() {
     let read = rel
         .introspect()
         .unwrap()
-        .load_object(&object(ObjectKind::Schema, None, "stock", None))
+        .load_object(&object(ObjectKind::Schema, None, &name, None))
         .await
         .unwrap();
+    run(&conn, &format!("DROP SCHEMA [{name}]")).await;
     assert_eq!(read, def);
 }
