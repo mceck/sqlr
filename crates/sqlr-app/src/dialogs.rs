@@ -53,15 +53,17 @@ pub(crate) fn test_summary(
 /// Asks for the secrets of a connection that does not save them, or whose secrets the server
 /// refused; they are kept in memory for the app's lifetime, and saved when the user wants.
 pub struct SecretPrompt {
-    conn: String,
+    pub(crate) conn: String,
     name: String,
     /// `(key, label)` of each secret field asked for.
     fields: Vec<(String, String)>,
     values: std::collections::BTreeMap<String, String>,
     /// A run waiting for the connection.
     pub(crate) resume: Option<(u64, crate::confirm::PendingKind)>,
-    /// What the server answered to the secrets used before.
+    /// What the server answered to the last connect.
     refused: Option<String>,
+    /// Whether that connect had no secret to send: nothing was refused yet.
+    nothing_sent: bool,
     /// Whether to save the secrets once they worked; `None` for a connection that keeps them
     /// in memory only.
     save: Option<bool>,
@@ -92,6 +94,7 @@ impl SecretPrompt {
             values: Default::default(),
             resume: None,
             refused: None,
+            nothing_sent: false,
             save: None,
             focused: false,
         }
@@ -103,11 +106,13 @@ impl SecretPrompt {
         cfg: &ConnectionConfig,
         manifest: &DriverManifest,
         message: String,
+        nothing_sent: bool,
         resume: Option<crate::login::WaitingRun>,
     ) -> Self {
         Self {
             resume,
             refused: Some(message),
+            nothing_sent,
             save: cfg.save_secrets.then_some(true),
             ..Self::new(cfg, manifest)
         }
@@ -1435,10 +1440,9 @@ impl SqlrApp {
         conn: &str,
         kind: crate::confirm::PendingKind,
     ) {
-        if let Some(prompt) = &mut self.secret_prompt
-            && prompt.conn == conn
-        {
-            prompt.resume = Some((tab, kind));
+        match &mut self.secret_prompt {
+            Some(prompt) if prompt.conn == conn => prompt.resume = Some((tab, kind)),
+            _ => self.logins.run_waits_for_prompt(conn, (tab, kind)),
         }
     }
 
@@ -1451,6 +1455,7 @@ impl SqlrApp {
         let title = format!("Connect to {}", prompt.name);
         let response = theme::Dialog::new("secret_prompt", icons::KEY, &title)
             .subtitle(match prompt.save {
+                Some(_) if prompt.nothing_sent => "No password was sent yet",
                 Some(_) => "The server refused the login",
                 None => "Secrets stay in memory until sqlr quits",
             })
@@ -1458,10 +1463,15 @@ impl SqlrApp {
             .show(ctx, |d| {
                 d.body(|ui| {
                     if let Some(message) = &prompt.refused {
-                        let error = theme::palette(ui.ctx()).error;
+                        let palette = theme::palette(ui.ctx());
+                        let color = if prompt.nothing_sent {
+                            palette.text
+                        } else {
+                            palette.error
+                        };
                         ui.add(
                             egui::Label::new(
-                                RichText::new(sqlr_ui::sentence(message)).color(error),
+                                RichText::new(sqlr_ui::sentence(message)).color(color),
                             )
                             .wrap(),
                         );
@@ -1761,6 +1771,7 @@ mod tests {
                 .collect(),
             resume: None,
             refused: Some("Access denied".into()),
+            nothing_sent: false,
             save,
             focused: true,
         };

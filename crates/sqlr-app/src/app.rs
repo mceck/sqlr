@@ -1891,7 +1891,12 @@ impl SqlrApp {
             Some(manifest) if !cfg.save_secrets => match self.entered_secrets.get(id) {
                 Some(entered) => entered.clone(),
                 None => {
-                    self.secret_prompt = Some(SecretPrompt::new(&cfg, &manifest));
+                    match &self.secret_prompt {
+                        // Being answered: what was typed so far stays.
+                        Some(open) if open.conn == id => {}
+                        Some(_) => self.logins.ask_later(id),
+                        None => self.secret_prompt = Some(SecretPrompt::new(&cfg, &manifest)),
+                    }
                     return false;
                 }
             },
@@ -2598,6 +2603,26 @@ mod tests {
         assert!(!app.entered_secrets.contains_key("c1"));
         assert!(!app.connect("c1"), "the prompt opens instead");
         assert!(app.secret_prompt.is_some());
+    }
+
+    #[test]
+    fn a_second_connection_is_asked_after_the_open_prompt_was_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app_asking_secrets(&dir, FakeScript::default());
+        let mut second = app.connection("c1").unwrap().clone();
+        second.id = "c2".into();
+        app.connections.push(second);
+        let asked = |app: &SqlrApp| app.secret_prompt.as_ref().map(|p| p.conn.clone());
+        assert!(!app.connect("c1"));
+        assert!(!app.connect("c2"));
+        app.poll_logins();
+        assert_eq!(asked(&app).as_deref(), Some("c1"), "still being answered");
+        app.secret_prompt = None;
+        app.poll_logins();
+        assert_eq!(asked(&app).as_deref(), Some("c2"));
+        app.secret_prompt = None;
+        app.poll_logins();
+        assert_eq!(asked(&app), None, "a cancelled prompt does not come back");
     }
 
     #[test]

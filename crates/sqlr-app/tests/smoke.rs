@@ -4982,6 +4982,69 @@ fn a_refused_saved_password_is_asked_and_the_run_goes_on() {
     );
 }
 
+/// Someone who types without waiting: the first key arrives in the frame after the prompt was
+/// first drawn, and Return right after the last one.
+#[test]
+fn a_password_typed_as_soon_as_the_prompt_shows_is_kept_whole() {
+    for (from_the_editor, at_once) in [(true, false), (true, true), (false, false), (false, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut h, _, _) = harness_with_saved_password(&dir, "old");
+        replace_text(&mut h, "select 1");
+        if from_the_editor {
+            press(&mut h, Modifiers::COMMAND, Key::Enter);
+        } else {
+            h.get_by_label("Expand fake-conn").click();
+        }
+        for _ in 0..2_000 {
+            if h.query_by_label("Connect to fake-conn").is_some() {
+                break;
+            }
+            h.step();
+        }
+        let enter = |pressed| egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        if at_once {
+            h.event(egui::Event::Text("hunter2".into()));
+            h.event(enter(true));
+            h.event(enter(false));
+            h.step();
+        } else {
+            for c in "hunter2".chars() {
+                h.event(egui::Event::Text(c.into()));
+                h.step();
+            }
+            h.event(enter(true));
+            h.step();
+            h.event(enter(false));
+        }
+        let what = format!("from the editor: {from_the_editor}, at once: {at_once}");
+        step_until(&mut h, &format!("the connection, {what}"), |h| {
+            h.query_all_by_label("connected").next().is_some()
+        });
+        assert!(h.query_by_label("Connect to fake-conn").is_none(), "{what}");
+        assert_eq!(h.state_mut().active_text().unwrap(), "select 1", "{what}");
+    }
+}
+
+#[test]
+fn the_first_password_question_does_not_speak_of_a_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _, _) = harness_with_saved_password(&dir, "");
+    context_menu(&mut h, "fake-conn", "Connect");
+    wait_for_label(&mut h, "Connect to fake-conn");
+    h.get_by_label("No password was sent yet");
+    assert!(h.query_by_label("The server refused the login").is_none());
+    h.run_steps(3);
+    type_text(&mut h, "typo");
+    h.get_by_label("Connect").click();
+    wait_for_label(&mut h, "The server refused the login");
+}
+
 #[test]
 fn a_mistyped_password_is_not_saved() {
     let dir = tempfile::tempdir().unwrap();

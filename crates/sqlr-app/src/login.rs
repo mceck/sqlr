@@ -25,6 +25,9 @@ pub(crate) struct Logins {
     /// Connections an open dialog already connected, or asked the secrets of: a prompt the
     /// user cancelled does not come back at every frame.
     for_dialog: HashSet<String>,
+    /// Connections whose secrets are asked once the open prompt was answered, in order, with
+    /// the run that waits for each.
+    ask_later: Vec<(String, Option<WaitingRun>)>,
 }
 
 impl Logins {
@@ -36,6 +39,20 @@ impl Logins {
     /// `run` waits for the connect of `conn`.
     pub(crate) fn run_waits(&mut self, conn: &str, run: WaitingRun) {
         if let Some(waiting) = self.awaited.get_mut(conn) {
+            *waiting = Some(run);
+        }
+    }
+
+    /// `conn` needs its secrets while the prompt is open for another connection.
+    pub(crate) fn ask_later(&mut self, conn: &str) {
+        if !self.ask_later.iter().any(|(id, _)| id == conn) {
+            self.ask_later.push((conn.to_string(), None));
+        }
+    }
+
+    /// `run` waits for the prompt of `conn`, which is not open yet.
+    pub(crate) fn run_waits_for_prompt(&mut self, conn: &str, run: WaitingRun) {
+        if let Some((_, waiting)) = self.ask_later.iter_mut().find(|(id, _)| id == conn) {
             *waiting = Some(run);
         }
     }
@@ -52,6 +69,7 @@ impl Logins {
     pub(crate) fn forget(&mut self, conn: &str) {
         self.awaited.remove(conn);
         self.save.remove(conn);
+        self.ask_later.retain(|(id, _)| id != conn);
     }
 }
 
@@ -78,6 +96,7 @@ impl SqlrApp {
         if self.compare_dialog.is_none() && self.transfer_wizard.is_none() {
             self.logins.for_dialog.clear();
         }
+        self.ask_next_secrets();
         let mut connected = Vec::new();
         let mut refused = Vec::new();
         for id in self.logins.awaited.keys() {
@@ -108,6 +127,25 @@ impl SqlrApp {
         }
     }
 
+    /// Opens the prompt of the next connection that waits for one, unless it connected or was
+    /// deleted meanwhile.
+    fn ask_next_secrets(&mut self) {
+        while self.secret_prompt.is_none() && !self.logins.ask_later.is_empty() {
+            let (id, run) = self.logins.ask_later.remove(0);
+            if self.connection(&id).is_none() || self.is_live(&id) {
+                continue;
+            }
+            let connects = self.connect(&id);
+            if let Some((tab, kind)) = run {
+                if connects {
+                    self.start_kind(tab, &id, kind);
+                } else {
+                    self.resume_after_secrets(tab, &id, kind);
+                }
+            }
+        }
+    }
+
     fn save_entered_secrets(&mut self, id: &str) {
         let (Some(cfg), Some(secrets)) = (
             self.connection(id).cloned(),
@@ -132,7 +170,13 @@ impl SqlrApp {
         let Some(manifest) = self.manifest(&cfg.driver) else {
             return;
         };
-        let prompt = SecretPrompt::refused(&cfg, &manifest, message, run);
+        let prompt = SecretPrompt::refused(
+            &cfg,
+            &manifest,
+            message,
+            self.engine.sent_no_secret(id),
+            run,
+        );
         if prompt.asks() {
             self.secret_prompt = Some(prompt);
         }
