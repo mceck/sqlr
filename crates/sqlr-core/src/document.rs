@@ -166,3 +166,12 @@ impl QueryLanguage {
         }
     }
 }
+
+/// A save refused because the stored document is no longer the one that was edited.
+pub fn changed_meanwhile() -> DriverError {
+    DriverError::new(
+        ErrorKind::Other,
+        "Someone else changed this document after it was read. Nothing was saved: run the \
+         statement again to see the new version",
+    )
+}

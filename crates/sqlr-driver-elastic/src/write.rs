@@ -1,7 +1,7 @@
 //! Write responses as counts, and document edits by `_index` + `_id`.
 
 use serde_json::{Value as Json, json};
-use sqlr_core::{DocExecution, DocTarget, DocValue, DriverError, ErrorKind};
+use sqlr_core::{DocExecution, DocTarget, DocValue, DriverError, ErrorKind, changed_meanwhile};
 
 use crate::client::{Body, segment};
 use crate::errors::{by_query_failure, error_parts};
@@ -174,15 +174,6 @@ fn same_id(id: &DocValue, doc: &DocValue) -> Result<(), DriverError> {
         )),
         _ => Ok(()),
     }
-}
-
-/// A save refused because the stored document is no longer the one that was edited.
-fn changed_meanwhile() -> DriverError {
-    DriverError::new(
-        ErrorKind::Other,
-        "Someone else changed this document after it was read. Nothing was saved: run the \
-         request again to see the new version",
-    )
 }
 
 impl crate::EsConnection {

@@ -470,8 +470,16 @@ impl State {
             } => {
                 let c = self.conn(conn)?;
                 let doc = c.document().ok_or_else(document_unsupported)?;
-                let [id, value] = values.exactly()?;
-                Response::Affected(doc.replace_doc(&target, &id, &value).await?)
+                let n = match values.exactly() {
+                    Ok([id, value, read]) => {
+                        doc.replace_read_doc(&target, &id, &read, &value).await?
+                    }
+                    Err(_) => {
+                        let [id, value] = values.exactly()?;
+                        doc.replace_doc(&target, &id, &value).await?
+                    }
+                };
+                Response::Affected(n)
             }
             Request::DocInsert {
                 conn,

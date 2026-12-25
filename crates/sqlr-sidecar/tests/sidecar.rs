@@ -134,7 +134,7 @@ async fn protocol_major_mismatch_refused() {
     assert_eq!(e.kind, ErrorKind::Protocol);
     assert_eq!(
         e.message,
-        "Driver echo speaks protocol 2.0.0, sqlr speaks 1.1.0"
+        "Driver echo speaks protocol 2.0.0, sqlr speaks 1.2.0"
     );
 }
 

@@ -82,6 +82,62 @@ async fn reset(host: &str, port: u16, credentials: Option<(&str, &str)>) {
     }
 }
 
+/// Works in a database of its own and leaves the rest of the server alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_document_that_changed_after_it_was_read_is_not_replaced() {
+    sqlr_testkit::skip_container_tests!("MONGO");
+    let (host, port) = service("MONGO");
+    let database = sqlr_testkit::unique_name("sqlr_mongo");
+    let server = Server {
+        _lock: TestLock::acquire("mongo"),
+        host,
+        port,
+    };
+    let conn = connect_to(&server, &[("database", &database)], &Secrets::default())
+        .await
+        .unwrap();
+    run(
+        &conn,
+        "db.c.insertOne({_id: 1, a: NaN, b: {c: [1, null, {d: \"$x\"}]}, u: UUID(\"00112233-4455-6677-8899-aabbccddeeff\"), n: NumberLong(5)})",
+    )
+    .await;
+    let read = all_docs(&conn, "db.c.find({})").await.remove(0);
+    let target = DocTarget {
+        database: Some(database.clone()),
+        collection: "c".into(),
+    };
+    let doc = |n| {
+        DocValue::Document(vec![
+            ("_id".into(), DocValue::Int32(1)),
+            ("n".into(), DocValue::Int32(n)),
+        ])
+    };
+    let id = DocValue::Int32(1);
+    let d = doc_conn(&conn);
+    let save = |read: DocValue, new: DocValue| {
+        let (target, id) = (&target, &id);
+        async move { d.replace_read_doc(target, id, &read, &new).await }
+    };
+    assert_eq!(save(read.clone(), doc(1)).await.unwrap(), 1);
+    let error = save(read, doc(2)).await.unwrap_err();
+    assert!(error.message.contains("Someone else changed"), "{error:?}");
+    assert_eq!(all_docs(&conn, "db.c.find({})").await, [doc(1)]);
+    // Two documents too large for one command are compared before the write.
+    let large = |c: &str| {
+        DocValue::Document(vec![
+            ("_id".into(), DocValue::Int32(1)),
+            ("t".into(), DocValue::String(c.repeat(9 << 20))),
+        ])
+    };
+    assert_eq!(save(doc(1), large("a")).await.unwrap(), 1);
+    assert!(save(large("b"), large("c")).await.is_err());
+    assert_eq!(save(large("a"), large("c")).await.unwrap(), 1);
+    run(&conn, "db.c.deleteMany({})").await;
+    assert_eq!(save(large("c"), doc(3)).await.unwrap(), 0, "deleted");
+    assert_eq!(save(doc(1), doc(3)).await.unwrap(), 0, "deleted");
+    run(&conn, "db.runCommand({dropDatabase: 1})").await;
+}
+
 /// Connects, retrying while the server finishes starting (an image with a root user
 /// restarts once after creating it).
 async fn connect_to(

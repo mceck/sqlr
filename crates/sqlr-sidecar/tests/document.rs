@@ -5,16 +5,8 @@ use sqlr_sidecar::messages::{decode, encode};
 use sqlr_sidecar::{PROTOCOL, Request, Response, serve_io};
 use sqlr_testkit::{FakeDocDriver, FakeDocScript};
 
-#[tokio::test]
-async fn document_stream_pages_use_document_frames() {
-    let driver = FakeDocDriver::new(FakeDocScript {
-        docs: vec![DocValue::ObjectId([7; 12]), DocValue::Int64(42)],
-        ..Default::default()
-    });
-    let (mut client, server) = tokio::io::duplex(4096);
-    let (input, output) = tokio::io::split(server);
-    let task = tokio::spawn(serve_io(driver, PROTOCOL.into(), input, output));
-    let cfg = ConnectionConfig {
+fn config() -> ConnectionConfig {
+    ConnectionConfig {
         id: "c".into(),
         name: "c".into(),
         driver: "fakedoc".into(),
@@ -24,7 +16,19 @@ async fn document_stream_pages_use_document_frames() {
         profile: None,
         save_secrets: true,
         agent_access: Default::default(),
-    };
+    }
+}
+
+#[tokio::test]
+async fn document_stream_pages_use_document_frames() {
+    let driver = FakeDocDriver::new(FakeDocScript {
+        docs: vec![DocValue::ObjectId([7; 12]), DocValue::Int64(42)],
+        ..Default::default()
+    });
+    let (mut client, server) = tokio::io::duplex(4096);
+    let (input, output) = tokio::io::split(server);
+    let task = tokio::spawn(serve_io(driver, PROTOCOL.into(), input, output));
+    let cfg = config();
     for request in [
         Request::Hello {
             protocol: "1.1.0".into(),
@@ -126,17 +130,7 @@ async fn document_client_supports_editing_targets_and_local_language() {
         sqlr_testkit::workspace_binary("examples/document_driver"),
     );
     let (driver, _) = SidecarDriver::probe(spec).await.unwrap();
-    let cfg = ConnectionConfig {
-        id: "c".into(),
-        name: "c".into(),
-        driver: "fakedoc".into(),
-        group: None,
-        color: None,
-        values: Default::default(),
-        profile: None,
-        save_secrets: true,
-        agent_access: Default::default(),
-    };
+    let cfg = config();
     let conn = driver.connect(&cfg, &Secrets::default()).await.unwrap();
     assert!(conn.relational().is_none());
     let doc = conn
@@ -182,6 +176,11 @@ async fn document_client_supports_editing_targets_and_local_language() {
         ("n".into(), DocValue::Int64(123)),
     ]);
     assert_eq!(doc.replace_doc(&target, id, &replacement).await.unwrap(), 1);
+    // The document as it was read goes along (protocol 1.2): the driver sees that it changed.
+    let stale = doc.replace_read_doc(&target, id, &original, &original);
+    assert!(stale.await.unwrap_err().message.contains("changed"));
+    let fresh = doc.replace_read_doc(&target, id, &replacement, &replacement);
+    assert_eq!(fresh.await.unwrap(), 1);
     assert_eq!(doc.delete_doc(&target, id).await.unwrap(), 1);
     assert_eq!(doc.insert_doc(&target, &replacement).await.unwrap(), *id);
     doc.set_read_only(true);
@@ -195,6 +194,33 @@ async fn document_client_supports_editing_targets_and_local_language() {
     driver.restart();
     // A connection of the stopped process is lost: its session reconnects.
     assert_eq!(conn.ping().await.unwrap_err().kind, ErrorKind::Connection);
+}
+
+/// A driver of protocol 1.1 takes the id and the document only: it gets no more.
+#[tokio::test]
+async fn a_1_1_driver_replaces_without_the_check() {
+    use sqlr_core::{DocTarget, Driver};
+    use sqlr_sidecar::{SidecarDriver, SidecarSpec};
+    let mut spec = SidecarSpec::new(
+        "fakedoc",
+        "1.0.0",
+        sqlr_testkit::workspace_binary("examples/document_driver"),
+    );
+    spec.env.push(("DOC_PROTOCOL".into(), "1.1.0".into()));
+    let (driver, _) = SidecarDriver::probe(spec).await.unwrap();
+    let conn = driver
+        .connect(&config(), &Secrets::default())
+        .await
+        .unwrap();
+    let doc = conn.document().unwrap();
+    let target = DocTarget {
+        database: Some("db".into()),
+        collection: "c".into(),
+    };
+    let id = DocValue::ObjectId([7; 12]);
+    let stale = DocValue::Document(vec![("_id".into(), id.clone())]);
+    let n = doc.replace_read_doc(&target, &id, &stale, &stale).await;
+    assert_eq!(n.unwrap(), 1);
 }
 
 #[tokio::test]
@@ -386,17 +412,7 @@ async fn split_document_frames_respect_a_smaller_next_page_request() {
     );
     spec.env.push(("DOC_LARGE_PAGE".into(), "1".into()));
     let driver = SidecarDriver::probe(spec).await.unwrap().0;
-    let cfg = ConnectionConfig {
-        id: "c".into(),
-        name: "c".into(),
-        driver: "fakedoc".into(),
-        group: None,
-        color: None,
-        values: Default::default(),
-        profile: None,
-        save_secrets: true,
-        agent_access: Default::default(),
-    };
+    let cfg = config();
     let conn = driver.connect(&cfg, &Secrets::default()).await.unwrap();
     let DocExecution::Docs(mut stream) = conn
         .document()
@@ -423,17 +439,7 @@ async fn read_only_toggles_fence_buffered_document_writes_in_wire_order() {
         input,
         output,
     ));
-    let cfg = ConnectionConfig {
-        id: "c".into(),
-        name: "c".into(),
-        driver: "fakedoc".into(),
-        group: None,
-        color: None,
-        values: Default::default(),
-        profile: None,
-        save_secrets: true,
-        agent_access: Default::default(),
-    };
+    let cfg = config();
     write_frame(
         &mut client,
         CONTROL,

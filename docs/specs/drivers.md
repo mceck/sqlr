@@ -293,7 +293,7 @@ Every Bundled driver is registered at startup. Installed Sidecar drivers are reg
 - Every statement runs as a raw command built from document values, so documents keep their key order and repeated keys. Write replies are checked for `writeErrors` and `writeConcernError`. A Doc chunk holds at most 32 MiB.
 - Every command is tagged with a comment carrying a fresh `sqlr:<id>` suffix (a comment the user wrote is kept as its prefix), so one cancel never matches another session's operation with the same text. Cancel finds the operations carrying the session's tags with `$currentOp` and stops each with `killOp`.
 - Tree: databases (with their size on disk) → `Collections`, `Views`, `System` (shown only when the database has system collections) → collections (time series marked) and views ("on <source>") → a collection's indexes with their keys and `unique`.
-- Collections are created (`create`) and renamed (`renameCollection`, on the `admin` database) as commands. A document is replaced as it is now: whether someone else changed it meanwhile is not checked.
+- Collections are created (`create`) and renamed (`renameCollection`, on the `admin` database) as commands. A document is replaced only while it is still the one that was read: the command compares the two on the server (`$expr`), or the driver compares them just before when both together are larger than 15 MB. A driver older than protocol 1.2 does not check.
 - Types the document model does not cover come back in their Extended JSON shape (`{"$code": …}` with `"$scope"`, `{"$dbPointer": …}`, `{"$symbol": …}`); a document holding one is read-only, so it is never saved back.
 
 **The Mongo shell subset.** sqlr has no JavaScript engine. MongoDB statements use a subset of the `mongosh` syntax that sqlr parses itself; anything else goes through `db.runCommand({...})`, which sends any server command as a document.
@@ -413,9 +413,9 @@ Variables (`const x = 1`), functions, arrow functions, unknown `db.` methods (`d
 
 ### The sidecar protocol
 
-The sidecar protocol, version **1.1.0**, is the contract between the app and a Sidecar driver. A driver written in Rust gets it from the driver SDK; a driver in any other language implements it from this section.
+The sidecar protocol, version **1.2.0**, is the contract between the app and a Sidecar driver. A driver written in Rust gets it from the driver SDK; a driver in any other language implements it from this section.
 
-**Scope.** Protocol 1 serves Relational and Document drivers: the requests below carry the relational operations, the Document operations, ping, browse and cancel. A Sidecar driver therefore belongs to the Relational or the Document Family. Version 1.1 added the Document operations, additively; the Key-value Family has no protocol operations yet.
+**Scope.** Protocol 1 serves Relational and Document drivers: the requests below carry the relational operations, the Document operations, ping, browse and cancel. A Sidecar driver therefore belongs to the Relational or the Document Family. Version 1.1 added the Document operations, additively, and version 1.2 the document as it was read in `DocReplace`; the Key-value Family has no protocol operations yet.
 
 #### Transport and framing
 
@@ -478,7 +478,7 @@ The app sends `Hello { protocol, sqlr_version }`; the driver answers `Welcome { 
 | `DocRun { conn, database?, text }` | `Docs { stream }`, `Rows { stream, columns }`, `Written { matched, modified, inserted, deleted, ids }` or `DocValue(values)` |
 | `DocFetch { conn, stream, max }` | zero or more document chunk frames, then `DocFetchDone { exhausted, notices }` |
 | `DocClose { conn, stream }` | `Ok` |
-| `DocReplace { conn, target, values }` | `Affected(n)`, with exactly two encoded values: id and replacement document |
+| `DocReplace { conn, target, values }` | `Affected(n)`, with two encoded values, the id and the replacement document, and since 1.2 a third: the document as it was read. With it the driver fails when the stored document is no longer that one. The app sends it only to a driver that answered 1.2 or newer |
 | `DocInsert { conn, target, values }` | `DocValue(values)` holding the inserted id; request holds exactly one document |
 | `DocDelete { conn, target, values }` | `Affected(n)`; request holds exactly one id |
 | `DocIsView { conn, target }` | `DocIsView(bool)` |
@@ -499,7 +499,7 @@ Any request may be answered by `Error { kind, message, position, hint, detail }`
 
 **Document streams.** `DocRun` returns a document stream, a row stream (read with `Fetch` like a relational stream), a write outcome or a single value. `DocFetch { conn, stream, max }` answers with document chunk frames and then `DocFetchDone { exhausted, notices }`; `max` is clamped to at least one. Each frame answers the fetch's request id. The frame limit, halving of an oversized chunk and exhaustion work as for result chunks. A single document larger than a frame fails the fetch with "a document is larger than the 64 MiB frame limit of the sidecar protocol; select fewer or smaller fields". Exhausting, closing or disconnecting releases the cursor. Closing twice succeeds. Document stream requests name the owning Connection; another Connection's stream receives a Protocol error. Notices are retained by the client until the caller reads them.
 
-**Document values in control messages.** Each `values` or `ids` field is a MessagePack binary containing one complete Doc chunk, including its version, count and lengths, in the encoding below. An id or single value has exactly one entry; replacement has two, id first; index descriptions and inserted ids have one entry per value. A malformed chunk or the wrong number of entries receives a Protocol error. `Written` carries four unsigned 64-bit counts. Targets are named maps with `database` (optional string) and `collection` (string). Payload-bearing control variants are externally tagged MessagePack maps, for example a map keyed `DocRun` whose value is the named request fields; single-payload answers use the variant name as key too. Unit variants such as `Ok` and `Shutdown` are MessagePack strings containing the variant name.
+**Document values in control messages.** Each `values` or `ids` field is a MessagePack binary containing one complete Doc chunk, including its version, count and lengths, in the encoding below. An id or single value has exactly one entry; replacement has two, id first, or three; index descriptions and inserted ids have one entry per value. A malformed chunk or the wrong number of entries receives a Protocol error. `Written` carries four unsigned 64-bit counts. Targets are named maps with `database` (optional string) and `collection` (string). Payload-bearing control variants are externally tagged MessagePack maps, for example a map keyed `DocRun` whose value is the named request fields; single-payload answers use the variant name as key too. Unit variants such as `Ok` and `Shutdown` are MessagePack strings containing the variant name.
 
 **Local Document operations.** Statement splitting, classification and open-target text use the core parser and formatting for the manifest's query language. Document `Browse` returns each Node together with its optional target; the client caches these by Node path and resolves a target locally. An index Node carries its collection's target. `DocSetReadOnly` is enqueued synchronously and applied in wire order through a per-Connection Document request queue, together with document statements, fetches and edits. Browse and Cancel remain concurrent with that queue; the initial flag still arrives in `Connect`.
 

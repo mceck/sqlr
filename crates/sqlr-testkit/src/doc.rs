@@ -328,6 +328,21 @@ impl DocumentConn for FakeDocConnection {
         Ok(1)
     }
 
+    async fn replace_read_doc(
+        &self,
+        target: &DocTarget,
+        id: &DocValue,
+        read: &DocValue,
+        doc: &DocValue,
+    ) -> Result<u64, DriverError> {
+        if let Some(i) = self.position(id)
+            && self.shared.docs.lock()[i] != *read
+        {
+            return Err(sqlr_core::changed_meanwhile());
+        }
+        self.replace_doc(target, id, doc).await
+    }
+
     async fn insert_doc(
         &self,
         _target: &DocTarget,

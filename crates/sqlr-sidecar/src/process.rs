@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use parking_lot::Mutex;
@@ -79,6 +79,8 @@ pub(crate) struct Process {
     idle_epoch: AtomicU64,
     idle_timeout: Duration,
     pub(crate) cancel_grace: Duration,
+    /// The protocol version the driver answered with.
+    protocol: OnceLock<String>,
 }
 
 /// The process of driver `id` is gone, `how` when it is known.
@@ -207,6 +209,7 @@ impl Process {
             idle_epoch: AtomicU64::new(0),
             idle_timeout: spec.idle_timeout,
             cancel_grace: spec.cancel_grace,
+            protocol: OnceLock::new(),
         });
 
         // Writer: requests to the child's stdin.
@@ -388,6 +391,7 @@ impl Process {
             process.kill(e.clone());
             return Err(e);
         }
+        let _ = process.protocol.set(protocol);
         startup.complete();
         tracing::info!(
             target: "sqlr_sidecar::process",
@@ -404,6 +408,10 @@ impl Process {
 
     pub(crate) fn id(&self) -> &str {
         &self.id
+    }
+
+    pub(crate) fn protocol(&self) -> &str {
+        self.protocol.get().map_or("", String::as_str)
     }
 
     fn dead_error(&self) -> DriverError {

@@ -12,7 +12,7 @@ use sqlr_core::{
 use crate::dialect::DialectSpec;
 
 /// Semver of the protocol; a major difference refuses to start the driver.
-pub const PROTOCOL: &str = "1.1.0";
+pub const PROTOCOL: &str = "1.2.0";
 
 /// Client → driver.
 #[derive(Clone, Serialize, Deserialize)]
@@ -135,7 +135,8 @@ pub enum Request {
         conn: u64,
         /// The collection or index.
         target: DocTarget,
-        /// Two Doc chunk values: id, then replacement document.
+        /// Two Doc chunk values: id, then replacement document. Protocol 1.2 adds a third: the
+        /// document as it was read, which the stored one must still be.
         values: DocValues,
     },
     /// Inserts a document and returns its id.
@@ -447,12 +448,21 @@ impl DocValues {
 
 /// Whether a peer can carry Document requests within protocol major version 1.
 pub fn supports_documents(protocol: &str) -> bool {
+    minor_at_least(protocol, 1)
+}
+
+/// Whether a peer checks that a replaced document is still the one that was read.
+pub(crate) fn supports_read_document(protocol: &str) -> bool {
+    minor_at_least(protocol, 2)
+}
+
+fn minor_at_least(protocol: &str, minor: u64) -> bool {
     let mut parts = protocol.split('.');
     parts.next() == Some("1")
         && parts
             .next()
             .and_then(|n| n.parse::<u64>().ok())
-            .is_some_and(|n| n >= 1)
+            .is_some_and(|n| n >= minor)
 }
 
 #[cfg(test)]

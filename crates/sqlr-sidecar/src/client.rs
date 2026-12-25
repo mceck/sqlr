@@ -253,6 +253,18 @@ impl SidecarConnection {
         }))
     }
 
+    async fn replace(&self, target: &DocTarget, values: &[DocValue]) -> Result<u64, DriverError> {
+        let request = Request::DocReplace {
+            conn: self.conn,
+            target: target.clone(),
+            values: DocValues::new(values),
+        };
+        match self.call(request).await? {
+            Response::Affected(n) => Ok(n),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     async fn call(&self, request: Request) -> Result<Response, DriverError> {
         self.process.call(&request).await
     }
@@ -683,17 +695,21 @@ impl DocumentConn for SidecarConnection {
         id: &DocValue,
         doc: &DocValue,
     ) -> Result<u64, DriverError> {
-        match self
-            .call(Request::DocReplace {
-                conn: self.conn,
-                target: target.clone(),
-                values: DocValues::new(&[id.clone(), doc.clone()]),
-            })
-            .await?
-        {
-            Response::Affected(n) => Ok(n),
-            other => Err(unexpected(&other)),
+        self.replace(target, &[id.clone(), doc.clone()]).await
+    }
+
+    async fn replace_read_doc(
+        &self,
+        target: &DocTarget,
+        id: &DocValue,
+        read: &DocValue,
+        doc: &DocValue,
+    ) -> Result<u64, DriverError> {
+        if !crate::messages::supports_read_document(self.process.protocol()) {
+            return self.replace_doc(target, id, doc).await;
         }
+        let values = [id.clone(), doc.clone(), read.clone()];
+        self.replace(target, &values).await
     }
 
     async fn insert_doc(

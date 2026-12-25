@@ -9,13 +9,17 @@ use mongodb::Cursor;
 use sqlr_core::{
     Cell, ChunkBuilder, ColumnKind, ColumnMeta, DisplayHint, DocChunk, DocExecution, DocStream,
     DocTarget, DocValue, DocumentConn, DriverError, ErrorKind, MongoOp, QueryLanguage, ResultChunk,
-    RowStream, StatementClass, Value, new_object_id, parse_mongo_shell, read_only_error,
+    RowStream, StatementClass, Value, changed_meanwhile, new_object_id, parse_mongo_shell,
+    read_only_error,
 };
 
 use crate::connect::{MongoConnection, Running, RunningTags};
 use crate::ejson::{from_document, from_raw_doc, to_raw_doc};
 use crate::errors::map_error;
 use crate::write;
+
+/// The documents one command may hold: the server takes 16 MB, the rest of the command included.
+const MAX_COMMAND_DOCS: usize = 15 << 20;
 
 /// A command document from `(key, value)` pairs.
 pub(crate) fn cmd(pairs: Vec<(&str, DocValue)>) -> DocValue {
@@ -536,6 +540,57 @@ impl DocumentConn for MongoConnection {
             None,
         )
         .await?;
+        Ok(matched)
+    }
+
+    async fn replace_read_doc(
+        &self,
+        target: &DocTarget,
+        id: &DocValue,
+        read: &DocValue,
+        doc: &DocValue,
+    ) -> Result<u64, DriverError> {
+        self.check_writable()?;
+        write::check_replacement(doc)?;
+        let db = self.target_db(target);
+        let s = |v: &str| DocValue::String(v.to_string());
+        let by_id = cmd(vec![("_id", id.clone())]);
+        let bytes = |d: &DocValue| to_raw_doc(d).map(RawDocumentBuf::into_bytes);
+        let as_read = bytes(read)?;
+        // The server compares and writes in one step, unless both documents together are more
+        // than a command may hold: then the stored one is compared here first.
+        let one_step = as_read.len() + bytes(doc)?.len() < MAX_COMMAND_DOCS;
+        let filter = if one_step {
+            let read = cmd(vec![("$literal", read.clone())]);
+            let same = DocValue::Array(vec![s("$$ROOT"), read]);
+            cmd(vec![
+                ("_id", id.clone()),
+                ("$expr", cmd(vec![("$eq", same)])),
+            ])
+        } else {
+            by_id.clone()
+        };
+        let stored = async || {
+            let find = cmd(vec![
+                ("find", s(&target.collection)),
+                ("filter", by_id.clone()),
+                ("limit", DocValue::Int32(1)),
+            ]);
+            cursor_docs(self, &db, &find).await.map(|mut d| d.pop())
+        };
+        if !one_step {
+            match stored().await? {
+                None => return Ok(0),
+                Some(now) if bytes(&now)? != as_read => return Err(changed_meanwhile()),
+                Some(_) => {}
+            }
+        }
+        let coll = &target.collection;
+        let (matched, ..) =
+            write::update(self, &db, coll, filter, doc.clone(), false, None).await?;
+        if matched == 0 && stored().await?.is_some() {
+            return Err(changed_meanwhile());
+        }
         Ok(matched)
     }
 
