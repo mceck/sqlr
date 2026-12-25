@@ -993,10 +993,9 @@ impl RestoreDialog {
                     self.options.schema_only && self.options.data_only,
                 );
                 d.footer(|f| {
-                    if self
-                        .state
-                        .footer(f, engine, "Restore", blocked, self.needs_confirmation())
-                    {
+                    // Nothing to lose before a file is chosen: Cancel leaves the keyboard to it.
+                    let danger = blocked.is_none() && self.needs_confirmation();
+                    if self.state.footer(f, engine, "Restore", blocked, danger) {
                         if self.needs_confirmation() {
                             self.confirming = true;
                         } else {
@@ -1722,12 +1721,14 @@ mod tests {
     #[test]
     fn a_restore_opens_with_the_keyboard_in_its_file_field() {
         let engine = engine();
-        let dialog = RestoreDialog::new("c", "conn", "orders", "postgres").unwrap();
-        let mut h = restore_harness(&engine, dialog);
-        h.run_steps(3);
-        h.event(egui::Event::Text("/tmp/orders.sql".into()));
-        h.run_steps(2);
-        assert_eq!(h.state().state.path, "/tmp/orders.sql");
+        for driver in ["postgres", "mysql", "sqlite", "mongodb"] {
+            let dialog = RestoreDialog::new("c", "conn", "orders", driver).unwrap();
+            let mut h = restore_harness(&engine, dialog);
+            h.run_steps(3);
+            h.event(egui::Event::Text("/tmp/orders.sql".into()));
+            h.run_steps(2);
+            assert_eq!(h.state().state.path, "/tmp/orders.sql", "{driver}");
+        }
     }
 
     #[test]
