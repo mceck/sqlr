@@ -171,6 +171,55 @@ async fn a_schema_loads_with_its_keys_indexes_and_views() {
     assert!(matches!(object.unwrap(), ObjectDef::Table(t) if t.table.name == orders));
 }
 
+/// 40 characters are not 40 bytes: a table made from this one would hold less.
+#[tokio::test]
+async fn a_length_in_characters_says_so() {
+    sqlr_testkit::skip_container_tests!();
+    let conn = support::connect().await;
+    let rel = conn.relational().unwrap();
+    let name = unique_name("SQLR_CHARS").to_uppercase();
+    rel.execute(&format!(
+        "CREATE TABLE {name} (a VARCHAR2(40 CHAR), b CHAR(3 CHAR), c VARCHAR2(40 BYTE), \
+         d NVARCHAR2(40))"
+    ))
+    .await
+    .unwrap();
+    let def = rel
+        .introspect()
+        .unwrap()
+        .load_object(&ObjectRef {
+            kind: ObjectKind::Table,
+            database: None,
+            schema: Some("SQLR_TEST".into()),
+            name: name.clone(),
+            parent: None,
+            signature: None,
+        })
+        .await;
+    let folder = ["SQLR_TEST", "tables", name.as_str(), "columns"].map(String::from);
+    let nodes = conn.browse(&sqlr_core::NodePath(folder.into())).await;
+    let catalog = rel.catalog("SQLR_TEST").await;
+    let _ = rel.execute(&format!("DROP TABLE {name} PURGE")).await;
+    let expected = [
+        "VARCHAR2(40 CHAR)",
+        "CHAR(3 CHAR)",
+        "VARCHAR2(40)",
+        "NVARCHAR2(40)",
+    ];
+    let Ok(ObjectDef::Table(table)) = def else {
+        panic!("{def:?}");
+    };
+    let read: Vec<_> = table.columns.iter().map(|c| c.type_name.as_str()).collect();
+    assert_eq!(read, expected);
+    let nodes = nodes.unwrap();
+    let read: Vec<_> = nodes.iter().map(|n| n.detail.as_deref().unwrap()).collect();
+    assert_eq!(read, expected);
+    let catalog = catalog.unwrap();
+    let relation = catalog.relations.iter().find(|r| r.name == name).unwrap();
+    let read: Vec<_> = (relation.columns.iter().map(|c| c.type_name.as_str())).collect();
+    assert_eq!(read, expected);
+}
+
 #[tokio::test]
 async fn upsert_is_a_merge_on_the_server() {
     sqlr_testkit::skip_container_tests!();

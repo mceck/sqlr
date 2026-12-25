@@ -258,6 +258,7 @@ Every Bundled driver is registered at startup. Installed Sidecar drivers are reg
 - `DBMS_OUTPUT` is on: the lines a statement writes are its notices.
 - A block and a `CALL` say "Done": the server counts their runs, not the rows they change.
 - The session writes dates, times and numbers the way cells show them (`NLS_DATE_FORMAT` and the like), so the text of a cell can be written back.
+- A `VARCHAR2` or `CHAR` column whose length counts characters is shown with it, `VARCHAR2(40 CHAR)`; without the word the length counts bytes.
 - National text (`NCHAR`, `NVARCHAR2`, `NCLOB`), intervals, `XMLTYPE`, `JSON`, `VECTOR` and ROWIDs are shown as text, `BINARY_FLOAT` and `BINARY_DOUBLE` as numbers. `TIMESTAMP WITH TIME ZONE` keeps its offset; a named region is shown in UTC. `TIMESTAMP WITH LOCAL TIME ZONE` is shown in the time zone of the session. Objects and collections are shown as `[collection]`.
 - Rows are read 100 at a time first, then a page at a time from the open cursor.
 - Tree from the `ALL_*` dictionary views: schema → `tables`, `views`, `sequences`, `functions`, `procedures`, `triggers`; tables have `columns`, `indexes`, `triggers`. A materialized view is among the tables and says so; the sequence of an identity column is not listed. Only the connection's own pluggable database is browsed.

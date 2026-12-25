@@ -255,6 +255,7 @@ async fn triggers(
 /// A declared type with the length or precision the column carries.
 pub(crate) fn type_name(
     data_type: &str,
+    char_used: Option<&str>,
     char_length: Option<i64>,
     data_length: Option<i64>,
     precision: Option<i64>,
@@ -263,7 +264,12 @@ pub(crate) fn type_name(
     match data_type {
         "VARCHAR2" | "NVARCHAR2" | "CHAR" | "NCHAR" => {
             let length = char_length.or(data_length).unwrap_or(0);
-            format!("{data_type}({length})")
+            // National text always counts characters; the others count bytes unless told.
+            let unit = match (data_type, char_used) {
+                ("VARCHAR2" | "CHAR", Some("C")) => " CHAR",
+                _ => "",
+            };
+            format!("{data_type}({length}{unit})")
         }
         "RAW" => format!("RAW({})", data_length.unwrap_or(0)),
         "NUMBER" | "DECIMAL" | "NUMERIC" => match precision {
@@ -291,7 +297,7 @@ pub(crate) async fn column_defs(
     let result = query(
         conn,
         "SELECT c.column_name, c.data_type, c.char_length, c.data_length, c.data_precision, \
-                c.data_scale, c.nullable, c.identity_column, c.virtual_column \
+                c.data_scale, c.nullable, c.identity_column, c.virtual_column, c.char_used \
          FROM all_tab_cols c \
          WHERE c.owner = :1 AND c.table_name = :2 AND c.hidden_column = 'NO' \
          ORDER BY c.column_id",
@@ -349,6 +355,7 @@ pub(crate) async fn column_defs(
                 name,
                 type_name: type_name(
                     &data_type,
+                    text(row, 9).as_deref(),
                     int(row, 2),
                     int(row, 3),
                     int(row, 4),

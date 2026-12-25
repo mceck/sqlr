@@ -34,7 +34,8 @@ fn columns_sql(default_vc: bool) -> String {
                 {}, \
                 (SELECT i.generation_type FROM all_tab_identity_cols i \
                  WHERE i.owner = c.owner AND i.table_name = c.table_name \
-                   AND i.column_name = c.column_name) \
+                   AND i.column_name = c.column_name), \
+                c.char_used \
          FROM all_tab_cols c \
          WHERE c.owner = :1 AND c.hidden_column = 'NO' \
          ORDER BY c.table_name, c.column_id",
@@ -170,7 +171,14 @@ pub(crate) async fn load_schema(
         let virtual_column = text(r, 9) == "YES";
         columns.entry(text(r, 0)).or_default().push(ColumnDef {
             name: text(r, 1),
-            type_name: type_name(&text(r, 2), int(r, 3), int(r, 4), int(r, 5), int(r, 6)),
+            type_name: type_name(
+                &text(r, 2),
+                opt(r, 12).as_deref(),
+                int(r, 3),
+                int(r, 4),
+                int(r, 5),
+                int(r, 6),
+            ),
             nullable: text(r, 7) == "Y",
             // An identity's default is its sequence.
             default: if identity.is_some() || virtual_column {
