@@ -583,11 +583,18 @@ fn form_url_paste_fills_fields() {
 
     // A parameter without a field is named: it is not kept.
     let mut h = rich_harness();
-    paste_url(
-        &mut h,
-        "postgresql://bob@h/shop?sslmode=require&strange=1&odd=2",
-    );
-    h.get_by_label("Not used, as this driver has no field for it: strange, odd");
+    paste_url(&mut h, "postgresql://bob@h/shop?sslmode=no&strange=1&odd=2");
+    h.get_by_label("Not used by this driver: sslmode=no, strange, odd");
+
+    // The scheme was left out, or names something the driver cannot look up.
+    let mut h = rich_harness();
+    paste_url(&mut h, "db.example:5432/shop");
+    h.get_by_label("Start the URL with its kind: postgresql://db.example:5432/shop");
+    assert_eq!(h.state().last, FormAction::None);
+    let mut h = rich_harness();
+    h.state_mut().manifest.url_schemes = vec!["mongodb".into()];
+    paste_url(&mut h, "mongodb+srv://cluster.example/shop");
+    h.get_by_label_contains("mongodb:// URL of one server");
 
     // The password goes to its own masked field; the rest of the URL is used.
     let mut h = rich_harness();
@@ -791,4 +798,42 @@ fn every_field_ends_at_the_same_edge() {
         (combo.right() - right.right()).abs() < 1.0,
         "{combo:?} {right:?}"
     );
+}
+
+#[test]
+fn a_jdbc_connection_is_named_after_its_url() {
+    let mut m = rich_manifest();
+    m.fields = vec![rich_field(
+        "jdbc_url",
+        "JDBC URL",
+        FieldType::Text,
+        None,
+        "Main",
+    )];
+    let mut s = FormState::new(&m);
+    assert_eq!(s.suggested_name(&m), None);
+    for (url, name) in [
+        (
+            "jdbc:teradata://td.example:1025/shop;MODE=1",
+            Some("shop@td.example"),
+        ),
+        ("jdbc:trino://trino.example?user=a", Some("trino.example")),
+        ("jdbc:odd:thing", None),
+    ] {
+        s.values.insert("jdbc_url".into(), url.into());
+        assert_eq!(s.suggested_name(&m).as_deref(), name, "{url}");
+    }
+}
+
+#[test]
+fn a_chosen_file_reaches_the_url() {
+    let mut m = rich_manifest();
+    m.fields.retain(|f| f.key == "path");
+    m.url_schemes = vec!["sqlite".into()];
+    let mut s = FormState::new(&m);
+    s.set_value("path", "/data/a.db".into(), &m);
+    assert_eq!(s.url, "", "nobody asked for one");
+    s.enter_url("sqlite:/data/a.db".into(), &m);
+    s.set_value("path", "/data/b.db".into(), &m);
+    assert_eq!(s.url, "sqlite:///data/b.db");
 }

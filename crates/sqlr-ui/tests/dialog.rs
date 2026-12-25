@@ -266,3 +266,47 @@ fn a_dialog_opens_at_its_size() {
     }
     assert!(moved.is_empty(), "{}", moved.join("\n"));
 }
+
+/// Tab brings the control it goes to into view, down and back up.
+#[test]
+fn the_body_follows_the_keyboard() {
+    let mut h = Harness::builder().with_size((520.0, 360.0)).build_ui_state(
+        |ui, _: &mut ()| {
+            theme::apply(ui.ctx(), &Palette::dark(), 13.0);
+            Dialog::new("follow", icons::EXPORT, "Export")
+                .width(460.0)
+                .show(ui.ctx(), |d| {
+                    d.body(|ui| {
+                        for i in 0..30 {
+                            let _ = ui.button(format!("Choice {i}"));
+                        }
+                    });
+                    d.footer(|f| {
+                        f.cancel();
+                    });
+                });
+        },
+        (),
+    );
+    h.run_steps(4);
+    let visible = |h: &Harness<'_, ()>, name: &str| {
+        let row = h.get_by_label(name).rect();
+        row.top() > h.get_by_label("Close Export").rect().bottom()
+            && row.bottom() < h.get_by_label("Cancel").rect().top()
+    };
+    h.get_by_label("Choice 0").focus();
+    h.run_steps(3);
+    for (key, last) in [
+        (egui::Modifiers::NONE, "Choice 20"),
+        (egui::Modifiers::SHIFT, "Choice 0"),
+    ] {
+        assert!(!visible(&h, last), "{last} is out of view at first");
+        for _ in 0..20 {
+            h.key_press_modifiers(key, Key::Tab);
+            h.run_steps(2);
+        }
+        h.run_steps(40);
+        assert!(h.get_by_label(last).is_focused(), "{last}");
+        assert!(visible(&h, last), "{last}");
+    }
+}

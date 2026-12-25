@@ -731,10 +731,11 @@ pub fn scroll_body<R>(
                 .max_height(max_height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    egui::Frame::new()
+                    let body = egui::Frame::new()
                         .inner_margin(Margin::symmetric(0, Spacing::S as i8))
-                        .show(ui, add_contents)
-                        .inner
+                        .show(ui, add_contents);
+                    follow_focus(ui, body.response.rect);
+                    body.inner
                 })
         })
         .inner;
@@ -751,6 +752,27 @@ pub fn scroll_body<R>(
         fade(ui, rect, p.bg_raised, true);
     }
     output.inner
+}
+
+/// Scrolls to the control of `body` that has just taken the focus, which Tab may have found
+/// out of view.
+fn follow_focus(ui: &mut Ui, body: egui::Rect) {
+    let known = ui.id().with("followed_focus");
+    let focused = ui.memory(|m| m.focused());
+    if ui.data(|d| d.get_temp::<Option<Id>>(known)) == Some(focused) {
+        return;
+    }
+    ui.data_mut(|d| d.insert_temp(known, focused));
+    let Some(control) = focused.and_then(|id| ui.ctx().read_response(id)) else {
+        return;
+    };
+    // A control taller than the view (an editor) has no better place than where it is.
+    if control.layer_id == ui.layer_id()
+        && body.contains(control.rect.center())
+        && control.rect.height() < ui.clip_rect().height()
+    {
+        ui.scroll_to_rect(control.rect.expand(FADE), None);
+    }
 }
 
 /// A vertical gradient from transparent to `color` (downwards, or upwards when `up`).

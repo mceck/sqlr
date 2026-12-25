@@ -64,7 +64,7 @@ fn base_manifest() -> DriverManifest {
             ),
         ],
         dialect: "sqlite".into(),
-        url_schemes: vec!["sqlite".into()],
+        url_schemes: vec!["sqlite".into(), "sqlite3".into(), "file".into()],
         default_port: None,
         editing: Some(editing()),
     }

@@ -302,7 +302,7 @@ Results, pending edits and transactions belong to the closed tab and end with it
 
 The themes are System, Light and Dark. System follows the operating system's setting and uses the dark theme when the operating system reports none. Each theme defines the background and surface colors, text at several emphasis levels, borders, the accent and its soft variant, semantic colors for success, warning and error, editor syntax colors, and a spacing scale that sets the toolbar, tab, status bar and control heights.
 
-Scrollable dialog bodies and form panes, including Connections, Settings and Connection profiles, keep 4 logical pixels of padding above and below their content. At either end of the scroll range, the first and last controls and their focus borders remain fully visible.
+Scrollable dialog bodies and form panes, including Connections, Settings and Connection profiles, keep 4 logical pixels of padding above and below their content. At either end of the scroll range, the first and last controls and their focus borders remain fully visible. A dialog scrolls to the control that takes the keyboard focus.
 
 The accent color is configurable: seven colors that go with both themes are one click away, beside a picker for any other. Text and icons on the accent are chosen for contrast, and a custom accent that is too light for the surface is adjusted toward readable contrast.
 

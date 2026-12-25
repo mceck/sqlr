@@ -232,6 +232,7 @@ fn source_row(
     name: &str,
     driver: &str,
     selected: bool,
+    edited: bool,
     tint: Option<[u8; 3]>,
 ) -> egui::Response {
     let p = theme::palette(ui.ctx());
@@ -250,7 +251,14 @@ fn source_row(
     );
     icons::paint_database_at(ui, icon, driver);
     // The room left of the colour dot.
-    let end = rect.right() - if tint.is_some() { 24.0 } else { 8.0 };
+    let mut end = rect.right() - if tint.is_some() { 24.0 } else { 8.0 };
+    if edited {
+        let font = FontId::proportional(11.0);
+        let at = egui::pos2(end, rect.center().y);
+        let painter = ui.painter();
+        let drawn = painter.text(at, Align2::RIGHT_CENTER, "Edited", font, p.text_muted);
+        end = drawn.left() - Spacing::S;
+    }
     let galley = egui::WidgetText::from(egui::RichText::new(name).size(13.0)).into_galley(
         ui,
         Some(egui::TextWrapMode::Truncate),
@@ -268,7 +276,11 @@ fn source_row(
     }
     theme::focus_ring(ui, rect, &response);
     response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, selected, name));
-    response.on_hover_text(name)
+    if edited {
+        response.on_hover_text(format!("{name}: its changes are not saved yet"))
+    } else {
+        response.on_hover_text(name)
+    }
 }
 
 /// One entry of a preferences/dialog navigation rail.
@@ -549,6 +561,15 @@ impl ConnDialog {
         !self.unsaved_names().is_empty()
     }
 
+    /// Whether the form or the draft of the connection `id` (`""` for the new one) differs
+    /// from what is saved.
+    fn is_edited(&self, id: &str) -> bool {
+        if self.editing.as_deref().unwrap_or_default() == id {
+            return self.form.is_changed();
+        }
+        self.others.get(id).is_some_and(|d| d.form.is_changed())
+    }
+
     /// The names of the connections with unsaved edits, the new one first.
     fn unsaved_names(&self) -> Vec<String> {
         let shown = (self.editing.as_deref().unwrap_or_default(), &self.form);
@@ -700,6 +721,7 @@ impl ConnDialog {
                     "New connection",
                     &self.driver,
                     self.editing.is_none(),
+                    self.is_edited(""),
                     None,
                 )
                 .clicked()
@@ -713,7 +735,8 @@ impl ConnDialog {
                         .as_deref()
                         .and_then(|id| profiles.iter().find(|p| p.id == id))
                         .and_then(|p| p.color);
-                    if source_row(ui, &cfg.name, &cfg.driver, selected, tint).clicked() {
+                    let edited = self.is_edited(&cfg.id);
+                    if source_row(ui, &cfg.name, &cfg.driver, selected, edited, tint).clicked() {
                         *switch_to = Some(cfg.id.clone());
                     }
                 }
@@ -737,7 +760,10 @@ impl ConnDialog {
             match pick.poll() {
                 Some(chosen) => {
                     if let Some(path) = chosen {
-                        self.form.values.insert(pick.key.clone(), path);
+                        match manifests.iter().find(|m| m.id == self.driver) {
+                            Some(m) => self.form.set_value(&pick.key, path, m),
+                            None => _ = self.form.values.insert(pick.key.clone(), path),
+                        }
                     }
                     self.pick = None;
                 }
@@ -925,15 +951,20 @@ impl ConnDialog {
                 .or_else(|| manifests.first());
             self.switch(engine, None, preferred);
             self.form.focus_first = true;
-        } else if let Some(id) = switch_to {
-            let target = connections.iter().find(|c| c.id == id).and_then(|cfg| {
-                manifests
-                    .iter()
-                    .find(|m| m.id == cfg.driver)
-                    .map(|m| (cfg, m))
-            });
-            if let Some((cfg, manifest)) = target {
-                self.switch(engine, Some((cfg, manifest)), manifests.first());
+        } else if let Some(id) = switch_to
+            && let Some(cfg) = connections.iter().find(|c| c.id == id)
+        {
+            match manifests.iter().find(|m| m.id == cfg.driver) {
+                Some(manifest) => {
+                    self.switch(engine, Some((cfg, manifest)), manifests.first());
+                }
+                // It has no form without its driver: the first thing is to install it.
+                None => {
+                    self.install = sqlr_core::known_databases()
+                        .iter()
+                        .find(|known| known.driver() == Some(cfg.driver.as_str()))
+                        .map(|known| known.id);
+                }
             }
         }
 
@@ -2129,6 +2160,47 @@ mod tests {
 
         // The question names what would be lost, also when it is not the form on screen.
         assert_eq!(dialog.unsaved_names(), ["New connection", "edited"]);
+    }
+
+    /// The list marks a draft that is not saved, and offers the driver a connection lacks.
+    #[test]
+    fn the_list_marks_drafts_and_offers_a_missing_driver() {
+        use egui_kittest::kittest::Queryable;
+        let mut drivers = DriverRegistry::default();
+        drivers.register(FakeDriver::new(FakeScript::default()));
+        let engine = Engine::new(drivers, Arc::new(|| {}));
+        let manifest = engine.manifests().remove(0);
+        let saved = |id: &str, driver: &str| ConnectionConfig {
+            id: id.into(),
+            name: id.into(),
+            driver: driver.into(),
+            group: None,
+            color: None,
+            values: Default::default(),
+            profile: None,
+            save_secrets: false,
+            agent_access: Default::default(),
+        };
+        let connections = [saved("shop", &manifest.id), saved("docs", "mongodb")];
+        let mut h = egui_kittest::Harness::builder()
+            .with_size((1100.0, 700.0))
+            .build_ui_state(
+                move |ui, dialog: &mut ConnDialog| {
+                    dialog.show(ui.ctx(), &engine, &connections, &[]);
+                },
+                ConnDialog::create(&manifest),
+            );
+        h.run_steps(3);
+        assert!(!h.state().is_edited(""));
+        h.state_mut().form.name = "draft".into();
+        h.get_by_label("shop").click();
+        h.run_steps(3);
+        assert_eq!(h.state().editing.as_deref(), Some("shop"));
+        assert!(h.state().is_edited("") && !h.state().is_edited("shop"));
+        h.get_by_label("docs").click();
+        h.run_steps(3);
+        assert_eq!(h.state().install, Some("mongodb"));
+        assert_eq!(h.state().editing.as_deref(), Some("shop"));
     }
 
     #[test]

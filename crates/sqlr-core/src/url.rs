@@ -50,6 +50,9 @@ pub enum UrlError {
     /// An unbracketed IPv6 address.
     #[error("Put an IPv6 address in brackets, as in [::1]:5432")]
     Ipv6NeedsBrackets,
+    /// More than one host, as a cluster's URL has.
+    #[error("Keep one host in the URL: sqlr connects to one server")]
+    SeveralHosts,
     /// A port that is not a number from 1 to 65535.
     #[error("Invalid port: it must be a number from 1 to 65535")]
     InvalidPort,
@@ -219,6 +222,8 @@ pub fn parse_connection_url(url: &str) -> Result<ConnectionUrl, UrlError> {
             t => Some(t.strip_prefix(':').ok_or(UrlError::ExpectedPort)?),
         };
         (host.to_string(), port)
+    } else if hostport.contains(',') {
+        return Err(UrlError::SeveralHosts);
     } else if hostport.matches(':').count() > 1 {
         // `::1` is not host `:` and port `1`. The text is not echoed: it may hold a password.
         return Err(UrlError::Ipv6NeedsBrackets);
@@ -601,7 +606,9 @@ pub fn split_url_secrets(url: &str, manifest: &DriverManifest) -> Option<(String
         && let Some(field) = secret_field(manifest, "password")
     {
         secrets.insert(field.to_string(), percent_decode(&out[colon + 1..at]).ok()?);
-        out.replace_range(colon..at, "");
+        // Redis logs in with a password alone: nothing is left before the host.
+        let user = if colon == start { at + 1 } else { at };
+        out.replace_range(colon..user, "");
     }
     secrets.retain(|_, v| !v.is_empty());
     (!secrets.is_empty()).then_some((out, Secrets(secrets)))
@@ -619,19 +626,19 @@ impl ConnectionUrl {
     /// Writes the URL's parts into the form `values` of `manifest`'s fields: `host`, `port`,
     /// `database`, `user`, `path`, and each parameter whose name matches a field key
     /// (ignoring case, `_` and `-`). A choice takes the option matching the value the same way.
-    /// The scheme sets a `scheme` field, and `rediss` turns TLS on. Returns the names of the
-    /// parameters no field took.
+    /// The scheme sets a `scheme` field, and `rediss` turns TLS on. Returns what went nowhere:
+    /// a parameter without a field by its name, and with its value when only that is unknown.
     pub fn apply(
         &self,
         manifest: &DriverManifest,
         values: &mut BTreeMap<String, String>,
     ) -> Vec<String> {
+        let known = |key: &str| {
+            let mut fields = manifest.fields.iter();
+            fields.find(|f| !f.secret && normalized(&f.key) == normalized(key))
+        };
         let mut set = |key: &str, value: &str| {
-            let Some(field) = manifest
-                .fields
-                .iter()
-                .find(|f| !f.secret && normalized(&f.key) == normalized(key))
-            else {
+            let Some(field) = known(key) else {
                 return false;
             };
             let value = match &field.ty {
@@ -662,26 +669,39 @@ impl ConnectionUrl {
         } else if self.scheme == "https" {
             set("port", "443");
         }
+        let mut unused = Vec::new();
+        if let Some(user) = &self.user
+            && !set("user", user)
+        {
+            unused.push(format!("user {user}"));
+        }
         if let Some(database) = &self.database {
             // Oracle's place after the host is its service.
-            set("database", database);
-            set("service", database);
-        }
-        if let Some(user) = &self.user {
-            set("user", user);
+            let service = set("service", database);
+            if !set("database", database) && !service {
+                unused.push(format!("/{database}"));
+            }
         }
         if let Some(path) = &self.path {
             set("path", path);
         }
-        let mut unused = Vec::new();
         for (key, value) in &self.params {
-            let field = match normalized(key).as_str() {
-                "dbname" => "database",
-                "username" => "user",
-                _ => key,
+            let (field, value) = match normalized(key).as_str() {
+                "dbname" => ("database", value.as_str()),
+                "username" => ("user", value.as_str()),
+                // SQL Server's own name for it, with yes or no.
+                "encrypt" if known("encryption").is_some() => {
+                    let off = ["false", "no", "optional"];
+                    let off = off.iter().any(|o| value.eq_ignore_ascii_case(o));
+                    ("encryption", if off { "off" } else { "required" })
+                }
+                _ => (key.as_str(), value.as_str()),
             };
             if !set(field, value) {
-                unused.push(key.clone());
+                unused.push(match known(field) {
+                    Some(_) => format!("{key}={value}"),
+                    None => key.clone(),
+                });
             }
         }
         unused
@@ -1501,5 +1521,49 @@ mod tests {
         assert_eq!(values["user"], "bob");
         assert_eq!(values["ssl_mode"], "verify_full");
         assert!(!values.contains_key("x"));
+
+        // Whatever went nowhere is given back as it was written.
+        let mut fewer = manifest.clone();
+        fewer
+            .fields
+            .retain(|f| f.key == "host" || f.key == "ssl_mode");
+        let unused = parse_connection_url("postgresql://bob@db/shop?sslmode=odd&x=1")
+            .unwrap()
+            .apply(&fewer, &mut values);
+        assert_eq!(unused, ["user bob", "/shop", "sslmode=odd", "x"]);
+    }
+
+    #[test]
+    fn sql_server_calls_its_encryption_encrypt() {
+        let mut manifest = secret_manifest(&[]);
+        let options = ["required", "login_only", "off"].map(|o| (o.to_string(), o.to_string()));
+        manifest.fields = vec![field("encryption", FieldType::Choice(options.to_vec()))];
+        for (value, stored) in [
+            ("true", "required"),
+            ("strict", "required"),
+            ("false", "off"),
+        ] {
+            let mut values = BTreeMap::new();
+            let url = format!("sqlserver://h?encrypt={value}");
+            let unused = parse_connection_url(&url)
+                .unwrap()
+                .apply(&manifest, &mut values);
+            assert_eq!(values["encryption"], stored);
+            assert_eq!(unused, Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn several_hosts_are_not_an_address() {
+        for url in ["mongodb://a:27017,b:27017/shop", "postgresql://u@a,b/shop"] {
+            assert_eq!(parse_connection_url(url), Err(UrlError::SeveralHosts));
+        }
+    }
+
+    #[test]
+    fn nothing_is_left_of_a_login_without_a_user() {
+        let (url, _) = split_url_secrets("redis://:pw@h:6380/3", &secret_manifest(&["password"]))
+            .expect("a password");
+        assert_eq!(url, "redis://h:6380/3");
     }
 }

@@ -102,7 +102,7 @@ pub struct FormState {
     pub url_error: Option<String>,
     /// The password of the entered URL went to the Password field.
     url_password_moved: bool,
-    /// The parameters of the entered URL that no field took.
+    /// What no field took of the entered URL.
     url_unused: Vec<String>,
     /// The database of a URL whose driver is not installed: the URL box offers to.
     pub missing_driver: Option<String>,
@@ -163,6 +163,20 @@ fn groups(manifest: &DriverManifest) -> Vec<&str> {
 
 fn is_port_valid(value: &str) -> bool {
     value.parse::<u16>().is_ok_and(|p| p >= 1)
+}
+
+/// `database@host` of a JDBC URL that has the usual form, whatever its database.
+fn jdbc_target(url: &str) -> Option<String> {
+    let (_, address) = url.trim().split_once("://")?;
+    let address = address.split([';', '?']).next()?;
+    let (server, path) = address.split_once('/').unwrap_or((address, ""));
+    let server = server.rsplit('@').next()?;
+    let host = server.split(':').next().filter(|h| !h.is_empty())?;
+    let database = path.split([':', '/']).next().filter(|d| !d.is_empty());
+    Some(match database {
+        Some(database) => format!("{database}@{host}"),
+        None => host.to_string(),
+    })
 }
 
 /// The field of the generic JDBC driver that holds a whole URL.
@@ -399,6 +413,11 @@ impl FormState {
 
     /// What the connection leads to, in a few words.
     fn target_name(&self, manifest: &DriverManifest) -> Option<String> {
+        if let Some(url) = self.values.get(JDBC_URL)
+            && manifest.fields.iter().any(|f| f.key == JDBC_URL)
+        {
+            return jdbc_target(url);
+        }
         let value = |key: &str| {
             manifest
                 .fields
@@ -517,6 +536,24 @@ impl FormState {
         }
     }
 
+    /// Fills the field `key` from outside the form (a file dialog).
+    pub fn set_value(&mut self, key: &str, value: String, manifest: &DriverManifest) {
+        self.values.insert(key.to_string(), value);
+        if !self.url.is_empty() {
+            self.rebuild_url(manifest);
+        }
+    }
+
+    /// The URL box says what the fields say.
+    fn rebuild_url(&mut self, manifest: &DriverManifest) {
+        let (cfg, _) = self.to_config(String::new(), manifest);
+        self.url = sqlr_core::connection_url(&cfg, manifest).unwrap_or_default();
+        self.url_error = None;
+        self.url_password_moved = false;
+        self.url_unused.clear();
+        self.missing_driver = None;
+    }
+
     /// The URL behind the last [`FormAction::OtherDriver`].
     pub fn take_other_url(&mut self) -> Option<String> {
         self.other_url.take()
@@ -568,6 +605,18 @@ impl FormState {
             text = url;
             self.url.clone_from(&text);
         }
+        // `db.example:5432/shop`: what comes before the colon is the host.
+        if let Some((_, rest)) = text.split_once(':')
+            && rest.starts_with(|c: char| c.is_ascii_digit())
+            && let Some(kind) = manifest.url_schemes.first()
+        {
+            self.url = redact_url(&text);
+            self.url_error = Some(format!(
+                "Start the URL with its kind: {kind}://{}",
+                self.url
+            ));
+            return None;
+        }
         let scheme = text.split_once(':').map(|(s, _)| s.to_ascii_lowercase());
         if let Some(scheme) = scheme.filter(|s| {
             !s.is_empty()
@@ -585,10 +634,16 @@ impl FormState {
                 None if scheme == "h2" => text.clone(),
                 _ => redact_url(&text),
             };
-            self.url_error = Some(format!(
-                "This connection takes {} URLs",
-                schemes.join(" or ")
-            ));
+            // The addresses behind `+srv` are looked up in the DNS, which the driver does not.
+            let plain = scheme.strip_suffix("+srv");
+            self.url_error = Some(
+                match plain.filter(|s| manifest.url_schemes.iter().any(|m| m == s)) {
+                    Some(plain) => format!(
+                        "sqlr cannot look up {scheme}:// addresses: enter the {plain}:// URL of one server"
+                    ),
+                    None => format!("This connection takes {} URLs", schemes.join(" or ")),
+                },
+            );
             // A driver not found by this scheme may be found by the JDBC URL.
             self.other_url = Some(entered);
             return Some(scheme);
@@ -916,10 +971,7 @@ fn url_box(ui: &mut egui::Ui, state: &mut FormState, manifest: &DriverManifest) 
             });
         }
         if !state.url_unused.is_empty() {
-            let text = format!(
-                "Not used, as this driver has no field for it: {}",
-                state.url_unused.join(", ")
-            );
+            let text = format!("Not used by this driver: {}", state.url_unused.join(", "));
             note(ui, &mut |ui| {
                 let muted = theme::palette(ui.ctx()).text_muted;
                 let text = egui::RichText::new(&text).small().color(muted);
@@ -1068,11 +1120,7 @@ pub fn connection_form_body(
 
     // The box never names another server than the fields.
     if before.is_some_and(|before| before != state.filled_values()) {
-        let (cfg, _) = state.to_config(String::new(), manifest);
-        state.url = sqlr_core::connection_url(&cfg, manifest).unwrap_or_default();
-        state.url_error = None;
-        state.url_password_moved = false;
-        state.missing_driver = None;
+        state.rebuild_url(manifest);
     }
 
     if tab == "Properties"
