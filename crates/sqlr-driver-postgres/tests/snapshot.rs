@@ -233,6 +233,32 @@ async fn serial_tables_script_runs_and_converges() {
 }
 
 #[tokio::test]
+async fn a_serial_table_is_created_with_its_sequence() {
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    let env = Env::new(
+        "CREATE SCHEMA a; CREATE SCHEMA b;
+         CREATE TABLE a.orders (id bigserial PRIMARY KEY, n int);
+         CREATE TABLE a.\"Odd Name\" (\"Key\" serial PRIMARY KEY);
+         CREATE TABLE a.lines (id int PRIMARY KEY, pos serial);
+         CREATE TABLE b.lines (id int PRIMARY KEY);",
+    )
+    .await;
+    let generator = env.conn.relational().unwrap().dialect().ddl_gen().unwrap();
+    let source = env.snapshot("a").await;
+    let diffs = compare(&source, &env.snapshot("b").await, generator);
+    let script = migration_script(&diffs, &HashSet::<ObjectRef>::new(), generator, "");
+    env.raw
+        .batch_execute(&script)
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}\n{script}"));
+    assert_eq!(
+        compare(&source, &env.snapshot("b").await, generator),
+        Vec::new(),
+        "after the script:\n{script}"
+    );
+}
+
+#[tokio::test]
 async fn partition_migrations_preserve_nested_tables_and_child_definitions() {
     sqlr_testkit::skip_container_tests!("POSTGRES");
     let env = Env::new(

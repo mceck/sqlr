@@ -42,6 +42,27 @@ fn dollar_quote(body: &str) -> String {
     format!("{tag}{body}{tag}")
 }
 
+/// The `serial` type of a column of `table` whose default is the sequence `serial` made for
+/// it: the sequence goes with its table, so a copy of the table needs one of its own.
+fn serial_type(table: &TableRef, c: &ColumnDef) -> Option<&'static str> {
+    let serial = match c.type_name.as_str() {
+        "smallint" => "smallserial",
+        "integer" => "serial",
+        "bigint" => "bigserial",
+        _ => return None,
+    };
+    let sequence = c
+        .default
+        .as_deref()?
+        .strip_prefix("nextval('")?
+        .strip_suffix("'::regclass)")?
+        .replace('"', "");
+    let own = format!("{}_{}_seq", table.name, c.name);
+    // The server leaves the schema out when it is on the search path.
+    let qualified = table.schema.as_ref().map(|s| format!("{s}.{own}"));
+    (!c.nullable && (sequence == own || Some(sequence) == qualified)).then_some(serial)
+}
+
 impl PgDialect {
     fn q(&self, ident: &str) -> String {
         self.quote_ident(ident)
@@ -76,13 +97,14 @@ impl PgDialect {
         }
     }
 
-    fn column_definition(&self, c: &ColumnDef) -> Result<String, DriverError> {
+    fn column_definition(&self, table: &TableRef, c: &ColumnDef) -> Result<String, DriverError> {
         if c.on_update.is_some() {
             return Err(unsupported(
                 "PostgreSQL has no ON UPDATE: use a trigger to set the column",
             ));
         }
-        let mut out = format!("{} {}", self.q(&c.name), c.type_name);
+        let serial = serial_type(table, c);
+        let mut out = format!("{} {}", self.q(&c.name), serial.unwrap_or(&c.type_name));
         if let Some(collation) = &c.collation {
             out.push_str(&format!(" COLLATE {}", self.q(collation)));
         }
@@ -93,7 +115,7 @@ impl PgDialect {
                 "VIRTUAL"
             };
             out.push_str(&format!(" GENERATED ALWAYS AS ({expr}) {storage}"));
-        } else if let Some(default) = &c.default {
+        } else if let Some(default) = c.default.as_ref().filter(|_| serial.is_none()) {
             out.push_str(&format!(" DEFAULT {default}"));
         }
         match c.identity {
@@ -247,7 +269,7 @@ impl PgDialect {
         let q = self.qualified(&t.table);
         let mut lines = Vec::new();
         for c in &t.columns {
-            lines.push(format!("    {}", self.column_definition(c)?));
+            lines.push(format!("    {}", self.column_definition(&t.table, c)?));
         }
         // `NOT VALID` is only accepted by `ALTER TABLE … ADD CONSTRAINT`.
         let (not_valid, inline): (Vec<&ConstraintDef>, Vec<&ConstraintDef>) =
@@ -624,7 +646,7 @@ impl PgDialect {
                 let mut out = vec![format!(
                     "ALTER TABLE {} ADD COLUMN {}",
                     self.qualified(table),
-                    self.column_definition(column)?
+                    self.column_definition(table, column)?
                 )];
                 if let Some(comment) = &column.comment {
                     out.push(self.column_comment(table, &column.name, Some(comment)));
@@ -881,6 +903,34 @@ mod tests {
                 Placement::Alone,
             ],
             "{ddl:#?}"
+        );
+    }
+
+    #[test]
+    fn a_column_on_its_own_sequence_is_written_as_serial() {
+        let column = |type_name: &str, default: &str| ColumnDef {
+            name: "id".into(),
+            type_name: type_name.into(),
+            default: Some(default.into()),
+            ..Default::default()
+        };
+        let table = |c| {
+            let changes = [SchemaChange::AddColumn {
+                table: t("orders"),
+                column: c,
+            }];
+            PgDialect.ddl(&changes).unwrap().join(";")
+        };
+        let own = table(column("bigint", "nextval('s.orders_id_seq'::regclass)"));
+        assert!(own.contains("\"id\" bigserial NOT NULL"), "{own}");
+        // On the search path the server prints the name alone.
+        let own = table(column("integer", "nextval('orders_id_seq'::regclass)"));
+        assert!(own.contains("\"id\" serial NOT NULL"), "{own}");
+        // A sequence of its own name is an object the user made: it stays as it is.
+        let shared = table(column("bigint", "nextval('s.numbers'::regclass)"));
+        assert!(
+            shared.contains("\"id\" bigint DEFAULT nextval('s.numbers'::regclass) NOT NULL"),
+            "{shared}"
         );
     }
 
