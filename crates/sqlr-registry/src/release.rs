@@ -79,7 +79,11 @@ impl Registry {
             .fetcher()
             .fetch_bytes(&release.url("SHA256SUMS.txt"))
             .await
-            .map_err(|e| unavailable(e.to_string()))?;
+            .map_err(|e| match e {
+                RegistryError::NotFound { .. } => unavailable(e.to_string()),
+                // Nothing is known about the release.
+                other => other,
+            })?;
         let sums = String::from_utf8(sums)
             .map_err(|_| unavailable("SHA256SUMS.txt is not text".into()))?;
         let platform = platform_key();

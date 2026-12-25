@@ -1480,7 +1480,10 @@ impl SqlrApp {
                     egui::RichText::new(format!("Risk: {}", request.risk.label()))
                         .small()
                         .strong()
-                        .color(p.warning),
+                        .color(match request.risk {
+                            Risk::Destructive => p.error,
+                            _ => p.warning,
+                        }),
                 );
                 ui.add_space(sqlr_ui::theme::Spacing::XS);
                 let mut target = String::new();

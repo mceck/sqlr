@@ -634,7 +634,7 @@ The primary install source is the sqlr GitHub release of the running app's versi
 
 A download:
 
-1. fetches `SHA256SUMS.txt` (at most 8 MiB) and finds the archive's line, in text (`<hex>  <name>`) or binary (`<hex> *<name>`) form; a release without the list says the release has no driver files, and a missing line says the driver has no build for this platform;
+1. fetches `SHA256SUMS.txt` (at most 8 MiB) and finds the archive's line, in text (`<hex>  <name>`) or binary (`<hex> *<name>`) form; a release without the list (404) says the release has no driver files, a host that cannot be reached, answers too late or drops the connection is named with the cause and says nothing about the release, and a missing line says the driver has no build for this platform;
 2. downloads the archive (at most 1 GiB) over https from `github.com`, following redirects only within the same host or from `github.com` to `https://*.githubusercontent.com` release storage, at most 5 hops; a redirect anywhere else is refused and named; connect times out after 15 seconds and the user agent is `sqlr/<version>`;
 3. compares the archive's SHA-256 with the listed one before unpacking anything;
 4. unpacks and installs it as below, requiring the archive to hold the driver id and version it is named after.

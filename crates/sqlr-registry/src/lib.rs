@@ -28,6 +28,11 @@ use sqlr_core::DriverError;
 pub enum RegistryError {
     #[error("cannot fetch {url}: {reason}")]
     Fetch { url: String, reason: String },
+    /// No answer came: the network, the proxy or the server is at fault, not the file.
+    #[error("{0}")]
+    Unreachable(String),
+    #[error("{url} does not exist")]
+    NotFound { url: String },
     #[error("the registry index is invalid: {0}")]
     BadIndex(String),
     #[error("signature check failed for {what}: {reason}")]
@@ -71,3 +76,27 @@ impl From<std::io::Error> for RegistryError {
 /// was discarded; the maintainers replace it with their own public key (see
 /// `tools/sign-index`) when they publish the first index.
 pub const REGISTRY_PUBLIC_KEY: &str = "RWQRI4ohhT8/D7wkEhQknI8svAH6C/cOvTroHgMLG++lY2UgfZm8bFnX";
+
+/// What went wrong with an HTTP request, for the person who waits for it: the host and the
+/// first cause, not the address of the request.
+pub fn network_reason(error: &reqwest::Error) -> String {
+    let host = error
+        .url()
+        .and_then(|url| url.host_str())
+        .unwrap_or("the server");
+    if error.is_timeout() {
+        return format!("{host} did not answer in time");
+    }
+    if let Some(status) = error.status() {
+        return format!("{host} answered {status}");
+    }
+    let mut cause: &dyn std::error::Error = error;
+    while let Some(source) = cause.source() {
+        cause = source;
+    }
+    if error.is_connect() {
+        format!("cannot reach {host} ({cause}): check the network connection and the proxy")
+    } else {
+        format!("the connection to {host} was interrupted ({cause})")
+    }
+}

@@ -72,16 +72,26 @@ impl Fetcher {
         Self { client, refused }
     }
 
-    fn error(&self, url: &str, e: impl std::fmt::Display) -> RegistryError {
+    fn error(&self, url: &str, e: reqwest::Error) -> RegistryError {
         if let Some(to) = self.refused.lock().remove(url) {
             return RegistryError::RedirectToOtherHost {
                 url: url.to_string(),
                 to,
             };
         }
-        RegistryError::Fetch {
-            url: url.to_string(),
-            reason: e.to_string(),
+        match e.status() {
+            Some(reqwest::StatusCode::NOT_FOUND) => RegistryError::NotFound {
+                url: url.to_string(),
+            },
+            Some(status) => RegistryError::Fetch {
+                url: url.to_string(),
+                reason: format!("the server answered {status}"),
+            },
+            // An error while the body arrives does not know its address.
+            None => RegistryError::Unreachable(crate::network_reason(&match url.parse() {
+                Ok(url) => e.with_url(url),
+                Err(_) => e,
+            })),
         }
     }
 
@@ -90,9 +100,14 @@ impl Fetcher {
         if let Some(path) = file_path(url) {
             let bytes = read_bounded_file(&path, MAX_INDEX_BYTES as u64)
                 .await
-                .map_err(|e| RegistryError::Fetch {
-                    url: url.to_string(),
-                    reason: e.to_string(),
+                .map_err(|e| match e.kind() {
+                    std::io::ErrorKind::NotFound => RegistryError::NotFound {
+                        url: url.to_string(),
+                    },
+                    _ => RegistryError::Fetch {
+                        url: url.to_string(),
+                        reason: e.to_string(),
+                    },
                 })?;
             return Ok(bytes);
         }
@@ -292,12 +307,13 @@ mod tests {
             .refused
             .lock()
             .insert("https://a.example/x".into(), "evil.example".into());
+        let failed = || fetcher.client.get("no address").build().unwrap_err();
         assert!(matches!(
-            fetcher.error("https://b.example/x", "500"),
-            RegistryError::Fetch { .. }
+            fetcher.error("https://b.example/x", failed()),
+            RegistryError::Unreachable(_)
         ));
         assert!(matches!(
-            fetcher.error("https://a.example/x", "500"),
+            fetcher.error("https://a.example/x", failed()),
             RegistryError::RedirectToOtherHost { .. }
         ));
     }

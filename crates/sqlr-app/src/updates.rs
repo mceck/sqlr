@@ -35,7 +35,7 @@ pub enum UpdateError {
     #[error(transparent)]
     Io(#[from] std::io::Error),
     /// The HTTP request or the body transfer failed.
-    #[error(transparent)]
+    #[error("{}", sqlr_engine::network_reason(.0))]
     Http(#[from] reqwest::Error),
     /// The update state could not be serialized.
     #[error(transparent)]
@@ -1477,6 +1477,19 @@ mod tests {
             url: "https://github.com/mceck/sqlr/releases/tag/v0.2.0".into(),
             assets: names.iter().map(|name| asset(name)).collect(),
         }
+    }
+
+    #[test]
+    fn a_check_without_a_network_says_so_in_words() {
+        let error: UpdateError = client()
+            .unwrap()
+            .get("http://127.0.0.1:1/releases")
+            .send()
+            .unwrap_err()
+            .into();
+        let text = error.to_string();
+        assert!(text.starts_with("cannot reach 127.0.0.1 ("), "{text}");
+        assert!(!text.contains("/releases"), "{text}");
     }
 
     #[test]

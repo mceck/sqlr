@@ -389,7 +389,13 @@ async fn partial_download_cleaned() {
         .server
         .set("/echo-1.0.0.tar.gz", Route::Truncated(bytes));
     let error = registry.install(&entry, no_progress).await.unwrap_err();
-    assert!(matches!(error, RegistryError::Fetch { .. }), "{error}");
+    assert!(matches!(error, RegistryError::Unreachable(_)), "{error}");
+    assert!(
+        error
+            .to_string()
+            .starts_with("the connection to 127.0.0.1 was interrupted"),
+        "{error}"
+    );
     assert!(world.staging_is_empty());
     assert!(!world.dir.path().join("drivers/echo").exists());
 }
@@ -877,6 +883,21 @@ async fn a_release_without_the_driver_or_without_checksums_installs_nothing() {
         "{error}"
     );
     assert!(error.to_string().contains("9.9.9"), "{error}");
+    // Without a network nothing is known about the release, and that is what it says.
+    let unreachable = ReleaseSource {
+        base_url: "http://127.0.0.1:1/v1.2.0".into(),
+        version: "1.2.0".into(),
+    };
+    let error = registry
+        .install_release(&unreachable, "echo", no_progress)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.starts_with("cannot reach 127.0.0.1 ("), "{error}");
+    assert!(
+        error.ends_with("check the network connection and the proxy"),
+        "{error}"
+    );
     assert!(registry.installed().unwrap().is_empty());
 }
 
