@@ -118,6 +118,20 @@ pub fn explain_check(syntax: &SqlSyntax, sql: &str) -> Result<String, DriverErro
     Ok(statement)
 }
 
+/// `error`, which the server placed in `ran`, placed in `sql`: `ran` is `statement` (what
+/// [`explain_check`] took from `sql`) in the words of an explain. A position outside the
+/// statement is dropped.
+pub fn explain_error(mut error: DriverError, ran: &str, sql: &str, statement: &str) -> DriverError {
+    // Some explains run the statement without its `;`.
+    let statement = statement.trim().trim_end_matches(';').trim_end();
+    let chars_before = |text: &str| text.find(statement).map(|at| text[..at].chars().count());
+    error.position = error.position.and_then(|position| {
+        let inside = position.checked_sub(chars_before(ran)?)?;
+        (inside <= statement.chars().count()).then_some(chars_before(sql)? + inside)
+    });
+    error
+}
+
 /// One operator of a query plan, with its estimates and measurements.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlanNode {
@@ -1120,6 +1134,19 @@ pub fn parse_sqlite_rows(rows: &[(i64, i64, String)]) -> Result<PlanTree, Driver
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_error_of_an_explain_is_placed_in_the_statement() {
+        let sql = "-- è\nSELECT nope";
+        let statement = "SELECT nope";
+        let ran = "EXPLAIN (FORMAT JSON) SELECT nope";
+        let at = |position| {
+            let error = DriverError::new(ErrorKind::Other, "no").with_position(position);
+            explain_error(error, ran, sql, statement).position
+        };
+        assert_eq!(at(ran.find("nope").unwrap()), Some(12));
+        assert_eq!(at(3), None, "in the words the app wrote");
+    }
+
     #[test]
     fn oracle_plan_table_becomes_a_tree() {
         let text = "Plan hash value: 1\n\n\

@@ -74,9 +74,13 @@ pub struct PlanRequest {
 pub struct PlanPane {
     pub job: Option<JobId>,
     pub tree: Option<PlanTree>,
-    pub error: Option<String>,
+    pub error: Option<DriverError>,
+    /// The 1-based line and column of `error` in the editor, when the server placed it.
+    pub error_at: Option<(usize, usize)>,
     /// The statement of the last attempt.
     pub sql: String,
+    /// Where `sql` starts in the editor (chars), when it came from there.
+    pub origin: Option<usize>,
     /// The statement `tree` is the plan of: another one when the last attempt failed.
     pub tree_sql: String,
     /// The last plan was computed with ANALYZE.
@@ -108,6 +112,7 @@ impl PlanPane {
     ) {
         self.release(engine);
         self.error = None;
+        self.error_at = None;
         self.sql = sql.clone();
         self.analyzed = analyze;
         self.pending = None;
@@ -135,7 +140,7 @@ impl PlanPane {
                 self.tree_sql.clone_from(&self.sql);
                 self.error = None;
             }
-            JobOutcome::Failed(e) => self.error = Some(e.message),
+            JobOutcome::Failed(e) => self.error = Some(e),
             _ => {}
         }
     }
@@ -395,7 +400,43 @@ impl QueryTab {
 
     /// Collects a finished explain job, whether its pane is shown or not.
     pub fn poll_plan(&mut self, engine: &Engine) {
+        let waiting = self.plan.job.is_some();
         self.plan.poll(engine);
+        if waiting
+            && let Some(error) = &self.plan.error
+            && let (Some(position), Some(origin)) = (error.position, self.plan.origin)
+        {
+            let at = origin + position;
+            let message = error.message.clone();
+            self.plan.error_at = Some(self.line_col(at));
+            let mut markers = self.editor.markers().to_vec();
+            markers.push(Marker { at, message });
+            self.editor.set_markers(markers);
+        }
+    }
+
+    /// Starts the explain job, forgetting the mark the last one left in the editor.
+    fn run_explain(&mut self, engine: &Engine, conn: &str, request: PlanRequest) {
+        if let Some(old) = self.plan.error.take()
+            && self.plan.error_at.is_some()
+        {
+            let mut markers = self.editor.markers().to_vec();
+            markers.retain(|m| m.message != old.message);
+            self.editor.set_markers(markers);
+        }
+        self.plan.origin = self
+            .editor
+            .run_target()
+            .filter(|target| target.sql == request.sql)
+            .map(|target| target.origin);
+        let key = self.session(engine, conn);
+        self.plan.start(
+            engine,
+            &key,
+            self.database.as_deref(),
+            request.sql,
+            request.analyze,
+        );
     }
 
     /// Explains `sql` in this tab's session and shows the Plan pane. An Analyze of a
@@ -416,9 +457,7 @@ impl QueryTab {
             self.plan.pending = Some(PlanRequest { sql, analyze });
             return;
         }
-        let key = self.session(engine, conn);
-        self.plan
-            .start(engine, &key, self.database.as_deref(), sql, analyze);
+        self.run_explain(engine, conn, PlanRequest { sql, analyze });
     }
 
     /// Runs the Analyze the confirmation banner was waiting for.
@@ -426,14 +465,7 @@ impl QueryTab {
         let Some(request) = self.plan.pending.take() else {
             return;
         };
-        let key = self.session(engine, conn);
-        self.plan.start(
-            engine,
-            &key,
-            self.database.as_deref(),
-            request.sql,
-            request.analyze,
-        );
+        self.run_explain(engine, conn, request);
     }
 
     /// Explains the current target again, with the same Analyze setting as the last plan.
@@ -1629,6 +1661,12 @@ fn plan_pane(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>) {
         .show(ui, |ui| plan_pane_content(ui, tab, cx));
 }
 
+/// Whether explaining the same statement again can end differently: not when the database has
+/// no plan for it, or when the server objects to a place in its text.
+fn retry_may_help(error: &DriverError) -> bool {
+    error.position.is_none() && !matches!(error.kind, ErrorKind::Unsupported | ErrorKind::Syntax)
+}
+
 fn plan_pane_content(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>) {
     let p = theme::palette(ui.ctx());
     let engine = cx.engine;
@@ -1643,6 +1681,7 @@ fn plan_pane_content(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>)
     let mut discard = false;
     let mut stop = false;
     let mut retry = false;
+    let mut reveal = None;
     let mut recompute = false;
     let mut analyze = false;
 
@@ -1697,11 +1736,25 @@ fn plan_pane_content(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>)
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = Spacing::S;
             icons::paint(ui, icons::FAILED, p.error);
-            ui.label(RichText::new(error).color(p.error));
-            if ui.button("Retry").clicked() {
+            ui.label(RichText::new(&error.message).color(p.error));
+            if let Some((line, column)) = tab.plan.error_at {
+                let link = ui
+                    .link(format!("at line {line}, column {column}"))
+                    .on_hover_text("Go to the error in the editor");
+                if link.clicked() {
+                    reveal = Some((line, column));
+                }
+            }
+            if retry_may_help(error) && ui.button("Retry").clicked() {
                 retry = true;
             }
         });
+        for more in [&error.detail, &error.hint].into_iter().flatten() {
+            ui.label(RichText::new(more).color(p.text_muted));
+        }
+    }
+    if let Some((line, column)) = reveal {
+        tab.go_to(line, column);
     }
 
     let stale = tab.plan.stale(current.as_deref());
@@ -3057,6 +3110,46 @@ mod tests {
     }
 
     #[test]
+    fn an_explain_that_fails_shows_where_and_offers_a_retry_only_when_it_can_help() {
+        use egui_kittest::kittest::Queryable;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = sqlite_app(dir.path());
+        let key = app.new_tab(
+            Some("plan".into()),
+            Some("db".into()),
+            "SELECT 1;\n\nSELECT * FROM orders WHERE nope = 1",
+        );
+        let mut h = app_harness(app);
+        let explain = |h: &mut egui_kittest::Harness<'_, SqlrApp>| {
+            let app = h.state_mut();
+            let tab = app.tab(key).unwrap();
+            let end = tab.editor.text().chars().count();
+            tab.editor.set_caret_char(end);
+            app.explain_active(false);
+        };
+        explain(&mut h);
+        step_until(&mut h, "the error", |h| {
+            h.query_by_label("at line 3, column 28").is_some()
+        });
+        assert!(h.query_by_label("Retry").is_none());
+        assert_eq!(h.state_mut().tab(key).unwrap().editor.markers().len(), 1);
+        // A statement that has no plan at all; the mark of the first error is gone.
+        h.state_mut()
+            .tab(key)
+            .unwrap()
+            .editor
+            .replace_all("CREATE TABLE t (a)");
+        explain(&mut h);
+        step_until(&mut h, "the refusal", |h| {
+            h.query_by_label_contains("not of this kind of statement")
+                .is_some()
+        });
+        assert!(h.query_by_label("Retry").is_none());
+        assert!(h.state_mut().tab(key).unwrap().editor.markers().is_empty());
+    }
+
+    #[test]
     fn a_changed_statement_recomputes_the_plan() {
         use egui_kittest::kittest::Queryable;
 
@@ -3087,7 +3180,9 @@ mod tests {
             app.explain_active(false);
         };
         explain(&mut h, "SELECT * FROM nowhere");
-        step_until(&mut h, "the error", |h| h.query_by_label("Retry").is_some());
+        step_until(&mut h, "the error", |h| {
+            h.query_by_label("at line 1, column 15").is_some()
+        });
         h.get_by_label("SELECT * FROM orders");
         h.get_by_label("Text changed");
         h.state_mut()

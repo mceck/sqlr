@@ -150,15 +150,16 @@ pub trait RelationalConn: Send + Sync {
             }
             Ok::<_, DriverError>(rows)
         };
-        for sql in &spec.before {
-            run(sql.clone()).await?;
+        let placed = |e, ran: &str| crate::plan::explain_error(e, ran, sql, &statement);
+        for before in &spec.before {
+            run(before.clone()).await.map_err(|e| placed(e, before))?;
         }
         let rows = run(spec.sql.clone()).await;
         // Whatever the explain did, the transaction around it ends.
         for sql in &spec.after {
             let _ = run(sql.clone()).await;
         }
-        spec.parser.parse(&rows?)
+        spec.parser.parse(&rows.map_err(|e| placed(e, &spec.sql))?)
     }
     /// The SQL that creates the object `node` stands for: its definition loaded through
     /// [`Introspect`] and written by the dialect's [`DdlGen`].

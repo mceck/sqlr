@@ -116,7 +116,7 @@ impl SqlrApp {
             match action {
                 HistoryAction::Search(q) => self.engine.search_history(HistoryChannel::Panel, q),
                 HistoryAction::Open(e) => self.open_history_entry(&e),
-                HistoryAction::Insert(e) => self.insert_into_active(&e.sql),
+                HistoryAction::Insert(e) => self.insert_into_active(&e.sql, true),
                 HistoryAction::Copy(e) => ctx.copy_text(e.sql),
                 HistoryAction::SaveSnippet(e) => {
                     self.library.draft = Some(SnippetDraft {
@@ -156,12 +156,17 @@ impl SqlrApp {
     }
 
     /// Inserts `text` at the active editor's carets; without an editor it opens in a new tab.
-    pub(crate) fn insert_into_active(&mut self, text: &str) {
+    /// `statement`: it is a whole one, kept apart from the text around it.
+    pub(crate) fn insert_into_active(&mut self, text: &str, statement: bool) {
         if !self.availability().editor {
             let conn = self.active_tab().and_then(|t| t.conn.clone());
             self.open_text(None, conn, text);
         } else if let Some(tab) = self.active_tab() {
-            tab.editor.insert_text(text);
+            if statement {
+                tab.editor.insert_statement(text);
+            } else {
+                tab.editor.insert_text(text);
+            }
             tab.editor.request_focus();
         }
     }
@@ -177,7 +182,7 @@ impl SqlrApp {
         );
         for action in actions {
             match action {
-                SnippetAction::Insert(sql) => self.insert_into_active(&sql),
+                SnippetAction::Insert(sql) => self.insert_into_active(&sql, false),
                 SnippetAction::OpenInNewTab(s) => {
                     let conn = match &s.conn_id {
                         Some(id) => self.connection(id).map(|c| c.id.clone()),

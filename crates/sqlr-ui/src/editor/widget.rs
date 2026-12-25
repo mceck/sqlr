@@ -572,7 +572,17 @@ impl EditorState {
 
     pub fn insert_text(&mut self, text: &str) {
         let changes = self.model.insert_at_carets(text, self.now);
-        self.after_changes(&changes);
+        self.inserted(&changes);
+    }
+
+    /// Inserts a whole statement at the carets, apart from what is there.
+    pub fn insert_statement(&mut self, text: &str) {
+        let changes = self.model.insert_statement(text, self.now);
+        self.inserted(&changes);
+    }
+
+    fn inserted(&mut self, changes: &[Change]) {
+        self.after_changes(changes);
         self.popup.close();
         self.scroll_to_caret = true;
     }

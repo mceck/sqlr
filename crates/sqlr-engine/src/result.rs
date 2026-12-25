@@ -60,7 +60,17 @@ pub fn outcome_text(sql: &str, affected: u64) -> String {
         .chars()
         .take_while(char::is_ascii_alphabetic)
         .collect();
-    if affected == 0 && !WRITES.iter().any(|w| word.eq_ignore_ascii_case(w)) {
+    // PostgreSQL has rows without columns; a `SELECT … INTO` does write.
+    let reads = ["SELECT", "TABLE", "VALUES"]
+        .iter()
+        .any(|w| word.eq_ignore_ascii_case(w));
+    let into = || {
+        sql.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|w| w.eq_ignore_ascii_case("INTO"))
+    };
+    if reads && !into() {
+        format!("{} without columns", sqlr_core::counted(affected, "row"))
+    } else if affected == 0 && !WRITES.iter().any(|w| word.eq_ignore_ascii_case(w)) {
         "Done".into()
     } else {
         format!("{} affected", sqlr_core::counted(affected, "row"))
@@ -95,6 +105,11 @@ mod outcome_tests {
         );
         assert_eq!(outcome_text("call p()", 0), "Done");
         assert_eq!(outcome_text("-- only this", 0), "Done");
+        assert_eq!(outcome_text("select", 1), "1 row without columns");
+        assert_eq!(
+            outcome_text("select id into copy from t", 4),
+            "4 rows affected"
+        );
         // A server that counts them is believed.
         assert_eq!(
             outcome_text("create table t as select 1", 3),

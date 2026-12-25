@@ -14,7 +14,6 @@ use tracing::instrument::WithSubscriber;
 use crate::browse::MsClient;
 use crate::dialect::MsDialect;
 use crate::errors::locate;
-use crate::map_error;
 use crate::messages::Messages;
 use crate::syntax::tsql_syntax;
 use crate::types;
@@ -293,13 +292,14 @@ pub(crate) async fn explain_rows(
     spec: &sqlr_core::ExplainSpec,
 ) -> Result<Vec<Vec<Value>>, DriverError> {
     async fn batch(client: &mut MsClient, sql: &str) -> Result<Vec<tiberius::Row>, DriverError> {
+        let at = |e| locate(e, sql);
         client
             .simple_query(sql)
             .await
-            .map_err(map_error)?
+            .map_err(at)?
             .into_first_result()
             .await
-            .map_err(map_error)
+            .map_err(at)
     }
     let mut result = Ok(Vec::new());
     for sql in &spec.before {

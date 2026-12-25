@@ -338,7 +338,7 @@ Only one statement is accepted: a read, a statement that writes, or `TABLE`/`VAL
 
 Analyze executes the statement. When the statement writes and the Dialect can analyze it, the tab asks inline before running and the Driver wraps the analyzed statement in a transaction that is always rolled back; the plan is real, and the writes leave no trace. The tab refuses Analyze while a transaction is open.
 
-A running Explain shows progress and can be stopped; Stop cancels it on the server where the Driver supports cancellation. While a new plan runs, the previous plan is dimmed; when the new one fails, the previous plan stays, under its own statement.
+A running Explain shows progress and can be stopped; Stop cancels it on the server where the Driver supports cancellation. While a new plan runs, the previous plan is dimmed; when the new one fails, the previous plan stays, under its own statement. The error stands above it with the server's detail and hint and, when the server placed it, a link to its line and column in the editor, where the place is marked as after a failed run. Retry is offered only when the same statement can end differently: not for a statement that has no plan, nor when the server objects to a place in its text.
 
 The plan is a snapshot of the statement as it was: editing the statement marks the shown plan as changed instead of replacing it, and Recompute runs it again. Retry does the same after a failure. The result stays until the tab closes.
 

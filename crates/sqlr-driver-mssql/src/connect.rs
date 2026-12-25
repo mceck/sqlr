@@ -232,7 +232,9 @@ impl RelationalConn for MsConnection {
         let statement = sqlr_core::explain_check(&self.dialect.syntax(), sql)?;
         let spec = self.dialect.explain_spec(&statement, analyze)?;
         let mut client = self.client.lock().await;
-        let rows = execute::explain_rows(&mut client, &spec).await?;
+        let rows = execute::explain_rows(&mut client, &spec)
+            .await
+            .map_err(|e| sqlr_core::explain_error(e, &spec.sql, sql, &statement))?;
         spec.parser.parse(&rows)
     }
 

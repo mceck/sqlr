@@ -469,6 +469,35 @@ impl EditorModel {
         })
     }
 
+    /// Puts `text`, a whole statement, at every caret, with a blank line between it and what
+    /// is already there: a blank line ends a statement.
+    pub fn insert_statement(&mut self, text: &str, now: f64) -> Vec<Change> {
+        self.run(GroupKind::Other, now, None, |b, c| {
+            let range = char_range(b, c);
+            let rope = b.rope();
+            // The line breaks to add for a blank line towards the text `chars` walk into.
+            let missing = |chars: &mut dyn Iterator<Item = char>| {
+                let mut breaks = 0usize;
+                for ch in chars {
+                    match ch {
+                        '\n' => breaks += 1,
+                        c if c.is_whitespace() => {}
+                        _ => return "\n".repeat(2usize.saturating_sub(breaks)),
+                    }
+                }
+                String::new()
+            };
+            let before = missing(&mut rope.chars_at(range.start).reversed());
+            let after = missing(&mut rope.chars_at(range.end));
+            let caret = before.len() + text.chars().count();
+            Plan {
+                anchor: caret,
+                head: caret,
+                ..Plan::put(range, format!("{before}{text}{after}"))
+            }
+        })
+    }
+
     fn char_range(&self, c: &Caret) -> Range<usize> {
         char_range(&self.buffer, c)
     }
@@ -1755,6 +1784,24 @@ mod tests {
         assert!(m.revision() > before);
         m.apply(EditCommand::Undo, 0.0);
         assert_eq!(text(&m), "select from");
+    }
+
+    #[test]
+    fn an_inserted_statement_stands_on_its_own() {
+        for (at, before, after) in [
+            (p(0, 0), "", "new"),
+            (p(0, 8), "select 1", "select 1\n\nnew"),
+            (p(0, 0), "select 1", "new\n\nselect 1"),
+            (p(1, 0), "a;\n", "a;\n\nnew"),
+            (p(2, 0), "a\n\n\n\nb", "a\n\nnew\n\nb"),
+            (p(0, 2), "a b", "a \n\nnew\n\nb"),
+        ] {
+            let mut m = model_with(before, vec![Caret::at(at)]);
+            m.insert_statement("new", 0.0);
+            assert_eq!(text(&m), after, "{before:?}");
+            let caret = m.buffer().char_index(m.primary().head);
+            assert_eq!(caret, after.find("new").unwrap() + 3, "{before:?}");
+        }
     }
 
     fn next(opts: FindOptions) -> EditCommand {

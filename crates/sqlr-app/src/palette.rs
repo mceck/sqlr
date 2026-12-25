@@ -781,7 +781,7 @@ impl SqlrApp {
             } => self.open_relation(&conn, database, schema, name, kind),
             PaletteTarget::Documents { conn, node } => self.open_doc_node(&conn, &node),
             PaletteTarget::Command(c) => self.run_command(c, ctx),
-            PaletteTarget::Snippet(sql) => self.insert_into_active(&sql),
+            PaletteTarget::Snippet(sql) => self.insert_into_active(&sql, false),
             PaletteTarget::History(e) => self.open_history_entry(&e),
         }
     }
