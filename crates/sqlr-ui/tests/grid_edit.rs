@@ -1940,6 +1940,32 @@ fn a_result_of_no_table_does_not_offer_to_open_one() {
     assert!(h.query_by_label("Open table to edit").is_none());
 }
 
+/// Beside another group the bar is narrow: the reason gives way, and Export is its icon.
+#[test]
+fn a_read_only_bar_fits_a_narrow_group() {
+    for (can_open_table, link) in [(false, None), (true, Some("Open table to edit"))] {
+        let mut h = bar_harness(ResultBarView {
+            editable: false,
+            read_only: Some("computed columns"),
+            can_open_table,
+            ..BAR
+        });
+        for width in [700.0, 360.0, 240.0] {
+            h.set_size(egui::vec2(width, 60.0));
+            h.run_steps(3);
+            let export = h.get_by_label("Export…").rect();
+            let mut left = h.get_by_label("Read-only: computed columns").rect().right();
+            if let Some(link) = link {
+                let link = h.get_by_label(link).rect();
+                assert!(left <= link.left(), "{width}: the reason covers the link");
+                left = link.right();
+            }
+            assert!(left <= export.left(), "{width}: {left} over {export:?}");
+            assert!(export.right() <= width, "{width}: {export:?}");
+        }
+    }
+}
+
 /// Opening the table again would show the same read-only rows: the way out is a key.
 #[test]
 fn a_table_without_a_key_offers_to_add_one() {

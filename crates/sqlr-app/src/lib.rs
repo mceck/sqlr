@@ -7,7 +7,7 @@ mod actions;
 pub mod agent_install;
 mod agents;
 pub use actions::dispatch_actions;
-pub use view_layout::last_window;
+pub use view_layout::{MIN_WINDOW, last_window};
 mod admin;
 mod app;
 mod approval_alert;

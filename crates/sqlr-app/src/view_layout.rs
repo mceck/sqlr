@@ -17,6 +17,27 @@ pub(crate) struct ViewLayout {
     pub show_history: bool,
 }
 
+/// The smallest window everything fits in, in points at any UI scale.
+pub const MIN_WINDOW: [f32; 2] = [640.0, 400.0];
+
+/// Keeps the window's minimum at [`MIN_WINDOW`] points when the UI scale changes: it is set
+/// in pixels, so at 200% the one of 100% would leave a dialog's buttons out of the window.
+/// A screen with less room than that sets the limit instead.
+pub(crate) fn follow_scale(ctx: &egui::Context, applied: &mut Option<f32>) {
+    let zoom = ctx.zoom_factor();
+    if *applied == Some(zoom) {
+        return;
+    }
+    *applied = Some(zoom);
+    let mut min = egui::Vec2::from(MIN_WINDOW);
+    if let Some(screen) = ctx.input(|i| i.viewport().monitor_size)
+        && screen.min_elem() > 1.0
+    {
+        min = min.min(screen * 0.9);
+    }
+    ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(min));
+}
+
 impl ViewLayout {
     /// Notes the window's size. One that is maximized or full screen says nothing about
     /// the size to go back to.
@@ -65,6 +86,33 @@ pub fn last_window(data_dir: &Path) -> Option<([f32; 2], bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_smallest_window_grows_with_the_ui_scale() {
+        let ctx = egui::Context::default();
+        let mut applied = None;
+        let mut frame = |screen: Option<egui::Vec2>| {
+            let mut input = egui::RawInput::default();
+            let root = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+            root.native_pixels_per_point = Some(2.0);
+            root.monitor_size = screen;
+            let mut output = ctx.run_ui(input, |ui| follow_scale(ui.ctx(), &mut applied));
+            output.textures_delta.clear();
+            let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+            let sent = commands.iter().find_map(|c| match c {
+                egui::ViewportCommand::MinInnerSize(size) => Some(*size),
+                _ => None,
+            });
+            sent.map(|size| size * ctx.zoom_factor())
+        };
+        assert_eq!(frame(None), Some(egui::vec2(640.0, 400.0)));
+        assert_eq!(frame(None), None, "said once");
+        ctx.set_zoom_factor(2.0);
+        assert_eq!(frame(None), Some(egui::vec2(1280.0, 800.0)));
+        ctx.set_zoom_factor(1.5);
+        let small = Some(egui::vec2(600.0, 400.0));
+        assert_eq!(frame(small), Some(egui::vec2(810.0, 540.0)));
+    }
 
     #[test]
     fn a_damaged_size_opens_the_default_window() {

@@ -110,7 +110,7 @@ fn main() -> eframe::Result {
         .with_title("sqlr")
         .with_inner_size(size)
         .with_maximized(maximized)
-        .with_min_inner_size([640.0, 400.0]);
+        .with_min_inner_size(sqlr_app::MIN_WINDOW);
     // macOS: the toolbar is the title bar, as in VS Code. The content runs behind a
     // transparent title bar and the traffic lights sit on the toolbar's left.
     #[cfg(target_os = "macos")]

@@ -1473,27 +1473,53 @@ fn alters_tables(engine: &Engine, connections: &[ConnectionConfig], conn: Option
 }
 
 /// The strip of panes above a run: `labels` as selectable tabs (returns the one clicked).
-/// A label is `(text, selected, enabled)`.
+/// A label is `(text, selected, enabled)`. The labels scroll sideways when they do not leave
+/// `extra`, at the right, its `room`: a script has one for each result.
 fn pane_strip(
     ui: &mut egui::Ui,
     labels: &[(String, bool, bool)],
+    room: f32,
     extra: impl FnOnce(&mut egui::Ui),
 ) -> Option<usize> {
     let mut picked = None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = Spacing::S;
-        for (i, (label, selected, enabled)) in labels.iter().enumerate() {
-            let response = ui
-                .add_enabled_ui(*enabled, |ui| ui.selectable_label(*selected, label))
-                .inner;
-            if response.clicked() {
-                picked = Some(i);
-            }
-        }
+        let shown = labels.iter().position(|(_, selected, _)| *selected);
+        // The wheel scrolls it too, though it only goes sideways.
+        let wheel = std::mem::replace(&mut ui.style_mut().always_scroll_the_only_direction, true);
+        egui::ScrollArea::horizontal()
+            .id_salt("panes")
+            .max_width((ui.available_width() - room).max(40.0))
+            .show(ui, |ui| {
+                ui.style_mut().always_scroll_the_only_direction = wheel;
+                // Followed when it changes, so the wheel can still look at the others.
+                let last = ui.id().with("shown");
+                let moved = ui.data_mut(|d| {
+                    let seen = d.get_temp_mut_or_default::<Option<usize>>(last);
+                    std::mem::replace(seen, shown) != shown
+                });
+                for (i, (label, selected, enabled)) in labels.iter().enumerate() {
+                    let response = ui
+                        .add_enabled_ui(*enabled, |ui| ui.selectable_label(*selected, label))
+                        .inner;
+                    if *selected && moved {
+                        response.scroll_to_me(None);
+                    }
+                    if response.clicked() {
+                        picked = Some(i);
+                    }
+                }
+            });
+        ui.style_mut().always_scroll_the_only_direction = wheel;
         extra(ui);
     });
     picked
 }
+
+/// What the Explain split button takes at least, with its gap.
+const EXPLAIN_ROOM: f32 = 64.0 + Spacing::S;
+/// What the statement a script is at takes beside it.
+const PROGRESS_ROOM: f32 = 120.0;
 
 /// Why the database cannot run `sql` to measure its plan; `None` when it can, or when it
 /// has no plan of it at all.
@@ -1656,7 +1682,9 @@ fn single_view(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>, q: Op
     if has_plan {
         labels.push(("Plan".to_string(), tab.pane == SinglePane::Plan, true));
     }
-    let picked = pane_strip(ui, &labels, |ui| explain_controls(ui, tab, cx));
+    let picked = pane_strip(ui, &labels, EXPLAIN_ROOM, |ui| {
+        explain_controls(ui, tab, cx)
+    });
     match picked {
         Some(0) if run => tab.pane = SinglePane::Result,
         Some(1) if run => tab.pane = SinglePane::Messages,
@@ -1895,7 +1923,8 @@ fn script_view(
             (label, *p == shown, true)
         })
         .collect();
-    let picked = pane_strip(ui, &labels, |ui| {
+    let room = EXPLAIN_ROOM + running.map_or(0.0, |_| PROGRESS_ROOM);
+    let picked = pane_strip(ui, &labels, room, |ui| {
         if let Some(n) = running {
             ui.spinner();
             ui.label(RichText::new(format!("statement {}", n + 1)).color(muted));
@@ -3537,6 +3566,50 @@ mod tests {
             None,
             format!("DROP DATABASE \"{database}\" WITH (FORCE)"),
         );
+    }
+
+    /// One strip names every result of a script: the shown one stays in sight, clear of the
+    /// Explain button, and the others are a scroll away.
+    #[test]
+    fn the_strip_of_a_long_script_scrolls_to_the_shown_pane() {
+        use egui_kittest::kittest::Queryable;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = sqlite_app(dir.path());
+        let sql = "SELECT id FROM orders;\n".repeat(30);
+        app.new_tab(Some("long".into()), Some("db".into()), &sql);
+        let mut h = app_harness(app);
+        h.state_mut().run_script_active();
+        step_until(&mut h, "every result", |h| {
+            h.query_by_label("Result 30").is_some()
+        });
+        h.run_steps(20);
+        let key = h.state_mut().active_key().unwrap();
+        for width in [1400.0, 640.0] {
+            h.set_size(egui::vec2(width, 700.0));
+            for (pane, label) in [
+                (ScriptPane::Messages, "Messages"),
+                (ScriptPane::Result(0), "Result 1"),
+                (ScriptPane::Result(29), "Result 30"),
+                (ScriptPane::Output, "Output"),
+            ] {
+                let tab = h.state_mut().tab(key).unwrap();
+                let Some(TabRun::Script { pane: shown, .. }) = &mut tab.run else {
+                    panic!("no script");
+                };
+                *shown = pane;
+                h.run_steps(60);
+                let explorer = h.get_by_label("Snippets").rect().right();
+                let label = h.get_by_label(label).rect();
+                let explain = h.get_by_label("Explain").rect();
+                assert!(label.left() >= explorer, "{width}: {label:?}");
+                assert!(
+                    label.right() <= explain.left(),
+                    "{width}: {label:?} {explain:?}"
+                );
+                assert!(h.get_by_label("Explain options").rect().right() <= width);
+            }
+        }
     }
 
     #[test]

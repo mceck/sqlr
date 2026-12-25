@@ -60,8 +60,8 @@ pub fn result_bar_frame(ctx: &egui::Context) -> egui::Frame {
 /// The width under which the bar keeps only the icons of its buttons: what it takes with
 /// pending changes, so "Add row" does not move when they appear.
 const FULL_WIDTH: f32 = 660.0;
-/// What the link and Export beside a read-only reason take.
-const READ_ONLY_ACTIONS: f32 = 230.0;
+/// The width under which a read-only bar keeps only the icon of Export.
+const READ_ONLY_FULL_WIDTH: f32 = 380.0;
 
 /// A button of the bar; in a narrow one its icon alone, with the label as its name.
 fn bar_button(
@@ -87,12 +87,22 @@ pub fn result_bar(ui: &mut egui::Ui, view: &ResultBarView<'_>) -> Option<ResultB
     let mut action = None;
     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = Spacing::S;
-        let compact = view.read_only.is_none() && ui.available_width() < FULL_WIDTH;
+        let full = match view.read_only {
+            Some(_) => READ_ONLY_FULL_WIDTH,
+            None => FULL_WIDTH,
+        };
+        let compact = ui.available_width() < full;
         if let Some(reason) = view.read_only {
             icons::paint(ui, icons::READ_ONLY, palette.text_muted);
             // The actions keep their place; a long reason is cut and shown whole on hover.
             ui.scope(|ui| {
-                ui.set_max_width((ui.available_width() - READ_ONLY_ACTIONS).max(80.0));
+                let link = if view.can_add_key || view.can_open_table {
+                    136.0
+                } else {
+                    0.0
+                };
+                let export = if compact { 40.0 } else { 94.0 };
+                ui.set_max_width((ui.available_width() - link - export).max(16.0));
                 ui.add(
                     egui::Label::new(
                         RichText::new(format!("Read-only: {reason}")).color(palette.text_muted),

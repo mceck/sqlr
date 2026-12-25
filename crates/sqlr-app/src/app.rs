@@ -241,6 +241,7 @@ pub struct SqlrApp {
     pub(crate) toasts: sqlr_ui::Toasts,
     /// The UI scale last given to egui; the setting is applied when it differs.
     pub(crate) applied_ui_scale: Option<f32>,
+    min_window_scale: Option<f32>,
     /// Opens a folder with the OS file manager. Tests replace it.
     pub(crate) folder_opener: Arc<dyn Fn(&Path) + Send + Sync>,
     /// See [`AppDeps::storage_warning`].
@@ -457,6 +458,7 @@ impl SqlrApp {
             status_bar: StatusBarState::default(),
             toasts: sqlr_ui::Toasts::default(),
             applied_ui_scale: None,
+            min_window_scale: None,
             folder_opener: default_folder_opener(),
             storage_warning,
             diagnostics,
@@ -582,6 +584,7 @@ impl SqlrApp {
         };
         theme::apply(ui.ctx(), &palette, self.settings.mono_font_size);
         self.apply_ui_scale(ui.ctx());
+        crate::view_layout::follow_scale(ui.ctx(), &mut self.min_window_scale);
         self.apply_editor_settings();
         // Menu bar commands first: they may open a dialog or toggle a panel this frame.
         #[cfg(target_os = "macos")]

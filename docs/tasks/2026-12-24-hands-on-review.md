@@ -73,7 +73,7 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [x] E4 Double-click on every kind of node
 - [x] E5 Context menu of every kind of node, connected and not, read-only
 - [x] E6 Show empty folders; refresh of each level; refresh after DDL
-- [ ] E7 Table editor, Columns: add, change, rename, delete, reorder, undo, unknown type
+- [x] E7 Table editor, Columns: add, change, rename, delete, reorder, undo, unknown type
 - [x] E8 Table editor: Indexes, Constraints, Foreign keys, Triggers, Partitions
 - [x] E9 Table editor: Data, Properties, Permissions, DDL
 - [x] E10 Preview DDL, Apply, failing Apply, Revert, Refresh with pending edits, open transaction, read-only
@@ -132,9 +132,9 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 
 ### Tools
 
-- [ ] T1 Import: CSV, TSV, JSON, JSON Lines, XLSX, Parquet; wrong file, empty file, mapping, new table, upsert, rejected rows
+- [x] T1 Import: CSV, TSV, JSON, JSON Lines, XLSX, Parquet; wrong file, empty file, mapping, new table, upsert, rejected rows
 - [ ] T2 Transfer: between every pair of families once; same connection; query source; new table; presets
-- [ ] T3 Transfer and import: progress, cancel, run in background, failure in the middle
+- [x] T3 Transfer and import: progress, cancel, run in background, failure in the middle
 - [ ] T4 Generate data: each generator, foreign keys, unique columns, preview
 - [x] T5 Compare schemas: equal, different, filters, migration script, different drivers refused
 - [x] T6 ER diagram: none, one, many tables, drag, relayout, export, refresh, failure
@@ -165,32 +165,32 @@ The same tour on each server. A cell is `✓` when tried and right, `✓*` when 
 | | SQLite | PostgreSQL | MySQL | MariaDB | SQL Server | Oracle | ClickHouse | DuckDB | MongoDB | Redis | Elastic |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Form, URL, test, connect | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓* |
-| Wrong password, server gone, retry | ✓ | open | open | ✓ | ✓* | ✓* | ✓* | ✓ | ✓* | ✓* | ✓* |
+| Wrong password, server gone, retry | ✓ | ✓ | ✓ | ✓ | ✓* | ✓* | ✓* | ✓ | ✓* | ✓* | ✓* |
 | Tree: every folder and node | ✓ | open | ✓ | ✓ | ✓* | open | ✓* | ✓ | ✓ | ✓ | ✓ |
-| Menus of every node | ✓ | ✓ | open | ✓ | ✓* | ✓* | ✓* | ✓ | ✓ | ✓ | ✓ |
+| Menus of every node | ✓ | ✓ | ✓ | ✓ | ✓* | ✓* | ✓* | ✓ | ✓ | ✓ | ✓ |
 | Open data, paging, sort, filter | ✓* | ✓ | ✓ | ✓ | ✓* | ✓* | ✓* | open | ✓* | ✓ | ✓* |
-| Every data type shown | ✓ | ✓ | open | open | open | open | ✓ | ✓ | open | ✓* | open |
-| Edit, add, delete, apply | ✓ | open | open | open | ✓* | ✓* | – | ✓ | ✓ | ✓ | ✓* |
+| Every data type shown | ✓ | ✓ | ✓ | open | open | open | ✓ | ✓ | open | ✓* | open |
+| Edit, add, delete, apply | ✓ | ✓ | ✓ | ✓ | ✓* | ✓* | – | ✓ | ✓ | ✓ | ✓* |
 | Error message and position | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓* | ✓ |
-| Script, notices, rows affected | ✓ | open | open | open | ✓* | ✓* | ✓* | ✓ | ✓ | – | ✓* |
+| Script, notices, rows affected | ✓ | ✓ | open | open | ✓* | ✓* | ✓* | ✓ | ✓ | – | ✓* |
 | Stop a running statement | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓* | ✓* |
 | Transactions, savepoints | ✓ | ✓ | ✓ | ✓ | ✓* | ✓* | – | open | – | – | – |
 | Read-only | ✓ | ✓ | ✓ | ✓ | ✓* | ✓* | ✓* | ✓ | ✓ | ✓ | ✓* |
-| Completion and highlighting | ✓ | open | ✓ | open | ✓* | ✓* | ✓* | ✓ | ✓ | ✓* | ✓ |
+| Completion and highlighting | ✓ | ✓ | ✓ | open | ✓* | ✓* | ✓* | ✓ | ✓ | ✓* | ✓ |
 | Explain, Explain Analyze | ✓ | ✓ | ✓ | ✓ | ✓* | open | – | – | – | – | – |
-| Object editors, create, drop | open | open | open | open | open | ✓* | – | – | ✓ | ✓* | ✓* |
+| Object editors, create, drop | open | ✓ | open | open | open | ✓* | – | – | ✓ | ✓* | ✓* |
 | DDL viewer, Generate SQL | ✓ | ✓ | ✓ | ✓ | ✓* | open | ✓* | – | – | – | – |
 | Import, export, transfer | ✓ | open | open | open | ✓* | ✓* | ✓* | ✓ | ✓* | ✓ | ✓* |
 | Dump, restore | ✓* | ✓ | ✓ | ✓ | – | – | – | – | ✓* | – | – |
 | Compare, ER diagram | ✓ | open | ✓ | ✓ | ✓* | ✓* | – | – | – | – | – |
-| Administration panels | ✓ | open | open | open | – | – | – | – | – | – | – |
+| Administration panels | ✓ | ✓ | open | open | – | – | – | – | – | – | – |
 
 #### Only in one driver
 
 - [ ] SQLite: attached databases, table rebuild, file missing or locked or not a database, create if missing, integrity check, properties
-- [ ] PostgreSQL: Show all databases; partitions; materialized view and its refresh; enum, domain, array, jsonb, range, uuid, bytea, interval, geometry; identity and generated columns; partial and expression index; functions, procedures with notices, triggers; `COPY`; roles, grants on each kind; `LISTEN`; extension objects; custom, directory and tar dumps
-- [ ] MySQL: Show all databases and System folder; `AFTER` column order; engine and collation; unsigned, enum, set, bit, year, zero dates, json; functions, procedures, triggers, `DELIMITER`; users `user@host`; tree plan; definers
-- [ ] MariaDB: roles without a host, sequences, its JSON, its plan
+- [x] PostgreSQL: Show all databases; partitions; materialized view and its refresh; enum, domain, array, jsonb, range, uuid, bytea, interval, geometry; identity and generated columns; partial and expression index; functions, procedures with notices, triggers; `COPY`; roles, grants on each kind; `LISTEN`; extension objects; custom, directory and tar dumps
+- [x] MySQL: Show all databases and System folder; `AFTER` column order; engine and collation; unsigned, enum, set, bit, year, zero dates, json; functions, procedures, triggers, `DELIMITER`; users `user@host`; tree plan; definers
+- [x] MariaDB: roles without a host, sequences, its JSON, its plan
 - [ ] SQL Server: `GO` batches, `PRINT` messages, `IDENTITY`, schemas, `money`, `datetimeoffset`, `uniqueidentifier`, `xml`, stop that ends the session, showplan, several results of one statement
 - [ ] Oracle: `/` and PL/SQL blocks, `DBMS_OUTPUT`, no server cancel, upper-case names, `NUMBER`, `CLOB`, `TIMESTAMP WITH TIME ZONE`, empty string as NULL, service and SID, text plan
 - [x] ClickHouse: no transactions, read-only grid and its reason, arrays, tuples, maps, `Nullable`, `LowCardinality`, wide integers, engines, `SETTINGS`, written rows
@@ -322,6 +322,24 @@ Ticked when fixed.
 - [x] Documents stopped at the first page, could not be edited from the table, and stayed editable in a read-only session.
 - [x] Oracle: results were cut, some types missing, Stop did not reach the server; SQL Server ids and lengths were lost in a load; ClickHouse offered an import that cannot run.
 - [x] A comparison reported constraint names that the server had made up.
+- [x] PostgreSQL: after a load that brings its own ids the next insert failed on a duplicate key.
+- [x] PostgreSQL: a comparison proposed to drop or detach partitions of a third schema.
+- [x] MySQL, MariaDB: `ZEROFILL` and `YEAR` 0 lost their zeros; `CREATE TABLE … AS` did not say how many rows it wrote; PRIMARY offered a rename the server refuses.
+- [x] MySQL, MariaDB: a new function did not work with the form's defaults; a moved new column took two statements.
+- [x] Transfer: one statement per row; one very long CSV line refused the whole file; an INSERT export without the schema.
+- [x] Triggers were not in the tree; completion did not offer tables of other schemas; no key went from the editor to the grid or the tree (F6).
+- [x] The transfer wizard went on saying "Reading the source…" after the source had failed.
+- [x] With the work area split, a change of tab, a click on its title or a restart left the keyboard in another tab's editor, or nowhere: what was typed went to a tab that ⌘↵ did not run.
+- [x] The size of the window and of the panels was lost at every start.
+- [x] The history showed the internal id of a deleted connection.
+- [x] The panes of a script with many results went out of the window: Output, Messages and Explain could not be reached.
+- [x] In a narrow group Explain covered "Messages", "Export…" the read-only reason, and the ER diagram's last button was cut.
+- [x] At a UI scale of 200% the window could be made too small for its dialogs' buttons.
+- [x] The question before a write said "modifies data" of a misspelled SELECT.
+- [ ] MariaDB: JSON is plain text in results, since the server does not mark it; before the first connection the editor uses MySQL's dialect. By design.
+- [ ] MySQL, MariaDB: only the first result set of a procedure is shown (Messages says how many more there were); no choice between stored and virtual for a generated column; global privileges are not listed (the page says so).
+- [ ] PostgreSQL: no folder for types. Two profiles of one database count as two databases in a comparison.
+- [ ] Files: dates and decimals go to Parquet as text; an empty text comes back as NULL from CSV and XLSX.
 - [ ] SQLite: renaming a column, changing its type and adding a column in one Apply fails on a table with a partial index, view or trigger that names the column (rolled back; the rename alone works).
 - [ ] SQLite: a rebuild that also deletes a column does not name it in the question.
 - [ ] MongoDB: collections cannot be created or renamed from the menus; UUIDs show as base64; the Tree view has no keyboard; a failed Fetch more replaces the documents already loaded; after the driver process dies each tab fails once.
@@ -398,8 +416,5 @@ Ticked when fixed.
 - [x] The lists of the administration panels were blank when a search found nothing.
 - [x] A diagram or a compare failed for good once the server had closed the connection; Compare proposed a connection that is down.
 - [x] PostgreSQL: the CREATE TABLE of a serial column named a sequence that did not exist. Import called a workbook "not UTF-8".
-- [ ] PostgreSQL: after a load with explicit ids the counter of the column is not moved on; a partition in another schema never converges in Compare; no folder for types, no triggers in the tree.
-- [ ] MySQL: a new function is refused until Deterministic is ticked; moving a new column writes a statement for every later one; Rename is offered on PRIMARY; ZEROFILL and YEAR 0 are not shown as the server does. MariaDB: JSON is plain text in query results.
-- [ ] Only the first result set of a procedure is shown. Transfers write a row at a time, and call every Parquet column text.
-- [ ] The dot of a connection stays green while a tab says that nothing is listening.
-- [ ] No key goes from the SQL editor to the grid or the tree.
+- [x] The dot of a connection stays green while a tab says that nothing is listening.
+- [x] No key goes from the SQL editor to the grid or the tree.
