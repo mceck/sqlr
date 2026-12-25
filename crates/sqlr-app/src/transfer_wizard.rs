@@ -750,6 +750,8 @@ impl TransferWizard {
             SourceKind::Table if self.s_table.trim().is_empty() => "Enter the source table",
             SourceKind::Query if self.s_sql.trim().is_empty() => "Enter the source query",
             _ if self.probe_job.is_some() => "Loading the preview…",
+            // The error itself is in the step.
+            _ if self.probe_error.is_some() => "The source cannot be read",
             _ => "Reading the source preview…",
         };
         Some(missing.to_string())
@@ -814,7 +816,10 @@ impl TransferWizard {
             self.autoprobe = false;
             self.start_probe(engine);
         }
-        if self.source_endpoint().is_some() && !self.probe_is_current() {
+        if self.source_endpoint().is_some()
+            && !self.probe_is_current()
+            && self.probe_error.is_none()
+        {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         self.settle_options();
@@ -2168,6 +2173,22 @@ mod tests {
         assert!(
             h.state().probe_is_current(),
             "the file preview should load automatically"
+        );
+    }
+
+    #[test]
+    fn a_source_that_cannot_be_read_is_not_still_being_read() {
+        let mut wizard = TransferWizard::new(&[]);
+        wizard.source_kind = SourceKind::File;
+        wizard.s_path = "/tmp/source.parquet".into();
+        assert_eq!(
+            wizard.source_missing().as_deref(),
+            Some("Reading the source preview…")
+        );
+        wizard.probe_error = Some("Invalid Parquet file".into());
+        assert_eq!(
+            wizard.source_missing().as_deref(),
+            Some("The source cannot be read")
         );
     }
 
