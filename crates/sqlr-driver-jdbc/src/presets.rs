@@ -11,7 +11,9 @@ pub struct Preset {
     /// `{host}`, `{port}`, `{database}` and `{path}` are replaced from the form.
     pub url: &'static str,
     pub port: u16,
-    /// The connection form's fields, in order.
+    /// The scheme of the URLs the form takes; empty for none.
+    pub scheme: &'static str,
+    /// The connection form's fields, in order; `!` marks one that is required.
     pub fields: &'static str,
     /// `LIMIT`, `FETCH_FIRST`, `TOP` or `NONE`.
     pub limit: &'static str,
@@ -24,6 +26,7 @@ pub const PRESETS: &[Preset] = &[
         class: "",
         url: "",
         port: 0,
+        scheme: "",
         fields: "jdbc_url,driver_class,jar,extra_jars,user,password",
         limit: "LIMIT",
     },
@@ -33,7 +36,8 @@ pub const PRESETS: &[Preset] = &[
         class: "org.h2.Driver",
         url: "jdbc:h2:{path}",
         port: 0,
-        fields: "path,user,password",
+        scheme: "h2",
+        fields: "path,jar,user,password",
         limit: "LIMIT",
     },
     Preset {
@@ -42,7 +46,8 @@ pub const PRESETS: &[Preset] = &[
         class: "org.duckdb.DuckDBDriver",
         url: "jdbc:duckdb:{path}",
         port: 0,
-        fields: "path",
+        scheme: "",
+        fields: "path,jar",
         limit: "LIMIT",
     },
     Preset {
@@ -51,7 +56,8 @@ pub const PRESETS: &[Preset] = &[
         class: "com.microsoft.sqlserver.jdbc.SQLServerDriver",
         url: "jdbc:sqlserver://{host}:{port};databaseName={database};encrypt=true;trustServerCertificate=false",
         port: 1433,
-        fields: "host,port,database,user,password",
+        scheme: "",
+        fields: "host,port,database,user,password,jar",
         limit: "TOP",
     },
     Preset {
@@ -60,7 +66,8 @@ pub const PRESETS: &[Preset] = &[
         class: "oracle.jdbc.OracleDriver",
         url: "jdbc:oracle:thin:@//{host}:{port}/{database}",
         port: 1521,
-        fields: "host,port,database,user,password",
+        scheme: "",
+        fields: "host,port,database,user,password,jar",
         limit: "FETCH_FIRST",
     },
     Preset {
@@ -69,7 +76,8 @@ pub const PRESETS: &[Preset] = &[
         class: "com.ibm.db2.jcc.DB2Driver",
         url: "jdbc:db2://{host}:{port}/{database}",
         port: 50000,
-        fields: "host,port,database,user,password",
+        scheme: "db2",
+        fields: "host,port,database!,user,password,jar",
         limit: "FETCH_FIRST",
     },
     Preset {
@@ -78,7 +86,8 @@ pub const PRESETS: &[Preset] = &[
         class: "com.clickhouse.jdbc.ClickHouseDriver",
         url: "jdbc:clickhouse://{host}:{port}/{database}",
         port: 8123,
-        fields: "host,port,database,user,password",
+        scheme: "",
+        fields: "host,port,database,user,password,jar",
         limit: "LIMIT",
     },
     Preset {
@@ -87,7 +96,8 @@ pub const PRESETS: &[Preset] = &[
         class: "net.snowflake.client.jdbc.SnowflakeDriver",
         url: "jdbc:snowflake://{host}/?db={database}",
         port: 0,
-        fields: "host,database,user,password",
+        scheme: "",
+        fields: "host,database,user,password,jar",
         limit: "LIMIT",
     },
 ];
@@ -107,6 +117,7 @@ impl Preset {
             format!("url={}", self.url),
             format!("fields={}", self.fields),
             format!("limit={}", self.limit),
+            format!("scheme={}", self.scheme),
         ];
         if self.port > 0 {
             args.push(format!("port={}", self.port));
@@ -129,7 +140,8 @@ mod tests {
             // Every placeholder of the URL is a field of the form.
             for key in ["host", "port", "database", "path"] {
                 if p.url.contains(&format!("{{{key}}}")) {
-                    assert!(p.fields.split(',').any(|f| f == key), "{}: {key}", p.id);
+                    let mut fields = p.fields.split(',').map(|f| f.trim_end_matches('!'));
+                    assert!(fields.any(|f| f == key), "{}: {key}", p.id);
                 }
             }
             // Arguments are key=value pairs without line breaks.

@@ -950,6 +950,15 @@ impl ConnDialog {
             self.switch_driver(Some(from), target);
             self.form.enter_url(url, target);
         } else if let Some(known) = sqlr_core::installable_for_url(&url) {
+            // Found by its JDBC URL: the generic driver names no scheme of its own.
+            let installed = manifests.iter().find(
+                |m| matches!(known.status, KnownStatus::Installable { driver } if driver == m.id),
+            );
+            if let Some(target) = installed {
+                self.switch_driver(Some(from), target);
+                self.form.enter_url(url, target);
+                return;
+            }
             self.form.missing_driver = Some(known.name.to_string());
             self.waiting_url = Some(url);
         }
@@ -1772,6 +1781,28 @@ mod tests {
         dialog.start_known(&engine, &installed, known);
         assert_eq!(dialog.driver, "duckdb");
         assert_eq!(dialog.form.values["path"], "/data/a.duckdb");
+
+        // Any other JDBC URL is for the generic driver, installed or not.
+        let foreign = "jdbc:derby:/data/x;user=me;password=hunter2";
+        let mut dialog = ConnDialog::create(&manifests[0]);
+        dialog.form.enter_url(foreign.into(), &manifests[0]);
+        assert!(!dialog.form.url.contains("hunter2"), "{}", dialog.form.url);
+        dialog.follow_url_scheme("jdbc", &manifests[0], &manifests);
+        assert_eq!(dialog.form.missing_driver.as_deref(), Some("Generic JDBC"));
+        let generic = DriverManifest {
+            id: "jdbc".into(),
+            url_schemes: Vec::new(),
+            fields: vec![sqlr_core::FieldSpec {
+                key: "jdbc_url".into(),
+                ..manifests[0].fields[0].clone()
+            }],
+            ..manifests[0].clone()
+        };
+        let with_jdbc = [manifests[0].clone(), generic];
+        dialog.form.enter_url(foreign.into(), &with_jdbc[0]);
+        dialog.follow_url_scheme("jdbc", &with_jdbc[0], &with_jdbc);
+        assert_eq!(dialog.driver, "jdbc");
+        assert_eq!(dialog.form.values["jdbc_url"], "jdbc:derby:/data/x;user=me");
 
         // The password of a waiting URL is not left on screen.
         let mut dialog = ConnDialog::create(&manifests[0]);

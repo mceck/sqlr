@@ -492,6 +492,76 @@ async fn generic_jdbc_with_user_jar() {
 }
 
 #[tokio::test]
+async fn the_form_asks_for_the_jar_it_does_not_have() {
+    let Some(jar) = rig() else { return };
+    let form =
+        async |preset, jar: Option<&Path>| SidecarDriver::probe(spec(preset, jar)).await.unwrap().1;
+    let required = |m: &sqlr_driver_sdk::DriverManifest, key: &str| {
+        m.fields.iter().find(|f| f.key == key).unwrap().required
+    };
+    // The released Db2 driver comes without IBM's jar.
+    let db2 = form("jdbc-db2", None).await;
+    assert_eq!(db2.url_schemes, ["db2"]);
+    assert!(required(&db2, "jar"));
+    assert!(required(&db2, "database"));
+    assert!(required(&form("jdbc-h2", None).await, "jar"));
+    let h2 = form("jdbc-h2", Some(&jar)).await;
+    assert_eq!(h2.url_schemes, ["h2"]);
+    assert!(!required(&h2, "jar"));
+}
+
+#[tokio::test]
+async fn the_jar_and_the_file_are_taken_as_they_are_picked() {
+    let Some(jar) = rig() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let jar = jar.display().to_string();
+    // A generic connection needs no class: the jar says which one it holds.
+    let file = dir.path().join("shop").display().to_string();
+    let (driver, _) = SidecarDriver::probe(spec("jdbc", None)).await.unwrap();
+    let conn = driver
+        .connect(
+            &config(
+                "jdbc",
+                &[("jdbc_url", &format!("jdbc:h2:{file}")), ("jar", &jar)],
+            ),
+            &Secrets::default(),
+        )
+        .await
+        .unwrap();
+    let sql = conn.relational().unwrap();
+    sql.execute("CREATE TABLE kept (id INT)").await.unwrap();
+    drop(conn);
+    drop(driver);
+    // H2's file ends in .mv.db, which its URL leaves out.
+    let (driver, _) = SidecarDriver::probe(spec("jdbc-h2", None)).await.unwrap();
+    let conn = driver
+        .connect(
+            &config(
+                "jdbc-h2",
+                &[("path", &format!("{file}.mv.db")), ("jar", &jar)],
+            ),
+            &Secrets::default(),
+        )
+        .await
+        .unwrap();
+    let sql = conn.relational().unwrap();
+    sql.execute("SELECT * FROM kept").await.unwrap();
+    let missing = driver
+        .connect(
+            &config("jdbc-h2", &[("path", "mem:x")]),
+            &Secrets::default(),
+        )
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        missing.message.contains("Driver jar"),
+        "{}",
+        missing.message
+    );
+}
+
+#[tokio::test]
 async fn browse_catalog_and_describe_through_metadata() {
     if rig().is_none() {
         return;

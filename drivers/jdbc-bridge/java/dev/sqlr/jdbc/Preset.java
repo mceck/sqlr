@@ -15,6 +15,9 @@ final class Preset {
     /** URL with {@code {host}}, {@code {port}}, {@code {database}} and {@code {path}}; empty for generic. */
     final String urlTemplate;
     final int defaultPort;
+    /** The scheme of the URLs the form takes; empty for none. */
+    final String scheme;
+    /** The form's fields; {@code !} marks one that is required. */
     final List<String> fields;
     final String quote;
     /** LIMIT, FETCH_FIRST, TOP or NONE. */
@@ -28,6 +31,7 @@ final class Preset {
         driverClass = a.getOrDefault("class", "");
         urlTemplate = a.getOrDefault("url", "");
         defaultPort = a.containsKey("port") ? Integer.parseInt(a.get("port")) : 0;
+        scheme = a.getOrDefault("scheme", "");
         fields = new ArrayList<>(Arrays.asList(a.getOrDefault("fields", "jdbc_url,driver_class,jar,extra_jars,user,password").split(",")));
         quote = a.getOrDefault("quote", "\"");
         limit = a.getOrDefault("limit", "LIMIT");

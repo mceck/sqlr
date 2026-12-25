@@ -6,7 +6,7 @@ use std::fmt;
 use egui::{Color32, Sense, TextEdit, vec2};
 use sqlr_core::{
     ConnectionConfig, DriverManifest, FieldSpec, FieldType, Secrets, UrlError, from_jdbc_url,
-    parse_connection_url, redact_url, split_url_secrets,
+    parse_connection_url, redact_url, split_url_secrets, take_jdbc_login,
 };
 
 use crate::theme::{self, Spacing};
@@ -148,6 +148,9 @@ fn groups(manifest: &DriverManifest) -> Vec<&str> {
 fn is_port_valid(value: &str) -> bool {
     value.parse::<u16>().is_ok_and(|p| p >= 1)
 }
+
+/// The field of the generic JDBC driver that holds a whole URL.
+const JDBC_URL: &str = "jdbc_url";
 
 impl FormState {
     pub fn new(manifest: &DriverManifest) -> Self {
@@ -331,6 +334,21 @@ impl FormState {
                     .map(|(k, v)| (k.clone(), v.clone())),
             );
         }
+        // Its password was typed inside the URL.
+        let whole = if manifest.url_schemes.iter().any(|s| s == "h2") {
+            "path"
+        } else {
+            JDBC_URL
+        };
+        if let Some(login) = values.get(whole).and_then(|url| take_jdbc_login(url)) {
+            values.insert(whole.into(), login.url);
+            if let Some(user) = login.user {
+                values.insert("user".into(), user);
+            }
+            if let Some(password) = login.password {
+                secrets.entry("password".into()).or_insert(password);
+            }
+        }
         let group = self.group.trim();
         let config = ConnectionConfig {
             id,
@@ -380,6 +398,17 @@ impl FormState {
         {
             if path == ":memory:" {
                 return Some(format!("{} in memory", manifest.name));
+            }
+            // H2: `mem:shop;MODE=MySQL`, `/data/shop.mv.db`, or a file without its extension.
+            if manifest.url_schemes.iter().any(|s| s == "h2") {
+                let path = path.split(';').next().unwrap_or(path);
+                if let Some(name) = path.strip_prefix("mem:") {
+                    return Some(format!("{name} in memory"));
+                }
+                let path = path.strip_suffix(".mv.db").unwrap_or(path);
+                return std::path::Path::new(path)
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned());
             }
             return std::path::Path::new(path)
                 .file_stem()
@@ -474,6 +503,24 @@ impl FormState {
 
     /// Enters `url` as if it had been pasted into the URL box.
     pub fn enter_url(&mut self, url: String, manifest: &DriverManifest) {
+        // The generic JDBC form has no URL box: the whole URL is one of its values.
+        if manifest.fields.iter().any(|f| f.key == JDBC_URL) {
+            self.url.clear();
+            let url = match take_jdbc_login(url.trim()) {
+                Some(login) => {
+                    if let Some(user) = login.user {
+                        self.values.insert("user".into(), user);
+                    }
+                    if let Some(password) = login.password {
+                        self.secrets.insert("password".into(), password);
+                    }
+                    login.url
+                }
+                None => url.trim().to_string(),
+            };
+            self.values.insert(JDBC_URL.into(), url);
+            return;
+        }
         self.url = url;
         self.apply_url(manifest, true);
     }
@@ -490,6 +537,7 @@ impl FormState {
         if text.is_empty() {
             return None;
         }
+        let entered = text.clone();
         // Only whole: while one is typed its password would not be complete.
         if pasted
             && !manifest.url_schemes.iter().any(|s| s == "jdbc")
@@ -510,16 +558,21 @@ impl FormState {
                 .iter()
                 .map(|s| format!("{s}://"))
                 .collect();
-            self.url = redact_url(&text);
+            self.url = match take_jdbc_login(&text) {
+                Some(login) if ["jdbc", "h2"].contains(&scheme.as_str()) => login.url,
+                None if scheme == "h2" => text.clone(),
+                _ => redact_url(&text),
+            };
             self.url_error = Some(format!(
                 "This connection takes {} URLs",
                 schemes.join(" or ")
             ));
-            self.other_url = Some(text);
+            // A driver not found by this scheme may be found by the JDBC URL.
+            self.other_url = Some(entered);
             return Some(scheme);
         }
         // A password typed as a parameter is not complete at its first character.
-        if (pasted || !text.contains('?'))
+        if (pasted || !(text.contains('?') || text.starts_with("h2:")))
             && let Some((url, secrets)) = split_url_secrets(&text, manifest)
         {
             self.secrets.extend(secrets.0);

@@ -434,6 +434,77 @@ fn an_in_memory_database_is_explained() {
     h.get_by_label(note);
 }
 
+/// The generic JDBC form keeps a whole URL as a value, saved in the clear: its password goes
+/// to the Password field's place.
+#[test]
+fn a_jdbc_url_is_saved_without_its_password() {
+    let mut manifest = rich_manifest();
+    manifest.url_schemes.clear();
+    let text = |key: &str, ty, secret| FieldSpec {
+        key: key.into(),
+        label: key.into(),
+        ty,
+        default: None,
+        required: false,
+        secret,
+        group: "Main".into(),
+        free_form: false,
+    };
+    manifest.fields = vec![
+        text("jdbc_url", FieldType::Text, false),
+        text("user", FieldType::Text, false),
+        text("password", FieldType::Password, true),
+    ];
+    let mut form = FormState::new(&manifest);
+    form.enter_url("jdbc:foo://h/d?user=me&password=s3cret".into(), &manifest);
+    assert_eq!(form.values["jdbc_url"], "jdbc:foo://h/d?user=me");
+    // Typed in the field itself.
+    form.secrets.clear();
+    form.values
+        .insert("jdbc_url".into(), "jdbc:foo://h/d;password=s3cret".into());
+    let (config, secrets) = form.to_config("c".into(), &manifest);
+    assert_eq!(config.values["jdbc_url"], "jdbc:foo://h/d");
+    assert_eq!(secrets.0["password"], "s3cret");
+}
+
+/// H2 takes its settings, the password with them, inside the path.
+#[test]
+fn an_h2_path_is_saved_without_its_password() {
+    let mut manifest = rich_manifest();
+    let mut path = manifest.fields[0].clone();
+    path.key = "path".into();
+    path.secret = false;
+    path.ty = FieldType::Text;
+    let mut password = path.clone();
+    password.key = "password".into();
+    password.secret = true;
+    password.ty = FieldType::Password;
+    manifest.fields = vec![path, password];
+    manifest.url_schemes = vec!["h2".into()];
+    let mut form = FormState::new(&manifest);
+    form.enter_url("jdbc:h2:mem:x;PASSWORD=s3cret;MODE=DB2".into(), &manifest);
+    assert_eq!(form.url, "h2:mem:x;MODE=DB2");
+    assert_eq!(form.values["path"], "mem:x;MODE=DB2");
+    let name = |form: &FormState| form.suggested_name(&manifest).unwrap();
+    assert_eq!(name(&form), "x in memory");
+    form.values
+        .insert("path".into(), "/data/shop.v2;MODE=DB2".into());
+    assert_eq!(name(&form), "shop.v2");
+    form.values.insert("path".into(), "/data/shop.mv.db".into());
+    assert_eq!(name(&form), "shop");
+    assert_eq!(form.secrets["password"], "s3cret");
+    form.secrets.clear();
+    form.values
+        .insert("path".into(), "mem:x;PASSWORD=s3cret".into());
+    let (config, secrets) = form.to_config("c".into(), &manifest);
+    assert_eq!(config.values["path"], "mem:x");
+    assert_eq!(secrets.0["password"], "s3cret");
+    // In the form of another driver it can be read, without the password.
+    manifest.url_schemes = vec!["duckdb".into()];
+    form.enter_url("jdbc:h2:mem:x;PASSWORD=s3cret".into(), &manifest);
+    assert_eq!(form.url, "h2:mem:x");
+}
+
 #[test]
 fn form_choice_field() {
     let mut h = rich_harness();
@@ -577,9 +648,10 @@ fn form_url_paste_fills_fields() {
         }
     );
     assert!(!h.state().state.url.contains("hush"));
+    // As it was entered: the form of the other driver reads it, or the generic JDBC one.
     assert_eq!(
         h.state_mut().state.take_other_url().as_deref(),
-        Some("sqlserver://sa:hush@db/shop")
+        Some("jdbc:sqlserver://db;databaseName=shop;user=sa;password=hush")
     );
     // The fake driver declares no URL schemes, so its form has no URL box.
     let h = harness("db");

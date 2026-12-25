@@ -214,19 +214,18 @@ final class Bridge {
         Map<String, Object> secrets = (Map<String, Object>) b.get("secrets");
         String url = urlOf(values);
         String driverClass = preset.driverClass.isEmpty() ? str(values, "driver_class") : preset.driverClass;
-        if (driverClass == null || driverClass.isEmpty()) throw new Failure("Other", "enter the JDBC driver class");
         Properties props = new Properties();
         String user = str(values, "user");
         if (user != null && !user.isEmpty()) props.setProperty("user", user);
         Object password = secrets == null ? null : secrets.get("password");
         if (password instanceof String && !((String) password).isEmpty()) props.setProperty("password", (String) password);
 
-        Driver driver = load(driverClass, str(values, "jar"), str(values, "extra_jars"));
+        Driver driver = load(driverClass, url, str(values, "jar"), str(values, "extra_jars"));
         if (!driver.acceptsURL(url)) {
-            throw new Failure("Other", "the JDBC driver " + driverClass + " does not accept the URL " + url);
+            throw new Failure("Other", "the JDBC driver " + driver.getClass().getName() + " does not take this URL");
         }
         Connection c = driver.connect(url, props);
-        if (c == null) throw new Failure("Connection", "the JDBC driver returned no connection for " + url);
+        if (c == null) throw new Failure("Connection", "the JDBC driver returned no connection for this URL");
         c.setAutoCommit(true);
         Session session = new Session(c, new Meta(c, preset));
         sessions.put(conn, session);
@@ -254,27 +253,51 @@ final class Bridge {
         url = url.replace("{host}", orEmpty(str(values, "host")))
                 .replace("{port}", port != null ? port : String.valueOf(preset.defaultPort))
                 .replace("{database}", orEmpty(str(values, "database")))
-                .replace("{path}", orEmpty(str(values, "path")));
+                .replace("{path}", path(orEmpty(str(values, "path"))));
         return url;
+    }
+
+    /** H2 adds the {@code .mv.db} of its file by itself. */
+    private String path(String path) {
+        return preset.id.equals("jdbc-h2") && path.endsWith(".mv.db") ? path.substring(0, path.length() - 6) : path;
+    }
+
+    /** The driver's archive holds the class: no jar has to be picked. */
+    static boolean packed(String className) {
+        try {
+            Class.forName(className, false, Bridge.class.getClassLoader());
+            return true;
+        } catch (ClassNotFoundException | LinkageError e) {
+            return false;
+        }
     }
 
     private static String orEmpty(String s) { return s == null ? "" : s; }
 
-    /** The driver from the launcher's class path, or from jars the user named. */
-    private static Driver load(String className, String jar, String extra) throws Failure {
+    /**
+     * The driver from the launcher's class path, or from jars the user named. Without a class
+     * name, the one the jars declare for {@code url}.
+     */
+    private static Driver load(String className, String url, String jar, String extra) throws Failure {
         try {
             List<URL> urls = new ArrayList<>();
             if (jar != null) urls.add(new File(jar).toURI().toURL());
             if (extra != null) {
-                for (String p : extra.split("[;:]")) if (!p.trim().isEmpty()) urls.add(new File(p.trim()).toURI().toURL());
+                for (String p : extra.split("[;" + File.pathSeparator + "]")) if (!p.trim().isEmpty()) urls.add(new File(p.trim()).toURI().toURL());
             }
             ClassLoader loader = urls.isEmpty()
                     ? Bridge.class.getClassLoader()
                     : new URLClassLoader(urls.toArray(new URL[0]), Bridge.class.getClassLoader());
+            if (className == null || className.isEmpty()) {
+                for (Driver d : java.util.ServiceLoader.load(Driver.class, loader)) {
+                    if (d.acceptsURL(url)) return d;
+                }
+                throw new Failure("Other", "no JDBC driver takes this URL: pick the jar that holds it in Driver jar, or enter its Driver class");
+            }
             return (Driver) Class.forName(className, true, loader).getDeclaredConstructor().newInstance();
         } catch (ClassNotFoundException e) {
-            throw new Failure("Other", "the JDBC driver class " + className + " was not found: add its jar");
-        } catch (ReflectiveOperationException | java.io.IOException | ClassCastException e) {
+            throw new Failure("Other", "the JDBC driver class " + className + " was not found: pick the jar that holds it in Driver jar");
+        } catch (ReflectiveOperationException | java.io.IOException | ClassCastException | SQLException | java.util.ServiceConfigurationError e) {
             throw new Failure("Other", "cannot load the JDBC driver " + className + ": " + e);
         }
     }

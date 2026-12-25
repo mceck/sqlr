@@ -76,7 +76,7 @@ pub struct ConnectionUrl {
 }
 
 /// Schemes whose URL names a file instead of a server.
-const FILE_SCHEMES: &[&str] = &["sqlite", "sqlite3", "duckdb", "file"];
+const FILE_SCHEMES: &[&str] = &["sqlite", "sqlite3", "duckdb", "h2", "file"];
 
 fn percent_decode(text: &str) -> Result<String, UrlError> {
     let bytes = text.as_bytes();
@@ -327,24 +327,142 @@ pub fn from_jdbc_url(url: &str) -> Option<String> {
             return None;
         }
         // `host:port/service`, or `host:port:SID`.
-        let (server, service, by) = match address.split_once('/') {
-            Some((server, service)) => (server, service, "service"),
+        let (server, service, sid) = match address.split_once('/') {
+            Some((server, service)) => (server, service, false),
             None if address.matches(':').count() == 2 => {
                 let (server, sid) = address.rsplit_once(':')?;
-                (server, sid, "sid")
+                (server, sid, true)
             }
-            None => (address, "", "service"),
+            None => (address, "", false),
         };
         return Some(format!(
-            "oracle://{}{server}/{}?service_type={by}{}",
+            "oracle://{}{server}/{}{}",
             userinfo(user, password),
             percent_encode(service),
-            if tls { "&tls=true" } else { "" },
+            match (sid, tls) {
+                (true, true) => "?service_type=sid&tls=true",
+                (true, false) => "?service_type=sid",
+                (false, true) => "?tls=true",
+                (false, false) => "",
+            },
+        ));
+    }
+    if let Some(rest) = rest.strip_prefix("sap://") {
+        let (server, properties) = rest.split_once('?').unwrap_or((rest, ""));
+        let (mut user, mut password, mut database) = Default::default();
+        let mut params = Vec::new();
+        for property in properties.split('&') {
+            let (key, value) = property.split_once('=').unwrap_or_default();
+            let value = percent_decode(value).ok()?;
+            match key.to_ascii_lowercase().as_str() {
+                "user" => user = value,
+                "password" => password = value,
+                "databasename" => database = value,
+                "currentschema" => params.push(format!("schema={}", percent_encode(&value))),
+                "encrypt" => params.push(format!("tls={}", value.eq_ignore_ascii_case("true"))),
+                "validatecertificate" if value.eq_ignore_ascii_case("false") => {
+                    params.push("tls_skip_verify=true".to_string());
+                }
+                _ => {}
+            }
+        }
+        let query = if params.is_empty() {
+            String::new()
+        } else {
+            format!("?{}", params.join("&"))
+        };
+        return Some(format!(
+            "hana://{}{}/{}{query}",
+            userinfo(&user, &password),
+            server.trim_end_matches('/'),
+            percent_encode(&database),
+        ));
+    }
+    // H2 has everything in one: `mem:x`, a file, `tcp://…`, with settings behind `;`.
+    if let Some(path) = rest.strip_prefix("h2:") {
+        return Some(format!("h2:{}", encode_h2(path)));
+    }
+    if let Some(rest) = rest.strip_prefix("db2://") {
+        let (server, tail) = rest.split_once('/').unwrap_or((rest, ""));
+        let (database, properties) = tail.split_once(':').unwrap_or((tail, ""));
+        let property = |name: &str| {
+            properties
+                .split(';')
+                .filter_map(|p| p.split_once('='))
+                .find(|(key, _)| key.trim().eq_ignore_ascii_case(name))
+                .map_or("", |(_, value)| value)
+        };
+        return Some(format!(
+            "db2://{}{server}/{}",
+            userinfo(property("user"), property("password")),
+            percent_encode(database),
         ));
     }
     // `jdbc:postgresql://…` is a URL of its own.
     let (scheme, tail) = rest.split_once(':')?;
     (!scheme.is_empty() && tail.starts_with("//")).then(|| rest.to_string())
+}
+
+/// The characters of an H2 path that would end or split a URL.
+fn encode_h2(path: &str) -> String {
+    path.replace('%', "%25")
+        .replace('?', "%3F")
+        .replace('#', "%23")
+}
+
+/// What [`take_jdbc_login`] found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JdbcLogin {
+    /// The URL without it.
+    pub url: String,
+    /// The user of a `user:password@`, which goes with its password.
+    pub user: Option<String>,
+    /// The password.
+    pub password: Option<String>,
+}
+
+/// Takes the password out of a JDBC URL of any database: a `password` property behind `?`,
+/// `&`, `;` or `:`, or `user:password@`. `None` when it holds none.
+pub fn take_jdbc_login(url: &str) -> Option<JdbcLogin> {
+    for (at, _) in url.match_indices(['?', '&', ';', ':']) {
+        let property = &url[at + 1..];
+        let Some((key, rest)) = property.split_once('=') else {
+            break;
+        };
+        if !["password", "passwd", "pwd"].contains(&key.trim().to_ascii_lowercase().as_str()) {
+            continue;
+        }
+        let end = rest.find(['&', ';']).unwrap_or(rest.len());
+        let encoded = url[at..].starts_with(['?', '&']);
+        let value = &rest[..end];
+        let password = encoded
+            .then(|| percent_decode(value).ok())
+            .flatten()
+            .unwrap_or_else(|| value.to_string());
+        // The separator before the property goes with it, unless another property follows.
+        let after = &rest[end..];
+        let url = match after.get(1..).filter(|more| !more.is_empty()) {
+            Some(more) => format!("{}{more}", &url[..=at]),
+            None if after.is_empty() => url[..at].to_string(),
+            None => url[..=at].to_string(),
+        };
+        return Some(JdbcLogin {
+            url,
+            user: None,
+            password: Some(password),
+        });
+    }
+    let start = url.find("://")? + 3;
+    let end = url[start..]
+        .find(['/', '?', ';'])
+        .map_or(url.len(), |i| start + i);
+    let at = start + url[start..end].rfind('@')?;
+    let (user, password) = url[start..at].split_once(':')?;
+    Some(JdbcLogin {
+        url: format!("{}{}", &url[..start], &url[at + 1..]),
+        user: percent_decode(user).ok(),
+        password: percent_decode(password).ok(),
+    })
 }
 
 /// The `key=value` parts of a SQL Server JDBC URL; a value in braces may hold a `;`.
@@ -429,6 +547,14 @@ fn secret_field<'a>(manifest: &'a DriverManifest, key: &str) -> Option<&'a str> 
 pub fn split_url_secrets(url: &str, manifest: &DriverManifest) -> Option<(String, Secrets)> {
     let mut out = url.trim().to_string();
     let mut secrets = BTreeMap::new();
+    if out.starts_with("h2:") {
+        let login = take_jdbc_login(&out)?;
+        secrets.insert(
+            secret_field(manifest, "password")?.to_string(),
+            login.password?,
+        );
+        return Some((login.url, Secrets(secrets)));
+    }
     let start = out.find("://")? + 3;
     if let Some(q) = out.find('?') {
         let (query, fragment) = match out[q + 1..].split_once('#') {
@@ -586,6 +712,9 @@ pub fn connection_url(
         let path = value("path").unwrap_or_default();
         if path == ":memory:" {
             return Some(format!("{scheme}::memory:"));
+        }
+        if scheme == "h2" {
+            return Some(format!("h2:{}", encode_h2(path)));
         }
         // A path is not an authority: encode the characters that would end or split the
         // URL, and keep a relative path relative (`//` would make it an authority).
@@ -829,6 +958,68 @@ mod tests {
     }
 
     #[test]
+    fn an_h2_url_is_its_path() {
+        for path in [
+            "mem:x;MODE=MySQL",
+            "tcp://db:9092/~/shop",
+            "~/100%/a",
+            "/data/shop",
+        ] {
+            let manifest = DriverManifest {
+                url_schemes: vec!["h2".into()],
+                default_port: None,
+                fields: vec![field("path", FieldType::Text)],
+                ..secret_manifest(&[])
+            };
+            let mut values = BTreeMap::new();
+            let ours = from_jdbc_url(&format!("jdbc:h2:{path}")).unwrap();
+            parse_connection_url(&ours)
+                .unwrap()
+                .apply(&manifest, &mut values);
+            assert_eq!(values["path"], path, "{ours}");
+            let cfg = crate::ConnectionConfig {
+                id: "h".into(),
+                name: "h".into(),
+                driver: "jdbc-h2".into(),
+                group: None,
+                color: None,
+                values,
+                profile: None,
+                save_secrets: true,
+                agent_access: Default::default(),
+            };
+            assert_eq!(connection_url(&cfg, &manifest).unwrap(), ours);
+        }
+    }
+
+    #[test]
+    fn a_jdbc_url_gives_up_its_login() {
+        let take = |url| take_jdbc_login(url).map(|l| (l.url, l.user, l.password));
+        let some = |url: &str, user: Option<&str>, password: &str| {
+            Some((url.into(), user.map(Into::into), Some(password.into())))
+        };
+        assert_eq!(
+            take("jdbc:x://h/d?a=1&password=p%26w&b=2"),
+            some("jdbc:x://h/d?a=1&b=2", None, "p&w")
+        );
+        assert_eq!(take("jdbc:x://h/d?pwd=s"), some("jdbc:x://h/d", None, "s"));
+        assert_eq!(
+            take("jdbc:db2://h:1/D:user=me;Password=a:b;"),
+            some("jdbc:db2://h:1/D:user=me;", None, "a:b")
+        );
+        assert_eq!(
+            take("jdbc:derby:x;create=true;password=s"),
+            some("jdbc:derby:x;create=true", None, "s")
+        );
+        assert_eq!(
+            take("jdbc:x://me:s3@h/d"),
+            some("jdbc:x://h/d", Some("me"), "s3")
+        );
+        assert_eq!(take("jdbc:x://h/d?user=me"), None);
+        assert_eq!(take("jdbc:x://h/d?passwordless=1"), None);
+    }
+
+    #[test]
     fn jdbc_urls_become_ours() {
         for (jdbc, ours) in [
             (
@@ -843,7 +1034,7 @@ mod tests {
             ),
             (
                 "jdbc:oracle:thin:@//db:1521/FREEPDB1",
-                "oracle://db:1521/FREEPDB1?service_type=service",
+                "oracle://db:1521/FREEPDB1",
             ),
             (
                 "jdbc:oracle:thin:scott/tiger@db:1521:ORCL",
@@ -851,7 +1042,19 @@ mod tests {
             ),
             (
                 "jdbc:oracle:thin:@tcps://db:2484/svc?wallet_location=/x",
-                "oracle://db:2484/svc?service_type=service&tls=true",
+                "oracle://db:2484/svc?tls=true",
+            ),
+            (
+                "jdbc:sap://hana:30015/?databaseName=HXE&currentSchema=SHOP&user=sa&password=p%26w\
+                 &encrypt=true&validateCertificate=false&reconnect=true",
+                "hana://sa:p%26w@hana:30015/HXE?schema=SHOP&tls=true&tls_skip_verify=true",
+            ),
+            ("jdbc:sap://hana:443", "hana://hana:443/"),
+            ("jdbc:h2:mem:x;MODE=MySQL", "h2:mem:x;MODE=MySQL"),
+            ("jdbc:h2:tcp://db:9092/~/shop", "h2:tcp://db:9092/~/shop"),
+            (
+                "jdbc:db2://db:50000/SAMPLE:user=me;password=p w;",
+                "db2://me:p%20w@db:50000/SAMPLE",
             ),
             (
                 "JDBC:postgresql://h:5432/db?user=bob",
@@ -865,7 +1068,7 @@ mod tests {
         }
         for other in [
             "postgresql://h/db",
-            "jdbc:h2:mem:x",
+            "jdbc:derby:x",
             "jdbc:oracle:thin:@(DESCRIPTION=(ADDRESS=(HOST=h)))",
             "é",
         ] {

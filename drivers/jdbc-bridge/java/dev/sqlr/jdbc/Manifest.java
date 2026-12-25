@@ -19,15 +19,16 @@ final class Manifest {
 
     static Map<String, Object> of(Preset p) {
         List<Object> fields = new ArrayList<>();
-        for (String key : p.fields) {
-            switch (key.trim()) {
+        for (String name : p.fields) {
+            boolean required = name.endsWith("!");
+            switch (required ? name.substring(0, name.length() - 1) : name) {
                 case "host": fields.add(field("host", "Host", "Text", "localhost", true, false, "Main")); break;
                 case "port": fields.add(field("port", "Port", "Port", p.defaultPort > 0 ? String.valueOf(p.defaultPort) : null, false, false, "Main")); break;
-                case "database": fields.add(field("database", "Database", "Text", null, false, false, "Main")); break;
-                case "path": fields.add(field("path", "Database file or URL part", MsgPack.variant("File", MsgPack.map("save", true, "extensions", new ArrayList<Object>())), null, true, false, "Main")); break;
+                case "database": fields.add(field("database", "Database", "Text", null, required, false, "Main")); break;
+                case "path": fields.add(field("path", "Database file", MsgPack.variant("File", MsgPack.map("save", true, "extensions", new ArrayList<Object>())), null, true, false, "Main")); break;
                 case "jdbc_url": fields.add(field("jdbc_url", "JDBC URL", "Text", null, true, false, "Main")); break;
-                case "driver_class": fields.add(field("driver_class", "Driver class", "Text", null, true, false, "Main")); break;
-                case "jar": fields.add(field("jar", "Driver jar", MsgPack.variant("File", MsgPack.map("save", false, "extensions", new ArrayList<Object>(Arrays.asList("jar")))), null, false, false, "Main")); break;
+                case "driver_class": fields.add(field("driver_class", "Driver class", "Text", null, false, false, "Main")); break;
+                case "jar": fields.add(field("jar", "Driver jar", MsgPack.variant("File", MsgPack.map("save", false, "extensions", new ArrayList<Object>(Arrays.asList("jar")))), null, !p.driverClass.isEmpty() && !Bridge.packed(p.driverClass), false, "Main")); break;
                 case "extra_jars": fields.add(field("extra_jars", "More jars (separated by ;)", "Text", null, false, false, "Advanced")); break;
                 case "user": fields.add(field("user", "User", "Text", null, false, false, "Main")); break;
                 case "password": fields.add(field("password", "Password", "Password", null, false, true, "Main")); break;
@@ -37,7 +38,7 @@ final class Manifest {
         Map<String, Object> caps = MsgPack.map("transactions", false, "server_cancel", true, "editable_results", true,
                 "explain", false, "multi_resultset", false, "tabular_query", false, "schemas", true, "ssh", false, "dump", false);
         return MsgPack.map("id", p.id, "name", p.name, "family", "Relational", "capabilities", caps, "fields", fields,
-                "dialect", "ansi", "url_schemes", new ArrayList<Object>(), "default_port", p.defaultPort > 0 ? (Object) (long) p.defaultPort : null,
+                "dialect", "ansi", "url_schemes", p.scheme.isEmpty() ? new ArrayList<Object>() : new ArrayList<Object>(Arrays.asList(p.scheme)), "default_port", p.defaultPort > 0 ? (Object) (long) p.defaultPort : null,
                 "editing", null);
     }
 

@@ -259,7 +259,7 @@ Every Bundled driver is registered at startup. Installed Sidecar drivers are reg
 
 #### Snowflake
 
-- Bundled driver over the public SQL API, HTTPS with rustls; no Java, JDBC or ODBC. Connection form (group `Connection`): account host (a bare host name such as `myorg-myaccount.snowflakecomputing.com`, letters, digits, `.` and `-` only), database, schema, warehouse, role, authentication (`OAUTH` (default), `PROGRAMMATIC_ACCESS_TOKEN`, `KEYPAIR_JWT`) and the access token or JWT (secret, required). URL scheme `snowflake`, for example `snowflake://myorg-myaccount.snowflakecomputing.com/MY_DATABASE?schema=PUBLIC&warehouse=COMPUTE_WH`; the token is entered separately.
+- Bundled driver over the public SQL API, HTTPS with rustls; no Java, JDBC or ODBC. Connection form (group `Connection`): account host (a bare host name such as `myorg-myaccount.snowflakecomputing.com`, letters, digits, `.` and `-` only), database, schema, warehouse, role, authentication (`OAUTH` (default), `PROGRAMMATIC_ACCESS_TOKEN`, `KEYPAIR_JWT`) and the access token or JWT (secret, required). URL scheme `snowflake`, for example `snowflake://myorg-myaccount.snowflakecomputing.com/MY_DATABASE?schema=PUBLIC&warehouse=COMPUTE_WH`; the token is entered separately. A host that cannot be reached is told with its cause ("could not reach `<host>`: …"), never with the address of the request.
 - Context names are case-sensitive: use the names Snowflake returns, usually uppercase. The server needs a usable warehouse for queries that need compute. sqlr neither generates nor refreshes key-pair JWTs; an expired token needs a reconnect with a fresh one.
 - Requests carry the token as a bearer header marked sensitive, follow no redirects, connect within 15 seconds and time out after 60 seconds. Certificate verification is always on.
 - Each request is independent and has no durable session. `USE`, `SET`, `UNSET`, `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` and `RELEASE` are refused with a message pointing to the connection settings. A script runs as separate statements, so temporary tables, session variables and context changes do not carry over.
@@ -388,16 +388,16 @@ Variables (`const x = 1`), functions, arrow functions, unknown `db.` methods (`d
 
 | Driver id | Database | Form |
 |---|---|---|
-| `jdbc` | Generic JDBC | JDBC URL, driver class, driver jar, more jars (separated by `;`), user, password |
-| `jdbc-sqlserver` | SQL Server | host, port, database, user, password |
-| `jdbc-oracle` | Oracle | host, port, service name, user, password |
-| `jdbc-db2` | Db2 | host, port, database, user, password |
-| `jdbc-clickhouse` | ClickHouse | host, port, database, user, password |
-| `jdbc-snowflake` | Snowflake | host, database, user, password |
-| `jdbc-duckdb` | DuckDB | file |
-| `jdbc-h2` | H2 | file or `mem:` URL part, user, password |
+| `jdbc` | Generic JDBC | JDBC URL, driver class (optional: the jar says which one takes the URL), driver jar, more jars (separated by `;`), user, password |
+| `jdbc-sqlserver` | SQL Server | host, port, database, user, password, driver jar |
+| `jdbc-oracle` | Oracle | host, port, service name, user, password, driver jar |
+| `jdbc-db2` | Db2 | host, port, database (required), user, password, driver jar |
+| `jdbc-clickhouse` | ClickHouse | host, port, database, user, password, driver jar |
+| `jdbc-snowflake` | Snowflake | host, database, user, password, driver jar |
+| `jdbc-duckdb` | DuckDB | file, driver jar |
+| `jdbc-h2` | H2 | database file (or what follows `jdbc:h2:`, such as `mem:x`), driver jar, user, password |
 
-- The release publishes `jdbc`, `jdbc-db2` and `jdbc-h2` (the launcher and the bridge jar, without database jars). The other presets remain for existing Connections; SQL Server, Oracle, Snowflake, ClickHouse and DuckDB have their own drivers. Database jars are picked in the connection form or packed into a Driver archive.
+- The release publishes `jdbc`, `jdbc-db2` and `jdbc-h2` (the launcher and the bridge jar, without database jars). The other presets remain for existing Connections; SQL Server, Oracle, Snowflake, ClickHouse and DuckDB have their own drivers. Database jars are picked in the connection form or packed into a Driver archive; **Driver jar** is required when the archive holds none. A picked H2 file loses its `.mv.db`, which H2 adds by itself.
 - Capabilities: `server_cancel`, `editable_results`, `schemas`; no `transactions`: statements run in auto-commit with one connection per Session. A typed `BEGIN` turns auto-commit off, and `COMMIT` or `ROLLBACK` ends that transaction and turns it back on. Cancel uses the JDBC statement cancel; a driver that ignores it gets its process killed after 5 seconds.
 - Browsing and describing use JDBC metadata; a database that reports little there shows little.
 - Values arrive as the right column kind or as text, never as a Java object's `toString()`: decimals beyond a double are exact text with the decimal hint, `TIMESTAMP WITH TIME ZONE` keeps its offset as ISO text, `BLOB` is bytes, `CLOB` is text cut at 16 MiB with the cut shown, `ARRAY` is `[1, 2, NULL]`-style text, `UUID`, `JSON` and `INTERVAL` use the driver's text, and an object the bridge cannot show is `‹unsupported TYPE›`.
@@ -630,13 +630,13 @@ A download:
 3. compares the archive's SHA-256 with the listed one before unpacking anything;
 4. unpacks and installs it as below, requiring the archive to hold the driver id and version it is named after.
 
-A version that is already installed is refused with "<id> <version> is already installed".
+A version that is already installed is refused with "<id> <version> is already installed". The Driver Manager shows the page of the driver being installed, where its progress and a refusal are told.
 
 ### Driver archives, review and trust
 
 A Driver archive is a `.tar.gz` holding `driver.toml` (the id, the version, the executable's relative path and the arguments it starts with; the JDBC presets start the launcher with `--preset <id>`), the executable and, for the JDBC bridge, the bridge jar and an optional `jars/` directory of database jars.
 
-Unpacking accepts only regular files and directories under the target: absolute paths, `..` segments, links and device files refuse the archive. The unpacked size is capped at 2 GiB and `driver.toml` at 64 KiB. The id must be a valid driver id and the version valid semver; the executable path must stay inside the install and exist; the executable is made executable. The driver is then **started once**: it must answer the handshake within 10 seconds, and the manifest it announces must carry the archive's id. Only then is it moved into place and made active. Staging happens in a private directory that is deleted whatever the outcome, so nothing is kept unless every check passed and the driver answered its handshake.
+Unpacking accepts only regular files and directories under the target: absolute paths, `..` segments, links and device files refuse the archive. The unpacked size is capped at 2 GiB and `driver.toml` at 64 KiB. The id must be a valid driver id and the version valid semver; the executable path must stay inside the install and exist; the executable is made executable. The driver is then **started once**: it must answer the handshake within 60 seconds (macOS scans a new file at its first start), and the manifest it announces must carry the archive's id. Only then is it moved into place and made active. Staging happens in a private directory that is deleted whatever the outcome, so nothing is kept unless every check passed and the driver answered its handshake.
 
 **Install from file** is reviewed first. The app reads the archive's `driver.toml` without unpacking or running anything and shows a warning dialog, "Install driver from file", with the file path, the driver id and version, the size and the SHA-256, and the text: the driver was not checked by sqlr, it is a program that runs on this computer with the user's rights and receives the passwords of the connections that use it, so install it only when its origin is trusted. Nothing is installed or started before **Install anyway**. On confirmation the file must still have the reviewed checksum; the checked bytes are unpacked from a private copy, so a file changed between check and unpack cannot slip through.
 
