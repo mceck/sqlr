@@ -704,7 +704,15 @@ impl UsersTab {
                 ui.add_space(Spacing::S);
                 let roles = joinable(&self.roles, &self.support);
                 if let Some(editor) = &mut self.editor {
-                    ui.add_enabled_ui(!busy, |ui| role_form(ui, editor, &self.support, &roles));
+                    // Ids of its own: what is above comes and goes while a field is typed in,
+                    // and the field must keep the keyboard.
+                    let mut scope = egui::UiBuilder::new().id(Id::new(("role_form", key)));
+                    if busy {
+                        scope = scope.disabled();
+                    }
+                    ui.scope_builder(scope, |ui| {
+                        role_form(ui, editor, &self.support, &roles);
+                    });
                 }
                 if !self.support.grants {
                     return;

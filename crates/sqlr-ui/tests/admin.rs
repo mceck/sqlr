@@ -591,3 +591,32 @@ fn an_empty_list_says_why() {
     h.run_steps(2);
     h.get_by_label("No session matches the filters");
 }
+
+/// Typed key by key, a date and its time keep the space between them.
+#[test]
+fn valid_until_takes_a_date_and_a_time() {
+    let state = RoleEditorState::new(RoleDef {
+        name: "reader".into(),
+        valid_until: Some("2030".into()),
+        ..Default::default()
+    });
+    let support = AdminSupport {
+        roles: true,
+        role_fields: vec![RoleField::ValidUntil],
+        ..Default::default()
+    };
+    let mut h = role_form_harness(state, support);
+    h.get_by(|n| n.role() == Role::TextInput && n.value().as_deref() == Some("2030"))
+        .click();
+    h.run_steps(2);
+    h.key_press(egui::Key::End);
+    for c in "-01-31 10:00 ".chars() {
+        h.event(egui::Event::Text(c.to_string()));
+        h.run_steps(2);
+    }
+    h.get_by(|n| n.role() == Role::TextInput && n.value().as_deref() == Some("reader"))
+        .click();
+    h.run_steps(3);
+    let until = h.state().state.after.valid_until.as_deref();
+    assert_eq!(until, Some("2030-01-31 10:00"));
+}

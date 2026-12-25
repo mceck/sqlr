@@ -88,18 +88,19 @@ impl RoleEditorState {
     }
 }
 
-/// Edits an optional text: empty means `None`.
+/// Edits an optional text: empty means `None`. The spaces around it go when the field is
+/// left, not while typing, or a space between two words could not be typed.
 fn optional(ui: &mut egui::Ui, value: &mut Option<String>, hint: &str) {
     let mut text = value.clone().unwrap_or_default();
-    if ui
-        .add(
-            TextEdit::singleline(&mut text)
-                .desired_width(220.0)
-                .hint_text(hint),
-        )
-        .changed()
-    {
-        *value = (!text.trim().is_empty()).then(|| text.trim().to_string());
+    let field = ui.add(
+        TextEdit::singleline(&mut text)
+            .desired_width(220.0)
+            .hint_text(hint),
+    );
+    if field.changed() {
+        *value = (!text.trim().is_empty()).then_some(text);
+    } else if field.lost_focus() && text.trim() != text {
+        *value = Some(text.trim().to_string());
     }
 }
 

@@ -489,6 +489,55 @@ fn the_privileges_stay_where_they_are_while_they_change() {
     assert_eq!(h.get_by_label(cell).rect(), place, "after an apply");
 }
 
+/// The first edit takes the message away: the field keeps the keyboard. So it does when an
+/// empty name replaces the previewed statements with the reason.
+#[test]
+fn a_field_keeps_the_keyboard_when_the_message_goes() {
+    let (mut h, _driver, _dir) = harness_with(full_admin(), false, Some("RENAME"));
+    open_users(&mut h);
+    h.get_by_label("reader").click();
+    wait_for_label(&mut h, "Login");
+    h.run_steps(5);
+    let name = |h: &Harness<'static, SqlrApp>| {
+        let field = h.get_all_by_role(Role::TextInput);
+        let mut values = field.filter_map(|n| n.value());
+        values.find(|v| v.starts_with('r')).unwrap_or_default()
+    };
+    h.get_by(|n| n.role() == Role::TextInput && n.value().as_deref() == Some("reader"))
+        .click();
+    h.run_steps(2);
+    h.key_press(egui::Key::End);
+    h.event(egui::Event::Text("s".into()));
+    h.run_steps(2);
+    h.get_by_label("Apply").click();
+    step_until(&mut h, "the refusal", |h| {
+        h.query_by_label_contains("RENAME").is_some()
+    });
+    h.get_by(|n| n.role() == Role::TextInput && n.value().as_deref() == Some("readers"))
+        .click();
+    h.run_steps(2);
+    h.key_press(egui::Key::End);
+    for _ in 0..3 {
+        h.key_press(egui::Key::Backspace);
+        h.run_steps(2);
+    }
+    assert_eq!(name(&h), "read");
+
+    h.get_by_label("Preview").click();
+    h.run_steps(3);
+    h.get_by(|n| n.role() == Role::TextInput && n.value().as_deref() == Some("read"))
+        .click();
+    h.run_steps(2);
+    h.key_press(egui::Key::End);
+    for _ in 0..4 {
+        h.key_press(egui::Key::Backspace);
+        h.run_steps(2);
+    }
+    h.event(egui::Event::Text("rx".into()));
+    h.run_steps(2);
+    assert_eq!(name(&h), "rx");
+}
+
 #[test]
 fn revoking_and_dropping_ask_first() {
     let (mut h, driver, _dir) = harness(full_admin());
