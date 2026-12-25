@@ -177,6 +177,7 @@ impl ErDialog {
                 hits += 1;
             }
         }
+        self.layout.separate();
         if hits == 0 {
             self.view.fit = true;
         }

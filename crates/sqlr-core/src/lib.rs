@@ -56,7 +56,7 @@ pub mod settings_model;
 pub mod syntax;
 pub mod table;
 pub mod tools;
-mod transfer;
+pub mod transfer;
 pub mod url;
 pub mod value;
 pub mod wire;

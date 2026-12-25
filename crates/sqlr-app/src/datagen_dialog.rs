@@ -18,6 +18,14 @@ use crate::app::SqlrApp;
 use crate::background::{Background, JobDialog, RUN_IN_BACKGROUND, Step};
 use crate::job_failure::JobFailure;
 
+/// `text` cut to `max` characters, with an ellipsis where it goes on.
+fn shortened(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_string(),
+    }
+}
+
 pub(crate) enum DatagenEvent {
     None,
     Close,
@@ -279,11 +287,17 @@ impl DatagenDialog {
                 self.outcome = Some(match outcome {
                     JobOutcome::Imported {
                         written, rejected, ..
-                    } => Ok(format!(
-                        "Wrote {}, rejected {}",
-                        sqlr_core::counted(written, "row"),
-                        rejected.len()
-                    )),
+                    } => {
+                        // The rows of the same seed are in the table now: the next ones
+                        // must be others.
+                        self.seed = self.seed.wrapping_add(1);
+                        self.preview = None;
+                        Ok(format!(
+                            "Wrote {}, rejected {}",
+                            sqlr_core::counted(written, "row"),
+                            rejected.len()
+                        ))
+                    }
                     JobOutcome::Failed(e) => Err(e.into()),
                     JobOutcome::Cancelled => Err(JobFailure::Cancelled),
                     _ => Ok("Done".into()),
@@ -327,7 +341,7 @@ impl DatagenDialog {
                     ui.label("Seed");
                     ui.add(DragValue::new(&mut self.seed));
                     ui.label(
-                        RichText::new("The same seed gives the same rows.")
+                        RichText::new("The same seed gives the same rows; it moves on after an insert.")
                             .small()
                             .color(p.text_muted),
                     );
@@ -349,7 +363,22 @@ impl DatagenDialog {
                         ui.colored_label(p.success, m);
                     }
                     Some(Err(m)) => {
-                        ui.colored_label(p.error, m.to_string());
+                        ui.colored_label(m.color(&p), m.to_string());
+                        let repeats = |c: &ColumnGen| {
+                            c.unique
+                                && !matches!(
+                                    c.generator,
+                                    Generator::Default | Generator::Sequence { .. }
+                                )
+                        };
+                        if !matches!(m, JobFailure::Cancelled)
+                            && self.columns.iter().any(repeats)
+                        {
+                            theme::hint(
+                                ui,
+                                "If the table already has these values, change the seed.",
+                            );
+                        }
                     }
                     None => {}
                 }
@@ -370,9 +399,7 @@ impl DatagenDialog {
                                         ui.end_row();
                                         for row in rows {
                                             for v in row {
-                                                let text: String =
-                                                    v.display().chars().take(30).collect();
-                                                ui.label(text);
+                                                ui.label(shortened(&v.display(), 40));
                                             }
                                             ui.end_row();
                                         }

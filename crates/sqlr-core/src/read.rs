@@ -66,8 +66,21 @@ pub enum ReadError {
         source: crate::doc::DocParseError,
     },
     /// The input is not a JSON array of objects.
-    #[error("Expected a JSON array of objects: {0}")]
+    #[error("{}", json_array_message(.0))]
     JsonArray(serde_json::Error),
+}
+
+fn json_array_message(e: &serde_json::Error) -> String {
+    if e.is_data() {
+        format!(
+            "Expected a JSON array of objects at line {}, column {}; one object per line is \
+             the JSON Lines format",
+            e.line(),
+            e.column()
+        )
+    } else {
+        format!("The file is not valid JSON: {e}")
+    }
 }
 
 impl From<std::io::Error> for ReadError {
@@ -746,7 +759,7 @@ mod tests {
         assert!(fail(&csv, b"a,b\n1,2,3\n").contains("Line 2 has 3 fields"));
         assert!(fail(&csv, b"a\n\xff\xfe\n").contains("UTF-8"));
         assert!(fail(&TextFormat::Json, b"{}").contains("JSON array"));
-        assert!(fail(&TextFormat::Json, b"[{}] x").contains("JSON array"));
+        assert!(fail(&TextFormat::Json, b"[{}] x").contains("not valid JSON"));
         assert!(fail(&TextFormat::JsonLines, b"{}\n[").starts_with("Line 2"));
     }
 }

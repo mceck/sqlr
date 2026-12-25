@@ -364,6 +364,97 @@ fn classify_own_type(dialect: &str, lower: &str) -> Option<TypeClass> {
     })
 }
 
+/// The text of a PostgreSQL array column (`{1,NULL,"a b"}`) as a JSON array, for a target
+/// that keeps arrays as JSON. `None` when the column is no array or the text is not one.
+pub fn array_as_json(type_name: &str, text: &str) -> Option<String> {
+    let lower = type_name.trim().to_ascii_lowercase();
+    if classify_type("postgres", &lower) != TypeClass::Array {
+        return None;
+    }
+    let element = lower.trim_start_matches('_').trim_end_matches("[]");
+    let class = classify_type("postgres", element);
+    // An array that does not start at 1 says its bounds: `[0:1]={1,2}`.
+    let body = match text.split_once("={") {
+        Some((bounds, _)) if bounds.starts_with('[') => &text[bounds.len() + 1..],
+        _ => text,
+    };
+    let mut chars = body.chars().peekable();
+    let array = json_array(&mut chars, &class)?;
+    chars.next().is_none().then(|| array.to_string())
+}
+
+fn json_array(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    class: &TypeClass,
+) -> Option<serde_json::Value> {
+    use serde_json::Value as Json;
+    if chars.next()? != '{' {
+        return None;
+    }
+    let mut items = Vec::new();
+    if chars.peek() == Some(&'}') {
+        chars.next();
+        return Some(Json::Array(items));
+    }
+    loop {
+        items.push(match *chars.peek()? {
+            '{' => json_array(chars, class)?,
+            '"' => {
+                chars.next();
+                let mut text = String::new();
+                loop {
+                    match chars.next()? {
+                        '"' => break,
+                        '\\' => text.push(chars.next()?),
+                        c => text.push(c),
+                    }
+                }
+                json_element(text, class)
+            }
+            _ => {
+                let mut text = String::new();
+                while !matches!(chars.peek()?, ',' | '}') {
+                    text.push(chars.next()?);
+                }
+                if text.eq_ignore_ascii_case("null") {
+                    Json::Null
+                } else {
+                    json_element(text, class)
+                }
+            }
+        });
+        match chars.next()? {
+            ',' => {}
+            '}' => return Some(Json::Array(items)),
+            _ => return None,
+        }
+    }
+}
+
+/// One element of an array: numbers, booleans and documents stay what they are.
+fn json_element(text: String, class: &TypeClass) -> serde_json::Value {
+    use serde_json::Value as Json;
+    let parsed = match class {
+        TypeClass::Int2
+        | TypeClass::Int4
+        | TypeClass::Int8
+        | TypeClass::Numeric(_)
+        | TypeClass::Float4
+        | TypeClass::Float8 => serde_json::from_str(&text).ok().filter(|v| {
+            // A decimal with more digits than a double holds stays text.
+            matches!(v, Json::Number(n) if n.to_string() == text)
+        }),
+        TypeClass::Bool => match text.as_str() {
+            "t" | "true" => Some(Json::Bool(true)),
+            "f" | "false" => Some(Json::Bool(false)),
+            _ => None,
+        },
+        TypeClass::Json => serde_json::from_str(&text).ok(),
+        _ => None,
+    };
+    parsed.unwrap_or(Json::String(text))
+}
+
 fn classify_type(dialect: &str, type_name: &str) -> TypeClass {
     let lower = type_name.trim().to_ascii_lowercase();
     if let Some(own) = classify_own_type(dialect, &lower) {
@@ -984,6 +1075,28 @@ mod tests {
         for ty in ["nvarchar(20)", "int", "xml", "decimal(12,3)"] {
             assert_eq!(map("sqlserver", ty, "sqlserver"), ty);
         }
+    }
+
+    #[test]
+    fn arrays_become_json() {
+        let json = |ty: &str, text: &str| super::array_as_json(ty, text).unwrap_or_default();
+        assert_eq!(json("integer[]", "{1,NULL,-3}"), "[1,null,-3]");
+        assert_eq!(json("integer[]", "{}"), "[]");
+        assert_eq!(json("integer[]", "{{1,2},{3,4}}"), "[[1,2],[3,4]]");
+        assert_eq!(json("integer[]", "[0:1]={5,6}"), "[5,6]");
+        assert_eq!(
+            json("text[]", r#"{plain,"a, \"b\" \\ }","NULL",NULL,12}"#),
+            r#"["plain","a, \"b\" \\ }","NULL",null,"12"]"#
+        );
+        assert_eq!(json("boolean[]", "{t,f}"), "[true,false]");
+        assert_eq!(
+            json("numeric[]", "{1.5,12345678901234567890.123456789}"),
+            r#"[1.5,"12345678901234567890.123456789"]"#
+        );
+        assert_eq!(json("jsonb[]", r#"{"{\"a\": 1}"}"#), r#"[{"a":1}]"#);
+        assert_eq!(super::array_as_json("text", "{1}"), None);
+        assert_eq!(super::array_as_json("integer[]", "{1,2"), None);
+        assert_eq!(super::array_as_json("integer[]", "{1}x"), None);
     }
 
     #[test]

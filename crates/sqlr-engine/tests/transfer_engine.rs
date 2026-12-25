@@ -231,6 +231,47 @@ fn a_new_table_is_created_from_the_source_columns() {
 }
 
 #[test]
+fn a_new_table_that_gets_no_row_is_dropped_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = two_dbs(dir.path());
+    let to = |ddl: &str| {
+        spec(
+            src_table(),
+            Endpoint::NewTable {
+                conn: "b".into(),
+                table: table("copy"),
+                ddl: Some(ddl.into()),
+            },
+        )
+    };
+    let tables = |engine: &Engine| {
+        rows(
+            engine,
+            "b",
+            "SELECT count(*) FROM sqlite_master WHERE name = 'copy'",
+        )[0][0]
+            .clone()
+    };
+    let refuses = "CREATE TABLE copy (id INTEGER, name TEXT CHECK (name <> 'bob'), score REAL)";
+    let job = engine.transfer(to(refuses));
+    assert!(matches!(finished(&engine, job), JobOutcome::Failed(_)));
+    assert_eq!(tables(&engine), Value::Int(0));
+
+    // The same transfer runs again once the statement is right.
+    let job = engine.transfer(to("CREATE TABLE copy (id INTEGER, name TEXT, score REAL)"));
+    assert!(matches!(
+        finished(&engine, job),
+        JobOutcome::Imported { written: 3, .. }
+    ));
+
+    // A table that was there before is not the transfer's to drop.
+    run(&engine, "b", "CREATE UNIQUE INDEX one ON copy (id)");
+    let job = engine.transfer(to("CREATE TABLE IF NOT EXISTS copy (id INTEGER)"));
+    assert!(matches!(finished(&engine, job), JobOutcome::Failed(_)));
+    assert_eq!(tables(&engine), Value::Int(1));
+}
+
+#[test]
 fn a_new_table_follows_the_mapping() {
     let dir = tempfile::tempdir().unwrap();
     let engine = two_dbs(dir.path());

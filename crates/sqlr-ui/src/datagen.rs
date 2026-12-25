@@ -2,6 +2,7 @@
 //! options, how often it is NULL and whether values must be unique.
 
 use egui::{ComboBox, DragValue, RichText, TextEdit, WidgetInfo, WidgetType};
+use sqlr_core::datagen::{date_text, parse_date, parse_timestamp, timestamp_text};
 use sqlr_core::{ColumnGen, Generator, TableRef};
 
 use crate::theme::{self, Spacing};
@@ -201,6 +202,19 @@ fn lookup_name(
     changed
 }
 
+/// A date or a time to drag or type as it reads, over the number the generator keeps.
+fn moment<'a>(
+    value: &'a mut i64,
+    prefix: &str,
+    text: fn(i64) -> Option<String>,
+    parse: fn(&str) -> Option<i64>,
+) -> DragValue<'a> {
+    DragValue::new(value)
+        .prefix(prefix)
+        .custom_formatter(move |v, _| text(v as i64).unwrap_or_default())
+        .custom_parser(move |typed| parse(typed).map(|v| v as f64))
+}
+
 /// Draws one row per column of `columns` (`types`: each column's name and type, for display;
 /// `lookups`: the tables a "From table" generator can read values from); returns `true` when
 /// the user changed something.
@@ -339,12 +353,16 @@ fn options(ui: &mut egui::Ui, g: &mut Generator, lookups: &[LookupTable], index:
                 .changed();
         }
         Generator::DateRange { from, to } => {
-            changed |= ui.add(DragValue::new(from).prefix("day ")).changed();
-            changed |= ui.add(DragValue::new(to).prefix("to ")).changed();
+            for (value, prefix) in [(from, "from "), (to, "to ")] {
+                let date = moment(value, prefix, date_text, parse_date);
+                changed |= ui.add(date).changed();
+            }
         }
         Generator::TimestampRange { from, to } => {
-            changed |= ui.add(DragValue::new(from).prefix("s ")).changed();
-            changed |= ui.add(DragValue::new(to).prefix("to ")).changed();
+            for (value, prefix) in [(from, "from "), (to, "to ")] {
+                let time = moment(value, prefix, timestamp_text, parse_timestamp);
+                changed |= ui.add(time.speed(3600.0)).changed();
+            }
         }
         Generator::Json { fields } => {
             changed |= ui

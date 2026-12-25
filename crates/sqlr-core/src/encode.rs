@@ -244,6 +244,12 @@ fn is_numeric(kind: ColumnKind, hint: DisplayHint) -> bool {
         || matches!(hint, DisplayHint::Number | DisplayHint::Decimal)
 }
 
+/// Whether a text of such a column could be a formula for a spreadsheet. Numbers and times
+/// that travel as text cannot: a leading minus is their sign.
+fn may_hold_formula(kind: ColumnKind, hint: DisplayHint) -> bool {
+    !is_numeric(kind, hint) && !matches!(hint, DisplayHint::Temporal | DisplayHint::Interval)
+}
+
 fn csv_options(format: &TextFormat) -> Option<CsvOptions> {
     match format {
         TextFormat::Csv(o) => Some(o.clone()),
@@ -355,7 +361,8 @@ impl<'d> Encoder<'d> {
         };
         if let Some(o) = csv_options(&self.format) {
             // Only text cells get the spreadsheet escape: a formatted number or boolean is
-            // data a spreadsheet must keep as such, not a formula.
+            // data a spreadsheet must keep as such, not a formula. See
+            // [`may_hold_formula`] for the numbers and times that travel as text.
             for (i, (cell, meta)) in cells.iter().zip(columns).enumerate() {
                 if i > 0 {
                     out.push(o.delimiter);
@@ -364,7 +371,8 @@ impl<'d> Encoder<'d> {
                     Cell::Null => csv_field(&o, None, out),
                     Cell::Text(_) => {
                         let text = formats.format_export(meta, *cell);
-                        csv_field_safe(&o, Some(&text), out, self.spreadsheet_safe);
+                        let safe = self.spreadsheet_safe && may_hold_formula(meta.kind, meta.hint);
+                        csv_field_safe(&o, Some(&text), out, safe);
                     }
                     other => csv_field(&o, Some(&formats.format_export(meta, *other)), out),
                 }
@@ -396,7 +404,14 @@ impl<'d> Encoder<'d> {
                 }
                 match cell {
                     Cell::Null => csv_field(&o, None, out),
-                    Cell::Text(t) => csv_field_safe(&o, Some(t), out, self.spreadsheet_safe),
+                    Cell::Text(t) => {
+                        let safe = self.spreadsheet_safe
+                            && self
+                                .columns
+                                .get(i)
+                                .is_none_or(|c| may_hold_formula(c.0, c.1));
+                        csv_field_safe(&o, Some(t), out, safe);
+                    }
                     other => csv_field(&o, Some(&other.to_string()), out),
                 }
             }
@@ -790,6 +805,31 @@ mod tests {
         assert_eq!(out, "\"-1,234\",'-text\n");
     }
 
+    /// Decimals, times and intervals travel as text: their minus sign is no formula.
+    #[test]
+    fn a_negative_decimal_or_time_is_not_escaped_as_a_formula() {
+        use crate::settings_model::SettingValue;
+        let columns = [
+            ColumnMeta::new("price", "numeric", ColumnKind::Text, DisplayHint::Decimal),
+            ColumnMeta::new("t", "time", ColumnKind::Text, DisplayHint::Temporal),
+            ColumnMeta::new("i", "interval", ColumnKind::Text, DisplayHint::Interval),
+            ColumnMeta::new("note", "text", ColumnKind::Text, DisplayHint::Plain),
+        ];
+        let row = ["-0.000001", "-01:00:00", "-1 day", "-1"].map(Cell::Text);
+        let grouped = DataFormats::from_values(|id| match id {
+            "formats.number_grouping" => Some(SettingValue::Choice("comma".into())),
+            _ => None,
+        });
+        for formats in [DataFormats::default(), grouped] {
+            let mut encoder = Encoder::new(TextFormat::Csv(CsvOptions::default()), &columns, None)
+                .with_spreadsheet_safe()
+                .with_formats(formats, &columns);
+            let mut out = String::new();
+            encoder.row(&row, &mut out);
+            assert_eq!(out, "-0.000001,-01:00:00,-1 day,'-1\n");
+        }
+    }
+
     #[test]
     fn csv_quotes_only_when_needed() {
         let cols = &columns()[..2];
@@ -1129,13 +1169,19 @@ mod tests {
                 .to_string(),
             "This format cannot be read back"
         );
-        assert!(
+        assert_eq!(
             decode(&TextFormat::Json, "{\"a\":1}")
                 .unwrap_err()
-                .to_string()
-                .starts_with("Expected a JSON array of objects: ")
+                .to_string(),
+            "Expected a JSON array of objects at line 1, column 1; one object per line is the \
+             JSON Lines format"
         );
-        assert!(decode(&TextFormat::Json, "{\"a\":1}").is_err());
+        assert_eq!(
+            decode(&TextFormat::Json, "[{\"a\":[1,2}]")
+                .unwrap_err()
+                .to_string(),
+            "The file is not valid JSON: expected `,` or `]` at line 1 column 11"
+        );
         assert!(decode(&TextFormat::JsonLines, "[1]").is_err());
         assert!(decode(&TextFormat::Markdown, "| a |").is_err());
     }

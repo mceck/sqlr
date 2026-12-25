@@ -96,8 +96,7 @@ pub(crate) enum Records {
     Rows {
         columns: Vec<ColumnMeta>,
         reader: mpsc::Receiver<super::RowBatch>,
-        /// Values are text to type (a delimited file).
-        typed_text: bool,
+        kind: super::RowKind,
     },
     Docs {
         reader: mpsc::Receiver<DocBatch>,
@@ -575,7 +574,7 @@ impl Shared {
         Ok(Records::Rows {
             columns,
             reader: rx,
-            typed_text: false,
+            kind: super::RowKind::Rows,
         })
     }
 
@@ -765,7 +764,7 @@ impl Shared {
                 return Ok(Records::Rows {
                     columns,
                     reader: rx,
-                    typed_text: false,
+                    kind: super::RowKind::Rows,
                 });
             }
             let shared = self.clone();
@@ -792,7 +791,7 @@ impl Shared {
             return Ok(Records::Rows {
                 columns,
                 reader: rx,
-                typed_text: false,
+                kind: super::RowKind::Rows,
             });
         }
     }
@@ -835,12 +834,12 @@ impl Shared {
                 fields: names,
             });
         }
-        let typed_text = matches!(format, TextFormat::Csv(_) | TextFormat::Tsv);
+        let kind = super::RowKind::of(&format);
         let reader = super::spawn_reader(path, format, batch, encoding);
         Ok(Records::Rows {
             columns: text_columns(&names),
             reader,
-            typed_text,
+            kind,
         })
     }
 
@@ -986,16 +985,18 @@ impl Shared {
         create: Option<NewTable>,
     ) -> JobOutcome {
         let Records::Rows {
-            columns, reader, ..
+            columns,
+            reader,
+            kind,
         } = records
         else {
             return unsupported("Documents reach a table as rows");
         };
-        let names: Vec<String> = columns.iter().map(|c| c.name.clone()).collect();
         let rows = RowSource {
             reader,
-            columns: Some(&names),
+            columns: Some(&columns),
             path: None,
+            kind,
         };
         self.import(job, key, io, rows, table, mapping, options, create)
             .await

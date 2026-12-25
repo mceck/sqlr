@@ -1236,6 +1236,7 @@ impl SqlrApp {
             .collect();
         let mut viewer = Viewer {
             engine: &self.engine,
+            file_answer: self.file_answer.as_ref(),
             dialects: &self.dialects,
             connections: &self.connections,
             editable: &editable,

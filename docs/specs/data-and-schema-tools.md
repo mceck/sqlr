@@ -54,7 +54,7 @@ The options are:
 - Extra arguments appended to the command line, split on whitespace with quotes honoured.
 - An executable path that overrides tool discovery.
 
-A clean dump asks for confirmation first, because the resulting script drops every object it recreates.
+A clean dump asks for confirmation first, because the resulting script drops every object it recreates. A dump to a file that already exists stops before it writes anything and asks whether to replace it, unless the path comes from the save dialog, where the system has just asked.
 
 The dump runs as one Job. A SQLite binary copy also reports pages copied out of the total. The tool's standard output and standard error stream into the Job log, which keeps the last 5,000 lines. The dialog shows the log as read-only text the user can select, with a Copy log action for the whole of it. The log starts with the full command line, with the password left out. Progress shows a bar with a percentage when the Job knows its total, bytes written when the tool reports them, and log lines otherwise.
 
@@ -150,6 +150,8 @@ flowchart LR
 
 A UTF-8 byte-order mark is accepted even when the input arrives in separate buffers. For CSV and TSV, blank lines before a header are preamble. Without a header, leading blank lines are rows only when the data has one column; a file consisting entirely of blank lines is one column of blank fields. Every delimited row has the discovered column count, with short records padded by NULLs.
 
+In a JSON or JSON Lines file, a string that goes to a JSON column is stored as a JSON string; a string that holds a whole object or array is stored as that document, since other tools export JSON columns so. A file with no data is refused with "The file is empty". A refused row is named by its line in a delimited or JSON Lines file, and by its place in a JSON array.
+
 A source on a file, a collection or the generator is probed to discover its columns and types, with up to 100 rows for a preview. A connection-backed source is probed from the live connection. The wizard probes automatically shortly after the source and its connection are complete, and offers a Load preview action otherwise. A source read that fails because the server closed the connection while idle is re-run once on a new connection, as an editor read is; the preview then loads without another click.
 
 When the Connection lists databases above its schemas (PostgreSQL with **Show all databases**), the table and query source and the table target offer a **Database** picker beside Schema, defaulting to the connection's own database. Choosing another database reads its schemas and tables through that database's own connection. MySQL-like Drivers list databases as schemas, so the Schema field names them and there is no separate picker.
@@ -188,12 +190,13 @@ For a new table, the source column types are mapped to the target Driver's own t
 - A source type the mapping does not recognize becomes text, with a warning naming the original type. A destination without a mapping keeps the source type and reports that it needs review.
 - Between two Connections of the same Driver the type is kept as written.
 
-The DDL is shown in the Review step with its warnings and is editable; an edited DDL is used instead of the generated one. The target table is created before any row is written.
+The DDL is shown in the Review step with its warnings and is editable; an edited DDL is used instead of the generated one. The target table is created before any row is written. When the transfer fails or is cancelled before any row is committed, the table it created is dropped again, so the same transfer can run again; a table that was already there stays.
 
 #### Conversions
 
 Values are converted only when their target column type requires it:
 
+- A PostgreSQL array written to a JSON column: a JSON array, nested as the array is, whose numbers, booleans and documents stay what they are. A number that JSON readers would round is written as a string.
 - Integer: text is trimmed and parsed, a float with no fraction is accepted, a boolean becomes 0 or 1. A text prefixed with `0x` is read as hexadecimal.
 - Decimal number: text is trimmed and parsed; `NaN` and infinities are accepted.
 - Boolean: `true`, `false`, `yes`, `no`, `1` and `0`, compared without regard to case.
@@ -221,7 +224,7 @@ The transfer takes its turn on the target Session as any other Operation does.
 
 #### Rejected rows
 
-With Skip bad rows on, a rejected row is written to the chosen CSV file with a header and one line per rejection holding the line number, the reason and the source values, quoted for a spreadsheet. The transfer stops once 1,000 rows have been rejected, with a summary saying so. The first 100 rejections are also listed in the dialog while the transfer runs.
+With Skip bad rows on, a rejected row is written to the chosen CSV file with a header and one line per rejection holding the line number, the reason and the source values under their own column names, quoted for a spreadsheet. The transfer stops once 1,000 rows have been rejected, with a summary saying so. The first 100 rejections are also listed in the dialog while the transfer runs.
 
 On a database without savepoints (DuckDB) only the rows whose values do not convert are skipped. A row the server refuses cannot be undone alone: it stops the load, and the message says why.
 
@@ -235,7 +238,7 @@ The transfer ends with a summary of rows read, written and rejected, and the nam
 
 Export is offered from a result's status bar, from a table or view in the Explorer, and from a document collection, a key-value database, a key prefix or a single key. It writes CSV, TSV, JSON array, JSON Lines, SQL INSERT or Markdown, chosen in a small dialog:
 
-- CSV and TSV: delimiter, quote character, header row, the text used for NULL, and CRLF line endings.
+- CSV and TSV: delimiter, quote character, header row, the text used for NULL, and CRLF line endings. A text that a spreadsheet would run as a formula (it starts with `=`, `+`, `-`, `@`, a tab or a line break) gets an apostrophe in front; numbers, decimals, dates, times and intervals are written as they are.
 - JSON array and JSON Lines write one object per row with the column names as keys.
 - SQL INSERT writes one insert per row for the chosen table name.
 - Markdown writes a table.
@@ -268,7 +271,7 @@ The dialog sets the row count, default 100 and up to 100,000,000, and the seed, 
 
 A unique sequence that starts inside the values already in the table goes on after the highest one (the lowest, for a negative step), so filling a table a second time does not repeat its keys.
 
-A preview of 20 rows shows the result before anything is written; value-from-table generators in the preview use small stand-in values. Insert asks for confirmation and writes through the Data transfer engine in batches of 1,000, then reports rows written and rejected. A failure with unique values after 200 attempts stops with an error saying the domain is too small. The generator is deterministic: the same specification and seed produce the same rows.
+A preview of 20 rows shows the result before anything is written; value-from-table generators in the preview use small stand-in values. Insert asks for confirmation and writes through the Data transfer engine in batches of 1,000, then reports rows written and rejected. A failure with unique values after 200 attempts stops with an error saying the domain is too small. The generator is deterministic: the same specification and seed produce the same rows. After an insert the seed moves on by one, so that a second insert does not repeat the values of a unique column, and a failure with such a column advises to change it. The bounds of a date and of a timestamp are shown and typed as `YYYY-MM-DD` and `YYYY-MM-DD HH:MM:SS`.
 
 ### Schema compare
 
@@ -310,7 +313,7 @@ An ER diagram opens from a schema in the Explorer, the Tools menu or the Palette
 
 The layout is layered from the foreign-key graph: tables are placed in layers so that a referenced table sits before its referencing tables, sibling order is settled over four barycenter passes, cycles are broken by reversing the edge to the later-named table, and the result is deterministic. Table order within a layer is alphabetical before the passes. Tables with no foreign key to another table fill rows below the layers, in alphabetical order.
 
-The user can drag a table; the layout is saved per Connection, database and schema, keyed also by the sorted table names, so a diagram reopens where it was left. Relayout discards the saved positions for that diagram. Export writes an SVG file through the save dialog, and a Toast says where it is or why it failed. A double-click on a table opens its data. Refresh (`⌘R`) reads the tables again and keeps the saved layout; a diagram that did not load shows the error with **Retry**. An identical set of tables opens the same diagram tab instead of a second one.
+The user can drag a table; the layout is saved per Connection, database and schema, keyed also by the sorted table names, so a diagram reopens where it was left; a table that has grown over another since then moves that one down. Relayout discards the saved positions for that diagram. Export writes an SVG file through the save dialog, and a Toast says where it is or why it failed. A double-click on a table opens its data. Refresh (`⌘R`) reads the tables again and keeps the saved layout; a diagram that did not load shows the error with **Retry**. An identical set of tables opens the same diagram tab instead of a second one.
 
 ### Explain plans
 

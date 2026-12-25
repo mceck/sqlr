@@ -75,7 +75,7 @@ impl Shared {
         Ok(Records::Rows {
             columns,
             reader: rx,
-            typed_text: false,
+            kind: super::RowKind::Rows,
         })
     }
 }

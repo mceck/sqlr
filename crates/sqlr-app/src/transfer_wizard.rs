@@ -1707,7 +1707,7 @@ impl TransferWizard {
                 ui.colored_label(p.success, message);
             }
             Some(Err(failure)) => {
-                ui.colored_label(p.error, failure.to_string());
+                ui.colored_label(failure.color(&p), failure.to_string());
             }
             None => {}
         }
@@ -1817,6 +1817,15 @@ pub(crate) enum WizardError {
     NoUpsertKey,
     #[error(transparent)]
     Job(#[from] JobFailure),
+}
+
+impl WizardError {
+    fn color(&self, palette: &theme::Palette) -> egui::Color32 {
+        match self {
+            Self::Job(failure) => failure.color(palette),
+            _ => palette.error,
+        }
+    }
 }
 
 impl JobDialog for TransferWizard {

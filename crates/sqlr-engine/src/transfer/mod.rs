@@ -24,10 +24,12 @@ pub(crate) use write_table::create_ddl;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use sqlr_core::{
-    Cell, ColumnMeta, Connection, Dialect, DriverError, Encoder, ErrorKind, Execution, RowStream,
-    StatementClass, TableInfo, TableRef, TextFormat, Transform, Value, read_rows,
+    Cell, ColumnKind, ColumnMeta, Connection, Dialect, DisplayHint, DriverError, Encoder,
+    ErrorKind, Execution, RowStream, StatementClass, TableInfo, TableRef, TextFormat, Transform,
+    Value, read_rows,
 };
 
 use sqlr_core::ColumnMapping;
@@ -231,6 +233,7 @@ enum Target {
     Bytes,
     /// A date and time without a zone: an offset in the text is folded into UTC.
     Datetime,
+    Json,
     /// Anything else: the server converts the text.
     Text,
 }
@@ -255,9 +258,26 @@ impl Target {
             "datetime" | "datetime2" | "timestamp" if !t.contains("with time zone") => {
                 Target::Datetime
             }
+            "json" | "jsonb" => Target::Json,
             _ => Target::Text,
         }
     }
+}
+
+/// A string of a JSON source as the text of a JSON string, so that a JSON column keeps it.
+/// An object or an array written as text is the document it holds: that is how other tools
+/// export JSON columns.
+fn json_string(value: Value) -> Value {
+    let Value::Text(text) = value else {
+        return value;
+    };
+    let document = text.trim_start().starts_with(['{', '['])
+        && serde_json::from_str::<serde_json::Value>(&text).is_ok();
+    Value::Text(if document {
+        text
+    } else {
+        serde_json::Value::String(text).to_string()
+    })
 }
 
 /// `text` (`0x` + hex digits) as bytes.
@@ -284,7 +304,7 @@ fn convert(column: &str, value: Value, target: Target) -> Result<Value, ConvertE
     };
     Ok(match (target, value) {
         (_, Value::Null) => Value::Null,
-        (Target::Text, v) => v,
+        (Target::Text | Target::Json, v) => v,
         (Target::Int, Value::Text(t)) => match t.trim().parse::<i64>() {
             Ok(i) => Value::Int(i),
             // Beyond i64 (unsigned 64-bit columns): the server decides.
@@ -384,6 +404,27 @@ impl Shared {
                 options,
             } => {
                 let _slot = take_turn(&self, &io, ticket).await;
+                let kind = RowKind::of(&format);
+                // The rejected rows are saved under the file's column names.
+                let columns = match &options.rejected_file {
+                    Some(_) => match preview(&path, &format, options.encoding.clone()).await {
+                        JobOutcome::Preview { columns, .. } => Some(
+                            columns
+                                .into_iter()
+                                .map(|name| {
+                                    ColumnMeta::new(
+                                        name,
+                                        "text",
+                                        ColumnKind::Text,
+                                        DisplayHint::Plain,
+                                    )
+                                })
+                                .collect::<Vec<_>>(),
+                        ),
+                        _ => None,
+                    },
+                    None => None,
+                };
                 let reader = spawn_reader(
                     path.clone(),
                     format,
@@ -392,8 +433,9 @@ impl Shared {
                 );
                 let rows = RowSource {
                     reader,
-                    columns: None,
+                    columns: columns.as_deref(),
                     path: Some(&path),
+                    kind,
                 };
                 self.import(&job, &key, &io, rows, &target, &mapping, &options, None)
                     .await
@@ -634,11 +676,6 @@ impl Shared {
         options: &ImportOptions,
         create: Option<NewTable>,
     ) -> JobOutcome {
-        let RowSource {
-            reader,
-            columns: source_columns,
-            path,
-        } = rows;
         job.progress(JobProgress { rows: 0, bytes: 0 });
         let conn = match self
             .session_connection(key, io, target.database.as_deref())
@@ -680,6 +717,8 @@ impl Shared {
             database: None,
             ..target.clone()
         };
+        // The user's own statement may create the table only where it is missing.
+        let existed = create.is_some() && rel.describe(&local).await.is_ok();
         if let Some(new) = &create {
             let statements = match &new.ddl {
                 Some(ddl) => write_table::split_statements(dialect, ddl),
@@ -707,7 +746,58 @@ impl Shared {
                 }
             }
         }
-        let info = match rel.describe(&local).await {
+        let committed = AtomicU64::new(0);
+        let outcome = self
+            .load_rows(
+                job, key, io, rows, &conn, &local, mapping, options, &committed,
+            )
+            .await;
+        // A new table is part of the load: when nothing reached it, it goes too, so that the
+        // same transfer can run again.
+        if create.is_some()
+            && !existed
+            && matches!(outcome, JobOutcome::Failed(_) | JobOutcome::Cancelled)
+            && committed.load(Ordering::Relaxed) == 0
+        {
+            job.set_cancel(None);
+            let table = dialect.qualified(&local);
+            match run_sql(&conn, &format!("DROP TABLE {table}")).await {
+                Ok(()) => job.log("The new table was dropped again: no row reached it"),
+                Err(e) => job.log(format!("The new table stays, empty: {}", e.message)),
+            }
+        }
+        outcome
+    }
+
+    /// Writes `rows` into the existing table `local` of `conn` and counts in `committed` the
+    /// rows that stay whatever happens next.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the job, session, I/O, row source, connection, target, mapping, options and count are independent borrows of one load; grouping them would need a struct built at the single call site"
+    )]
+    async fn load_rows(
+        self: &Arc<Self>,
+        job: &JobControl,
+        key: &SessionKey,
+        io: &Arc<SessionIo>,
+        rows: RowSource<'_>,
+        conn: &Arc<dyn Connection>,
+        local: &TableRef,
+        mapping: &[ColumnMapping],
+        options: &ImportOptions,
+        committed: &AtomicU64,
+    ) -> JobOutcome {
+        let RowSource {
+            reader,
+            columns: source_columns,
+            path,
+            kind,
+        } = rows;
+        let Some(rel) = conn.relational() else {
+            return JobOutcome::Failed(not_connected());
+        };
+        let dialect = rel.dialect();
+        let info = match rel.describe(local).await {
             Ok(info) => info,
             Err(e) => return JobOutcome::Failed(e),
         };
@@ -722,7 +812,7 @@ impl Shared {
                         let column = info
                             .columns
                             .iter()
-                            .find(|c| c.name.eq_ignore_ascii_case(n))?;
+                            .find(|c| c.name.eq_ignore_ascii_case(&n.name))?;
                         Some(ColumnMapping::new(i, Some(column.name.clone())))
                     })
                     .collect();
@@ -730,13 +820,13 @@ impl Shared {
             }
             _ => mapping,
         };
-        let columns = match mapped_columns(&info, mapping) {
+        let columns = match mapped_columns(&info, mapping, source_columns) {
             Ok(columns) => columns,
             Err(e) => {
                 return JobOutcome::Failed(DriverError::new(ErrorKind::Other, e.to_string()));
             }
         };
-        let table = dialect.qualified(&local);
+        let table = dialect.qualified(local);
         let names: Vec<String> = columns
             .iter()
             .map(|c| dialect.quote_ident(&c.name))
@@ -802,7 +892,7 @@ impl Shared {
             .collect();
         for (set, _) in &session {
             for sql in set {
-                if let Err(e) = run_sql(&conn, sql).await {
+                if let Err(e) = run_sql(conn, sql).await {
                     return JobOutcome::Failed(DriverError::new(
                         e.kind,
                         format!("Could not prepare the session: {}", e.message),
@@ -812,7 +902,7 @@ impl Shared {
         }
         if let Some((off, _)) = &toggle {
             for sql in off {
-                if let Err(e) = run_sql(&conn, sql).await {
+                if let Err(e) = run_sql(conn, sql).await {
                     return JobOutcome::Failed(DriverError::new(
                         e.kind,
                         format!("Could not switch constraints off: {}", e.message),
@@ -825,12 +915,14 @@ impl Shared {
             job,
             key,
             io,
-            conn: &conn,
+            conn,
             table: &table,
             columns: &columns,
             insert: &insert,
             options,
-            source_names: source_columns,
+            source: source_columns,
+            kind,
+            committed,
         };
         let outcome = load.run(reader, path).await;
         // Constraints come back on whatever happened, cancel included: a cancel aimed at
@@ -838,7 +930,7 @@ impl Shared {
         job.set_cancel(None);
         if let Some((_, on)) = &toggle {
             for sql in on {
-                if let Err(e) = run_sql(&conn, sql).await {
+                if let Err(e) = run_sql(conn, sql).await {
                     job.log(format!(
                         "Could not switch constraints back on: {}",
                         e.message
@@ -848,7 +940,7 @@ impl Shared {
         }
         for (_, reset) in &session {
             for sql in reset {
-                if let Err(e) = run_sql(&conn, sql).await {
+                if let Err(e) = run_sql(conn, sql).await {
                     job.log(format!("Could not restore the session: {}", e.message));
                 }
             }
@@ -966,6 +1058,7 @@ fn cancelled_or(job: &JobControl, e: DriverError) -> JobOutcome {
 fn mapped_columns(
     info: &TableInfo,
     mapping: &[ColumnMapping],
+    source: Option<&[ColumnMeta]>,
 ) -> Result<Vec<MappedColumn>, MappingError> {
     let mut columns: Vec<MappedColumn> = Vec::new();
     for m in mapping {
@@ -983,10 +1076,15 @@ fn mapped_columns(
                 column: name.clone(),
             });
         }
+        let target = Target::of(m.target_type.as_deref().unwrap_or(&column.type_name));
         columns.push(MappedColumn {
             src: m.source,
+            array: source
+                .and_then(|s| s.get(m.source))
+                .filter(|_| target == Target::Json)
+                .map(|s| s.type_name.clone()),
             name: column.name.clone(),
-            target: Target::of(m.target_type.as_deref().unwrap_or(&column.type_name)),
+            target,
             transform: m.transform.clone(),
         });
     }
@@ -1007,18 +1105,22 @@ struct Load<'a> {
     columns: &'a [MappedColumn],
     insert: &'a str,
     options: &'a ImportOptions,
-    source_names: Option<&'a [String]>,
+    source: Option<&'a [ColumnMeta]>,
+    kind: RowKind,
+    /// The rows that stay whatever happens next.
+    committed: &'a AtomicU64,
 }
 
 impl Load<'_> {
     /// The row loop: converts each row, inserts it (inside a savepoint when bad rows are
     /// skipped), commits per batch or once, and reports what happened.
     async fn run(&self, reader: mpsc::Receiver<RowBatch>, path: Option<&Path>) -> JobOutcome {
-        let mut rejects = self
-            .options
-            .rejected_file
-            .clone()
-            .map(|p| RejectedFile::new(p, self.source_names.map(<[String]>::to_vec)));
+        let mut rejects = self.options.rejected_file.clone().map(|p| {
+            let names = self
+                .source
+                .map(|s| s.iter().map(|c| c.name.clone()).collect());
+            RejectedFile::new(p, names)
+        });
         let outcome = self.run_rows(reader, path, &mut rejects).await;
         // The rejected rows are on disk whatever became of the load: that is when the user
         // needs them.
@@ -1046,6 +1148,7 @@ impl Load<'_> {
             columns,
             insert,
             options,
+            kind,
             ..
         } = *self;
         let Some(rel) = conn.relational() else {
@@ -1122,6 +1225,14 @@ impl Load<'_> {
                         let mut value = row.get(c.src).cloned().unwrap_or(Value::Null);
                         if let Some(transform) = &c.transform {
                             value = apply_transform(value, transform);
+                        }
+                        if c.target == Target::Json && kind.has_json_strings() {
+                            value = json_string(value);
+                        }
+                        if let (Some(ty), Value::Text(text)) = (&c.array, &value)
+                            && let Some(json) = sqlr_core::transfer::array_as_json(ty, text)
+                        {
+                            value = Value::Text(json);
                         }
                         convert(&c.name, value, c.target)
                     })
@@ -1219,8 +1330,9 @@ impl Load<'_> {
                             return JobOutcome::Failed(DriverError::new(
                                 ErrorKind::Other,
                                 format!(
-                                    "Stopped after {rejected_count} rejected {rows} (line {line}: \
-                                     {reason}){}",
+                                    "Stopped after {rejected_count} rejected {rows} \
+                                     ({} {line}: {reason}){}",
+                                    kind.numbers().to_lowercase(),
                                     kept_note(committed)
                                 ),
                             ));
@@ -1230,7 +1342,11 @@ impl Load<'_> {
                         session.rollback().await;
                         return JobOutcome::Failed(DriverError::new(
                             ErrorKind::Other,
-                            format!("Line {line}: {reason}{}", kept_note(committed)),
+                            format!(
+                                "{} {line}: {reason}{}",
+                                kind.numbers(),
+                                kept_note(committed)
+                            ),
                         ));
                     }
                 }
@@ -1244,6 +1360,7 @@ impl Load<'_> {
                         return JobOutcome::Failed(e);
                     }
                     committed = written;
+                    self.committed.store(written, Ordering::Relaxed);
                     in_batch = 0;
                 }
                 if read.is_multiple_of(100) {
@@ -1275,6 +1392,8 @@ impl Load<'_> {
 /// A source column bound to a target column: the conversion it gets on the way.
 struct MappedColumn {
     src: usize,
+    /// The source column's type when it is an array that the target keeps as JSON.
+    array: Option<String>,
     name: String,
     target: Target,
     transform: Option<Transform>,
@@ -1323,11 +1442,49 @@ pub(crate) type RowBatch = Result<Vec<(u64, Vec<Value>)>, TransferFileError>;
 /// Redis keys read by a transfer.
 pub(crate) struct RowSource<'a> {
     pub reader: mpsc::Receiver<RowBatch>,
-    /// The source's column names, when known: rows map to the table's columns of the same
+    /// The source's columns, when known: rows map to the table's columns of the same
     /// name when no mapping is given.
-    pub columns: Option<&'a [String]>,
+    pub columns: Option<&'a [ColumnMeta]>,
     /// The file read, for the final byte count.
     pub path: Option<&'a Path>,
+    pub kind: RowKind,
+}
+
+/// What a source's rows are, which decides how its values read and how a row is named.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowKind {
+    /// Lines of a delimited file: every value is text to type.
+    Delimited,
+    /// One JSON object per line.
+    JsonLines,
+    /// The objects of a JSON array, numbered by their place.
+    JsonArray,
+    /// Typed rows, numbered from the first.
+    Rows,
+}
+
+impl RowKind {
+    fn of(format: &TextFormat) -> Self {
+        match format {
+            TextFormat::Csv(_) | TextFormat::Tsv => Self::Delimited,
+            TextFormat::JsonLines => Self::JsonLines,
+            TextFormat::Json => Self::JsonArray,
+            TextFormat::SqlInsert { .. } | TextFormat::Markdown => Self::Rows,
+        }
+    }
+
+    /// What the number of a row counts.
+    fn numbers(self) -> &'static str {
+        match self {
+            Self::Delimited | Self::JsonLines => "Line",
+            Self::JsonArray | Self::Rows => "Row",
+        }
+    }
+
+    /// Whether a text value is a JSON string rather than JSON written as text.
+    fn has_json_strings(self) -> bool {
+        matches!(self, Self::JsonLines | Self::JsonArray)
+    }
 }
 
 /// Reads the file at `path` on a blocking thread, sending its rows in batches of `size`;
@@ -1417,6 +1574,10 @@ async fn preview(path: &Path, format: &TextFormat, encoding: Option<String>) -> 
     })
     .await;
     match read {
+        Ok(Ok((columns, _))) if columns.is_empty() => JobOutcome::Failed(DriverError::new(
+            ErrorKind::Other,
+            "The file is empty: there is nothing to import",
+        )),
         Ok(Ok((columns, rows))) => JobOutcome::Preview { columns, rows },
         Ok(Err(e)) => JobOutcome::Failed(DriverError::new(ErrorKind::Other, e.to_string())),
         Err(e) => JobOutcome::Failed(DriverError::new(ErrorKind::Other, e.to_string())),
@@ -1442,6 +1603,7 @@ mod tests {
         assert_eq!(Target::of("timestamp without time zone"), Target::Datetime);
         assert_eq!(Target::of("timestamp with time zone"), Target::Text);
         assert_eq!(Target::of("timestamptz"), Target::Text);
+        assert_eq!(Target::of("jsonb"), Target::Json);
         assert_eq!(
             convert(
                 "c",

@@ -942,6 +942,8 @@ pub enum TabCommand {
 
 pub struct Viewer<'a> {
     pub engine: &'a Engine,
+    /// Answers a native file dialog instead of opening it (tests).
+    pub file_answer: Option<&'a std::path::PathBuf>,
     /// Dialects of the saved connections, by connection id.
     pub dialects: &'a HashMap<String, Arc<dyn Dialect>>,
     pub connections: &'a [ConnectionConfig],
@@ -1146,7 +1148,7 @@ impl egui_dock::TabViewer for Viewer<'_> {
         }
         if let Some(er) = tab.er.as_deref_mut() {
             use crate::schema_tools::ErEvent;
-            match er.show_ui(ui, self.engine, None) {
+            match er.show_ui(ui, self.engine, self.file_answer) {
                 Some(ErEvent::Notice(kind, text)) => {
                     self.commands.push(TabCommand::Notify(kind, text));
                 }

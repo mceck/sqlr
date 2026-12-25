@@ -162,6 +162,30 @@ pub struct ErLayout {
     pub sizes: Vec<(f32, f32)>,
 }
 
+impl ErLayout {
+    /// Moves down each box that covers one above it. Saved positions need it: the tables may
+    /// have grown since, or were placed while their columns were hidden.
+    pub fn separate(&mut self) {
+        let mut order: Vec<usize> = (0..self.positions.len().min(self.sizes.len())).collect();
+        order.sort_by(|&a, &b| {
+            let ((ax, ay), (bx, by)) = (self.positions[a], self.positions[b]);
+            ay.total_cmp(&by).then(ax.total_cmp(&bx))
+        });
+        for (k, &i) in order.iter().enumerate() {
+            // Each move goes past one of the boxes placed so far, so this ends.
+            while let Some(&under) = order[..k].iter().find(|&&j| self.overlap(i, j)) {
+                self.positions[i].1 = self.positions[under].1 + self.sizes[under].1 + ROW_GAP;
+            }
+        }
+    }
+
+    fn overlap(&self, i: usize, j: usize) -> bool {
+        let ((ax, ay), (aw, ah)) = (self.positions[i], self.sizes[i]);
+        let ((bx, by), (bw, bh)) = (self.positions[j], self.sizes[j]);
+        ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
+    }
+}
+
 const LAYER_GAP: f32 = 80.0;
 const ROW_GAP: f32 = 30.0;
 /// Between two tables without a foreign key, side by side.
@@ -536,6 +560,25 @@ pub fn to_svg(model: &ErModel, layout: &ErLayout, colors: &ErColors) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boxes_that_cover_each_other_are_separated() {
+        let mut layout = ErLayout {
+            positions: vec![(0.0, 40.0), (0.0, 0.0), (200.0, 0.0), (0.0, 60.0)],
+            sizes: vec![(100.0, 50.0), (100.0, 90.0), (100.0, 90.0), (100.0, 50.0)],
+        };
+        layout.separate();
+        let first = 90.0 + ROW_GAP;
+        let expected = [
+            (0.0, first),
+            (0.0, 0.0),
+            (200.0, 0.0),
+            (0.0, first + 50.0 + ROW_GAP),
+        ];
+        assert_eq!(layout.positions, expected);
+        layout.separate();
+        assert_eq!(layout.positions, expected);
+    }
 
     fn table(name: &str, columns: usize) -> ErTable {
         ErTable {

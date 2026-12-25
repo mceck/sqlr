@@ -34,6 +34,7 @@ fn catalog() -> Vec<SchemaCatalog> {
         type_name: "int4".into(),
     };
     vec![SchemaCatalog {
+        routines: Vec::new(),
         schema: "s".into(),
         relations: vec![CatalogRelation {
             name: "orders".into(),
@@ -820,6 +821,7 @@ fn palette_lists_every_schema_and_other_database_of_a_live_connection() {
     };
     let mut schemas = catalog();
     schemas.push(SchemaCatalog {
+        routines: Vec::new(),
         schema: "audit".into(),
         relations: vec![CatalogRelation {
             name: "events".into(),
@@ -2829,11 +2831,7 @@ fn import_saves_its_rejected_rows() {
     let text = std::fs::read_to_string(&saved).unwrap();
     // The engine's file: line, reason and the source values, ready to fix and import again.
     let mut lines = text.lines();
-    assert_eq!(
-        lines.next(),
-        Some("line,reason,column 1,column 2"),
-        "{text}"
-    );
+    assert_eq!(lines.next(), Some("line,reason,id,total"), "{text}");
     let row = lines.next().unwrap_or_default();
     assert!(row.starts_with("3,") && row.ends_with(",abc,80"), "{text}");
     assert_eq!(lines.next(), None, "{text}");
@@ -3040,6 +3038,7 @@ fn completion_uses_the_tabs_database() {
             database_is_schema: true,
             catalog: vec![
                 SchemaCatalog {
+                    routines: Vec::new(),
                     schema: "s".into(),
                     relations: vec![CatalogRelation {
                         name: "orders".into(),
@@ -3048,6 +3047,7 @@ fn completion_uses_the_tabs_database() {
                     }],
                 },
                 SchemaCatalog {
+                    routines: Vec::new(),
                     schema: "other".into(),
                     relations: vec![CatalogRelation {
                         name: "orders".into(),

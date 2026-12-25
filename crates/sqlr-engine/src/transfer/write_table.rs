@@ -136,9 +136,22 @@ impl RejectedFile {
     }
 }
 
+/// Whether `text` is a number or a time with a sign, which no spreadsheet runs.
+fn is_signed_number(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix(['-', '+']) else {
+        return false;
+    };
+    rest.starts_with(|c: char| c.is_ascii_digit())
+        && (rest.parse::<f64>().is_ok()
+            || rest
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, ':' | '.')))
+}
+
 fn csv_field(text: &str) -> String {
     // This file is opened in a spreadsheet too: keep a value from becoming a formula.
     let text = if !text.starts_with('\'')
+        && !is_signed_number(text)
         && text
             .chars()
             .next()

@@ -46,7 +46,7 @@ pub(super) async fn workbook_rows(
     Ok(Records::Rows {
         columns: text_columns(&names),
         reader: rx,
-        typed_text: false,
+        kind: super::RowKind::Rows,
     })
 }
 
@@ -74,7 +74,7 @@ pub(super) async fn parquet_rows(path: PathBuf, batch: usize) -> Result<Records,
     Ok(Records::Rows {
         columns: text_columns(&names),
         reader: rx,
-        typed_text: false,
+        kind: super::RowKind::Rows,
     })
 }
 

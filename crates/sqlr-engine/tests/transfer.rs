@@ -354,6 +354,73 @@ fn preview_reports_unreadable_files() {
     std::fs::write(&path, "{ not json").unwrap();
     let job = engine.preview_file(path, TextFormat::Json);
     assert!(matches!(finished(&engine, job), JobOutcome::Failed(_)));
+
+    for (name, format) in [
+        ("empty.csv", TextFormat::Csv(CsvOptions::default())),
+        ("empty.jsonl", TextFormat::JsonLines),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, "").unwrap();
+        let job = engine.preview_file(path, format);
+        let JobOutcome::Failed(e) = finished(&engine, job) else {
+            panic!("{name} has nothing to show");
+        };
+        assert_eq!(e.message, "The file is empty: there is nothing to import");
+    }
+}
+
+/// A string of a JSON file is a JSON string for a JSON column; a document written as text
+/// stays a document. A row of an array is named by its place, not by a line of the file.
+#[test]
+fn import_keeps_json_strings_in_json_columns() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = sqlite_engine(&dir.path().join("t.db"));
+    run(&engine, "db", "CREATE TABLE p (id INTEGER, j JSON, t TEXT)");
+    let mapping = || {
+        (0..3)
+            .map(|i| (i, Some(["id", "j", "t"][i].to_string())))
+            .collect()
+    };
+    let import = |name: &str, text: &str, format: TextFormat| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        let job = engine.import(
+            &SessionKey::meta("db"),
+            path,
+            format,
+            table("p"),
+            mapping(),
+            options(),
+        );
+        finished(&engine, job)
+    };
+    let outcome = import(
+        "in.json",
+        r#"[{"id":1,"j":"text","t":"text"},
+            {"id":2,"j":"5","t":"5"},
+            {"id":3,"j":{"a":"b"},"t":""},
+            {"id":4,"j":"{\"a\":1}","t":null},
+            {"id":5,"j":true,"t":null}]"#,
+        TextFormat::Json,
+    );
+    assert!(
+        matches!(outcome, JobOutcome::Imported { written: 5, .. }),
+        "{outcome:?}"
+    );
+    let got: Vec<String> = rows(&engine, "db", "SELECT j || '' FROM p ORDER BY id")
+        .into_iter()
+        .map(|row| row[0].display().into_owned())
+        .collect();
+    assert_eq!(
+        got[..4],
+        ["\"text\"", "\"5\"", "{\"a\":\"b\"}", "{\"a\":1}"]
+    );
+
+    let bad = "[{\"id\":1},\n\n\n{\"id\":\"x\"}]";
+    let JobOutcome::Failed(e) = import("bad.json", bad, TextFormat::Json) else {
+        panic!("x is no integer");
+    };
+    assert!(e.message.starts_with("Row 2: "), "{}", e.message);
 }
 
 /// Values that trip encoders: separators, quotes, line breaks, Markdown pipes, emoji, empty
@@ -595,6 +662,40 @@ fn import_reports_rejected_rows() {
     };
     assert!(e.message.contains("Line 5"), "{}", e.message);
     assert!(rows(&engine, "db", "SELECT * FROM p").is_empty());
+}
+
+/// The saved rows are a file to correct and import again.
+#[test]
+fn rejected_rows_keep_the_files_names_and_numbers() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = sqlite_engine(&dir.path().join("t.db"));
+    run(&engine, "db", "CREATE TABLE p (id INTEGER PRIMARY KEY)");
+    run(&engine, "db", "INSERT INTO p VALUES (-7)");
+    let path = dir.path().join("in.csv");
+    std::fs::write(&path, "Code,at,note\n-7,-01:30:00,=1+1\n").unwrap();
+    let rejected = dir.path().join("rejected.csv");
+    let job = engine.import(
+        &SessionKey::meta("db"),
+        path,
+        TextFormat::Csv(CsvOptions::default()),
+        table("p"),
+        vec![(0, Some("id".into())), (1, None), (2, None)],
+        ImportOptions {
+            skip_bad_rows: true,
+            truncate_first: false,
+            rejected_file: Some(rejected.clone()),
+            ..options()
+        },
+    );
+    assert!(matches!(
+        finished(&engine, job),
+        JobOutcome::Imported { written: 0, .. }
+    ));
+    let text = std::fs::read_to_string(rejected).unwrap();
+    let mut lines = text.lines();
+    assert_eq!(lines.next(), Some("line,reason,Code,at,note"));
+    let row = lines.next().unwrap();
+    assert!(row.ends_with(",-7,-01:30:00,'=1+1"), "{row}");
 }
 
 #[test]

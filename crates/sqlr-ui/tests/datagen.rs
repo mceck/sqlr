@@ -113,3 +113,38 @@ fn any_column_can_take_values_from_another_table() {
         h.state().columns[1].generator
     );
 }
+
+/// The bounds are dates to read and to type, not the day numbers the generator keeps.
+#[test]
+fn date_bounds_read_as_dates() {
+    let mut h = harness();
+    h.state_mut().columns = vec![
+        colgen(
+            "born",
+            Generator::DateRange {
+                from: 0,
+                to: 19_159,
+            },
+        ),
+        colgen(
+            "seen",
+            Generator::TimestampRange {
+                from: 0,
+                to: 90_061,
+            },
+        ),
+    ];
+    h.run_steps(3);
+    let shown: Vec<String> = h
+        .query_all(By::new().role(Role::SpinButton))
+        .filter_map(|n| n.value())
+        .collect();
+    for text in [
+        "from 1970-01-01",
+        "to 2022-06-16",
+        "from 1970-01-01 00:00:00",
+        "to 1970-01-02 01:01:01",
+    ] {
+        assert!(shown.iter().any(|s| s == text), "{text}: {shown:?}");
+    }
+}

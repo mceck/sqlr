@@ -903,7 +903,13 @@ impl ImportDialog {
                             self.start_preview(engine);
                         }
                         if let Some(e) = &self.error {
-                            let shown = ui.colored_label(theme::palette(ui.ctx()).error, e);
+                            let palette = theme::palette(ui.ctx());
+                            let color = if self.stopped {
+                                palette.text_muted
+                            } else {
+                                palette.error
+                            };
+                            let shown = ui.colored_label(color, e);
                             if std::mem::take(&mut self.reveal) {
                                 shown.scroll_to_me(None);
                             }
@@ -992,7 +998,12 @@ impl ImportDialog {
                 shown.scroll_to_me(Some(egui::Align::TOP));
             }
             for (line, reason) in rejected.iter().take(LISTED_REJECTED) {
-                ui.label(RichText::new(format!("line {line}: {reason}")).color(palette.error));
+                // The objects of an array are numbered by their place, not by the file's lines.
+                let numbers = match self.format {
+                    ImportFormat::Json => "row",
+                    _ => "line",
+                };
+                ui.label(RichText::new(format!("{numbers} {line}: {reason}")).color(palette.error));
             }
             if rejected.len() > LISTED_REJECTED {
                 ui.label(format!("… {} more", rejected.len() - LISTED_REJECTED));

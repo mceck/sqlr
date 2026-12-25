@@ -274,7 +274,7 @@ impl Rng {
 }
 
 /// Days since 1970-01-01 as `YYYY-MM-DD`; `None` when the day count overflows.
-fn date_text(days: i64) -> Option<String> {
+pub fn date_text(days: i64) -> Option<String> {
     let z = days.checked_add(719_468)?;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -289,7 +289,42 @@ fn date_text(days: i64) -> Option<String> {
     Some(format!("{y:04}-{m:02}-{d:02}"))
 }
 
-fn timestamp_text(seconds: i64) -> Option<String> {
+/// The days since 1970-01-01 of a `YYYY-MM-DD`; `None` when it is no date.
+pub fn parse_date(text: &str) -> Option<i64> {
+    let mut parts = text.trim().splitn(3, '-');
+    let year = parts.next()?.parse::<i64>().ok()?;
+    let month = parts.next()?.parse::<u32>().ok()?;
+    let day = parts.next()?.parse::<u32>().ok()?;
+    if !(0..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let days = crate::doc::days_from_civil(year, month, day);
+    // The 31st of a shorter month would be a day of the next one.
+    (date_text(days)? == format!("{year:04}-{month:02}-{day:02}")).then_some(days)
+}
+
+/// The seconds since 1970 of a `YYYY-MM-DD[ HH:MM[:SS]]`; `None` when it is no time.
+pub fn parse_timestamp(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let (date, time) = text.split_once([' ', 'T']).unwrap_or((text, "00:00"));
+    let mut seconds = 0;
+    let mut parts = time.trim().split(':');
+    for (unit, limit) in [(3600, 24), (60, 60), (1, 60)] {
+        let Some(part) = parts.next() else { break };
+        let part = part.parse::<i64>().ok()?;
+        if !(0..limit).contains(&part) {
+            return None;
+        }
+        seconds += part * unit;
+    }
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(parse_date(date)? * 86_400 + seconds)
+}
+
+/// Seconds since 1970 as `YYYY-MM-DD HH:MM:SS`; `None` when the count overflows.
+pub fn timestamp_text(seconds: i64) -> Option<String> {
     let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
     Some(format!(
         "{} {:02}:{:02}:{:02}",
@@ -778,6 +813,23 @@ mod tests {
             null_ratio: 0.0,
             unique: false,
         }
+    }
+
+    #[test]
+    fn dates_and_times_read_back() {
+        for days in [-1, 0, 19_159, 20_254] {
+            assert_eq!(parse_date(&date_text(days).unwrap()), Some(days));
+        }
+        for seconds in [-1, 0, 1_655_392_000] {
+            let text = timestamp_text(seconds).unwrap();
+            assert_eq!(parse_timestamp(&text), Some(seconds));
+        }
+        assert_eq!(parse_timestamp("1970-01-02"), Some(86_400));
+        assert_eq!(parse_timestamp("1970-01-01T01:30"), Some(5_400));
+        for bad in ["", "19159", "2024-02-30", "2024-13-01", "x-1-1"] {
+            assert_eq!(parse_date(bad), None, "{bad}");
+        }
+        assert_eq!(parse_timestamp("1970-01-01 25:00"), None);
     }
 
     #[test]

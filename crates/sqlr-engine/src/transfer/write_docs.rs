@@ -205,8 +205,9 @@ impl Shared {
                 Records::Rows {
                     columns,
                     mut reader,
-                    typed_text,
+                    kind,
                 } => {
+                    let typed_text = kind == super::RowKind::Delimited;
                     // Without a mapping, every column under its own name.
                     let fields: Vec<(usize, String)> = if mapping.is_empty() {
                         columns
