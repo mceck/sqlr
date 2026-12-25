@@ -96,7 +96,7 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [ ] Q8 Run target and statement tint: caret, selection, blank line, comment, `;` in a string, function body
 - [ ] Q9 Parameters (`:name`): asked, remembered, cancelled, NULL, in a script
 - [ ] Q10 Error underline: position, long statement, gone after an edit
-- [ ] Q11 Soft wrap, line numbers, font size
+- [x] Q11 Soft wrap, line numbers, font size
 - [ ] Q12 History: search, filter, reopen, insert, copy, save as snippet, clear, empty; statements with secrets left out
 - [ ] Q13 Snippets: new, edit, delete, folder, scope, search, insert, open in new tab, empty
 
@@ -105,24 +105,24 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [ ] X1 Run statement, selection, script; no connection; connection still connecting
 - [ ] X2 Stop: before the first row, while fetching, a script; a server that does not answer
 - [ ] X3 Script: stops at an error, goes on, output, several results, many results
-- [ ] X4 Messages and notices; rows affected; warnings
+- [x] X4 Messages and notices; rows affected; warnings
 - [ ] X5 Commit modes Auto, Manual, Smart: switch, switch with an open transaction
-- [ ] X6 Commit, Rollback, Savepoint, Rollback to; a failed transaction
+- [x] X6 Commit, Rollback, Savepoint, Rollback to; a failed transaction
 - [ ] X7 Read-only: switch, refused write, results not editable
 - [ ] X8 Confirm writes and destructive statements: confirmed, cancelled; Production profile
-- [ ] X9 Idle transaction timeout and its warning
+- [x] X9 Idle transaction timeout and its warning
 - [ ] X10 Per-tab session and shared session; database of the tab
 - [ ] X11 Explain and Explain Analyze: plan, warnings, hot path, raw text, error, a statement that cannot be explained
 
 ### Results
 
-- [ ] R1 Grid: no rows, one row, many columns, very long and multi-line values, NULL, empty text
+- [x] R1 Grid: no rows, one row, many columns, very long and multi-line values, NULL, empty text
 - [ ] R2 Paging, Load all rows, row limit, memory limit, custom fetch size
 - [ ] R3 Sort: local and on the server, by keyboard; no order
 - [ ] R4 Filter: valid, invalid, no match, completion, clear, with a sort, from a cell
 - [ ] R5 Selection: cell, range, row, column, several areas, all, by keyboard
 - [ ] R6 Copy, and Copy as every format; large copy; cancelled
-- [ ] R7 Column resize, fit, order kept after a new run
+- [x] R7 Column resize, fit, order kept after a new run
 - [ ] R8 Inline edit of every type; NULL, default, invalid value, multi-line, long text
 - [ ] R9 Add, duplicate and delete rows; paste cells; paste as new rows
 - [ ] R10 Undo, redo, revert cells, discard; preview; apply; failing apply; row changed elsewhere
@@ -360,3 +360,17 @@ Ticked when fixed.
 - [x] Dialogs: a white strip between the header or the footer and its line.
 - [x] In a small window, or at a UI scale of 2, New connection ran out of the screen on both sides and the palette past its bottom; the window had no smallest size.
 - [x] Diagnostics, Report a problem and About could not be found in the command palette.
+- [x] Closing the history from its own list, or a tab from the File menu, gave the keyboard back to a widget that was gone; with an accessibility client the app could stop.
+- [x] A result that is not complete did not say so; the run controls moved while something started or stopped.
+- [x] Pasted rows went to the wrong columns when their header named others.
+- [x] A stopped statement stayed listed as running after its connection was given up.
+- [x] Running a statement again lost the widths given to its columns.
+- [x] A dump and the import wizard replaced a file without asking.
+- [x] MySQL: events were not in the tree; a transaction undone by a deadlock still showed as open.
+- [x] A load into a GENERATED ALWAYS identity gave the rows new ids.
+- [ ] `:name` parameters (Q9) do not exist and no spec has them: a product decision, not a defect.
+- [ ] A lost server still shows as connected after a statement failed because of it.
+- [ ] SQL INSERT export and copy name generated columns, so the script fails.
+- [ ] No keyboard command sorts a column.
+- [ ] Soft wrap cuts words in two.
+- [ ] Smaller, in execution: Explain offers Retry where it cannot help; a `select` without columns says "1 row affected"; Explain errors have no position; the first password question says "The server refused the login"; History ▸ Insert glues the text at the caret; the "Cancelled" toast of an export does not say what.
