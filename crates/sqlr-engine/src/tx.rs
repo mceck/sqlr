@@ -595,6 +595,17 @@ pub(crate) async fn server_ended_tx(conn: &Arc<dyn Connection>) -> bool {
     matches!(count, Ok(Some(chunk)) if !chunk.is_empty() && chunk.cell(0, 0) == Cell::Int(0))
 }
 
+/// Whether the open transaction still takes statements after one failed: without savepoints
+/// the failure cannot be undone, but some errors leave the transaction as it was (DuckDB
+/// aborts it for a constraint, not for a syntax error or a missing table).
+pub(crate) async fn tx_survived(conn: &Arc<dyn Connection>) -> bool {
+    let probed = conn.relational().is_some_and(|rel| {
+        let dialect = rel.dialect();
+        dialect.error_aborts_transaction() && !dialect.has_savepoints()
+    });
+    probed && run_sql(conn, "SELECT 1").await.is_ok()
+}
+
 /// Ends the open transaction without its changes; one the server ended already is no failure.
 pub(crate) async fn roll_back(conn: &Arc<dyn Connection>) -> Result<(), DriverError> {
     match run_sql(conn, "ROLLBACK").await {

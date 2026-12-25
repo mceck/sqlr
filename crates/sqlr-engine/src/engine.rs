@@ -34,7 +34,7 @@ use crate::transfer::{ExportSource, ImportOptions, TransferRun, Work};
 use crate::tx::{
     CLEAN_ROLLBACK_NOTE, FAILED_COMMIT_NOTE, LOST_TRANSACTION_HINT, MessageLevel, OUTSIDE_NOTE,
     OUTSIDE_REFUSED, READ_ONLY, RunMessage, SERVER_ROLLBACK_NOTE, STMT_SAVEPOINT, Stmt, TxOp,
-    TxPhase, TxRules, TxState, WritesEnded, roll_back, run_sql, server_ended_tx,
+    TxPhase, TxRules, TxState, WritesEnded, roll_back, run_sql, server_ended_tx, tx_survived,
 };
 
 pub type Repaint = Arc<dyn Fn() + Send + Sync>;
@@ -3540,6 +3540,10 @@ impl Shared {
             && matches!(&outcome, Err(e) if e.kind != ErrorKind::Connection)
             && self.has_open_tx(key, io)
             && server_ended_tx(conn).await;
+        let survived = !undone
+            && matches!(&outcome, Err(e) if e.kind != ErrorKind::Connection)
+            && self.has_open_tx(key, io)
+            && tx_survived(conn).await;
         {
             let mut inner = self.inner.lock();
             let mut saw_writes = false;
@@ -3560,7 +3564,7 @@ impl Shared {
                             "The statement failed and the transaction it opened was rolled back",
                         ))
                     }
-                    Err(_) if undone => Some(s.tx.statement_undone(now_ms())),
+                    Err(_) if undone || survived => Some(s.tx.statement_undone(now_ms())),
                     Err(e) => s.tx.after_failure(
                         &stmt,
                         rules,
@@ -4012,7 +4016,9 @@ impl Shared {
             (s.tx_conn.clone()?, s.tx.stmt_savepoint)
         };
         let rules = TxRules::from_dialect(conn.relational()?.dialect());
-        if savepoint && self.undo_failed_statement(key, io, &conn, true).await {
+        if (savepoint && self.undo_failed_statement(key, io, &conn, true).await)
+            || tx_survived(&conn).await
+        {
             return self
                 .inner
                 .lock()

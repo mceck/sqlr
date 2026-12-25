@@ -860,6 +860,8 @@ fn a_statement_savepoint_is_not_set_where_there_are_none() {
         error_aborts_transaction: true,
         no_savepoints: true,
         fail_matching: Some("oops".into()),
+        // The transaction takes nothing more.
+        fail_also_matching: Some("SELECT 1".into()),
         ..writes()
     };
     let (engine, fake, key) = setup(script, profile(CommitMode::Manual));
@@ -982,6 +984,27 @@ fn a_failed_savepoint_rollback_leaves_only_rollback() {
     assert_eq!(phase(&engine, &key), TxPhase::Failed);
     engine.rollback(&key);
     wait_phase(&engine, &key, &TxPhase::Idle);
+}
+
+/// DuckDB has no savepoints and goes on after a syntax error: the transaction is asked.
+#[test]
+fn an_error_that_leaves_the_transaction_usable_does_not_mark_it_failed() {
+    for (aborted, expected) in [(None, TxPhase::Open), (Some("SELECT 1"), TxPhase::Failed)] {
+        let script = FakeScript {
+            error_aborts_transaction: true,
+            no_savepoints: true,
+            fail_matching: Some("oops".into()),
+            fail_also_matching: aborted.map(Into::into),
+            ..writes()
+        };
+        let (engine, _, key) = setup(script, profile(CommitMode::Manual));
+        ok(&engine, &key, "insert into t values (1)");
+        assert!(matches!(
+            run(&engine, &key, "select oops"),
+            QueryStatus::Failed(_)
+        ));
+        assert_eq!(phase(&engine, &key), expected);
+    }
 }
 
 /// Whether the result of `sql`, run now, is later marked as read from undone writes.
