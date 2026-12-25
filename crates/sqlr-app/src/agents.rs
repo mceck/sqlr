@@ -899,11 +899,9 @@ impl SqlrApp {
                 let Some(cfg) = self.connection(id).cloned() else {
                     return Err(ToolError::not_found("Unknown connection"));
                 };
-                let Some(manifest) = self.engine.manifest(&cfg.driver) else {
-                    return Err(ToolError::invalid("The driver is not installed"));
-                };
                 let name = cfg.name.clone();
-                self.store.send(StoreOp::Delete { cfg, manifest });
+                let secret_fields = self.secret_fields(&cfg.driver);
+                self.store.send(StoreOp::Delete { cfg, secret_fields });
                 self.connections.retain(|config| config.id != id);
                 self.engine.disconnect(id);
                 self.engine.invalidate_catalog(id);

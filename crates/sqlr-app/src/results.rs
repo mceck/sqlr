@@ -48,6 +48,13 @@ pub(crate) fn refresh_editability(
     driver_edits: bool,
 ) {
     let Some(conn) = tab.conn.clone() else {
+        // Its connection was deleted.
+        let edit = tab.edits.entry(q).or_default();
+        edit.read_only = Some("this tab has no connection".into());
+        edit.nowhere = true;
+        let grid = tab.grids.entry(q).or_default();
+        grid.discard_edits();
+        grid.edits = None;
         return;
     };
     let (columns, sql) = {

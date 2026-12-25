@@ -1491,14 +1491,16 @@ impl SqlrApp {
                 title: "Delete connection",
                 action: "Delete",
                 prompt: &prompt,
-                detail: Some("Saved passwords for this connection will also be deleted."),
+                detail: Some(
+                    "Its saved passwords are deleted too. Its open queries keep their text.",
+                ),
             };
             match confirm_delete(ctx, ask) {
                 Confirm::Pending => {}
                 Confirm::No => self.delete_pending = None,
                 Confirm::Yes => {
                     self.delete_pending = None;
-                    self.delete_connection(&id);
+                    self.request_delete(&id);
                 }
             }
         }
@@ -1651,7 +1653,7 @@ impl SqlrApp {
             return;
         };
         let Some(manifest) = self.manifest(&cfg.driver) else {
-            self.notify(format!("Driver \"{}\" is not available", cfg.driver));
+            self.request_driver_install(&cfg.driver, None);
             return;
         };
         // A keychain error is shown inside the dialog, which then leaves the secrets alone.
@@ -1668,7 +1670,7 @@ impl SqlrApp {
             return;
         };
         let Some(manifest) = self.manifest(&cfg.driver) else {
-            self.notify(format!("Driver \"{}\" is not available", cfg.driver));
+            self.request_driver_install(&cfg.driver, None);
             return;
         };
         self.store.send(StoreOp::Duplicate { cfg, manifest });
@@ -1771,17 +1773,27 @@ impl SqlrApp {
         self.tree.reveal(id, folder.as_deref(), NodePath::root());
     }
 
+    /// The fields the secrets of a connection of `driver` are under. Without its driver, the
+    /// ones the installed drivers use: they share them (`password`, the SSH ones).
+    pub(crate) fn secret_fields(&self, driver: &str) -> Vec<String> {
+        let manifests = match self.manifest(driver) {
+            Some(manifest) => vec![manifest],
+            None => self.engine.manifests(),
+        };
+        let fields = manifests.into_iter().flat_map(|m| m.fields);
+        let keys: std::collections::BTreeSet<String> =
+            fields.filter(|f| f.secret).map(|f| f.key).collect();
+        keys.into_iter().collect()
+    }
+
     pub(crate) fn delete_connection(&mut self, id: &str) {
         let Some(cfg) = self.connection(id).cloned() else {
             return;
         };
-        let Some(manifest) = self.manifest(&cfg.driver) else {
-            self.notify(format!("Driver \"{}\" is not available", cfg.driver));
-            return;
-        };
+        let secret_fields = self.secret_fields(&cfg.driver);
         // The store thread deletes it and its secrets; the explorer drops it at once (a
         // failed delete lists it again).
-        self.store.send(StoreOp::Delete { cfg, manifest });
+        self.store.send(StoreOp::Delete { cfg, secret_fields });
         self.connections.retain(|c| c.id != id);
         self.logins.forget(id);
         self.engine.disconnect(id);

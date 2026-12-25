@@ -29,6 +29,8 @@ pub(crate) enum EndTarget {
     Disconnect(String),
     /// Disconnect and connect again, reloading the connection.
     Reconnect(String),
+    /// Delete the connection.
+    Delete(String),
     Quit,
     /// Switch the session to auto-commit.
     AutoCommit(SessionKey),
@@ -59,6 +61,7 @@ impl EndTarget {
             Self::CloseTab(_) => "Closing the tab ends it",
             Self::Disconnect(_) => "Disconnecting ends it",
             Self::Reconnect(_) => "The connection has to reconnect, which ends it",
+            Self::Delete(_) => "Deleting the connection ends it",
             Self::Quit => "Quitting ends it",
             Self::SwitchConnection { .. } => "Moving the tab to another connection ends it",
             Self::AutoCommit(_) => "Commit or roll back to go on",
@@ -68,7 +71,10 @@ impl EndTarget {
 
     /// Whether the target forces through when its transactions do not end in time.
     fn force_on_timeout(&self) -> bool {
-        matches!(self, Self::Disconnect(_) | Self::Reconnect(_))
+        matches!(
+            self,
+            Self::Disconnect(_) | Self::Reconnect(_) | Self::Delete(_)
+        )
     }
 }
 
@@ -493,6 +499,12 @@ impl SqlrApp {
         self.ask_end(EndTarget::CloseTab(key), vec![session]);
     }
 
+    /// Deletes `conn` once its open transactions ended.
+    pub(crate) fn request_delete(&mut self, conn: &str) {
+        let sessions = self.open_sessions_of(conn);
+        self.ask_end(EndTarget::Delete(conn.to_string()), sessions);
+    }
+
     pub(crate) fn request_disconnect(&mut self, conn: &str) {
         let sessions = self.open_sessions_of(conn);
         self.ask_end(EndTarget::Disconnect(conn.to_string()), sessions);
@@ -613,6 +625,7 @@ impl SqlrApp {
             EndTarget::Reconnect(conn) => {
                 self.reconnect(&conn);
             }
+            EndTarget::Delete(conn) => self.delete_connection(&conn),
             EndTarget::Quit => {
                 self.quit_confirmed = true;
                 self.quit_now = true;
@@ -1205,6 +1218,33 @@ mod tests {
         wait("both to end", || {
             !open(&app, &clean) && !open(&app, &written)
         });
+    }
+
+    #[test]
+    fn deleting_a_connection_asks_about_its_open_transaction() {
+        let fake = FakeDriver::new(FakeScript::default());
+        let (mut app, _dir) = app_with_fake(fake);
+        app.connect("c1");
+        wait("the connect", || app.is_live("c1"));
+        let key = app.engine.session("c1", None);
+        for sql in ["begin", "update orders set total = 1"] {
+            let q = app.engine.execute_in(&key, None, sql.into(), 100);
+            wait(sql, || {
+                app.engine
+                    .result(q)
+                    .is_some_and(|r| r.read().status != QueryStatus::Running)
+            });
+        }
+        app.request_delete("c1");
+        assert!(app.connection("c1").is_some(), "not before the answer");
+        app.answer_end(true);
+        wait("the commit", || {
+            app.engine
+                .transaction(&key)
+                .is_none_or(|t| t.phase == TxPhase::Idle)
+        });
+        app.end_prompts(&egui::Context::default(), false);
+        assert!(app.connection("c1").is_none());
     }
 
     #[test]

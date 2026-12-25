@@ -390,15 +390,15 @@ impl ConnectionRepo {
         Ok(new_name)
     }
 
-    /// Removes the config and its secret fields.
-    pub fn delete(&self, id: &str, manifest: &DriverManifest) -> Result<(), StoreError> {
+    /// Removes the config and its secrets, which are under `secret_fields`.
+    pub fn delete(&self, id: &str, secret_fields: &[String]) -> Result<(), StoreError> {
         // Remove the credentials first: if the vault is locked or fails, the config still
         // exists and the user can retry. Writing the config first would make the deletion
         // irreversible while leaving the secrets unreachable under a now-unknown id.
         let mut file = self.read()?;
         let keeps_secrets = file.connection.iter().any(|c| c.id == id && c.save_secrets);
-        for f in manifest.fields.iter().filter(|f| f.secret) {
-            match self.secrets.delete(id, &f.key) {
+        for field in secret_fields {
+            match self.secrets.delete(id, field) {
                 Err(e) if keeps_secrets => return Err(e),
                 // It saves none: a closed vault is no reason to keep the connection.
                 Err(_) => break,

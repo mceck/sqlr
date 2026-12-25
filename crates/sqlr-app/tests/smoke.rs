@@ -261,8 +261,10 @@ fn context_menu(h: &mut Harness<'static, SqlrApp>, label: &str, item: &str) {
         .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
         .unwrap_or_else(|| panic!("no node labeled {label}"))
         .click_secondary();
-    wait_for_label(h, item);
-    h.get_by_label(item).click();
+    step_until(h, item, |h| h.query_all_by_label(item).next().is_some());
+    h.run_steps(3);
+    // The last one: the menu bar has an "Edit" too.
+    h.get_all_by_label(item).last().unwrap().click();
     h.run_steps(2);
 }
 
@@ -2392,6 +2394,7 @@ fn a_query_whose_connection_was_deleted_asks_for_another_one() {
     });
     let (_, _, text, _) = h.state_mut().active_tab_for_tests().unwrap();
     assert_eq!(text, "delete from orders");
+    wait_for_label(&mut h, "Read-only: this tab has no connection");
     let ran = driver.executed().len();
     press(&mut h, Modifiers::COMMAND, Key::Enter);
     let message = "The connection of this tab was deleted: choose another one";
@@ -4651,6 +4654,33 @@ fn connecting_a_connection_without_its_driver_offers_the_install() {
     wait_for_label(&mut h, "Install from file…");
 }
 
+/// Its form needs the driver, so Edit and Duplicate offer it; deleting needs nothing.
+#[test]
+fn a_connection_without_its_driver_can_be_deleted_and_offers_the_install_to_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness_missing_driver(&dir);
+    wait_for_label(&mut h, "Driver ghost is not installed");
+    for item in ["Edit", "Duplicate"] {
+        h.state_mut().answer_driver_file(None);
+        context_menu(&mut h, "ghost-conn", item);
+        wait_for_label(&mut h, "Install from file…");
+        h.get_by_label("Close").click_accesskit();
+        step_until(&mut h, "the Drivers window to close", |h| {
+            h.query_by_label("Install from file…").is_none()
+        });
+    }
+    context_menu(&mut h, "ghost-conn", "Delete");
+    wait_for_label(&mut h, "Delete connection");
+    h.run_steps(3);
+    h.get_all_by_label("Delete").last().unwrap().click();
+    step_until(&mut h, "the connection to go", |h| {
+        h.query_all_by_label("ghost-conn").next().is_none()
+    });
+    h.run_steps(5);
+    let saved = std::fs::read_to_string(dir.path().join("connections.toml")).unwrap();
+    assert!(!saved.contains("ghost-conn"), "{saved}");
+}
+
 #[test]
 fn driver_manager_opens_from_the_palette_and_lists_bundled_drivers() {
     let dir = tempfile::tempdir().unwrap();
@@ -5166,10 +5196,9 @@ fn saved_mongodb_connection_connects_after_installing_its_driver_file() {
 #[ignore = "writes a manual screenshot; needs a wgpu adapter"]
 fn mongodb_driver_manager_manual_screenshot() {
     let dir = tempfile::tempdir().unwrap();
-    let (mut deps, fake) = deps_with(dir.path(), FakeScript::default());
-    use sqlr_core::Driver;
+    let (mut deps, _fake) = deps_with(dir.path(), FakeScript::default());
     for cfg in deps.repo.list().unwrap() {
-        deps.repo.delete(&cfg.id, fake.manifest()).unwrap();
+        deps.repo.delete(&cfg.id, &["password".into()]).unwrap();
     }
     let mut drivers = DriverRegistry::default();
     drivers.register(sqlr_driver_postgres::PostgresDriver::new());

@@ -109,6 +109,7 @@ impl SqlrApp {
         self.notify_as(ToastKind::Success, text);
     }
 
+    /// Connects a failed connection again and shows its tree.
     pub(crate) fn retry_connection(&mut self, conn: &str) {
         self.tree.open_connection(conn);
         if self.reconnect(conn) {

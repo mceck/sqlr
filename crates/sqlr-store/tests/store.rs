@@ -55,6 +55,11 @@ fn repo(dir: &std::path::Path) -> ConnectionRepo {
     ConnectionRepo::open(dir, Box::new(MemorySecretStore::default())).unwrap()
 }
 
+fn secret_fields() -> Vec<String> {
+    let secret = manifest().fields.into_iter().filter(|f| f.secret);
+    secret.map(|f| f.key).collect()
+}
+
 #[test]
 fn save_list_round_trip() {
     let dir = tempfile::tempdir().unwrap();
@@ -114,7 +119,7 @@ fn delete_removes_config_and_secrets() {
     let repo = repo(dir.path());
     let c = cfg("1", "A", None);
     repo.save(&c, &secrets("pw")).unwrap();
-    repo.delete("1", &manifest()).unwrap();
+    repo.delete("1", &secret_fields()).unwrap();
     assert!(repo.list().unwrap().is_empty());
     assert!(repo.secrets_for(&c, &manifest()).unwrap().0.is_empty());
 }
@@ -417,7 +422,7 @@ fn delete_with_failing_secret_store_keeps_config() {
     .unwrap();
     let c = cfg("1", "A", None);
     repo.save(&c, &secrets("pw")).unwrap();
-    let err = repo.delete("1", &manifest()).unwrap_err();
+    let err = repo.delete("1", &secret_fields()).unwrap_err();
     assert!(matches!(err, StoreError::Secret(_)));
     assert_eq!(repo.list().unwrap(), vec![c]);
 }
@@ -477,7 +482,7 @@ fn a_connection_that_saves_no_secret_needs_no_vault() {
     locked.save(&asks, &secrets("typed")).unwrap();
     asks.name = "asks each time".into();
     locked.save(&asks, &secrets("typed")).unwrap();
-    locked.delete("2", &manifest()).unwrap();
+    locked.delete("2", &secret_fields()).unwrap();
     let names: Vec<_> = locked.list().unwrap().into_iter().map(|c| c.name).collect();
     assert_eq!(names, ["no password"]);
 }

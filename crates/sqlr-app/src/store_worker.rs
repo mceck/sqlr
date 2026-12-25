@@ -109,7 +109,8 @@ pub(crate) enum StoreOp {
     },
     Delete {
         cfg: ConnectionConfig,
-        manifest: DriverManifest,
+        /// The fields its secrets are under.
+        secret_fields: Vec<String>,
     },
     /// Changes only the exposure of a saved connection, without reconnecting it.
     SetAgentAccess {
@@ -407,8 +408,8 @@ pub(crate) fn run(repo: &ConnectionRepo, op: StoreOp) -> StoreReply {
                 listing: Listing::read(repo),
             }
         }
-        StoreOp::Delete { cfg, manifest } => {
-            let result = described(repo.delete(&cfg.id, &manifest));
+        StoreOp::Delete { cfg, secret_fields } => {
+            let result = described(repo.delete(&cfg.id, &secret_fields));
             StoreReply::Deleted {
                 id: cfg.id,
                 name: cfg.name,
@@ -861,7 +862,7 @@ mod tests {
         assert!(matches!(
             run(&repo, StoreOp::Delete {
                 cfg,
-                manifest: manifest(),
+                secret_fields: vec!["password".into()],
             }),
             StoreReply::Deleted { result: Ok(()), listing, .. } if listing.connections.as_ref().is_ok_and(|c| c.len() == 1)
         ));
