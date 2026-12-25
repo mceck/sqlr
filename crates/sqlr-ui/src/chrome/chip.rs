@@ -207,7 +207,12 @@ pub fn connection_chip(
             if icons::menu_item_enabled(ui, some, icons::EDIT, "Edit connection…").clicked() {
                 action = Some(ChipAction::Edit);
             }
-            if icons::menu_item_enabled(ui, some, icons::REFRESH, "Reconnect").clicked() {
+            let (icon, connect) = if live {
+                (icons::REFRESH, "Reconnect")
+            } else {
+                (icons::CONNECTION, "Connect")
+            };
+            if icons::menu_item_enabled(ui, some, icon, connect).clicked() {
                 action = Some(ChipAction::Reconnect);
             }
             if icons::menu_item_enabled(ui, live, icons::CLOSE, "Disconnect").clicked() {

@@ -5192,6 +5192,31 @@ fn a_run_on_an_unreachable_server_offers_the_way_out() {
     wait_for_label(&mut h, "Edit connection");
 }
 
+/// A firewall that swallows the packets: the wait is for the connection, not for the query,
+/// and so is the failure.
+#[test]
+fn a_run_that_waits_for_the_connection_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _) = harness_with_script(
+        &dir,
+        FakeScript {
+            connect_error: Some(DriverError::new(ErrorKind::Timeout, "timed out")),
+            connect_delay: Some(std::time::Duration::from_millis(400)),
+            ..Default::default()
+        },
+    );
+    replace_text(&mut h, "select 1");
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    step_until(&mut h, "the wait", |h| {
+        h.query_all_by_label("Waiting for the connection…")
+            .next()
+            .is_some()
+    });
+    wait_for_label(&mut h, "Reconnect");
+    h.get_by_label("Edit connection…");
+    assert!(h.query_by_label("Query failed").is_none(), "no query ran");
+}
+
 /// The explorer connected before the server went away and has not noticed yet: the tab's own
 /// session decides what its error says.
 #[test]
@@ -5215,8 +5240,8 @@ fn a_run_on_a_server_that_went_away_does_not_say_the_connection_is_up() {
     h.run_steps(5);
     replace_text(&mut h, "select 1");
     press(&mut h, Modifiers::COMMAND, Key::Enter);
-    wait_for_label(&mut h, "Query failed");
-    h.get_by_label("Reconnect");
+    wait_for_label(&mut h, "Reconnect");
+    assert!(h.query_by_label("Query failed").is_none(), "no query ran");
     assert!(
         h.query_by_label("The connection is up: run the statement again")
             .is_none()

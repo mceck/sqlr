@@ -650,6 +650,15 @@ impl Engine {
             .is_some_and(|s| matches!(s.status, SessionStatus::Failed(_)))
     }
 
+    /// Whether `key`'s own session is being opened: what runs on it waits for that.
+    pub fn session_connecting(&self, key: &SessionKey) -> bool {
+        let inner = self.shared.inner.lock();
+        inner
+            .sessions
+            .get(key)
+            .is_some_and(|s| matches!(s.status, SessionStatus::Connecting))
+    }
+
     /// How long the explorer session's connect took and the SSH host key it met, once
     /// connected.
     pub fn connect_report(&self, conn_id: &str) -> Option<ConnectReport> {

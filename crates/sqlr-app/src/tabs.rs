@@ -1967,6 +1967,10 @@ fn result_view(
         .conn
         .as_deref()
         .map_or(ErrorLink::None, |id| error_link(engine, id, tab.key));
+    let connecting = tab.conn.as_deref().is_some_and(|id| {
+        link == ErrorLink::Connecting
+            || engine.session_connecting(&engine.session(id, Some(tab.key)))
+    });
     // Before the result guard is taken: this may ask the engine for a table description.
     crate::results::refresh_editability(tab, engine, q, cx.editable);
     let Some(result) = engine.result(q) else {
@@ -2008,7 +2012,12 @@ fn result_view(
                 ui.horizontal(|ui| {
                     ui.add_space(Spacing::M);
                     ui.spinner();
-                    ui.label(format!("Running…{since}"));
+                    let doing = if connecting {
+                        "Waiting for the connection…"
+                    } else {
+                        "Running…"
+                    };
+                    ui.label(format!("{doing}{since}"));
                 });
             } else if *status == QueryStatus::Cancelled && r.rows.row_count() == 0 {
                 hint(ui, "Cancelled before the first row");
@@ -2331,7 +2340,10 @@ pub(crate) fn failure_ui(
         sql: include_sql.then_some(failure.text),
         elapsed_ms: failure.elapsed_ms,
     };
-    let unreachable = matches!(e.kind, ErrorKind::Connection | ErrorKind::Auth);
+    // A timeout may be the statement's: only without a connection is it the server's.
+    let unreachable = matches!(e.kind, ErrorKind::Connection | ErrorKind::Auth)
+        || (e.kind == ErrorKind::Timeout
+            && matches!(failure.link, ErrorLink::Down | ErrorLink::Connecting));
     let link = if unreachable {
         failure.link
     } else {
@@ -2368,7 +2380,12 @@ fn error_panel(
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     icons::paint(ui, icons::FAILED, p.error);
-                    ui.label(RichText::new("Query failed").strong().color(p.error));
+                    let title = if link == ErrorLink::None {
+                        "Query failed"
+                    } else {
+                        "Connection failed"
+                    };
+                    ui.label(RichText::new(title).strong().color(p.error));
                 });
                 ui.add_space(Spacing::S);
                 ui.add(egui::Label::new(&details.error.message).wrap());
