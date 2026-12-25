@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use parking_lot::{Mutex, RwLock};
 use sqlr_core::{
     CancelHandle, Connection, DocChunk, DocExecution, DocStream, DocTarget, DocValue, DocumentConn,
-    DriverError, ErrorKind, EsRequest, HistoryEntry, HistoryOutcome, MongoOp, QueryLanguage,
+    DriverError, ErrorKind, EsRequest, HistoryEntry, HistoryOutcome, MongoOp, Node, QueryLanguage,
     StatementClass, parse_es_console, parse_mongo_shell,
 };
 
@@ -27,7 +27,7 @@ use crate::engine::{Command, Engine, Shared, not_connected};
 use crate::job::{JobControl, JobId, JobKind, JobOutcome};
 use crate::library::now_ms;
 use crate::result::{QueryId, QueryStatus};
-use crate::session::{SessionIo, SessionKey};
+use crate::session::{LoadState, SessionIo, SessionKey};
 use crate::tx::{MessageLevel, READ_ONLY, RunMessage};
 
 /// The per-result memory budget of document results by default (spec §7.4).
@@ -58,6 +58,8 @@ pub struct DocResult {
     /// The stream ended before it was exhausted (a later statement on the session took
     /// over, or the connection went away).
     pub cut_short: bool,
+    /// Why the documents after the ones loaded could not be read.
+    pub fetch_error: Option<DriverError>,
     /// The statement never ran: an earlier one of its script failed.
     pub skipped: bool,
     /// What a write did ("3 inserted"); `None` for a statement that read.
@@ -80,6 +82,7 @@ impl DocResult {
             page_size: page_size.max(1),
             elapsed: Duration::ZERO,
             cut_short: false,
+            fetch_error: None,
             skipped: false,
             written: None,
             nested_reply: false,
@@ -123,6 +126,8 @@ struct DocEntry {
     cancel_requested: bool,
     /// A later statement on the session took over: the stream closes at its next turn.
     superseded: bool,
+    /// It moved to a new connection once, after its first one was lost.
+    retried: bool,
     cancel: Option<Arc<dyn CancelHandle>>,
     started: Instant,
     started_at_ms: i64,
@@ -189,6 +194,24 @@ fn edit_target(language: QueryLanguage, text: &str, database: Option<&str>) -> O
                     database: None,
                     collection: index.to_string(),
                 })
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The collection or index a write names.
+fn written_name(language: QueryLanguage, text: &str) -> Option<String> {
+    match language {
+        QueryLanguage::MongoShell => {
+            let ops = parse_mongo_shell(text).ok()?;
+            Some(ops.first()?.1.collection()?.to_string())
+        }
+        QueryLanguage::EsConsole => match parse_es_console(text).ok()?.first()? {
+            (_, EsRequest::Http { path, .. }) => {
+                let first = path.trim_start_matches('/').split(['/', '?']).next()?;
+                (!first.is_empty() && !first.starts_with('_')).then(|| first.to_string())
             }
             _ => None,
         },
@@ -325,6 +348,7 @@ impl Engine {
                     stream: Arc::default(),
                     cancel_requested: false,
                     superseded: false,
+                    retried: false,
                     cancel: None,
                     started: Instant::now(),
                     started_at_ms: now_ms(),
@@ -333,18 +357,13 @@ impl Engine {
             );
         }
         match io {
-            Some(io) => {
-                let ticket = io.issue_ticket();
-                let task = shared.clone().run_docs(
-                    q,
-                    key.clone(),
-                    io,
-                    ticket,
-                    after,
-                    (database.map(str::to_string), text),
-                );
-                shared.send(Command::document(q, key.conn.clone(), task));
-            }
+            Some(io) => shared.queue_docs(
+                q,
+                key.clone(),
+                io,
+                after,
+                (database.map(str::to_string), text),
+            ),
             None => shared.settle_docs(q, QueryStatus::Failed(not_connected()), Vec::new()),
         }
         shared.repaint();
@@ -492,7 +511,35 @@ impl Engine {
         id: Option<DocValue>,
         doc: DocValue,
     ) -> JobId {
-        self.doc_job(key, JobKind::DocEdit, DocWork::Save { target, id, doc })
+        self.doc_job(
+            key,
+            JobKind::DocEdit,
+            DocWork::Save {
+                target,
+                id,
+                read: None,
+                doc,
+            },
+        )
+    }
+
+    /// Like [`Engine::save_doc`], replacing the document `read` (as the result shows it):
+    /// where the driver can tell, the job fails when it was changed since.
+    pub fn save_edited_doc(
+        &self,
+        key: &SessionKey,
+        target: DocTarget,
+        id: DocValue,
+        read: DocValue,
+        doc: DocValue,
+    ) -> JobId {
+        let work = DocWork::Save {
+            target,
+            id: Some(id),
+            read: Some(read),
+            doc,
+        };
+        self.doc_job(key, JobKind::DocEdit, work)
     }
 
     /// Deletes the documents `ids` of `target` (a concrete index on Elasticsearch) as a
@@ -535,6 +582,8 @@ enum DocWork {
     Save {
         target: DocTarget,
         id: Option<DocValue>,
+        /// The document `id` as it was read, when known.
+        read: Option<DocValue>,
         doc: DocValue,
     },
     Delete {
@@ -662,6 +711,54 @@ impl Shared {
         }
     }
 
+    /// Queues the run of `q` on the session's I/O.
+    fn queue_docs(
+        self: &Arc<Self>,
+        q: QueryId,
+        key: SessionKey,
+        io: Arc<SessionIo>,
+        after: Option<QueryId>,
+        statement: (Option<String>, String),
+    ) {
+        let ticket = io.issue_ticket();
+        let conn = key.conn.clone();
+        let task = self.clone().run_docs(q, key, io, ticket, after, statement);
+        self.send(Command::document(q, conn, task));
+    }
+
+    /// Queues `q` once more, on a new connection of its session: the one it was given is
+    /// gone. False when it was already run again, was cancelled, or has no session.
+    fn run_docs_again(
+        self: &Arc<Self>,
+        q: QueryId,
+        key: &SessionKey,
+        after: Option<QueryId>,
+        statement: (Option<String>, String),
+    ) -> bool {
+        {
+            let mut entries = self.docs.entries.lock();
+            let Some(e) = entries.get_mut(&q) else {
+                return false;
+            };
+            if e.retried || e.cancel_requested {
+                return false;
+            }
+            e.retried = true;
+        }
+        let io = {
+            let mut inner = self.inner.lock();
+            self.live_or_reopen(&mut inner, key)
+        };
+        let Some(io) = io else {
+            return false;
+        };
+        if let Some(e) = self.docs.entries.lock().get_mut(&q) {
+            e.io = Some(io.clone());
+        }
+        self.queue_docs(q, key.clone(), io, after, statement);
+        true
+    }
+
     async fn run_docs(
         self: Arc<Self>,
         q: QueryId,
@@ -681,16 +778,19 @@ impl Shared {
             self.mark_complete(prev);
         }
         // Its turn came: the session's earlier document results stop (a script's earlier
-        // statements have their first page by now).
-        {
-            let mut entries = self.docs.entries.lock();
-            for (id, e) in entries.iter_mut() {
-                if *id < q && e.key == key {
-                    e.superseded = true;
+        // statements have their first page by now). On a lost connection its turn is still to
+        // come: the statement before it may be running again on the new one.
+        if !self.io_retired(&key, &io) {
+            {
+                let mut entries = self.docs.entries.lock();
+                for (id, e) in entries.iter_mut() {
+                    if *id < q && e.key == key {
+                        e.superseded = true;
+                    }
                 }
             }
+            self.close_superseded(&key, q).await;
         }
-        self.close_superseded(&key, q).await;
         let Some((result, stream_slot)) = self.doc_entry(q) else {
             return;
         };
@@ -719,6 +819,12 @@ impl Shared {
         let conn = match self.session_connection(&key, &io, None).await {
             Ok(conn) => conn,
             Err(e) => {
+                if self.io_retired(&key, &io)
+                    && self.run_docs_again(q, &key, after, (database, text))
+                {
+                    return;
+                }
+                super::engine::drop_rerun_note(&mut result.write().messages);
                 self.settle_docs(q, QueryStatus::Failed(e), Vec::new());
                 return;
             }
@@ -748,6 +854,9 @@ impl Shared {
             }
         }
         let outcome = doc.run(database.as_deref(), &text).await;
+        if outcome.is_ok() && self.changes_the_tree(&key.conn, doc, &text) {
+            self.refresh_loaded_nodes(&key.conn);
+        }
         match outcome {
             Ok(DocExecution::Docs(stream)) => {
                 // A view's documents cannot be written back (an unknown answer counts as one).
@@ -767,7 +876,7 @@ impl Shared {
                 }
                 *stream_slot.lock().await = Some(stream);
                 let page = result.read().page_size;
-                self.fetch_doc_pages(q, &key, &io, &stream_slot, page, false)
+                self.fetch_doc_pages(q, &key, &io, &stream_slot, page, false, false)
                     .await;
             }
             Ok(DocExecution::Rows(stream)) => {
@@ -816,6 +925,16 @@ impl Shared {
             }
             Err(e) => {
                 let notes: Vec<RunMessage> = self.on_error(&key, &io, &e).into_iter().collect();
+                // The connection was lost since the last statement (a driver process that
+                // ended, a server that was restarted): a read runs again, on a new one.
+                if e.kind == ErrorKind::Connection
+                    && doc.classify(&text) == StatementClass::Read
+                    && self.run_docs_again(q, &key, after, (database, text))
+                {
+                    let note = RunMessage::new(MessageLevel::Warning, super::engine::RERUN_NOTE);
+                    result.write().messages.push(note);
+                    return;
+                }
                 let status = if e.kind == ErrorKind::Cancelled {
                     QueryStatus::Cancelled
                 } else {
@@ -823,6 +942,26 @@ impl Shared {
                 };
                 self.settle_docs(q, status, notes);
             }
+        }
+    }
+
+    /// Whether a statement that worked may have changed what the explorer lists: it made or
+    /// dropped a collection or an index, or wrote to one the explorer does not know (a write
+    /// creates it).
+    fn changes_the_tree(&self, conn: &str, doc: &dyn DocumentConn, text: &str) -> bool {
+        match doc.classify(text) {
+            StatementClass::Ddl | StatementClass::Destructive(_) => true,
+            StatementClass::Write => written_name(doc.language(), text).is_some_and(|name| {
+                let inner = self.inner.lock();
+                let known = |nodes: &LoadState<Vec<Node>>| {
+                    matches!(nodes, LoadState::Ready(nodes) if nodes.iter().any(|n| n.name == name))
+                };
+                inner
+                    .explorer
+                    .get(conn)
+                    .is_some_and(|cache| !cache.values().any(known))
+            }),
+            _ => false,
         }
     }
 
@@ -841,12 +980,18 @@ impl Shared {
         // Fetches keep the session's order with its statements.
         let _slot = io.stream.lock().await;
         let page = result.read().page_size;
-        self.fetch_doc_pages(q, &key, &io, &stream_slot, page, all)
+        let loaded = !result.read().is_empty();
+        self.fetch_doc_pages(q, &key, &io, &stream_slot, page, all, loaded)
             .await;
     }
 
     /// Fetches one page (or, with `all`, every page until the budget) and settles the
-    /// result's status.
+    /// result's status. With `loaded`, an earlier fetch brought documents: an error leaves
+    /// them, and is told beside them.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the query, its session, I/O and stream, and how much to fetch are independent"
+    )]
     async fn fetch_doc_pages(
         self: &Arc<Self>,
         q: QueryId,
@@ -855,6 +1000,7 @@ impl Shared {
         stream_slot: &DocStreamSlot,
         page: usize,
         all: bool,
+        loaded: bool,
     ) {
         let Some((result, _)) = self.doc_entry(q) else {
             return;
@@ -913,6 +1059,11 @@ impl Shared {
                 notes.extend(self.on_error(key, io, &e));
                 if e.kind == ErrorKind::Cancelled {
                     QueryStatus::Cancelled
+                } else if loaded {
+                    let text = format!("The other documents could not be read: {}", e.message);
+                    notes.push(RunMessage::new(MessageLevel::Error, text));
+                    result.write().fetch_error = Some(e);
+                    QueryStatus::Ready { more: false }
                 } else {
                     QueryStatus::Failed(e)
                 }
@@ -1089,7 +1240,12 @@ impl Shared {
         job.set_cancel(Some(conn.cancel_handle()));
         let es = doc.language() == QueryLanguage::EsConsole;
         let outcome = match work {
-            DocWork::Save { target, id, doc: d } => save(doc, es, target, id, d).await,
+            DocWork::Save {
+                target,
+                id,
+                read,
+                doc: d,
+            } => save(doc, es, target, id, read, d).await,
             DocWork::Delete { target, ids } => delete(job, doc, es, target, ids).await,
             DocWork::Admin { database, text } => doc
                 .run(database.as_deref(), &text)
@@ -1153,6 +1309,7 @@ async fn save(
     es: bool,
     target: DocTarget,
     id: Option<DocValue>,
+    read: Option<DocValue>,
     d: DocValue,
 ) -> Result<JobOutcome, DriverError> {
     if let Some(what) = d.unmodelled() {
@@ -1172,7 +1329,10 @@ async fn save(
     };
     match id {
         Some(id) => {
-            let n = doc.replace_doc(&target, &id, &d).await?;
+            let n = match &read {
+                Some(read) => doc.replace_read_doc(&target, &id, read, &d).await?,
+                None => doc.replace_doc(&target, &id, &d).await?,
+            };
             if n == 0 {
                 return Err(DriverError::new(
                     ErrorKind::Other,

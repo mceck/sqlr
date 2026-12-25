@@ -28,6 +28,8 @@ pub(crate) fn to_raw(v: &DocValue) -> Result<RawBson, DriverError> {
         DocValue::Int32(i) => RawBson::Int32(*i),
         DocValue::Int64(i) => RawBson::Int64(*i),
         DocValue::Double(d) => RawBson::Double(*d),
+        // BSON integers are signed: above them a number is a double, as in the shell.
+        DocValue::UInt64(i) => RawBson::Double(*i as f64),
         DocValue::Decimal128(s) => RawBson::Decimal128(
             s.parse::<Decimal128>()
                 .map_err(|_| invalid(format!("invalid decimal \"{s}\"")))?,

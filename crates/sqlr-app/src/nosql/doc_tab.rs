@@ -720,6 +720,14 @@ fn result_ui(
                 }
             });
         });
+    if let Some(e) = &r.fetch_error {
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(Spacing::M);
+            theme::icons::paint(ui, theme::icons::FAILED, p.error);
+            let text = format!("The other documents could not be read: {}", e.message);
+            ui.label(RichText::new(text).color(p.error));
+        });
+    }
     let editable = read_only.is_none();
     let es = d.language == QueryLanguage::EsConsole;
     let action = match view {
@@ -783,7 +791,12 @@ fn result_ui(
         return;
     };
     match action {
-        DocAction::Select(i) => views.selected = i,
+        DocAction::Select(i) => {
+            views.selected = i;
+            if view != DocView::Tree {
+                views.tree.follow(i);
+            }
+        }
         DocAction::LoadMore => {
             if more {
                 after.push(After::FetchMore(q));
@@ -813,17 +826,18 @@ fn result_ui(
                 ui.ctx().copy_text(doc.to_relaxed_json_pretty());
             }
         }
-        DocAction::Save(i, doc) => match r.doc(i).map(|old| identity(&r, &old, es)) {
-            Some(Ok((target, id))) => {
+        DocAction::Save(i, doc) => match r.doc(i).map(|old| (identity(&r, &old, es), old)) {
+            Some((Ok((target, id)), old)) => {
                 d.begin_action(Some(q));
                 after.push(After::Command(DocCommand::Save {
                     conn: d.conn.clone(),
                     target,
                     id: Some(id),
+                    read: Some(old),
                     doc,
                 }));
             }
-            Some(Err(why)) => d.status = Some((false, format!("Not saved: {why}"))),
+            Some((Err(why), _)) => d.status = Some((false, format!("Not saved: {why}"))),
             None => d.status = Some((false, "Not saved: the document is gone".into())),
         },
         DocAction::Insert(doc) => {
@@ -833,6 +847,7 @@ fn result_ui(
                     conn: d.conn.clone(),
                     target,
                     id: None,
+                    read: None,
                     doc,
                 }));
             }

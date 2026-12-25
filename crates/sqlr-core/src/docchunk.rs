@@ -24,6 +24,7 @@ const MAX_KEY: u8 = 14;
 const ARRAY: u8 = 15;
 const DOCUMENT: u8 = 16;
 const UNDEFINED: u8 = 17;
+const UINT64: u8 = 18;
 
 /// A document did not fit: a chunk holds at most 4 GiB.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,6 +159,10 @@ fn encode(v: &DocValue, out: &mut Vec<u8>) {
             out.push(INT64);
             out.extend_from_slice(&i.to_le_bytes());
         }
+        DocValue::UInt64(i) => {
+            out.push(UINT64);
+            out.extend_from_slice(&i.to_le_bytes());
+        }
         DocValue::Double(d) => {
             out.push(DOUBLE);
             out.extend_from_slice(&d.to_le_bytes());
@@ -261,7 +266,7 @@ fn check(buf: &[u8], at: &mut usize, depth: usize) -> Result<(), &'static str> {
         INT32 => {
             check_take(buf, at, 4)?;
         }
-        INT64 | DOUBLE | DATE | TIMESTAMP => {
+        INT64 | UINT64 | DOUBLE | DATE | TIMESTAMP => {
             check_take(buf, at, 8)?;
         }
         DECIMAL | STRING => check_str(buf, at)?,
@@ -335,6 +340,7 @@ fn decode(buf: &[u8], at: &mut usize) -> DocValue {
         TRUE => DocValue::Bool(true),
         INT32 => DocValue::Int32(i32::from_le_bytes(take_array(buf, at))),
         INT64 => DocValue::Int64(i64::from_le_bytes(take_array(buf, at))),
+        UINT64 => DocValue::UInt64(u64::from_le_bytes(take_array(buf, at))),
         DOUBLE => DocValue::Double(f64::from_le_bytes(take_array(buf, at))),
         DECIMAL => DocValue::Decimal128(take_str(buf, at)),
         STRING => DocValue::String(take_str(buf, at)),

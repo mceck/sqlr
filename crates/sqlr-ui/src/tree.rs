@@ -73,6 +73,8 @@ pub struct NodeMenu {
     pub open: bool,
     /// "New ▸" kinds created under this node.
     pub new: Vec<ObjectKind>,
+    /// "New collection…" (document databases).
+    pub new_collection: bool,
     pub drop: bool,
     pub rename: bool,
     pub truncate: bool,
@@ -539,6 +541,11 @@ pub enum TreeAction {
         conn: String,
         node: Option<Node>,
         kind: ObjectKind,
+    },
+    /// Create a collection in the database of `node`.
+    NewCollection {
+        conn: String,
+        node: Node,
     },
     DropObject {
         conn: String,
@@ -2561,6 +2568,7 @@ fn object_menu(
 ) {
     // "Open editor" is drawn above, ahead of the data actions.
     if menu.new.is_empty()
+        && !menu.new_collection
         && menu.generate.is_empty()
         && !menu.rename
         && !menu.truncate
@@ -2575,6 +2583,16 @@ fn object_menu(
         ui.close();
     };
     let (c, n) = (conn.to_string(), node.clone());
+    if menu.new_collection && icons::menu_item(ui, icons::ADD, "New collection…").clicked() {
+        action(
+            TreeAction::NewCollection {
+                conn: c.clone(),
+                node: n.clone(),
+            },
+            actions,
+            ui,
+        );
+    }
     if let Some(kind) = new_menu(ui, &menu.new) {
         action(
             TreeAction::NewObject {

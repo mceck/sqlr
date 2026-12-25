@@ -81,6 +81,18 @@ pub trait DocumentConn: Send + Sync {
         id: &DocValue,
         doc: &DocValue,
     ) -> Result<u64, DriverError>;
+    /// Like [`Self::replace_doc`], for a document edited from `read`: a driver that can tell
+    /// fails when the stored document is no longer that one.
+    async fn replace_read_doc(
+        &self,
+        target: &DocTarget,
+        id: &DocValue,
+        read: &DocValue,
+        doc: &DocValue,
+    ) -> Result<u64, DriverError> {
+        let _ = read;
+        self.replace_doc(target, id, doc).await
+    }
     /// Inserts `doc`; returns its `_id` (generated when `doc` has none).
     async fn insert_doc(&self, target: &DocTarget, doc: &DocValue)
     -> Result<DocValue, DriverError>;

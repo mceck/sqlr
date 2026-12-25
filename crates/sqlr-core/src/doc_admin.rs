@@ -14,6 +14,12 @@ pub enum DocAdminError {
     /// A MongoDB index without keys.
     #[error("An index needs at least one field")]
     NoIndexKeys,
+    /// A collection without a name.
+    #[error("A collection needs a name")]
+    NoCollectionName,
+    /// A name MongoDB keeps for itself or refuses.
+    #[error("A collection's name has no `$` and does not start with `system.`")]
+    CollectionName,
     /// A TTL index must have exactly one key.
     #[error("A TTL index has exactly one key (a date field)")]
     TtlNeedsOneKey,
@@ -198,6 +204,39 @@ pub fn mongo_drop_index(target: &DocTarget, name: &str) -> String {
     format!("{}.dropIndex({})", collection_expr(target), quoted(name))
 }
 
+/// `db.runCommand({"create": "…"})`, run on the collection's database.
+pub fn mongo_create_collection(name: &str) -> Result<String, DocAdminError> {
+    let name = collection_name(name)?;
+    Ok(format!("db.runCommand({{\"create\": {}}})", quoted(name)))
+}
+
+/// `db.runCommand({"renameCollection": "db.old", "to": "db.new"})`, which the server takes
+/// on its `admin` database only.
+pub fn mongo_rename_collection(
+    database: &str,
+    from: &str,
+    to: &str,
+) -> Result<String, DocAdminError> {
+    let to = collection_name(to)?;
+    Ok(format!(
+        "db.runCommand({{\"renameCollection\": {}, \"to\": {}}})",
+        quoted(&format!("{database}.{from}")),
+        quoted(&format!("{database}.{to}"))
+    ))
+}
+
+/// `name` when MongoDB takes it for a collection.
+fn collection_name(name: &str) -> Result<&str, DocAdminError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(DocAdminError::NoCollectionName);
+    }
+    if name.contains(['$', '\0']) || name.starts_with("system.") {
+        return Err(DocAdminError::CollectionName);
+    }
+    Ok(name)
+}
+
 /// `db.getCollection("…").drop()`.
 pub fn mongo_drop_collection(target: &DocTarget) -> String {
     format!("{}.drop()", collection_expr(target))
@@ -321,6 +360,21 @@ pub fn insert_many_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collections_are_created_and_renamed_by_commands() {
+        assert_eq!(
+            mongo_create_collection(" new ").unwrap(),
+            r#"db.runCommand({"create": "new"})"#
+        );
+        assert_eq!(
+            mongo_rename_collection("app", "a.b", "c\"d").unwrap(),
+            r#"db.runCommand({"renameCollection": "app.a.b", "to": "app.c\"d"})"#
+        );
+        for bad in ["", "  ", "system.x", "a$b"] {
+            assert!(mongo_create_collection(bad).is_err(), "{bad}");
+        }
+    }
     use crate::mongo_shell::{MongoOp, parse_mongo_shell};
 
     fn users() -> DocTarget {

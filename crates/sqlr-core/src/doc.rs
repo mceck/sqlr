@@ -53,6 +53,8 @@ pub enum DocValue {
     Int32(i32),
     /// A 64-bit integer.
     Int64(i64),
+    /// A 64-bit integer above `i64::MAX` (Elasticsearch's `unsigned_long`; BSON has none).
+    UInt64(u64),
     /// A 64-bit float.
     Double(f64),
     /// The decimal's canonical string (`"1.10"`), so no precision is lost.
@@ -107,6 +109,7 @@ impl DocValue {
             DocValue::Bool(_) => "bool",
             DocValue::Int32(_) => "int",
             DocValue::Int64(_) => "long",
+            DocValue::UInt64(_) => "unsigned long",
             DocValue::Double(_) => "double",
             DocValue::Decimal128(_) => "decimal",
             DocValue::String(_) => "string",
@@ -191,6 +194,7 @@ impl DocValue {
             DocValue::Bool(b) => Value::Bool(*b),
             DocValue::Int32(i) => json!(i),
             DocValue::Int64(i) => json!(i),
+            DocValue::UInt64(i) => json!(i),
             DocValue::Double(d) => serde_json::Number::from_f64(*d)
                 .map_or_else(|| Value::String(d.to_string()), Value::Number),
             DocValue::Decimal128(s) | DocValue::String(s) => Value::String(s.clone()),
@@ -219,6 +223,8 @@ impl DocValue {
             DocValue::Bool(b) => Value::Bool(*b),
             DocValue::Int32(v) => json!({"$numberInt": v.to_string()}),
             DocValue::Int64(v) => json!({"$numberLong": v.to_string()}),
+            // Extended JSON has no unsigned type: a bare number keeps the digits.
+            DocValue::UInt64(v) => json!(v),
             DocValue::Double(v) => json!({"$numberDouble": double_text(*v)}),
             DocValue::Decimal128(s) => json!({"$numberDecimal": s}),
             DocValue::String(s) => Value::String(s.clone()),
@@ -256,6 +262,8 @@ impl DocValue {
             Value::Number(n) => {
                 if let Some(i) = n.as_i64() {
                     int_value(i)
+                } else if let Some(u) = n.as_u64() {
+                    DocValue::UInt64(u)
                 } else {
                     DocValue::Double(n.as_f64().unwrap_or(f64::NAN))
                 }
@@ -510,6 +518,9 @@ fn write_scalar(v: &DocValue, out: &mut String) {
                 let _ = write!(out, "{i}");
             }
         }
+        DocValue::UInt64(i) => {
+            let _ = write!(out, "{i}");
+        }
         DocValue::Double(d) if d.is_finite() => out.push_str(&double_text(*d)),
         DocValue::Double(d) => wrap("$numberDouble", &format!("\"{}\"", double_text(*d))),
         DocValue::Decimal128(s) => {
@@ -525,6 +536,10 @@ fn write_scalar(v: &DocValue, out: &mut String) {
             } else {
                 wrap("$date", &format!("{{\"$numberLong\": \"{ms}\"}}"));
             }
+        }
+        // The bytes of a UUID say nothing to a reader; its text says the same, exactly.
+        DocValue::Binary { subtype: 4, bytes } if bytes.len() == 16 => {
+            wrap("$uuid", &format!("\"{}\"", uuid_text(bytes)));
         }
         DocValue::Binary { subtype, bytes } => wrap(
             "$binary",
@@ -634,6 +649,17 @@ pub fn parse_object_id(s: &str) -> Result<[u8; 12], DocParseError> {
     let mut out = [0u8; 12];
     out.copy_from_slice(&v);
     Ok(out)
+}
+
+/// The 16 bytes of a UUID as `00112233-4455-6677-8899-aabbccddeeff`.
+pub fn uuid_text(bytes: &[u8]) -> String {
+    let mut text = hex(bytes);
+    for at in [20, 16, 12, 8] {
+        if at < text.len() {
+            text.insert(at, '-');
+        }
+    }
+    text
 }
 
 /// `00112233-4455-6677-8899-aabbccddeeff` (dashes optional).

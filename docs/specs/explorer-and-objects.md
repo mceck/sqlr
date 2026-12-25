@@ -51,7 +51,7 @@ The Explorer is the left-hand tree where the user finds every Connection and, be
 - A failed child load shows **Retry**, which refreshes that Node, and the error message beside it, cut to the row with the full text in its tooltip. Other Nodes keep working.
 - A browse error that means the connection was lost also fails the explorer session (see [Query execution](query-execution.md)).
 
-**Refresh after DDL.** A successful DDL statement run from an Editor tab browses again the already loaded Nodes of its Connection and database.
+**Refresh after DDL.** A successful DDL statement run from an Editor tab browses again the already loaded Nodes of its Connection and database. So does a document statement or request that creates or drops a collection or an index, and a write to one the explorer does not list, which creates it.
 
 **Refresh.** Refreshing a Node drops its cached subtree and browses it again. Refreshing the Connection's root, or the Node that holds its schemas, also invalidates its Catalog.
 
@@ -97,7 +97,7 @@ Details per Driver are in [Drivers](drivers.md).
 - **Generate SQL ▸** and **Copy DDL** (below).
 - **Rename** (F2, inline on the row) when the Driver renames that kind, but not on the `PRIMARY` index, which MySQL and MariaDB name themselves; **Truncate…** on tables; **Refresh materialized view**, which runs its query again (**Refresh** only reads the Node again), and is reported as "Refreshed <name>"; **Drop…** when the Driver drops that kind. These need a writable explorer session.
 
-Document Connections offer index administration in the same place: **New ▸ Index** on a MongoDB collection (keys and directions, unique, TTL, partial filter) or on Elasticsearch's `Indices` folder (an index with settings and mappings JSON), and **Drop…** on a MongoDB index (except `_id_`) or collection, or an Elasticsearch index. When the server refuses a new index, its form comes back as it was filled, with the error. They run the Connection's own commands (`createIndex`, `PUT /<index>`, …) as Jobs; creating follows the Connection profile's confirmation and dropping always asks. A read-only explorer session offers none of them.
+Document Connections offer index administration in the same place: **New ▸ Index** on a MongoDB collection (keys and directions, unique, TTL, partial filter) or on Elasticsearch's `Indices` folder (an index with settings and mappings JSON), and **Drop…** on a MongoDB index (except `_id_`) or collection, or an Elasticsearch index. On MongoDB, **New collection…** on a database or its `Collections` folder asks for a name, and **Rename** changes a collection's on its row. A tab open on a renamed collection keeps its text. When the server refuses a new index, its form comes back as it was filled, with the error. They run the Connection's own commands (`createIndex`, `PUT /<index>`, …) as Jobs; creating follows the Connection profile's confirmation and dropping always asks. A read-only explorer session offers none of them.
 
 ### Agent access
 

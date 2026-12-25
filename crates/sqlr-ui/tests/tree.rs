@@ -139,6 +139,7 @@ impl SchemaSource for StubSource {
         match node.kind {
             NodeKind::Table if self.objects => NodeMenu {
                 open: true,
+                new_collection: false,
                 new: vec![ObjectKind::Index],
                 drop: true,
                 rename: true,

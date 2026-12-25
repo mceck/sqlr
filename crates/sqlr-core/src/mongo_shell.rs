@@ -1332,6 +1332,9 @@ fn parse_number(s: &str) -> Option<DocValue> {
     {
         return Some(int_value(v));
     }
+    if let Ok(v) = s.parse::<u64>() {
+        return Some(DocValue::UInt64(v));
+    }
     let v: f64 = s.parse().ok()?;
     v.is_finite().then_some(DocValue::Double(v))
 }

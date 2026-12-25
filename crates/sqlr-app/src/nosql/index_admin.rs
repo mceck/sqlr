@@ -1,6 +1,7 @@
 //! Index administration of document databases from the explorer: "New ▸ Index" on a
 //! MongoDB collection (keys and directions, unique, TTL, partial filter) or on
-//! Elasticsearch's Indices folder (an index with settings and mappings JSON), and "Drop…"
+//! Elasticsearch's Indices folder (an index with settings and mappings JSON), "New
+//! collection" and "Rename" on MongoDB, and "Drop…"
 //! on a MongoDB index or collection, or an Elasticsearch index. The statements are the connection's own
 //! (`createIndex`, `PUT /index`, …), run as jobs; creating follows the profile's
 //! confirmation, dropping always asks.
@@ -8,7 +9,8 @@
 use egui::{ComboBox, TextEdit, WidgetInfo, WidgetType};
 use sqlr_core::{
     DocTarget, IndexDirection, MongoIndexSpec, Node, NodeKind, NodePath, ObjectKind, QueryLanguage,
-    es_create_index, es_drop_index, mongo_create_index, mongo_drop_collection, mongo_drop_index,
+    es_create_index, es_drop_index, mongo_create_collection, mongo_create_index,
+    mongo_drop_collection, mongo_drop_index, mongo_rename_collection,
 };
 use sqlr_engine::{Engine, JobId, JobOutcome};
 use sqlr_ui::NodeMenu;
@@ -37,6 +39,7 @@ fn menu_for(language: QueryLanguage, node: &Node, read_only: bool) -> NodeMenu {
         return NodeMenu::default();
     }
     let segs = node.path.segments();
+    let mut menu = NodeMenu::default();
     let (new, drop) = match language {
         QueryLanguage::MongoShell => {
             // Collections only: not views, not system collections.
@@ -45,6 +48,12 @@ fn menu_for(language: QueryLanguage, node: &Node, read_only: bool) -> NodeMenu {
                 && segs.get(1).map(String::as_str) == Some("collections");
             // Every collection keeps the index of its `_id`.
             let index = node.kind == NodeKind::Index && node.name != "_id_";
+            menu.rename = collection;
+            menu.new_collection = match segs {
+                [_] => node.kind == NodeKind::Database,
+                [_, folder] => folder == "collections",
+                _ => false,
+            };
             (collection, collection || index)
         }
         QueryLanguage::EsConsole => (
@@ -60,11 +69,23 @@ fn menu_for(language: QueryLanguage, node: &Node, read_only: bool) -> NodeMenu {
             Vec::new()
         },
         drop,
-        ..Default::default()
+        ..menu
     }
 }
 
+/// The path of the node `path` is under.
+fn parent_of(path: &NodePath) -> NodePath {
+    let segments = path.segments();
+    segments[..segments.len().saturating_sub(1)]
+        .iter()
+        .fold(NodePath::root(), |p, s| p.child(s))
+}
+
 enum Form {
+    Collection {
+        database: String,
+        name: String,
+    },
     Mongo {
         target: DocTarget,
         keys: Vec<(String, IndexDirection)>,
@@ -102,6 +123,7 @@ struct AdminJob {
     conn: String,
     refresh: NodePath,
     creates: bool,
+    done: String,
 }
 
 #[derive(Default)]
@@ -144,6 +166,9 @@ impl CreateDialog {
     /// The statement to run, or why the form is not complete.
     fn statement(&self) -> Result<(Option<String>, String), sqlr_core::DocAdminError> {
         match &self.form {
+            Form::Collection { database, name } => {
+                Ok((Some(database.clone()), mongo_create_collection(name)?))
+            }
             Form::Mongo {
                 target,
                 keys,
@@ -173,6 +198,15 @@ impl CreateDialog {
     fn ui(&mut self, ui: &mut egui::Ui) {
         let focus = std::mem::take(&mut self.focus);
         match &mut self.form {
+            Form::Collection { name, .. } => {
+                ui.horizontal(|ui| {
+                    ui.label("Name");
+                    let input = labeled_field(ui, name, "Collection name", "", 240.0);
+                    if focus {
+                        input.request_focus();
+                    }
+                });
+            }
             Form::Mongo {
                 keys,
                 name,
@@ -302,12 +336,46 @@ impl SqlrApp {
         });
     }
 
+    /// "New collection…" on a database or its Collections folder.
+    pub(crate) fn open_collection_dialog(&mut self, conn: &str, node: &Node) {
+        let Some(database) = node.path.segments().first() else {
+            return;
+        };
+        self.index_admin.create = Some(CreateDialog {
+            conn: conn.to_string(),
+            form: Form::Collection {
+                database: database.clone(),
+                name: String::new(),
+            },
+            refresh: node.path.clone(),
+            error: None,
+            focus: true,
+        });
+    }
+
+    /// Renames the collection of `node`, following the profile's confirmation.
+    pub(crate) fn rename_collection(&mut self, conn: &str, node: &Node, to: &str) {
+        let Some(database) = node.path.segments().first() else {
+            return;
+        };
+        match mongo_rename_collection(database, &node.name, to) {
+            Ok(text) => self.run_doc_command(
+                0,
+                DocCommand::CreateIndex {
+                    conn: conn.to_string(),
+                    database: Some("admin".into()),
+                    text,
+                    refresh: parent_of(&node.path),
+                    done: format!("Renamed {} to {}", node.name, to.trim()),
+                },
+            ),
+            Err(e) => self.notify_as(ToastKind::Error, e.to_string()),
+        }
+    }
+
     /// "Drop…" on an index node: asks first, always.
     pub(crate) fn ask_drop_index(&mut self, conn: &str, node: &Node) {
-        let parent = NodePath::root();
-        let refresh = node.path.segments()[..node.path.segments().len().saturating_sub(1)]
-            .iter()
-            .fold(parent, |p, s| p.child(s));
+        let refresh = parent_of(&node.path);
         let (title, question, database, text) = match self.engine.doc_language(conn) {
             Some(QueryLanguage::MongoShell) => {
                 let Some((target, _)) = self.engine.open_doc_target(conn, &node.path, 0) else {
@@ -355,6 +423,7 @@ impl SqlrApp {
                 database,
                 text,
                 refresh,
+                done: "Dropped".into(),
             },
         });
     }
@@ -365,12 +434,14 @@ impl SqlrApp {
         conn: String,
         refresh: NodePath,
         creates: bool,
+        done: String,
     ) {
         self.index_admin.jobs.push(AdminJob {
             id,
             conn,
             refresh,
             creates,
+            done,
         });
     }
 
@@ -396,12 +467,7 @@ impl SqlrApp {
             match outcome {
                 JobOutcome::Done => {
                     self.engine.refresh(&job.conn, job.refresh);
-                    let text = if job.creates {
-                        "Index created"
-                    } else {
-                        "Dropped"
-                    };
-                    self.notify_as(ToastKind::Success, text.to_string());
+                    self.notify_as(ToastKind::Success, job.done);
                 }
                 JobOutcome::Failed(e) => match submitted {
                     // The form comes back with everything typed in it.
@@ -416,11 +482,17 @@ impl SqlrApp {
         }
         if let Some(dialog) = &mut self.index_admin.create {
             let title = match &dialog.form {
+                Form::Collection { database, .. } => format!("New collection in {database}"),
                 Form::Mongo { target, .. } => format!("New index on {}", target.collection),
                 Form::Es { .. } => "New index".to_string(),
             };
-            let response = theme::Dialog::new("create_index", theme::icons::KEY, &title)
+            let icon = match &dialog.form {
+                Form::Collection { .. } => theme::icons::TABLE,
+                _ => theme::icons::KEY,
+            };
+            let response = theme::Dialog::new("create_index", icon, &title)
                 .subtitle(match &dialog.form {
+                    Form::Collection { .. } => "An empty collection, without documents",
                     Form::Mongo { .. } => {
                         "Choose the indexed fields and review optional index settings"
                     }
@@ -452,6 +524,11 @@ impl SqlrApp {
                             database,
                             text,
                             refresh: dialog.refresh.clone(),
+                            done: match &dialog.form {
+                                Form::Collection { .. } => "Collection created",
+                                _ => "Index created",
+                            }
+                            .into(),
                         };
                         dialog.error = None;
                         self.index_admin.submitted = self.index_admin.create.take();
@@ -519,6 +596,13 @@ mod tests {
         assert!(!mongo(&["app", "collections", "users", "_id_"], NodeKind::Index).drop);
         assert!(mongo(&["app", "collections", "users"], NodeKind::Table).drop);
         assert!(!mongo(&["app", "system", "system.views"], NodeKind::Table).drop);
+        let users = mongo(&["app", "collections", "users"], NodeKind::Table);
+        assert!(users.rename && !users.new_collection);
+        assert!(!mongo(&["app", "system", "system.views"], NodeKind::Table).rename);
+        assert!(!mongo(&["app", "views", "v"], NodeKind::View).rename);
+        assert!(mongo(&["app"], NodeKind::Database).new_collection);
+        assert!(mongo(&["app", "collections"], NodeKind::Folder).new_collection);
+        assert!(!mongo(&["app", "views"], NodeKind::Folder).new_collection);
         let es = |segs: &[&str], kind| menu_for(QueryLanguage::EsConsole, &node(segs, kind), false);
         assert_eq!(es(&["indices"], NodeKind::Folder).new, [ObjectKind::Index]);
         assert!(es(&["indices", "logs"], NodeKind::Table).drop);

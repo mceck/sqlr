@@ -117,6 +117,7 @@ pub(crate) fn node_menu(
             && kind == ObjectKind::MaterializedView
             && editing.create.contains(&kind),
         generate,
+        ..Default::default()
     }
 }
 

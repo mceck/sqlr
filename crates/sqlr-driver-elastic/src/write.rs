@@ -164,33 +164,25 @@ fn doc_path(target: &DocTarget, id: &DocValue) -> Result<String, DriverError> {
     ))
 }
 
-/// Puts back the numbers of `old` that `new` holds as text: an `unsigned_long` above
-/// `i64::MAX` is read as its digits (see `json_to_doc`).
-fn keep_numbers(new: &mut Json, old: &Json) {
-    match (new, old) {
-        (Json::Object(new), Json::Object(old)) => {
-            for (key, value) in new {
-                if let Some(old) = old.get(key) {
-                    keep_numbers(value, old);
-                }
-            }
-        }
-        (Json::Array(new), Json::Array(old)) => {
-            for (i, value) in new.iter_mut().enumerate() {
-                // An element may have moved: its digits are looked for in the whole array.
-                let same = old.iter().find(|o| is_digits_of(value, o));
-                if let Some(old) = same.or_else(|| old.get(i)) {
-                    keep_numbers(value, old);
-                }
-            }
-        }
-        (new, old) if is_digits_of(new, old) => *new = old.clone(),
-        _ => {}
+/// Refuses to save under `id` a text that names another document: its `_id` is not part of
+/// the source, so it would be lost without a word.
+fn same_id(id: &DocValue, doc: &DocValue) -> Result<(), DriverError> {
+    match doc.get("_id") {
+        Some(typed) if id_text(typed)? != id_text(id)? => Err(DriverError::new(
+            ErrorKind::Unsupported,
+            "The _id of a document cannot be changed: insert a new document with it instead",
+        )),
+        _ => Ok(()),
     }
 }
 
-fn is_digits_of(text: &Json, number: &Json) -> bool {
-    matches!((text, number), (Json::String(s), Json::Number(n)) if *s == n.to_string())
+/// A save refused because the stored document is no longer the one that was edited.
+fn changed_meanwhile() -> DriverError {
+    DriverError::new(
+        ErrorKind::Other,
+        "Someone else changed this document after it was read. Nothing was saved: run the \
+         request again to see the new version",
+    )
 }
 
 impl crate::EsConnection {
@@ -243,13 +235,16 @@ impl crate::EsConnection {
         })
     }
 
-    /// Replaces document `id` of `target`, only when it exists; the number replaced.
+    /// Replaces document `id` of `target`, only when it exists and (with `read`, the
+    /// document as it was read) nobody changed it since; the number replaced.
     pub(crate) async fn replace(
         &self,
         target: &DocTarget,
         id: &DocValue,
+        read: Option<&DocValue>,
         doc: &DocValue,
     ) -> Result<u64, DriverError> {
+        same_id(id, doc)?;
         let base = doc_path(target, id)?;
         let Some((routing, old)) = self.read(target, id, &base).await? else {
             return Ok(0);
@@ -260,9 +255,14 @@ impl crate::EsConnection {
                 "This index does not keep the source of its documents, so they cannot be edited",
             ));
         }
-        let mut new = source(doc)?;
-        keep_numbers(&mut new, &old["_source"]);
-        // The version just read: a backing index of a data stream takes no write without it.
+        let new = source(doc)?;
+        if let Some(read) = read
+            && source(read)? != source(&json_to_doc(&old["_source"]))?
+        {
+            return Err(changed_meanwhile());
+        }
+        // The version just read: nobody writes between that read and this one, and a backing
+        // index of a data stream takes no write without it.
         let mut path = format!(
             "{base}?refresh=wait_for&if_seq_no={}&if_primary_term={}",
             old["_seq_no"], old["_primary_term"]
@@ -270,7 +270,14 @@ impl crate::EsConnection {
         if let Some(routing) = routing {
             path.push_str(&format!("&routing={}", segment(&routing)));
         }
-        let resp = self.client.ok("PUT", &path, Body::Json(new)).await?;
+        let resp = self
+            .client
+            .send("PUT", &path, Body::Json(new), None)
+            .await?;
+        if resp.status == 409 {
+            return Err(changed_meanwhile());
+        }
+        let resp = resp.into_result()?;
         Ok(u64::from(matches!(
             resp["result"].as_str(),
             Some("updated" | "created" | "noop")
@@ -370,6 +377,16 @@ mod tests {
             }) => (matched, modified, inserted, deleted, ids),
             _ => panic!("no counts"),
         }
+    }
+
+    #[test]
+    fn a_document_keeps_its_id() {
+        let doc = |id: DocValue| DocValue::Document(vec![("_id".into(), id)]);
+        let one = DocValue::String("1".into());
+        assert!(same_id(&one, &doc(one.clone())).is_ok());
+        assert!(same_id(&one, &doc(DocValue::Int32(1))).is_ok());
+        assert!(same_id(&one, &DocValue::Document(Vec::new())).is_ok());
+        assert!(same_id(&one, &doc(DocValue::String("2".into()))).is_err());
     }
 
     #[test]

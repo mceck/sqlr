@@ -556,6 +556,7 @@ pub fn doc_json(value: &DocValue) -> Value {
         DocValue::Bool(v) => Value::Bool(*v),
         DocValue::Int32(v) => json!(v),
         DocValue::Int64(v) => json!(v),
+        DocValue::UInt64(v) => json!(v),
         DocValue::Double(v) if v.is_finite() => json!(v),
         DocValue::Double(v) if v.is_nan() => json!("NaN"),
         DocValue::Double(v) if v.is_infinite() && v.is_sign_positive() => json!("Infinity"),

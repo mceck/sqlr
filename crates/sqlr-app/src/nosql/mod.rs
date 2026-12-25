@@ -33,6 +33,8 @@ pub(crate) enum DocCommand {
         conn: String,
         target: DocTarget,
         id: Option<DocValue>,
+        /// The document `id` as the result shows it.
+        read: Option<DocValue>,
         doc: DocValue,
     },
     /// Delete documents, grouped by target (already confirmed by the tab).
@@ -46,6 +48,8 @@ pub(crate) enum DocCommand {
         text: String,
         /// The explorer path to reload once done.
         refresh: NodePath,
+        /// What to say once it worked.
+        done: String,
     },
     /// Already confirmed by its dialog.
     DropIndex {
@@ -53,6 +57,8 @@ pub(crate) enum DocCommand {
         database: Option<String>,
         text: String,
         refresh: NodePath,
+        /// What to say once it worked.
+        done: String,
     },
 }
 
@@ -184,6 +190,7 @@ mod tests {
                 collection: "c".into(),
             },
             id: None,
+            read: None,
             doc: DocValue::String("hunter2".into()),
         };
         for command in [run, save] {

@@ -191,7 +191,18 @@ impl DocumentConn for EsConnection {
         doc: &DocValue,
     ) -> Result<u64, DriverError> {
         self.check_writable()?;
-        self.replace(target, id, doc).await
+        self.replace(target, id, None, doc).await
+    }
+
+    async fn replace_read_doc(
+        &self,
+        target: &DocTarget,
+        id: &DocValue,
+        read: &DocValue,
+        doc: &DocValue,
+    ) -> Result<u64, DriverError> {
+        self.check_writable()?;
+        self.replace(target, id, Some(read), doc).await
     }
 
     async fn insert_doc(

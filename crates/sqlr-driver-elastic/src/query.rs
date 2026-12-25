@@ -31,10 +31,9 @@ pub(crate) fn json_to_doc(v: &Json) -> DocValue {
                 Ok(i) => DocValue::Int32(i),
                 Err(_) => DocValue::Int64(i),
             },
-            // An `unsigned_long` above i64::MAX has no integer DocValue: keep its digits
-            // as text instead of rounding it through a double.
+            // An `unsigned_long` above i64::MAX.
             None => match n.as_u64() {
-                Some(u) => DocValue::String(u.to_string()),
+                Some(u) => DocValue::UInt64(u),
                 None => DocValue::Double(n.as_f64().unwrap_or(f64::NAN)),
             },
         },
@@ -576,10 +575,7 @@ mod tests {
 
     #[test]
     fn an_unsigned_long_keeps_its_digits() {
-        assert_eq!(
-            json_to_doc(&json!(u64::MAX)),
-            DocValue::String("18446744073709551615".into())
-        );
+        assert_eq!(json_to_doc(&json!(u64::MAX)), DocValue::UInt64(u64::MAX));
         assert_eq!(json_to_doc(&json!(7)), DocValue::Int32(7));
         assert_eq!(json_to_doc(&json!(-7)), DocValue::Int32(-7));
     }

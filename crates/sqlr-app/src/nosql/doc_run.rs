@@ -222,6 +222,7 @@ impl SqlrApp {
                 conn,
                 target,
                 id,
+                read,
                 doc,
             } => {
                 let what = match &id {
@@ -229,7 +230,12 @@ impl SqlrApp {
                     None => DocWork::Insert,
                 };
                 let session = self.engine.session(&conn, Some(tab));
-                let job = self.engine.save_doc(&session, target, id, doc);
+                let job = match (id, read) {
+                    (Some(id), Some(read)) => {
+                        self.engine.save_edited_doc(&session, target, id, read, doc)
+                    }
+                    (id, _) => self.engine.save_doc(&session, target, id, doc),
+                };
                 self.track_doc_job(tab, job, what);
             }
             DocCommand::Delete { conn, groups } => {
@@ -246,12 +252,14 @@ impl SqlrApp {
                     database,
                     text,
                     refresh,
+                    done,
                 }
                 | DocCommand::DropIndex {
                     conn,
                     database,
                     text,
                     refresh,
+                    done,
                 }) = command
                 else {
                     unreachable!()
@@ -259,7 +267,7 @@ impl SqlrApp {
                 let job = self
                     .engine
                     .doc_admin(&SessionKey::meta(&conn), database, text);
-                self.track_admin_job(job, conn, refresh, creates);
+                self.track_admin_job(job, conn, refresh, creates, done);
             }
         }
     }

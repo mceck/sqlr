@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use parking_lot::Mutex;
 use sqlr_core::{
@@ -34,11 +34,27 @@ pub struct FakeDocScript {
 }
 
 struct Shared {
+    tree: Mutex<Vec<Node>>,
     docs: Mutex<Vec<DocValue>>,
     script: FakeDocScript,
     runs: Mutex<Vec<(Option<String>, String)>>,
     read_only: AtomicBool,
     cancelled: tokio::sync::Notify,
+    /// How often [`FakeDocDriver::drop_connections`] was called.
+    epoch: AtomicU64,
+    /// No connection opens any more.
+    gone: AtomicBool,
+}
+
+impl Shared {
+    fn check_epoch(&self, epoch: u64) -> Result<(), DriverError> {
+        if self.epoch.load(Ordering::SeqCst) == epoch {
+            Ok(())
+        } else {
+            let text = "the driver process ended";
+            Err(DriverError::new(ErrorKind::Connection, text))
+        }
+    }
 }
 
 pub struct FakeDocDriver {
@@ -64,11 +80,14 @@ impl FakeDocDriver {
                 editing: None,
             },
             shared: Arc::new(Shared {
+                tree: Mutex::new(script.tree.clone()),
                 docs: Mutex::new(script.docs.clone()),
                 script,
                 runs: Mutex::new(Vec::new()),
                 read_only: AtomicBool::new(false),
                 cancelled: tokio::sync::Notify::new(),
+                epoch: AtomicU64::new(0),
+                gone: AtomicBool::new(false),
             }),
         })
     }
@@ -76,6 +95,22 @@ impl FakeDocDriver {
     /// Every `run` call as `(database, text)`, in order.
     pub fn runs(&self) -> Vec<(Option<String>, String)> {
         self.shared.runs.lock().clone()
+    }
+
+    /// Adds a node to what `browse` returns (someone created it).
+    pub fn add_node(&self, node: Node) {
+        self.shared.tree.lock().push(node);
+    }
+
+    /// Loses the connections open now: each fails from here on, with its streams.
+    pub fn drop_connections(&self) {
+        self.shared.epoch.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The server goes away (or comes back): with [`FakeDocDriver::drop_connections`], every
+    /// request fails until then.
+    pub fn set_gone(&self, gone: bool) {
+        self.shared.gone.store(gone, Ordering::SeqCst);
     }
 
     /// Whether the connections are in read-only mode (`DocumentConn::set_read_only`).
@@ -105,13 +140,19 @@ impl Driver for FakeDocDriver {
         _cfg: &ConnectionConfig,
         _secrets: &Secrets,
     ) -> Result<Arc<dyn Connection>, DriverError> {
+        if self.shared.gone.load(Ordering::SeqCst) {
+            let text = "connection refused";
+            return Err(DriverError::new(ErrorKind::Connection, text));
+        }
         Ok(Arc::new(FakeDocConnection {
+            epoch: self.shared.epoch.load(Ordering::SeqCst),
             shared: self.shared.clone(),
         }))
     }
 }
 
 struct FakeDocConnection {
+    epoch: u64,
     shared: Arc<Shared>,
 }
 
@@ -128,6 +169,7 @@ impl CancelHandle for Cancel {
 #[async_trait::async_trait]
 impl Connection for FakeDocConnection {
     async fn ping(&self) -> Result<ServerInfo, DriverError> {
+        self.shared.check_epoch(self.epoch)?;
         Ok(ServerInfo {
             product: "FakeDoc".into(),
             version: "1".into(),
@@ -138,8 +180,8 @@ impl Connection for FakeDocConnection {
         let depth = path.segments().len();
         Ok(self
             .shared
-            .script
             .tree
+            .lock()
             .iter()
             .filter(|n| {
                 n.path.segments().len() == depth + 1
@@ -177,6 +219,8 @@ impl FakeDocConnection {
 }
 
 struct VecDocStream {
+    epoch: u64,
+    shared: Arc<Shared>,
     docs: Vec<DocValue>,
     at: usize,
 }
@@ -184,6 +228,7 @@ struct VecDocStream {
 #[async_trait::async_trait]
 impl DocStream for VecDocStream {
     async fn next_chunk(&mut self, max: usize) -> Result<Option<DocChunk>, DriverError> {
+        self.shared.check_epoch(self.epoch)?;
         if self.at >= self.docs.len() {
             return Ok(None);
         }
@@ -210,6 +255,7 @@ impl DocumentConn for FakeDocConnection {
             .runs
             .lock()
             .push((database.map(String::from), text.to_string()));
+        self.shared.check_epoch(self.epoch)?;
         if self.classify(text).modifies() {
             self.check_write()?;
         }
@@ -253,6 +299,8 @@ impl DocumentConn for FakeDocConnection {
             });
         }
         Ok(DocExecution::Docs(Box::new(VecDocStream {
+            epoch: self.epoch,
+            shared: self.shared.clone(),
             docs: self.shared.docs.lock().clone(),
             at: 0,
         })))

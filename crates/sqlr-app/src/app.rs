@@ -1471,6 +1471,10 @@ impl SqlrApp {
                 node: Some(node),
                 kind: sqlr_core::ObjectKind::Index,
             } if self.is_document(&conn) => self.open_index_dialog(&conn, &node),
+            TreeAction::NewCollection { conn, node } => self.open_collection_dialog(&conn, &node),
+            TreeAction::RenameObject { conn, node, to } if self.is_document(&conn) => {
+                self.rename_collection(&conn, &node, &to);
+            }
             TreeAction::DropObject { conn, node } if self.is_document(&conn) => {
                 self.ask_drop_index(&conn, &node)
             }

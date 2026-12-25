@@ -3,7 +3,8 @@
 //!
 //! - Columns are the union of the top-level keys of the documents given (the first page), in
 //!   first-seen order. A key a document lacks is `NULL`.
-//! - Numbers, booleans and strings keep their type; ObjectIds show as their hex, dates as
+//! - Numbers, booleans and strings keep their type; ObjectIds show as their hex, UUIDs as
+//!   their text, integers above 64 signed bits as their digits, dates as
 //!   ISO 8601, decimals as their text, binary as bytes; nested documents and arrays (and the
 //!   rarer BSON types) as compact relaxed Extended JSON text.
 //! - A row becomes a flat document: one field per mapped column, values typed from the cell
@@ -14,7 +15,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::chunk::{Cell, ChunkBuilder, ColumnKind, ColumnMeta, DisplayHint, ResultChunk};
-use crate::doc::{DocValue, format_iso_date};
+use crate::doc::{DocValue, format_iso_date, uuid_text};
 use crate::rows::RowBuffer;
 use crate::value::Value;
 
@@ -48,10 +49,14 @@ pub fn doc_field_value(v: Option<&DocValue>) -> Value {
         DocValue::Bool(b) => Value::Bool(*b),
         DocValue::Int32(i) => Value::Int(i64::from(*i)),
         DocValue::Int64(i) => Value::Int(*i),
+        DocValue::UInt64(i) => Value::Text(i.to_string()),
         DocValue::Double(d) => Value::Float(*d),
         DocValue::Decimal128(s) | DocValue::String(s) => Value::Text(s.clone()),
         DocValue::ObjectId(b) => Value::Text(crate::doc::hex(b)),
         DocValue::DateTime(ms) => Value::Text(format_iso_date(*ms)),
+        DocValue::Binary { subtype: 4, bytes } if bytes.len() == 16 => {
+            Value::Text(uuid_text(bytes))
+        }
         DocValue::Binary { subtype: 0, bytes } => Value::Bytes(bytes.clone()),
         other => Value::Text(other.to_relaxed_json()),
     }
@@ -84,7 +89,7 @@ pub fn typed_doc_column_metas(columns: &[String], docs: &[DocValue]) -> Arc<[Col
             };
             let hint = match type_name {
                 "int" | "long" | "double" => DisplayHint::Number,
-                "decimal" => DisplayHint::Decimal,
+                "decimal" | "unsigned long" => DisplayHint::Decimal,
                 _ => DisplayHint::Plain,
             };
             ColumnMeta::new(name, type_name, ColumnKind::Mixed, hint)
@@ -209,6 +214,31 @@ mod tests {
         );
         assert_eq!(rows.row_count(), 3);
         assert_eq!(rows.cell(1, 1), Some(Cell::Null), "a missing key is NULL");
+    }
+
+    #[test]
+    fn a_uuid_and_an_unsigned_number_show_as_themselves() {
+        let text = "00112233-4455-6677-8899-aabbccddeeff";
+        let uuid = DocValue::Binary {
+            subtype: 4,
+            bytes: crate::doc::parse_uuid(text).unwrap(),
+        };
+        assert_eq!(doc_field_value(Some(&uuid)), Value::Text(text.into()));
+        let json = uuid.to_relaxed_json();
+        assert_eq!(json, format!("{{\"$uuid\": \"{text}\"}}"));
+        assert_eq!(DocValue::from_relaxed_json(&json).unwrap(), uuid);
+
+        let digits = "18446744073709551615";
+        let big = DocValue::from_relaxed_json(digits).unwrap();
+        assert_eq!(big, DocValue::UInt64(u64::MAX));
+        assert_eq!(big.to_relaxed_json(), digits);
+        assert_eq!(big.to_plain_json().to_string(), digits);
+        assert_eq!(doc_field_value(Some(&big)), Value::Text(digits.into()));
+        let page = doc(vec![("n", big), ("u", uuid)]);
+        let chunk = crate::DocChunk::from_docs(std::slice::from_ref(&page));
+        assert_eq!(chunk.doc(0), page);
+        let metas = typed_doc_column_metas(&doc_columns([&page]), &[page]);
+        assert_eq!(metas[0].type_name, "unsigned long");
     }
 
     #[test]

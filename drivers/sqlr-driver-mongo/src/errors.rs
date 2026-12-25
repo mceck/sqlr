@@ -44,7 +44,10 @@ pub(crate) fn map_error(e: Error) -> DriverError {
         ),
         MongoKind::ServerSelection { message, .. } => DriverError::new(
             ErrorKind::Connection,
-            format!("Could not reach the MongoDB server: {message}"),
+            format!(
+                "Could not reach the MongoDB server: {}",
+                selection_message(message)
+            ),
         ),
         MongoKind::Io(io) => DriverError::new(ErrorKind::Connection, io.to_string()),
         MongoKind::DnsResolve { message, .. } | MongoKind::InvalidTlsConfig { message, .. } => {
@@ -64,6 +67,15 @@ pub(crate) fn map_error(e: Error) -> DriverError {
         | MongoKind::Bson(_) => DriverError::new(ErrorKind::Protocol, e.to_string()),
         _ => DriverError::new(ErrorKind::Other, e.to_string()),
     }
+}
+
+/// Why no server answered, out of the client's dump of all it knows about them.
+fn selection_message(message: &str) -> &str {
+    let reason = message
+        .split_once("Error: Kind: ")
+        .and_then(|(_, error)| error.split_once(", labels: "))
+        .map(|(reason, _)| reason.trim_start_matches("I/O error: "));
+    reason.unwrap_or(message)
 }
 
 /// The server only says that the login failed: which fields to look at is ours to say.
@@ -90,6 +102,17 @@ mod tests {
             auth_message("SCRAM failure: no password supplied"),
             "Authentication failed: no password supplied"
         );
+    }
+
+    #[test]
+    fn an_unreachable_server_is_told_by_its_reason() {
+        let dump = "Server selection timeout: No available servers. Topology: { Type: Single, \
+                    Servers: [ { Address: 127.0.0.1:1, Type: Unknown, Error: Kind: I/O error: \
+                    Connection refused (os error 61), labels: {\"RetryableError\"}, source: None, \
+                    server response: None } ] }";
+        assert_eq!(selection_message(dump), "Connection refused (os error 61)");
+        let short = "Server selection timeout: No available servers.";
+        assert_eq!(selection_message(short), short);
     }
 
     #[test]

@@ -413,6 +413,14 @@ async fn browse_mappings_and_document_writes() {
     );
     let (found, _) = hits(run(&conn, "GET customers/_search").await, 100, None).await;
     assert_eq!(found[0].get("tags"), None, "replaced, not merged");
+    // A save says which document it was made from: not this one any more.
+    let stale = d(&conn).replace_read_doc(&target, &id, &edited, &doc).await;
+    assert_eq!(stale.unwrap(), 1, "it is what the index holds");
+    let stale = d(&conn)
+        .replace_read_doc(&target, &id, &edited, &edited)
+        .await
+        .unwrap_err();
+    assert!(stale.message.contains("changed"), "{stale:?}");
     let missing = DocValue::String("nope".into());
     assert_eq!(
         d(&conn)

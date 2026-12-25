@@ -8,12 +8,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sqlr_core::{
-    ConnectionConfig, ConnectionProfile, DocTarget, DocValue, DriverError, ErrorKind, Secrets,
-    new_object_id,
+    ConnectionConfig, ConnectionProfile, DocTarget, DocValue, DriverError, ErrorKind, Node,
+    NodeKind, NodePath, Secrets, new_object_id,
 };
 use sqlr_engine::{
-    DocResult, DriverRegistry, Engine, JobId, JobOutcome, QueryId, QueryStatus, SessionKey,
-    SessionStatus,
+    DocResult, DriverRegistry, Engine, JobId, JobOutcome, LoadState, QueryId, QueryStatus,
+    SessionKey, SessionStatus,
 };
 use sqlr_testkit::{FakeDocDriver, FakeDocScript};
 use support::{TIMEOUT, config, dev, no_repaint, wait_until};
@@ -119,6 +119,135 @@ fn doc_results_page_fetch_more_and_fetch_all() {
     assert_eq!(settled(&engine, q), QueryStatus::Ready { more: false });
     engine.close_docs(q);
     assert!(engine.doc_result(q).is_none());
+}
+
+#[test]
+fn a_failed_fetch_keeps_the_documents_already_loaded() {
+    let script = FakeDocScript {
+        docs: numbered(30),
+        ..Default::default()
+    };
+    let (engine, driver) = fake_engine(script, dev());
+    let q = engine.run_doc(&meta(), None, "db.users.find({})".into(), 10);
+    assert_eq!(settled(&engine, q), QueryStatus::Ready { more: true });
+    driver.drop_connections();
+    engine.fetch_more_docs(q);
+    assert_eq!(settled(&engine, q), QueryStatus::Ready { more: false });
+    assert_eq!(count(&engine, q), 10, "the first page is still there");
+    let r = engine.doc_result(q).unwrap();
+    let r = r.read();
+    let error = r.fetch_error.as_ref().expect("the reason is told");
+    assert!(error.message.contains("ended"), "{error:?}");
+    assert!(
+        r.messages
+            .last()
+            .unwrap()
+            .text
+            .contains("could not be read")
+    );
+}
+
+/// The connection's state is the explorer session's: it follows what a tab's own session
+/// finds out, and comes back with the server.
+#[test]
+fn a_tab_that_loses_the_server_tells_the_connection() {
+    let (engine, driver) = fake_engine(FakeDocScript::default(), dev());
+    let tab = engine.session("d", Some(1));
+    let run = || engine.run_doc(&tab, None, "db.users.find({})".into(), 10);
+    settled(&engine, run());
+    driver.set_gone(true);
+    driver.drop_connections();
+    let failed = run();
+    assert!(matches!(settled(&engine, failed), QueryStatus::Failed(_)));
+    let messages = engine.doc_result(failed).unwrap().read().messages.clone();
+    let restored = messages.iter().any(|m| m.text.contains("restored"));
+    assert!(!restored, "{messages:?}");
+    assert!(
+        wait_until(TIMEOUT, || matches!(
+            engine.session_status("d"),
+            Some(SessionStatus::Failed(_))
+        )),
+        "connected to a server that is gone"
+    );
+    // A driver process that ended starts again: the connection is only a moment away.
+    driver.set_gone(false);
+    engine.connect(config("d", "fakedoc"), Secrets::default(), dev());
+    let connected = || {
+        matches!(
+            engine.session_status("d"),
+            Some(SessionStatus::Connected(_))
+        )
+    };
+    assert!(wait_until(TIMEOUT, connected));
+    settled(&engine, run());
+    driver.drop_connections();
+    assert!(matches!(settled(&engine, run()), QueryStatus::Ready { .. }));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(wait_until(TIMEOUT, connected));
+}
+
+/// The driver process (or the server) went away between two statements: a read runs again
+/// on a new connection, a write only says so.
+#[test]
+fn a_read_on_a_lost_connection_runs_again() {
+    let script = FakeDocScript {
+        docs: numbered(3),
+        ..Default::default()
+    };
+    let (engine, driver) = fake_engine(script, dev());
+    let run = |after, text: &str| engine.run_doc_after(after, &meta(), None, text.into(), 10);
+    driver.drop_connections();
+    let first = run(None, "db.users.find({})");
+    let second = run(Some(first), "db.users.find()");
+    for q in [first, second] {
+        assert_eq!(settled(&engine, q), QueryStatus::Ready { more: false });
+        assert_eq!(count(&engine, q), 3);
+    }
+    let messages = engine.doc_result(first).unwrap().read().messages.clone();
+    assert!(messages[0].text.contains("restored"), "{messages:?}");
+
+    driver.drop_connections();
+    let runs = driver.runs().len();
+    let write = run(None, "db.users.updateOne({_id: 1}, {$set: {n: 1}})");
+    let status = settled(&engine, write);
+    assert!(
+        matches!(&status, QueryStatus::Failed(e) if e.kind == ErrorKind::Connection),
+        "{status:?}"
+    );
+    assert_eq!(driver.runs().len(), runs + 1, "a write is not sent twice");
+}
+
+/// The explorer follows what the statements of a tab create.
+#[test]
+fn a_statement_that_makes_a_collection_refreshes_the_explorer() {
+    let folder = NodePath::root().child("app").child("collections");
+    let (engine, driver) = fake_engine(FakeDocScript::default(), dev());
+    engine.browse("d", folder.clone());
+    let listed = || match engine.children("d", &folder) {
+        Some(LoadState::Ready(nodes)) => Some(nodes.len()),
+        _ => None,
+    };
+    assert!(wait_until(TIMEOUT, || listed() == Some(0)));
+    for (n, text) in [
+        "db.runCommand({create: \"c0\"})",
+        "db.c1.insertOne({_id: 1})",
+        "db.c2.drop()",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("c{n}");
+        driver.add_node(Node {
+            path: folder.child(&name),
+            name,
+            kind: NodeKind::Table,
+            has_children: true,
+            detail: None,
+        });
+        let q = engine.run_doc(&meta(), None, text.into(), 10);
+        settled(&engine, q);
+        assert!(wait_until(TIMEOUT, || listed() == Some(n + 1)), "{text}");
+    }
 }
 
 #[test]

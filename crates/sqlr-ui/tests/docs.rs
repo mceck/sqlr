@@ -1,7 +1,7 @@
 //! The document widgets: the Table view (the grid over documents), the tree and the JSON
 //! view.
 
-use egui::vec2;
+use egui::{Key, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use sqlr_core::{Cell, DocChunk, DocValue};
@@ -215,6 +215,71 @@ fn doc_tree_lazy_expand() {
     h.get_by_label("Collapse document 1").click();
     h.run_steps(2);
     assert!(h.query_by_label("city").is_none());
+}
+
+#[test]
+fn the_doc_tree_works_with_the_keyboard() {
+    let mut h = Harness::builder()
+        .with_size(vec2(700.0, 500.0))
+        .with_step_dt(0.01)
+        .build_ui_state(
+            |ui, app: &mut Tree| {
+                theme::apply(ui.ctx(), &Palette::dark(), 13.0);
+                if let Some(a) = doc_tree(ui, &mut app.state, &app.chunks, true) {
+                    app.actions.push(a);
+                }
+            },
+            Tree {
+                state: DocTreeState::default(),
+                chunks: sample(),
+                actions: Vec::new(),
+            },
+        );
+    h.run_steps(2);
+    let press = |h: &mut Harness<'static, Tree>, key| {
+        h.key_press(key);
+        h.run_steps(2);
+    };
+    let field = |h: &Harness<'static, Tree>| h.state().state.selected_field().map(|(p, _)| p);
+    // A click beside the text of a row is enough to have the keyboard.
+    let beside = egui::pos2(600.0, h.get_by_label_contains("(2)").rect().center().y);
+    h.hover_at(beside);
+    h.run_steps(1);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: beside,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(1);
+    }
+    press(&mut h, Key::ArrowDown);
+    assert_eq!(h.state().state.selected, Some(0), "no keyboard");
+    h.get_by_label_contains("(1)").click();
+    h.run_steps(2);
+    press(&mut h, Key::ArrowRight);
+    h.get_by_label("name");
+    press(&mut h, Key::ArrowRight);
+    assert_eq!(field(&h).as_deref(), Some("_id"), "into the open document");
+    while field(&h).as_deref() != Some("address") {
+        let before = field(&h);
+        press(&mut h, Key::ArrowDown);
+        assert_ne!(field(&h), before, "the end came before the field");
+    }
+    press(&mut h, Key::Enter);
+    h.get_by_label("city");
+    press(&mut h, Key::ArrowDown);
+    assert_eq!(field(&h).as_deref(), Some("address.city"));
+    press(&mut h, Key::ArrowLeft);
+    assert_eq!(field(&h).as_deref(), Some("address"), "to what holds it");
+    press(&mut h, Key::ArrowLeft);
+    assert!(h.query_by_label("city").is_none(), "closed");
+    press(&mut h, Key::End);
+    assert_eq!(h.state().state.selected, Some(1));
+    assert_eq!(h.state().actions.last(), Some(&DocAction::Select(1)));
+    press(&mut h, Key::Home);
+    assert_eq!(h.state().state.selected, Some(0));
 }
 
 struct Json {
