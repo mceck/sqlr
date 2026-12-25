@@ -194,7 +194,7 @@ fn setting_row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) 
 }
 
 fn color_row(ui: &mut egui::Ui, color: &mut Option<[u8; 3]>) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui.selectable_label(color.is_none(), "None").clicked() {
             *color = None;
         }

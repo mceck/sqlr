@@ -132,7 +132,9 @@ pub fn driver_manager(
     // In a dialog the available height is unbounded: size the panes from the window.
     let height = (ui.ctx().content_rect().height() * 0.55).clamp(220.0, 480.0);
     let list_width = 230.0;
-    let details_width = (ui.available_width() - list_width - Spacing::XL).max(240.0);
+    // The line between the panes, with the row's spacing on both its sides.
+    let between = Spacing::M + 2.0 * ui.spacing().item_spacing.x;
+    let details_width = (ui.available_width() - list_width - between).max(240.0);
     ui.horizontal_top(|ui| {
         // Each pane is its own top-down column: a pane inherits the row's horizontal layout.
         let column = egui::Layout::top_down(egui::Align::Min);

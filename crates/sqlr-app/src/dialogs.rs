@@ -998,7 +998,7 @@ impl ConnDialog {
                     driver,
                 );
             };
-            let width = (ui.available_width() - 8.0).max(200.0);
+            let width = (ui.available_width() - 8.0).max(120.0);
             let combo = ComboBox::from_id_salt("connection_driver")
                 .selected_text(entry(name, p.text))
                 .width(width)

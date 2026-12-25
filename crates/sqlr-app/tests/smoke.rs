@@ -3519,7 +3519,8 @@ fn dialogs_fit_a_small_window() {
             out.push(format!("{command}: no dialog"));
         }
         for rect in dialogs {
-            if !window.contains_rect(rect) {
+            // Wider than its share, its content does not fit: a part of it is cut off.
+            if !window.contains_rect(rect) || rect.width() > 640.0 - 2.0 * 24.0 + 2.5 {
                 out.push(format!("{command}: {rect:?}"));
             }
         }
