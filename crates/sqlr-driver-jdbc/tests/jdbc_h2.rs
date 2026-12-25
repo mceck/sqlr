@@ -159,6 +159,33 @@ fn bridge_builds_with_javac() {
     assert!(jar.metadata().unwrap().len() > 10_000);
 }
 
+/// A jar that is not there is a wrong path, not a jar without the driver.
+#[tokio::test]
+async fn a_driver_jar_that_is_not_there_is_named() {
+    if !have_java() || env!("SQLR_JDBC_BRIDGE_JAR").is_empty() {
+        eprintln!("skipped: no Java 17+, or the JDBC bridge was built without a JDK");
+        return;
+    }
+    let (driver, _) = SidecarDriver::probe(spec("jdbc-h2", None)).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let there = dir.path().join("there.jar");
+    std::fs::write(&there, b"").unwrap();
+    let missing = dir.path().join("h2 of mine.jar");
+    let (there, missing) = (there.display().to_string(), missing.display().to_string());
+    let extra = format!("{there};{missing}");
+    for values in [
+        vec![("path", "mem:x"), ("jar", missing.as_str())],
+        vec![("path", "mem:x"), ("jar", &there), ("extra_jars", &extra)],
+    ] {
+        let error = driver
+            .connect(&config("jdbc-h2", &values), &Secrets::default())
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.message, format!("there is no file {missing}"));
+    }
+}
+
 #[tokio::test]
 async fn jdbc_h2_conformance() {
     let Some(jar) = rig() else { return };

@@ -281,9 +281,9 @@ final class Bridge {
     private static Driver load(String className, String url, String jar, String extra) throws Failure {
         try {
             List<URL> urls = new ArrayList<>();
-            if (jar != null) urls.add(new File(jar).toURI().toURL());
+            if (jar != null) urls.add(jarUrl(jar));
             if (extra != null) {
-                for (String p : extra.split("[;" + File.pathSeparator + "]")) if (!p.trim().isEmpty()) urls.add(new File(p.trim()).toURI().toURL());
+                for (String p : extra.split("[;" + File.pathSeparator + "]")) if (!p.trim().isEmpty()) urls.add(jarUrl(p.trim()));
             }
             ClassLoader loader = urls.isEmpty()
                     ? Bridge.class.getClassLoader()
@@ -300,6 +300,13 @@ final class Bridge {
         } catch (ReflectiveOperationException | java.io.IOException | ClassCastException | SQLException | java.util.ServiceConfigurationError e) {
             throw new Failure("Other", "cannot load the JDBC driver " + className + ": " + e);
         }
+    }
+
+    /** A class loader says nothing of a jar that is not there: the class would be missing. */
+    private static URL jarUrl(String path) throws Failure, java.io.IOException {
+        File file = new File(path);
+        if (!file.exists()) throw new Failure("Other", "there is no file " + path);
+        return file.toURI().toURL();
     }
 
     private void disconnect(long conn) {
