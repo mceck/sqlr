@@ -249,6 +249,8 @@ pub struct SqlrApp {
     /// Open transactions to commit or roll back before something else happens.
     pub(crate) ending: Option<PendingEnd>,
     /// End requests that came while `ending` was being resolved, asked once it is.
+    /// Tabs a "Close other tabs" still has to close: one question at a time.
+    pub(crate) closing: std::collections::VecDeque<u64>,
     pub(crate) queued_ends: std::collections::VecDeque<(EndTarget, Vec<sqlr_engine::SessionKey>)>,
     /// Idle transactions the user chose to keep open, by their last activity.
     pub(crate) kept_open: HashMap<sqlr_engine::SessionKey, i64>,
@@ -449,6 +451,7 @@ impl SqlrApp {
             graphics_backend: None,
             confirm: None,
             ending: None,
+            closing: std::collections::VecDeque::new(),
             queued_ends: std::collections::VecDeque::new(),
             kept_open: HashMap::new(),
             auto_connected: std::collections::HashSet::new(),
@@ -1283,10 +1286,7 @@ impl SqlrApp {
                 TabCommand::CloseTabsLeft(key) => self.close_tabs_left(key),
                 TabCommand::CloseTabsRight(key) => self.close_tabs_right(key),
                 TabCommand::CloseAllTabs(key) => self.close_all_tabs(key),
-                TabCommand::CloseOtherTabs(key) => {
-                    self.close_tabs_left(key);
-                    self.close_tabs_right(key);
-                }
+                TabCommand::CloseOtherTabs(key) => self.close_other_tabs(key),
                 TabCommand::RenameTab(key) => self.start_tab_rename(key),
                 TabCommand::SplitTab(key, side) => self.split_tab(key, side),
                 TabCommand::DetachTab(key) => self.detach_tab(key),

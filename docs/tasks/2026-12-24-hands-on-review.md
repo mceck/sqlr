@@ -376,3 +376,4 @@ Ticked when fixed.
 - [ ] Smaller, in execution: Explain offers Retry where it cannot help; a `select` without columns says "1 row affected"; Explain errors have no position; the first password question says "The server refused the login"; History ▸ Insert glues the text at the caret; the "Cancelled" toast of an export does not say what.
 - [x] A tall window opened a few pixels off and moved under the pointer in its first frames.
 - [x] A tab dropped in a window of its own lost the focus (Run and the status bar were about the tab behind it), and nothing in its menu brought it back.
+- [x] "Close all tabs" with several edited tabs asked about the last one only and left the others open; with a transaction as well, two questions lay over each other.

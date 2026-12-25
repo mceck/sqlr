@@ -1016,6 +1016,7 @@ impl SqlrApp {
         };
         self.objects.discard = None;
         if !discard {
+            self.closing.clear();
             return;
         }
         match then {

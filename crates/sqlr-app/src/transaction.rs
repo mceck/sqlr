@@ -494,26 +494,45 @@ impl SqlrApp {
         let _ = self.dock.remove_tab(path);
     }
 
-    /// Closes the tabs left of `key` in its leaf, nearest first. Each close asks first when
-    /// its own transaction is open, like a click on its close button.
-    pub(crate) fn close_tabs_left(&mut self, key: u64) {
-        for key in self.tabs_beside(key, true) {
+    /// Closes `keys` in turn. Each close asks first when it would drop edits or an open
+    /// transaction, like a click on its close button; Cancel keeps that tab and the rest.
+    fn close_tabs(&mut self, keys: Vec<u64>) {
+        self.closing = keys.into();
+        self.close_next_tabs();
+    }
+
+    /// Goes on with [`Self::close_tabs`] until one asks.
+    fn close_next_tabs(&mut self) {
+        while self.ending.is_none()
+            && self.objects.discard.is_none()
+            && let Some(key) = self.closing.pop_front()
+        {
             self.request_close_tab(key);
         }
+    }
+
+    /// Closes the tabs left of `key` in its leaf, nearest first.
+    pub(crate) fn close_tabs_left(&mut self, key: u64) {
+        self.close_tabs(self.tabs_beside(key, true));
     }
 
     /// Closes the tabs right of `key` in its leaf, nearest first.
     pub(crate) fn close_tabs_right(&mut self, key: u64) {
-        for key in self.tabs_beside(key, false) {
-            self.request_close_tab(key);
-        }
+        self.close_tabs(self.tabs_beside(key, false));
+    }
+
+    pub(crate) fn close_other_tabs(&mut self, key: u64) {
+        let mut keys = self.tabs_beside(key, true);
+        keys.extend(self.tabs_beside(key, false));
+        self.close_tabs(keys);
     }
 
     /// Closes every tab of the leaf `key` is in, `key` last.
     pub(crate) fn close_all_tabs(&mut self, key: u64) {
-        self.close_tabs_right(key);
-        self.close_tabs_left(key);
-        self.request_close_tab(key);
+        let mut keys = self.tabs_beside(key, false);
+        keys.extend(self.tabs_beside(key, true));
+        keys.push(key);
+        self.close_tabs(keys);
     }
 
     /// The keys of the tabs left (or right) of `key` in its leaf, nearest first.
@@ -644,6 +663,7 @@ impl SqlrApp {
         if !open.is_empty() {
             ctx.request_repaint_after(IDLE_CHECK);
         }
+        self.close_next_tabs();
         // A request that waited for the previous prompt is asked now, with the
         // transactions as they are now (it may need no prompt at all any more).
         while self.ending.is_none()
@@ -693,6 +713,7 @@ impl SqlrApp {
         if pending.chosen.is_some() {
             if failed {
                 self.ending = None;
+                self.closing.clear();
                 return;
             }
             let done = pending.sessions.iter().all(|k| {
@@ -797,7 +818,10 @@ impl SqlrApp {
         };
         match answer {
             None => {}
-            Some(None) => self.ending = None,
+            Some(None) => {
+                self.ending = None;
+                self.closing.clear();
+            }
             Some(Some(commit)) => self.answer_end(commit),
         }
     }

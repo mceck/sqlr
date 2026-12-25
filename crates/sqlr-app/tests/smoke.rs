@@ -1482,6 +1482,10 @@ fn discarding_pending_edits_clears_them() {
 /// `commit` presses Enter so the edit is staged.
 fn type_total(h: &mut Harness<'static, SqlrApp>, commit: bool) {
     expand_to_orders(h);
+    open_and_type_total(h, commit);
+}
+
+fn open_and_type_total(h: &mut Harness<'static, SqlrApp>, commit: bool) {
     double_click(h, "orders");
     wait_for_label(h, "20");
     wait_for_label(h, "No pending changes");
@@ -1820,6 +1824,40 @@ fn closing_a_query_tab_asks_before_dropping_pending_changes() {
     step_until(&mut h, "the tab to close", |h| {
         h.state().tab_titles() == ["Query 1"]
     });
+}
+
+/// Each edited tab is asked about, one question at a time, and Cancel keeps the rest.
+#[test]
+fn closing_all_tabs_asks_about_each_edited_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_script(&dir, orders_table_script());
+    let close_all = |h: &mut Harness<'static, SqlrApp>| {
+        h.get_all_by_label("Tab: orders")
+            .last()
+            .unwrap()
+            .click_secondary();
+        h.run_steps(3);
+        h.get_by_label("Close all tabs").click();
+        h.run_steps(5);
+    };
+    type_total(&mut h, true);
+    h.get_by_label("Tab: Query 1").click();
+    h.run_steps(3);
+    open_and_type_total(&mut h, true);
+    assert_eq!(h.state().tab_titles(), ["Query 1", "orders", "orders"]);
+
+    let all = ["Query 1", "orders", "orders"];
+    close_all(&mut h);
+    answer(&mut h, "Cancel");
+    assert_eq!(h.query_all_by_label("Discard changes").count(), 0);
+    assert_eq!(h.state().tab_titles(), all);
+
+    close_all(&mut h);
+    answer(&mut h, "Discard");
+    assert_eq!(h.state().tab_titles(), ["orders"]);
+    wait_for_label(&mut h, "Discard 1 pending change of orders?");
+    answer(&mut h, "Discard");
+    assert!(h.state().tab_titles().is_empty());
 }
 
 #[test]
