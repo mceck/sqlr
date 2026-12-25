@@ -24,19 +24,33 @@ pub fn hook(raw: &mut egui::RawInput) {
 }
 
 /// Gives the keyboard back to the editor or the grid after a click on the toolbar or its
-/// menus: egui takes it from them on the press, and a click on Run or a menu command is not
-/// a reason to click the text again.
+/// menus, and after a dialog: egui takes it from them on the press, and a click on Run, a
+/// menu command or a closed dialog is not a reason to click the text again.
 #[derive(Default)]
 pub(crate) struct WorkFocus {
     taken_from: Option<egui::Id>,
     /// Given back in this frame, before the widget is drawn.
     given_back: Option<egui::Id>,
+    /// Who had the keyboard when no dialog was open, for when the last one closes.
+    outside: Option<egui::Id>,
+    /// A dialog was open in the last frame.
+    modal: bool,
 }
 
 impl WorkFocus {
     /// At the start of a frame, before any widget sees the press.
     pub(crate) fn begin(&mut self, ctx: &egui::Context) {
         let focused = ctx.memory(|m| m.focused());
+        let modal = ctx.memory(|m| m.top_modal_layer()).is_some();
+        let closed = std::mem::replace(&mut self.modal, modal) && !modal;
+        if closed && focused.is_none() {
+            self.taken_from = self.outside.take();
+            self.restore(ctx);
+            return;
+        }
+        if !modal {
+            self.outside = focused.or(self.taken_from);
+        }
         let (pressed, down) = ctx.input(|i| {
             let at = i
                 .pointer
@@ -54,7 +68,6 @@ impl WorkFocus {
             }
             return;
         }
-        let modal = ctx.memory(|m| m.top_modal_layer()).is_some();
         if focused.is_some() || modal {
             if focused != self.taken_from {
                 self.taken_from = None;

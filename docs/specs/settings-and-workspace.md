@@ -239,6 +239,8 @@ The sqlr preset binds, among others:
 - Rename `F2`.
 - In the Result grid: delete rows `⌘⌫` or `⌘⌦`, add row `⌘I`, duplicate rows `⌘D`, set NULL `⌥⌘N`.
 
+A click on the toolbar or a menu, and a dialog that closes, give the keyboard back to the editor, grid or field that had it, unless it is gone or something else took the keyboard. An editor command chosen from a menu while nothing has the keyboard goes to the active tab's editor.
+
 On other platforms `⌘` is Ctrl, so the chords read Ctrl+S, Ctrl+R, Ctrl+1 and so on. While the Integrated terminal has focus, global chords reach the shell instead.
 
 The VS Code preset differs where VS Code does, for example its format and operations chords.

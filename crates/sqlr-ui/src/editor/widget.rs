@@ -1158,7 +1158,8 @@ pub fn query_editor(
     let gutter_w = if state.line_numbers {
         (digits + 2) as f32 * cw + 8.0
     } else {
-        0.0
+        // A margin: the text does not touch the edge of the panel.
+        8.0
     };
     // From the outer rect, not the scroll viewport: scrollbars come and go, and the row
     // index must not be rebuilt every time the viewport loses a few points.

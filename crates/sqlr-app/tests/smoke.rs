@@ -5094,6 +5094,45 @@ fn a_menu_command_leaves_the_keyboard_in_the_editor() {
     assert_eq!(h.state_mut().active_text().unwrap(), "-- select 1xyz");
 }
 
+#[test]
+fn a_closed_dialog_gives_the_keyboard_back_to_the_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(&dir);
+    replace_text(&mut h, "select 1");
+    // From the toolbar and from the keyboard, with a field of the dialog focused meanwhile.
+    h.get_by_label("Settings").click();
+    h.run_steps(5);
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    h.run_steps(5);
+    type_text(&mut h, "2");
+    assert_eq!(h.state_mut().active_text().unwrap(), "select 12");
+    press(&mut h, Modifiers::COMMAND, Key::Comma);
+    h.run_steps(5);
+    h.get_by_label("Editor");
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    h.run_steps(5);
+    type_text(&mut h, "3");
+    assert_eq!(h.state_mut().active_text().unwrap(), "select 123");
+}
+
+#[test]
+fn an_editor_command_of_a_menu_works_when_nothing_has_the_keyboard() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(&dir);
+    replace_text(&mut h, "select 1");
+    h.ctx.memory_mut(|m| {
+        if let Some(id) = m.focused() {
+            m.surrender_focus(id);
+        }
+    });
+    h.run_steps(3);
+    h.get_by_label("Edit").click();
+    h.run_steps(3);
+    h.get_by_label("Toggle line comment").click();
+    h.run_steps(5);
+    assert_eq!(h.state_mut().active_text().unwrap(), "-- select 1");
+}
+
 /// The accessibility tree must not name a focused widget that is gone: its consumers panic,
 /// this harness as well as the platform's. A click that takes away the place the keyboard was
 /// in must not give the keyboard back to it.

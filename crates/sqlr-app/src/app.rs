@@ -546,6 +546,13 @@ impl SqlrApp {
         let sent = crate::palette::take_sent_events(ui.ctx());
         if !sent.is_empty() {
             self.work_focus.restore(ui.ctx());
+            // A command of the editor, with the keyboard nowhere: it is for the one in sight.
+            if ui.ctx().memory(|m| m.focused()).is_none()
+                && let Some(key) = self.active_key()
+                && let Some(tab) = tab_mut(&mut self.dock, key)
+            {
+                tab.editor.request_focus();
+            }
             ui.ctx().input_mut(|i| i.events.extend(sent));
         }
         // Cheap when unchanged; follows the OS while the setting is System.
