@@ -91,6 +91,7 @@ The tables show the default **sqlr** preset on macOS. On Windows and Linux use C
 | Open object | ⌘P |
 | Commands | ⇧⌘P |
 | Operations | ⇧⌘O |
+| Show or hide the Explorer | ⌘B |
 | Terminal | Ctrl+Backtick on all platforms |
 | Rename explorer item | F2 |
 

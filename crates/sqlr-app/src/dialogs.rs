@@ -1675,7 +1675,7 @@ impl SqlrApp {
     /// Selects a connection in the explorer and scrolls to it.
     fn reveal_connection(&mut self, id: &str) {
         let folder = self.connection(id).and_then(|c| c.group.clone());
-        self.left = crate::app::LeftPane::Connections;
+        self.show_connections();
         self.tree.reveal(id, folder.as_deref(), NodePath::root());
     }
 

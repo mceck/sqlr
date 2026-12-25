@@ -61,6 +61,8 @@ Next is the connection chip, at least 96 pixels wide and up to 340 for a long na
 
 The run controls are Run, Run script and Stop. Run and Run script are grayed out on a tab without an editor (an object, a DDL, a Redis tab). Stop is shown while something runs and is also reachable with Escape. Transaction controls (commit, rollback, commit mode) sit next to them while a transaction is open, or under a More tools menu when space is short.
 
+The Explorer panel can be hidden and shown again, from the View menu, the Palette or with `⌘B`, to give a small window to the editor; it is shown at every start, and going to a Connection (from the breadcrumb, after saving one, or when an Agent shows an object) brings it back.
+
 The right side of the toolbar holds, in order, Settings, the value panel toggle, history, the terminal toggle when the window is wide enough, a divider, and a search field that opens the Palette. A hairline separates the toolbar from the content. On macOS the toolbar is the window's title bar, as in VS Code: the content runs behind a transparent title bar with the title hidden, the traffic lights are centred on the toolbar's middle line, the controls start to their right (the left 78 pixels stay free, except in full screen), and dragging the bar moves the window while a double click zooms it. Other platforms keep the native title bar above the toolbar.
 
 #### Connection chip and breadcrumb
@@ -232,7 +234,7 @@ The sqlr preset binds, among others:
 - New tab `⌘T`, new tab on a Connection `⌘N`, close tab `⌘W`, reopen closed tab `⇧⌘T`.
 - Next and previous tab `Ctrl+Tab` and `Ctrl+Shift+Tab`; go to tab 1 to 8 `⌘1` to `⌘8`, go to the last tab `⌘9`.
 - Apply pending changes `⌘S`, refresh `F5` and `⌘R`, save snippet `⇧⌘S`. Discard pending changes has no chord in either preset; it runs from the Palette or from a chord the user assigns.
-- Open object `⌘P`, commands `⇧⌘P`, Settings `⌘,`, terminal `⌃\``.
+- Open object `⌘P`, commands `⇧⌘P`, Settings `⌘,`, terminal `⌃\``, explorer `⌘B`.
 - Operations `⇧⌘O`, format `⌥⌘L`, comment `⌘/`.
 - In the editor, VS Code's chords: next occurrence `⌘D`, all occurrences `⇧⌘L`, undo last cursor operation `⌘U`, cursor above and below `⌥⌘↑` and `⌥⌘↓`, cursors at line ends `⇧⌥I`, move line `⌥↑` and `⌥↓`, copy line `⇧⌥↑` and `⇧⌥↓`, delete line `⇧⌘K`, select line `⌘L`, indent and outdent line `⌘]` and `⌘[`.
 - Find `⌘F`, replace `⌥⌘F`, next `⌘G`, previous `⇧⌘G`, complete `⌃Space`.

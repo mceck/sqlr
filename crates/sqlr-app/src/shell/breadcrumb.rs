@@ -6,7 +6,7 @@ use sqlr_engine::{Engine, LoadState, TxPhase};
 use sqlr_ui::theme::{self, icons};
 use sqlr_ui::{Crumb, breadcrumb_with_response};
 
-use crate::app::{LeftPane, SqlrApp};
+use crate::app::SqlrApp;
 use crate::tabs::{QueryTab, TabCommand};
 
 /// The breadcrumb's segments for `tab`: its connection (`name`), the database it runs on
@@ -164,7 +164,7 @@ impl SqlrApp {
         let Some(conn) = self.tab(key).and_then(|t| t.conn.clone()) else {
             return;
         };
-        self.left = LeftPane::Connections;
+        self.show_connections();
         self.tree.selected = Some((conn, sqlr_core::NodePath::root()));
         self.tree.selected_folder = None;
     }

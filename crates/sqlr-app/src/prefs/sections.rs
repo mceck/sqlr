@@ -110,7 +110,9 @@ impl Editing<'_> {
                 };
                 override_dot(ui, &tip);
             } else {
-                ui.add_space(9.0 + ui.spacing().item_spacing.x);
+                // A widget too: the fields after it keep their identity, and with it the
+                // focus, when the first character typed makes the dot appear.
+                ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover());
             }
             if def.kind != SettingKind::Bool && !stacked {
                 ui.allocate_ui_with_layout(
@@ -141,7 +143,8 @@ impl Editing<'_> {
                     }
                     if !overridden && *self.scope != Level::Global {
                         let from = self.scopes.name(&from);
-                        theme::hint(ui, &format!("from {from}"));
+                        let text = RichText::new(format!("from {from}")).small().weak();
+                        ui.add(egui::Label::new(text).extend());
                     }
                 },
             );

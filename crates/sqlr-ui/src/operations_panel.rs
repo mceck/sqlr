@@ -92,6 +92,8 @@ pub fn operations_panel(ui: &mut egui::Ui, rows: &[OperationRow]) -> Vec<Operati
                                 ui,
                                 if row.state == "Done" {
                                     icons::SUCCESS
+                                } else if row.state.starts_with("Failed") {
+                                    icons::FAILED
                                 } else {
                                     icons::HISTORY
                                 },

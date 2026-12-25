@@ -78,3 +78,34 @@ fn completed_operations_can_be_cleared_together() {
     h.run_steps(1);
     assert_eq!(h.state(), &vec![OperationsAction::Forget(9)]);
 }
+
+/// A failure is told from a cancellation by its mark too, not by its color alone.
+#[test]
+fn a_failed_operation_has_its_own_mark() {
+    let row = |id, state: &str| OperationRow {
+        id,
+        label: format!("op {id}"),
+        conn: None,
+        kind: "Query".into(),
+        state: state.into(),
+        elapsed_ms: 100,
+        rows: 0,
+        bytes: 0,
+        cancelable: false,
+    };
+    let rows = vec![row(1, "Failed: division by zero"), row(2, "Cancelled")];
+    let mut h = Harness::builder().build_ui_state(
+        |ui, actions: &mut Vec<OperationsAction>| *actions = operations_panel(ui, &rows),
+        vec![],
+    );
+    h.run_steps(1);
+    let drawn = |icon: &str| {
+        h.output()
+            .shapes
+            .iter()
+            .filter(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == icon))
+            .count()
+    };
+    use sqlr_ui::theme::icons;
+    assert_eq!((drawn(icons::FAILED), drawn(icons::HISTORY)), (1, 1));
+}

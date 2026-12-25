@@ -1097,7 +1097,7 @@ impl SqlrApp {
                     .connection(&connection_id)
                     .map(|cfg| (cfg.name.clone(), cfg.group.clone()))
                     .ok_or_else(|| ToolError::not_found("Unknown connection"))?;
-                self.left = crate::app::LeftPane::Connections;
+                self.show_connections();
                 self.tree.reveal(
                     &connection_id,
                     group.as_deref(),

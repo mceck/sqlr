@@ -155,6 +155,9 @@ impl SqlrApp {
             command_item(ui, self, "Command palette…", C::Commands);
             command_item(ui, self, "Go to a table or view…", C::OpenObject);
             ui.separator();
+            if check_item(ui, self.show_explorer, "Explorer", ActionId::ToggleExplorer) {
+                self.show_explorer = !self.show_explorer;
+            }
             if check_item(
                 ui,
                 self.show_value_panel,
@@ -227,6 +230,8 @@ impl SqlrApp {
             command_item(ui, self, "Check for Updates…", C::CheckUpdates);
             command_item(ui, self, "Diagnostics…", C::Diagnostics);
             command_item(ui, self, "Report a Problem…", C::ReportProblem);
+            ui.separator();
+            command_item(ui, self, "About sqlr", C::About);
         });
     }
 

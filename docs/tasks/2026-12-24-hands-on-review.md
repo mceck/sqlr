@@ -140,10 +140,10 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [x] T6 ER diagram: none, one, many tables, drag, relayout, export, refresh, failure
 - [ ] T7 Dump: each format, options, tool missing, wrong executable, cancelled, file exists
 - [ ] T8 Restore: each format, objects that exist, hints and retries, cancelled
-- [ ] T9 Operations: running, finished, failed, cancel, details, empty
+- [x] T9 Operations: running, finished, failed, cancel, details, empty
 - [ ] T10 Users and roles: list, new, edit, privileges, drop, no rights
 - [ ] T11 Sessions and locks: refresh, pause, filter, cancel query, terminate, a blocking tree
-- [ ] T12 Server properties: search, edit, database sizes, table statistics
+- [x] T12 Server properties: search, edit, database sizes, table statistics
 
 ### Settings, help, agents
 

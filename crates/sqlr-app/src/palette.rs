@@ -63,6 +63,7 @@ pub enum AppCommand {
     Run,
     RunScript,
     Stop,
+    ToggleExplorer,
     ToggleValuePanel,
     ToggleTerminal,
     ToggleHistory,
@@ -595,6 +596,7 @@ impl SqlrApp {
                     command("Discard pending changes", "", AppCommand::Discard),
                     command("Refresh", "", AppCommand::Refresh),
                     command("Reopen closed tab", "", AppCommand::ReopenClosedTab),
+                    command("Toggle explorer", "", AppCommand::ToggleExplorer),
                     command("Toggle value panel", "", AppCommand::ToggleValuePanel),
                     command("Toggle terminal", "", AppCommand::ToggleTerminal),
                     command("Toggle history panel", "", AppCommand::ToggleHistory),
@@ -887,13 +889,11 @@ impl SqlrApp {
             AppCommand::ExplainAnalyze => self.explain_active(true),
             AppCommand::Settings => self.open_preferences(sqlr_core::Level::Global),
             AppCommand::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            AppCommand::About => {
-                #[cfg(target_os = "macos")]
-                crate::native_menu::show_about();
-            }
+            AppCommand::About => self.show_about(),
             AppCommand::Run => self.run_active(),
             AppCommand::RunScript => self.run_script_active(),
             AppCommand::Stop => self.stop_active(),
+            AppCommand::ToggleExplorer => self.show_explorer = !self.show_explorer,
             AppCommand::ToggleValuePanel => self.show_value_panel = !self.show_value_panel,
             AppCommand::ToggleTerminal => self.terminal.toggle(),
             AppCommand::ToggleHistory => self.show_history = !self.show_history,

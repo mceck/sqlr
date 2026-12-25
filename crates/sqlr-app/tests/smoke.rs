@@ -5410,3 +5410,18 @@ fn the_editor_has_its_height_again_after_a_small_window() {
     h.run_steps(5);
     assert_eq!(height(&h), taller);
 }
+
+/// Without the system menu bar the About window is sqlr's own, in Help and in the palette.
+#[test]
+fn about_shows_the_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(&dir);
+    h.get_by_label("Help").click();
+    h.run_steps(2);
+    h.get_by_label("About sqlr").click();
+    h.run_steps(3);
+    h.get_by_label(concat!("Version ", env!("CARGO_PKG_VERSION")));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(5);
+    assert!(h.query_by_label_contains("Version ").is_none());
+}

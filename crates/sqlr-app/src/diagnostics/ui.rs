@@ -70,6 +70,8 @@ pub struct ReportProblemDialog {
     pub note: String,
     pub include_sql: bool,
     pub include_titles: bool,
+    /// Whether the note took the focus, once, when the dialog opened.
+    focused: bool,
 }
 
 impl ReportProblemDialog {
@@ -78,6 +80,7 @@ impl ReportProblemDialog {
             note: String::new(),
             include_sql,
             include_titles: true,
+            focused: false,
         }
     }
 }
@@ -403,7 +406,7 @@ impl SqlrApp {
                     ui.label("Drivers");
                     ui.label(self.engine.manifests().len().to_string());
                     ui.end_row();
-                    ui.label("Connections");
+                    ui.label("Open connections");
                     ui.label(self.connected_connection_count().to_string());
                     ui.end_row();
                     if session.other_instance {
@@ -665,11 +668,14 @@ impl SqlrApp {
             .show(ctx, |d| {
                 d.body(|ui| {
                     ui.label("What were you doing when the problem happened?");
-                    ui.add(
+                    let note = ui.add(
                         egui::TextEdit::multiline(&mut dialog.note)
                             .desired_rows(6)
                             .desired_width(f32::INFINITY),
                     );
+                    if !std::mem::replace(&mut dialog.focused, true) {
+                        note.request_focus();
+                    }
                     ui.add_space(Spacing::S);
                     ui.add_enabled_ui(include_sql_allowed, |ui| {
                         ui.checkbox(&mut dialog.include_sql, "Include SQL statements");

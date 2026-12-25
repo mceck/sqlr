@@ -205,7 +205,10 @@ pub struct SqlrApp {
     revealed_tabs: HashMap<u64, egui::Vec2>,
     /// Keeps the open tabs on disk for the next start.
     pub(crate) open_tabs: crate::open_tabs::OpenTabs,
+    /// Connections and snippets, at the left of the window.
+    pub(crate) show_explorer: bool,
     pub(crate) show_value_panel: bool,
+    pub(crate) about_open: bool,
     /// Open the toolbar's list of connections: something was run without one.
     pub(crate) choose_connection: bool,
     pub(crate) show_history: bool,
@@ -424,7 +427,9 @@ impl SqlrApp {
             revealed_tabs: Default::default(),
             tab_rename: None,
             open_tabs,
+            show_explorer: true,
             show_value_panel: false,
+            about_open: false,
             choose_connection: false,
             show_history: false,
             work_focus: Default::default(),
@@ -641,12 +646,14 @@ impl SqlrApp {
             egui::Frame::side_top_panel(style).inner_margin(Margin::same(Spacing::M as i8))
         };
         let sidebar = (ui.available_width() * 0.2).clamp(200.0, 270.0);
-        egui::Panel::left("connections")
-            .resizable(true)
-            .default_size(sidebar)
-            .min_size(160.0)
-            .frame(side(ui.style()))
-            .show(ui, |ui| self.left_panel(ui));
+        if self.show_explorer {
+            egui::Panel::left("connections")
+                .resizable(true)
+                .default_size(sidebar)
+                .min_size(160.0)
+                .frame(side(ui.style()))
+                .show(ui, |ui| self.left_panel(ui));
+        }
         self.operations_ui(ui);
         if self.terminal.is_open() {
             egui::Panel::bottom("terminal")
@@ -690,6 +697,7 @@ impl SqlrApp {
         self.demo_ui();
         self.library_dialogs(ui.ctx());
         self.tab_rename_ui(ui.ctx());
+        self.about_ui(ui.ctx());
         self.objects_ui(ui.ctx());
         self.admin_ui(ui.ctx());
         self.changes_dialog_ui(ui.ctx());
@@ -925,6 +933,7 @@ impl SqlrApp {
     pub fn install_native_menu(&mut self, ctx: &egui::Context) {
         match NativeMenu::install(
             ctx,
+            self.show_explorer,
             self.show_value_panel,
             self.show_history,
             self.terminal.is_open(),
@@ -961,6 +970,7 @@ impl SqlrApp {
             menu.sync_enabled(&now);
             menu.sync_keymap(&self.keymap.keymap);
             menu.sync(
+                self.show_explorer,
                 self.show_value_panel,
                 self.show_history,
                 self.terminal.is_open(),
@@ -1120,6 +1130,12 @@ impl SqlrApp {
             Some(StatusAction::ToggleTerminal) => self.terminal.toggle(),
             None => {}
         }
+    }
+
+    /// Brings up the connections at the left, also when the panel was hidden.
+    pub(crate) fn show_connections(&mut self) {
+        self.show_explorer = true;
+        self.left = LeftPane::Connections;
     }
 
     fn left_panel(&mut self, ui: &mut egui::Ui) {

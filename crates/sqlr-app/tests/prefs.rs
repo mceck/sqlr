@@ -349,3 +349,52 @@ fn preferences_start_on_general_and_keep_save_disabled_until_a_change() {
     assert!(h.query_by_label("Theme").is_none());
     assert!(h.get_by_label("Apply").accesskit_node().is_disabled());
 }
+
+/// The mark of a changed value appears at the first character; the field it stands beside
+/// must stay the same field, or the rest of the typing is lost.
+#[test]
+fn a_changed_setting_keeps_the_focus_of_its_field() {
+    use egui_kittest::kittest::By;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = app(dir.path());
+    open_preferences(&mut h);
+    h.get_by_label("Data formats").click();
+    h.run_steps(3);
+    h.get_all(By::new().predicate(|n| n.placeholder() == Some("Server format")))
+        .next()
+        .expect("the date pattern")
+        .focus();
+    h.run_steps(2);
+    for c in ["%", "d", "/", "%", "m"] {
+        h.event(egui::Event::Text(c.into()));
+        h.run_steps(2);
+    }
+    assert!(
+        h.query_all_by_value("%d/%m").next().is_some(),
+        "every character reaches the field"
+    );
+}
+
+/// The origin of a value stays on one line beside a wide control.
+#[test]
+fn the_origin_of_a_setting_is_one_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = app(dir.path());
+    open_preferences(&mut h);
+    h.get_by_label("Data formats").click();
+    h.run_steps(3);
+    h.get_by_value("Global").click();
+    h.run_steps(3);
+    h.get_by_label("Connection: fake-conn").click();
+    h.run_steps(3);
+    let rows: Vec<usize> = h
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "from Global" => Some(t.galley.rows.len()),
+            _ => None,
+        })
+        .collect();
+    assert!(rows.len() > 4 && rows.iter().all(|n| *n == 1), "{rows:?}");
+}

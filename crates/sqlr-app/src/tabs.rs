@@ -3221,6 +3221,12 @@ mod tests {
         let values = app.show_value_panel;
         app.dispatch_action(A::ToggleHistory, &ctx);
         app.dispatch_action(A::ToggleValuePanel, &ctx);
+        assert!(app.show_explorer);
+        app.dispatch_action(A::ToggleExplorer, &ctx);
+        assert!(!app.show_explorer);
+        // Going to a connection brings the explorer back.
+        app.reveal_tab_connection(first);
+        assert!(app.show_explorer);
         assert_eq!(app.show_history, !history);
         assert_eq!(app.show_value_panel, !values);
         app.dispatch_action(A::ShowOperations, &ctx);
