@@ -182,6 +182,7 @@ A Driver without object editing (DuckDB) gets a plain `CREATE TABLE`: the column
 For a new table, the source column types are mapped to the target Driver's own types, with these losses reported as warnings next to the generated DDL:
 
 - PostgreSQL to MySQL: a time-zone timestamp becomes `datetime(6)` with its values stored as UTC and the zone dropped; an interval becomes `varchar(64)`; an enum becomes `varchar(255)`; an array becomes `json`.
+- From ClickHouse: a `DateTime` with a zone other than UTC becomes a timestamp without one, its values on that zone's clock.
 - MySQL unsigned integers widen to the next signed type that holds their range, and an unsigned 64-bit integer becomes `decimal(20,0)`.
 - To SQLite: integers become `integer`, small and double floats become `real`, booleans become `boolean`, bytes become `blob`, and a decimal with more than 15 digits stays `text` so its value remains exact.
 - SQL Server uses its integer widths, Unicode strings, binary, date, time and timestamp types. Oracle uses numbers, character types, CLOBs and BLOBs; its sized strings count characters (`varchar2(40 char)`), as the other databases' do. DuckDB, ClickHouse, Snowflake, SAP HANA and the generic JDBC target each use their own type mappings.

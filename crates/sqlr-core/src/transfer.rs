@@ -901,6 +901,16 @@ pub fn map_type(from_dialect: &str, type_name: &str, to_dialect: &str) -> (Strin
             type_name.trim().to_string()
         }
     };
+    // `DateTime('Europe/Rome')`: the values are that zone's wall clock.
+    if from_dialect == "clickhouse"
+        && class == TypeClass::Timestamp
+        && let Some(zone) = type_name.split('\'').nth(1)
+        && !zone.eq_ignore_ascii_case("utc")
+    {
+        warning = Some(format!(
+            "The time zone is dropped: values stay on the clock of {zone}"
+        ));
+    }
     if class == TypeClass::Unknown {
         warning = Some(format!(
             "The type {} is unknown to {to_dialect}: mapped to {mapped}",
@@ -1211,6 +1221,16 @@ mod tests {
         assert_eq!(map("duckdb", "varchar", "oracle"), "clob");
         assert_eq!(map("sqlserver", "nvarchar", "oracle"), "clob");
         assert_eq!(map("postgres", "geometry", "oracle"), "clob");
+        // ClickHouse writes a column's instants on its zone's clock, without the zone.
+        let zoned = "Nullable(DateTime64(3, 'Europe/Rome'))";
+        let (ty, warning) = map_type("clickhouse", zoned, "postgres");
+        assert_eq!(ty, "timestamp");
+        assert_eq!(
+            warning.unwrap(),
+            "The time zone is dropped: values stay on the clock of Europe/Rome"
+        );
+        assert_eq!(map_type("clickhouse", "DateTime64(6)", "postgres").1, None);
+        assert_eq!(map_type("clickhouse", "Enum8('a' = 1)", "postgres").1, None);
         // An unknown target keeps the source type and says so instead of using SQLite types.
         let (ty, warning) = map_type("postgres", "bigint", "unknown-db");
         assert_eq!(ty, "bigint");
