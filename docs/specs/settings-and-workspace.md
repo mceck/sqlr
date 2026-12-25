@@ -195,7 +195,7 @@ The Keymap section is the full editor described below.
 
 #### Drivers
 
-- Per-Driver session properties, grouped by Driver: PostgreSQL application name, startup options, statement timeout, search path and other properties; MySQL SQL mode, time zone, idle timeout and other variables; SQLite foreign keys and journal mode; other Drivers as they declare them.
+- Per-Driver session properties, grouped by Driver: PostgreSQL application name, startup options, statement timeout, search path and other properties; MySQL SQL mode, time zone, idle timeout and other variables; SQLite foreign keys and journal mode; other Drivers as they declare them. Each says what it does with an example, an empty one shows whose default applies, and Search finds it by the server's own name (`statement_timeout`).
 - Minutes before an idle Sidecar driver stops, 5 by default, 1 to 240.
 - Drivers and Databases buttons that open the Driver Manager and the known databases list.
 

@@ -175,8 +175,16 @@ pub fn setting_editor(ui: &mut Ui, def: &SettingDef, value: &mut SettingValue) -
                     )
                 });
             } else {
-                changed |= crate::text_edit(ui, egui::TextEdit::singleline(s).desired_width(200.0))
-                    .changed();
+                // An empty driver property is not sent.
+                let hint = match def.id {
+                    id if id.starts_with("drivers.sqlite.") => "SQLite's default",
+                    id if id.starts_with("drivers.") => "Server default",
+                    _ => "",
+                };
+                let field = egui::TextEdit::singleline(s)
+                    .hint_text(hint)
+                    .desired_width(200.0);
+                changed |= crate::text_edit(ui, field).changed();
             }
         }
         (SettingKind::Choice(options), SettingValue::Choice(current)) => {
