@@ -763,7 +763,14 @@ fn follow_focus(ui: &mut Ui, body: egui::Rect) {
         return;
     }
     ui.data_mut(|d| d.insert_temp(known, focused));
-    let Some(control) = focused.and_then(|id| ui.ctx().read_response(id)) else {
+    // Only its place: asking for its response could take the focus away again.
+    let place = |id| {
+        ui.ctx().viewport(|v| {
+            let known = v.this_pass.widgets.get(id);
+            known.or_else(|| v.prev_pass.widgets.get(id)).copied()
+        })
+    };
+    let Some(control) = focused.and_then(place) else {
         return;
     };
     // A control taller than the view (an editor) has no better place than where it is.

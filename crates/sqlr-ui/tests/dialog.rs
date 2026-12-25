@@ -310,3 +310,45 @@ fn the_body_follows_the_keyboard() {
         assert!(visible(&h, last), "{last}");
     }
 }
+
+/// A field that asks for the keyboard as a click opens the dialog gets it and keeps it.
+#[test]
+fn a_dialog_opens_on_its_first_field() {
+    #[derive(Default)]
+    struct Open {
+        open: bool,
+        asked: bool,
+        text: String,
+    }
+    let mut h = Harness::builder().with_size((900.0, 700.0)).build_ui_state(
+        |ui, state: &mut Open| {
+            theme::apply(ui.ctx(), &Palette::dark(), 13.0);
+            state.open |= ui.button("Open").clicked();
+            if !state.open {
+                return;
+            }
+            Dialog::new("first", icons::EXPORT, "Export")
+                .width(460.0)
+                .show(ui.ctx(), |d| {
+                    d.body(|ui| {
+                        theme::scroll_body(ui, "form", 300.0, 300.0, |ui| {
+                            let field = ui.text_edit_singleline(&mut state.text);
+                            if !std::mem::replace(&mut state.asked, true) {
+                                field.request_focus();
+                            }
+                        });
+                    });
+                    d.footer(|f| {
+                        f.cancel();
+                    });
+                });
+        },
+        Open::default(),
+    );
+    h.run_steps(4);
+    h.get_by_label("Open").click();
+    h.run_steps(4);
+    h.event(egui::Event::Text("shop".into()));
+    h.run_steps(2);
+    assert_eq!(h.state().text, "shop");
+}
