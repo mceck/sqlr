@@ -1831,12 +1831,7 @@ impl TransferWizard {
                     ui.label(format!("Updated by key: {}", self.upsert_text));
                     ui.end_row();
                 }
-                let from_oracle = self.source_kind != SourceKind::File
-                    && self.driver_of(conns, &self.s_conn) == "oracle";
-                if self.table_target()
-                    && self.driver_of(conns, &self.t_conn) == "oracle"
-                    && !from_oracle
-                {
+                if self.table_target() && self.driver_of(conns, &self.t_conn) == "oracle" {
                     muted(ui, "Empty text and bytes");
                     ui.label("Written as NULL: Oracle does not tell them apart");
                     ui.end_row();
@@ -2737,7 +2732,9 @@ mod tests {
         for (source, target, said) in [
             ("sqlite", "oracle", true),
             ("sqlite", "postgres", false),
-            ("oracle", "oracle", false),
+            // An empty CLOB is not NULL, until it is bound again as a value.
+            ("oracle", "oracle", true),
+            ("oracle", "sqlite", false),
         ] {
             let mut conns = conns();
             conns[0].driver = source.into();
