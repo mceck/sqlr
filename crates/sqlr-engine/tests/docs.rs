@@ -587,9 +587,10 @@ fn read_only_sessions_refuse_document_writes() {
     );
     let q = engine.run_doc(&meta(), None, "db.users.find({})".into(), 10);
     settled(&engine, q);
-    assert!(
-        engine.doc_result(q).unwrap().read().read_only.is_some(),
-        "a read-only session's documents are not editable"
+    assert_eq!(
+        engine.doc_result(q).unwrap().read().read_only,
+        None,
+        "the session can change while its documents are open"
     );
     let write = engine.run_doc(&meta(), None, "db.users.deleteMany({})".into(), 10);
     let QueryStatus::Failed(e) = settled(&engine, write) else {

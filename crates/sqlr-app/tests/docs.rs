@@ -378,6 +378,15 @@ fn a_session_made_read_only_edits_nothing_and_asks_nothing() {
         1,
         "the delete never reached the server"
     );
+    // Documents read meanwhile can be edited as soon as the session can write again.
+    run_text(&mut h, "db.users.find({})");
+    wait_for_label(&mut h, "Read-only: The session is read-only");
+    h.get_by_label("Read-only").click();
+    wait_for_label(&mut h, "Insert document");
+    assert!(
+        h.query_by_label("Read-only: The session is read-only")
+            .is_none()
+    );
 }
 
 #[test]

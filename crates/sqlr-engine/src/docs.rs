@@ -48,6 +48,7 @@ pub struct DocResult {
     /// search).
     pub target: Option<DocTarget>,
     /// Why the documents cannot be edited; `None` when they can (each one by its `_id`).
+    /// A read-only session is not a reason here: it can change while the result is open.
     pub read_only: Option<String>,
     pub messages: Vec<RunMessage>,
     /// The statement returned rows: they are an ordinary rows result, `Engine::result(q)`.
@@ -861,16 +862,15 @@ impl Shared {
             Ok(DocExecution::Docs(stream)) => {
                 // A view's documents cannot be written back (an unknown answer counts as one).
                 let view = match &target {
-                    Some(t) if !read_only => doc.is_view(t).await.unwrap_or(true),
-                    _ => false,
+                    Some(t) => doc.is_view(t).await.unwrap_or(true),
+                    None => false,
                 };
                 {
                     let mut r = result.write();
-                    r.read_only = match (&target, read_only) {
-                        (_, true) => Some(READ_ONLY.to_string()),
-                        (None, _) => Some(not_editable(doc.language())),
-                        (Some(_), false) if view => Some("A view is read-only".into()),
-                        (Some(_), false) => None,
+                    r.read_only = match &target {
+                        None => Some(not_editable(doc.language())),
+                        Some(_) if view => Some("A view is read-only".into()),
+                        Some(_) => None,
                     };
                     r.target = target;
                 }
