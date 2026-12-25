@@ -88,12 +88,15 @@ The tables show the default **sqlr** preset on macOS. On Windows and Linux use C
 | Reopen closed tab | ⇧⌘T |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Go to tab 1 to 8 / the last tab | ⌘1 to ⌘8 / ⌘9 |
+| Next / previous pane | F6 / ⇧F6 |
 | Open object | ⌘P |
 | Commands | ⇧⌘P |
 | Operations | ⇧⌘O |
 | Show or hide the Explorer | ⌘B |
 | Terminal | Ctrl+Backtick on all platforms |
 | Rename explorer item | F2 |
+
+F6 moves the keyboard from the Explorer to the editor, then to the shown result, and back to the Explorer; ⇧F6 goes the other way. A pane that is not there is skipped. The Explorer keeps its selected row and the result its cell, so the arrow keys go on from where you were.
 
 | Pending changes action | Shortcut |
 |---|---|

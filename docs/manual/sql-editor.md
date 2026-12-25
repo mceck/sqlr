@@ -51,6 +51,7 @@ Press ⌥⌘L to format the selection or the whole editor. Configure keyword cas
 | Undo / redo | ⌘Z / ⌘Shift+Z |
 | Indent / outdent | Tab / Shift+Tab |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
+| Go to the result, then the Explorer / the other way | F6 / ⇧F6 |
 
 The line shortcuts work on every line your selections touch, and each press undoes in one step.
 
