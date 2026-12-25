@@ -35,7 +35,7 @@ const SCREEN_MARGIN: f32 = 24.0;
 /// The body's inset.
 const BODY_INSET: i8 = 16;
 /// The header and footer heights assumed before the first frame measures them.
-const CHROME_ESTIMATE: f32 = 128.0;
+const CHROME_ESTIMATE: f32 = 120.0;
 /// The height of the fade that marks more content above or below a scrolled body.
 const FADE: f32 = 22.0;
 
@@ -399,7 +399,9 @@ impl DialogUi<'_> {
                     )
                     .inner
                 }
-                None => scroll_body(ui, id.with("body"), min_h, max_h, add_contents),
+                // Up to its greatest height at once: the area offers only the height the
+                // dialog had, and would grow over several frames.
+                None => scroll_body(ui, id.with("body"), max_h, max_h, add_contents),
             }
         });
         self.body_h = response.response.rect.height();

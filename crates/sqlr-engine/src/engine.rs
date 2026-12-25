@@ -264,7 +264,7 @@ impl Engine {
                         let mut tick = tokio::time::interval(Duration::from_secs(30));
                         loop {
                             tick.tick().await;
-                            pinger.ping_idle_sessions().await;
+                            pinger.ping_idle_sessions(None).await;
                         }
                     });
                     let mut next_run = 0_u64;
@@ -2817,6 +2817,12 @@ impl Shared {
                 inner.reports.insert(key.conn.clone(), report);
             }
         }
+        if let Some((ErrorKind::Connection | ErrorKind::Timeout, _)) = &failure {
+            self.check_other_sessions(&key.conn);
+        }
+        if connected && key.slot != Slot::Meta {
+            self.revive_explorer(&key.conn);
+        }
         if connected && key.slot == Slot::Meta {
             self.touch_recent(&key.conn);
             // Register the refresh before releasing the session's waiting loads. Otherwise a
@@ -4218,8 +4224,31 @@ impl Shared {
         let this = self.clone();
         let io = io.clone();
         tokio::spawn(async move { this.close_stream(io, None).await });
+        self.check_other_sessions(&key.conn);
         self.repaint();
         lost
+    }
+
+    /// A session of `conn` could not reach the server: the others are asked at once whether
+    /// theirs is still there, so the explorer does not go on saying "Connected".
+    fn check_other_sessions(self: &Arc<Self>, conn: &str) {
+        let (this, conn) = (self.clone(), conn.to_string());
+        tokio::spawn(async move { this.ping_idle_sessions(Some(&conn)).await });
+    }
+
+    /// A tab reached the server again: the explorer session that lost it reconnects too.
+    fn revive_explorer(&self, conn: &str) {
+        let lost = self
+            .inner
+            .lock()
+            .sessions
+            .get(&SessionKey::meta(conn))
+            .is_some_and(
+                |s| matches!(&s.status, SessionStatus::Failed(e) if e.kind == ErrorKind::Connection),
+            );
+        if lost {
+            self.live_io_or_reopen(conn);
+        }
     }
 
     /// What the session's transaction wrote was kept or undone: the results that were read
@@ -4412,18 +4441,19 @@ impl Shared {
 
     /// Pings every connected session that has been quiet for [`IDLE_PING`] and holds
     /// neither a transaction nor an open stream; a dead connection fails the session now,
-    /// so the next statement reconnects instead of failing on it.
-    pub(crate) async fn ping_idle_sessions(self: &Arc<Self>) {
+    /// so the next statement reconnects instead of failing on it. With `conn`, every such
+    /// session of that connection, however recently it was used.
+    pub(crate) async fn ping_idle_sessions(self: &Arc<Self>, conn: Option<&str>) {
         let due: Vec<_> = {
             let inner = self.inner.lock();
             inner
                 .sessions
                 .iter()
-                .filter(|(_, s)| {
+                .filter(|(k, s)| {
                     s.is_connected()
                         && s.active.is_none()
                         && !s.tx.is_open()
-                        && s.last_used.elapsed() >= IDLE_PING
+                        && conn.map_or(s.last_used.elapsed() >= IDLE_PING, |c| k.conn == c)
                 })
                 .filter_map(|(k, s)| Some((k.clone(), s.io.clone(), s.conn.clone()?)))
                 .collect()

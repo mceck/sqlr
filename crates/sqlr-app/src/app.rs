@@ -1252,6 +1252,8 @@ impl SqlrApp {
             commands: Vec::new(),
             title_rects: HashMap::new(),
         };
+        let dropped = ui.input(|i| i.pointer.any_released());
+        let before = dropped.then(|| self.tab_surfaces());
         DockArea::new(&mut self.dock)
             .style(theme::dock_style(ui.ctx()))
             .show_add_buttons(true)
@@ -1263,6 +1265,9 @@ impl SqlrApp {
             .show_inside(ui, &mut viewer);
         let titles = std::mem::take(&mut viewer.title_rects);
         let commands = std::mem::take(&mut viewer.commands);
+        if let Some(before) = before {
+            self.focus_dropped_tab(&before);
+        }
         self.reveal_active_tabs(ui.ctx(), &titles);
         // Grids outside the tabs (previews, dialogs) use the global formats.
         sqlr_ui::set_data_formats(ui.ctx(), self.formats.global().clone());
@@ -1285,6 +1290,7 @@ impl SqlrApp {
                 TabCommand::RenameTab(key) => self.start_tab_rename(key),
                 TabCommand::SplitTab(key, side) => self.split_tab(key, side),
                 TabCommand::DetachTab(key) => self.detach_tab(key),
+                TabCommand::AttachTab(key) => self.attach_tab(key),
                 TabCommand::RevealConnection(key) => self.reveal_tab_connection(key),
                 TabCommand::ChangeDatabase { tab, database } => {
                     if let Some(tab) = tab_mut(&mut self.dock, tab) {

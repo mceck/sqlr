@@ -270,6 +270,47 @@ impl SqlrApp {
         self.dock.detach_tab(path, rect);
         self.focus_tab(key);
     }
+
+    /// Moves a tab of a window of its own back to the main window: the end of its focused
+    /// group, or of the first one.
+    pub(crate) fn attach_tab(&mut self, key: u64) {
+        let Some(path) = self.tab_path(key).filter(|p| !p.surface.is_main()) else {
+            return;
+        };
+        let main = self.dock.main_surface();
+        let surface = egui_dock::SurfaceIndex::main();
+        let group = main
+            .focused_leaf()
+            .filter(|n| n.0 < main.len() && main[*n].is_leaf())
+            .or_else(|| (0..main.len()).map(NodeIndex).find(|n| main[*n].is_leaf()));
+        match group {
+            Some(node) => {
+                let node = egui_dock::NodePath { surface, node };
+                self.dock
+                    .move_tab(path, (node, egui_dock::TabInsert::Append));
+            }
+            None => self.dock.move_tab(path, surface),
+        }
+        self.focus_tab(key);
+    }
+
+    /// The surface of each tab, to tell which one a drop moved.
+    pub(crate) fn tab_surfaces(&self) -> Vec<(u64, egui_dock::SurfaceIndex)> {
+        let tabs = self.dock.iter_all_tabs();
+        tabs.map(|(path, t)| (t.key, path.surface)).collect()
+    }
+
+    /// Focuses the tab that was dropped out of the window `before` shows it in: the dock
+    /// leaves the focus on the tab that was behind it.
+    pub(crate) fn focus_dropped_tab(&mut self, before: &[(u64, egui_dock::SurfaceIndex)]) {
+        let now = self.tab_surfaces();
+        let moved = now.iter().find(|(key, surface)| {
+            !surface.is_main() && before.iter().any(|(k, s)| k == key && s.is_main())
+        });
+        if let Some((key, _)) = moved {
+            self.focus_tab(*key);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -367,5 +408,56 @@ mod tests {
         app.detach_tab(second);
         assert_eq!(app.dock.iter_leaves().count(), 2);
         assert_eq!(app.active_key(), Some(second));
+    }
+
+    #[test]
+    fn a_tab_in_its_own_window_goes_back() {
+        let (mut app, _dir) = bare_app();
+        app.new_tab(None, None, "select 1");
+        app.new_tab(None, None, "select 2");
+        let tab = app.active_key().unwrap();
+        let before = groups(&app);
+        app.detach_tab(tab);
+        assert_eq!(app.dock.iter_leaves().count(), 2);
+        app.attach_tab(tab);
+        assert_eq!(groups(&app), before);
+        assert_eq!(app.active_key(), Some(tab));
+
+        // Also when it was the only tab: the main window is empty then.
+        for key in before.iter().flat_map(|(keys, _)| keys) {
+            app.detach_tab(*key);
+        }
+        app.attach_tab(tab);
+        assert_eq!(app.active_key(), Some(tab));
+        let path = app.tab_path(tab).unwrap();
+        assert!(path.surface.is_main());
+    }
+
+    #[test]
+    fn a_tab_dropped_out_of_the_window_keeps_the_focus() {
+        let (mut app, _dir) = bare_app();
+        app.new_tab(None, None, "select 1");
+        app.new_tab(None, None, "select 2");
+        let tab = app.active_key().unwrap();
+        let title = app.tab(tab).unwrap().title.clone();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size((1200.0, 800.0))
+            .build_ui_state(|ui, app: &mut SqlrApp| app.ui(ui), app);
+        h.run_steps(3);
+        let from = h.get_by_label(&format!("Tab: {title}")).rect().center();
+        let to = egui::pos2(1000.0, 600.0);
+        h.event(egui::Event::PointerMoved(from));
+        h.step();
+        h.drag_at(from);
+        h.step();
+        for i in 1..=12 {
+            h.event(egui::Event::PointerMoved(from.lerp(to, i as f32 / 12.0)));
+            h.step();
+        }
+        h.drop_at(to);
+        h.run_steps(4);
+        let path = h.state_mut().tab_path(tab).unwrap();
+        assert!(!path.surface.is_main(), "it has a window of its own");
+        assert_eq!(h.state_mut().active_key(), Some(tab));
     }
 }

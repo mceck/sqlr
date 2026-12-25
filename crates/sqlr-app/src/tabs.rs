@@ -894,6 +894,7 @@ pub enum TabCommand {
     SplitTab(u64, egui_dock::Split),
     /// "Move to its own window".
     DetachTab(u64),
+    AttachTab(u64),
     /// "Save as snippet…" from the tab's editor context menu.
     SaveSnippet(u64),
     /// The breadcrumb's connection or database: select the tab's connection in the explorer.
@@ -1316,6 +1317,10 @@ fn tab_context_menu(
     let detach = path.surface.is_main() || others;
     let command = TabCommand::DetachTab(key);
     item(ui, "Move to its own window", None, detach, command);
+    if !path.surface.is_main() {
+        let command = TabCommand::AttachTab(key);
+        item(ui, "Move back to the main window", None, true, command);
+    }
 }
 
 impl Viewer<'_> {

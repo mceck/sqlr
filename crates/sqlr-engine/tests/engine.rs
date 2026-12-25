@@ -814,6 +814,43 @@ fn connection_error_marks_session_failed() {
     )));
 }
 
+/// The explorer's session has nothing to do, so it does not notice by itself that the server
+/// is gone: a tab that finds out makes it look at once.
+#[test]
+fn a_lost_server_is_noticed_by_the_other_sessions() {
+    for open_before in [true, false] {
+        let (engine, fake) = connected(FakeScript::default());
+        let tab = engine.session("c", Some(7));
+        assert_ne!(tab.slot, sqlr_engine::Slot::Meta);
+        if open_before {
+            let q = engine.execute_in(&tab, None, "SELECT n".into(), 500);
+            settled(&engine, q);
+        }
+        fake.set_down(true);
+        let q = engine.execute_in(&tab, None, "SELECT n".into(), 500);
+        assert!(matches!(settled(&engine, q).0, QueryStatus::Failed(_)));
+        assert!(
+            wait_until(TIMEOUT, || matches!(
+                engine.session_status("c"),
+                Some(SessionStatus::Failed(e)) if e.kind == ErrorKind::Connection
+            )),
+            "open before: {open_before}"
+        );
+
+        // It is back: the tab that reconnects brings the explorer with it.
+        fake.set_down(false);
+        let q = engine.execute_in(&tab, None, "SELECT n".into(), 500);
+        assert!(matches!(settled(&engine, q).0, QueryStatus::Ready { .. }));
+        assert!(
+            wait_until(TIMEOUT, || matches!(
+                engine.session_status("c"),
+                Some(SessionStatus::Connected(_))
+            )),
+            "open before: {open_before}"
+        );
+    }
+}
+
 #[test]
 fn execute_when_disconnected_fails() {
     let (engine, _fake) = connected(FakeScript {

@@ -369,8 +369,10 @@ Ticked when fixed.
 - [x] MySQL: events were not in the tree; a transaction undone by a deadlock still showed as open.
 - [x] A load into a GENERATED ALWAYS identity gave the rows new ids.
 - [ ] `:name` parameters (Q9) do not exist and no spec has them: a product decision, not a defect.
-- [ ] A lost server still shows as connected after a statement failed because of it.
+- [x] A lost server still shows as connected after a statement failed because of it.
 - [ ] SQL INSERT export and copy name generated columns, so the script fails.
 - [ ] No keyboard command sorts a column.
 - [ ] Soft wrap cuts words in two.
 - [ ] Smaller, in execution: Explain offers Retry where it cannot help; a `select` without columns says "1 row affected"; Explain errors have no position; the first password question says "The server refused the login"; History ▸ Insert glues the text at the caret; the "Cancelled" toast of an export does not say what.
+- [x] A tall window opened a few pixels off and moved under the pointer in its first frames.
+- [x] A tab dropped in a window of its own lost the focus (Run and the status bar were about the tab behind it), and nothing in its menu brought it back.

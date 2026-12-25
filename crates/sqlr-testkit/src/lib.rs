@@ -367,9 +367,21 @@ struct Shared {
     once_fired: AtomicBool,
     /// Notices raised and not taken yet.
     raised: Mutex<Vec<String>>,
+    /// The server is gone: nothing connects and every open connection is dead.
+    down: AtomicBool,
 }
 
 impl Shared {
+    fn check_up(&self) -> Result<(), DriverError> {
+        if self.down.load(Ordering::SeqCst) {
+            return Err(DriverError::new(
+                ErrorKind::Connection,
+                "the server is gone",
+            ));
+        }
+        Ok(())
+    }
+
     fn raise_notices(&self) {
         self.raised.lock().extend(self.script.notices.clone());
     }
@@ -729,8 +741,14 @@ impl FakeDriver {
                 admin_calls: Mutex::new(Vec::new()),
                 once_fired: AtomicBool::new(false),
                 raised: Mutex::new(Vec::new()),
+                down: AtomicBool::new(false),
             }),
         })
+    }
+
+    /// Stops the server, or starts it again.
+    pub fn set_down(&self, down: bool) {
+        self.shared.down.store(down, Ordering::SeqCst);
     }
 
     /// The tree as applied DDL left it.
@@ -880,6 +898,7 @@ impl Driver for FakeDriver {
             !self.shared.script.panic_on_connect,
             "fake driver connect panic"
         );
+        self.shared.check_up()?;
         if self.shared.script.block_on_connect {
             std::future::pending::<()>().await;
         }
@@ -954,6 +973,7 @@ impl Drop for FakeConnection {
 #[async_trait::async_trait]
 impl Connection for FakeConnection {
     async fn ping(&self) -> Result<ServerInfo, DriverError> {
+        self.shared.check_up()?;
         if let Some(echo) = &self.echo {
             echo_ping(&mut *echo.lock().await).await?;
         }
@@ -1051,6 +1071,7 @@ impl RelationalConn for FakeConnection {
             .executed
             .lock()
             .push((self.database.clone(), sql.to_string()));
+        self.shared.check_up()?;
         if let Some(echo) = &self.echo {
             echo_ping(&mut *echo.lock().await).await?;
         }

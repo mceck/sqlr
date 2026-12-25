@@ -200,3 +200,27 @@ fn a_short_dialog_fits_its_content() {
     assert!((dialog.center().x - 450.0).abs() < 2.0, "{dialog:?}");
     assert!((dialog.center().y - 450.0).abs() < 2.0, "{dialog:?}");
 }
+
+/// It opens at its final size: one that grows for a few frames moves its buttons from under
+/// a click.
+#[test]
+fn a_dialog_opens_at_its_size() {
+    let mut moved = Vec::new();
+    for rows in (0..60).step_by(3) {
+        let mut h = harness(
+            (900.0, 700.0),
+            State {
+                rows,
+                ..State::default()
+            },
+        );
+        // `build_ui_state` ran the first frame.
+        let opened = h.get_by_label("Cancel").rect();
+        h.run_steps(12);
+        let settled = h.get_by_label("Cancel").rect();
+        if settled != opened {
+            moved.push(format!("{rows} rows: {opened:?} then {settled:?}"));
+        }
+    }
+    assert!(moved.is_empty(), "{}", moved.join("\n"));
+}

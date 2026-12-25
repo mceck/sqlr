@@ -676,11 +676,8 @@ fn running_closes_the_completion_list() {
     open_orders(&mut h);
     focus_editor_end(&mut h);
     type_text(&mut h, " WHERE orders.");
-    // A row of the list is a button named as its column.
-    let open = |h: &Harness<'static, SqlrApp>| {
-        h.query_by_role_and_label(egui::accesskit::Role::Button, "total")
-            .is_some()
-    };
+    // A row of the list is named by its column and the column's type.
+    let open = |h: &Harness<'static, SqlrApp>| h.query_by_label_contains("total  ").is_some();
     step_until(&mut h, "the column completion", open);
     press(&mut h, Modifiers::COMMAND, Key::Enter);
     h.run_steps(5);
