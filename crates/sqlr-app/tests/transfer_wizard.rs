@@ -181,6 +181,86 @@ fn transfer_wizard_end_to_end_sqlite() {
     );
 }
 
+/// Rows that exist are found by the target's own key, unless other columns are chosen.
+#[test]
+fn updating_rows_starts_from_the_targets_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(dir.path());
+    let copy = rusqlite::Connection::open(dir.path().join("b.db")).unwrap();
+    copy.execute_batch(
+        "DROP TABLE src; CREATE TABLE src (id INTEGER PRIMARY KEY, name TEXT, score REAL);
+         INSERT INTO src VALUES (1, 'old', 0);",
+    )
+    .unwrap();
+    open_wizard(&mut h);
+    wait_for_label(&mut h, "3 columns, first 3 rows");
+    h.get_by_label("Next").click();
+    h.run_steps(3);
+    wait_for_label_containing(&mut h, "Table exists");
+    h.get_by_label("Next").click();
+    wait_for_label(&mut h, "score");
+    h.run_steps(3);
+    h.get_by_label("Next").click();
+    h.run_steps(3);
+    h.get_by_label("Update rows that exist, by key").click();
+    h.run_steps(3);
+    h.query_all_by_value("id").next().unwrap().click();
+    h.run_steps(3);
+    // The list stays open while several columns are ticked, and Escape closes only the list.
+    for _ in 0..2 {
+        h.get_by_role_and_label(Role::CheckBox, "name").click();
+        h.run_steps(3);
+    }
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_role_and_label(Role::CheckBox, "name").is_none());
+    h.get_by_label("Next").click();
+    h.run_steps(3);
+    h.get_by_label("Run transfer").click();
+    wait_for_label(&mut h, "Read 3 rows, wrote 3, rejected 0");
+    let name: String = copy
+        .query_row("SELECT name FROM src WHERE id = 1", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(name, "ann");
+}
+
+/// A path typed by hand gets the question the save dialog asks for a path chosen in it.
+#[test]
+fn a_transfer_asks_before_it_replaces_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("out.csv");
+    std::fs::write(&target, "precious").unwrap();
+    let mut h = harness(dir.path());
+    open_wizard(&mut h);
+    wait_for_label(&mut h, "3 columns, first 3 rows");
+    h.get_by_label("Next").click();
+    h.run_steps(3);
+    // The first one is the menu.
+    h.get_all_by_role_and_label(Role::Button, "File")
+        .last()
+        .unwrap()
+        .click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::TextInput, "File").click();
+    h.run_steps(2);
+    h.event(egui::Event::Text(target.display().to_string()));
+    h.run_steps(3);
+    for _ in 0..2 {
+        h.get_by_label("Next").click();
+        h.run_steps(3);
+    }
+    h.get_by_label("Run transfer").click();
+    wait_for_label(&mut h, "Replace the file?");
+    h.get_all_by_label("Cancel").last().unwrap().click();
+    h.run_steps(3);
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "precious");
+    h.get_by_label("Run transfer").click();
+    wait_for_label(&mut h, "Replace the file?");
+    h.get_by_label("Replace").click();
+    wait_for_label_containing(&mut h, "Wrote 3 rows");
+    assert!(std::fs::read_to_string(&target).unwrap().starts_with("id"));
+}
+
 /// With one connection the wizard proposes a copy beside the table, never the table itself.
 #[test]
 fn a_transfer_on_one_connection_makes_a_copy() {

@@ -36,6 +36,14 @@ pub struct ImportOptions {
     /// The text encoding of a file source (`utf-8`, `utf-16`, `latin1`); `None` detects a
     /// byte-order mark and otherwise reads UTF-8.
     pub encoding: Option<String>,
+    /// Replace a file that is already at the target's path. Without it the transfer writes
+    /// nothing and reports the file, so that the person can be asked.
+    #[serde(default = "yes")]
+    pub replace_file: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for ImportOptions {
@@ -51,6 +59,7 @@ impl Default for ImportOptions {
             // The transfer stops after 1,000 rejected rows unless a caller says otherwise.
             max_rejected: Some(1000),
             encoding: None,
+            replace_file: true,
         }
     }
 }
@@ -200,6 +209,16 @@ pub enum Endpoint {
 }
 
 impl Endpoint {
+    /// The file the endpoint is kept in, if it is one.
+    pub fn file(&self) -> Option<&std::path::Path> {
+        match self {
+            Endpoint::File { path, .. }
+            | Endpoint::Workbook { path, .. }
+            | Endpoint::Parquet { path } => Some(path),
+            _ => None,
+        }
+    }
+
     /// The connection the endpoint is on; `None` for a file.
     pub fn conn(&self) -> Option<&str> {
         match self {
@@ -485,7 +504,7 @@ fn classify_type(dialect: &str, type_name: &str) -> TypeClass {
     let with_tz = lower.contains("with time zone") || tail.contains("with time zone");
     match base {
         "smallint" if unsigned => TypeClass::Int4,
-        "smallint" | "int2" | "smallserial" | "serial2" => TypeClass::Int2,
+        "smallint" | "int2" | "smallserial" | "serial2" | "year" => TypeClass::Int2,
         "int" | "integer" | "int4" | "serial" | "serial4" if unsigned => TypeClass::Int8,
         "int" | "integer" | "int4" | "serial" | "serial4" | "mediumint" => TypeClass::Int4,
         "bigint" | "int8" | "bigserial" | "serial8" if unsigned => {
@@ -1141,6 +1160,7 @@ mod tests {
         assert_eq!(map("mysql", "longblob", "sqlite"), "blob");
         assert_eq!(map("mysql", "datetime", "sqlite"), "text");
         assert_eq!(map("mysql", "json", "sqlite"), "text");
+        assert_eq!(map("mysql", "year", "postgres"), "smallint");
         assert_eq!(map("mysql", "enum('a','b')", "sqlite"), "text");
         // SQLite to PostgreSQL.
         assert_eq!(map("sqlite", "INTEGER", "postgres"), "bigint");

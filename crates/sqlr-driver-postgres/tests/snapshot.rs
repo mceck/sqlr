@@ -295,3 +295,22 @@ async fn partitioned_children_are_created_once_by_a_snapshot_migration() {
     );
     assert_eq!(again, Vec::new(), "after the script:\n{script}");
 }
+
+/// What an extension brings goes with `CREATE EXTENSION`: a script never writes its parts.
+#[tokio::test]
+async fn the_objects_of_an_extension_are_no_part_of_a_schema() {
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    let env = Env::new(
+        "CREATE SCHEMA a; CREATE EXTENSION hstore SCHEMA a;
+         CREATE FUNCTION a.own() RETURNS int LANGUAGE sql AS 'SELECT 1';",
+    )
+    .await;
+    let names: Vec<String> = env
+        .snapshot("a")
+        .await
+        .objects
+        .iter()
+        .map(|o| o.object_ref().name.clone())
+        .collect();
+    assert_eq!(names, ["own"]);
+}

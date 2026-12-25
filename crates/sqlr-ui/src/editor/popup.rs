@@ -446,7 +446,7 @@ fn badge(kind: ItemKind) -> &'static str {
         ItemKind::Table => "table",
         ItemKind::View => "view",
         ItemKind::Schema => "sch",
-        ItemKind::Function => "fn",
+        ItemKind::Function | ItemKind::Procedure => "fn",
         ItemKind::Keyword => "kw",
     }
 }

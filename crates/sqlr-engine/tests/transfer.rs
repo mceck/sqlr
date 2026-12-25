@@ -45,6 +45,52 @@ fn sqlite_engine(path: &Path) -> Engine {
     engine
 }
 
+/// A stop can hit the ROLLBACK itself: the rows must not stay in an open transaction.
+#[test]
+fn a_refused_rollback_of_a_load_is_tried_again() {
+    let table = TableRef {
+        database: None,
+        schema: None,
+        name: "target".into(),
+    };
+    let (engine, fake) = fake_engine(FakeScript {
+        tables: vec![sqlr_core::TableInfo {
+            table: table.clone(),
+            columns: vec![sqlr_core::TableColumn {
+                name: "id".into(),
+                type_name: "INTEGER".into(),
+                nullable: true,
+                default: None,
+                generated: false,
+                automatic: false,
+            }],
+            primary_key: Vec::new(),
+            unique_keys: Vec::new(),
+        }],
+        fail_matching: Some("INSERT".into()),
+        fail_also_matching: Some("ROLLBACK".into()),
+        ..Default::default()
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source.csv");
+    std::fs::write(&path, "id\n1\n").unwrap();
+    let job = engine.import(
+        &SessionKey::meta("c"),
+        path,
+        TextFormat::Csv(CsvOptions::default()),
+        table,
+        vec![(0, Some("id".into()))],
+        ImportOptions::default(),
+    );
+    let outcome = finished(&engine, job);
+    assert!(
+        matches!(&outcome, JobOutcome::Failed(e) if e.message.starts_with("Line 2")),
+        "{outcome:?}"
+    );
+    let tries = fake.executed().iter().filter(|s| *s == "ROLLBACK").count();
+    assert_eq!(tries, 2, "{:?}", fake.executed());
+}
+
 #[test]
 fn nontransactional_targets_reject_imports_and_new_tables_without_writes() {
     use sqlr_core::{Endpoint, ErrorKind, TransferSpec};

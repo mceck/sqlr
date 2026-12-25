@@ -1040,7 +1040,11 @@ impl ImportTx<'_> {
     }
 
     async fn rollback(&mut self) {
-        let _ = run_sql(self.conn, "ROLLBACK").await;
+        // A stop of the load can hit this very statement and leave the transaction open: the
+        // second try finds the stop spent, or no transaction, which is as good.
+        if run_sql(self.conn, "ROLLBACK").await.is_err() {
+            let _ = run_sql(self.conn, "ROLLBACK").await;
+        }
     }
 }
 

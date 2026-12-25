@@ -371,8 +371,9 @@ impl DatagenDialog {
                                     Generator::Default | Generator::Sequence { .. }
                                 )
                         };
-                        if !matches!(m, JobFailure::Cancelled)
-                            && self.columns.iter().any(repeats)
+                        let text = m.to_string().to_lowercase();
+                        let taken = text.contains("duplicate") || text.contains("unique");
+                        if taken && self.columns.iter().any(repeats)
                         {
                             theme::hint(
                                 ui,

@@ -64,6 +64,8 @@ async fn read_schema(client: &Client, schema: &str) -> Result<SchemaSnapshot, Dr
              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
              LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace \
              WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'v', 'm') \
+               AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid \
+                   AND d.classid = 'pg_class'::regclass AND d.deptype = 'e') \
              ORDER BY c.relname",
             &[&schema],
         )
@@ -238,8 +240,9 @@ async fn read_schema(client: &Client, schema: &str) -> Result<SchemaSnapshot, Dr
              JOIN pg_namespace n ON n.oid = c.relnamespace \
              WHERE n.nspname = $1 \
                AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid \
-                   AND d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass \
-                   AND d.deptype IN ('a', 'i')) \
+                   AND d.classid = 'pg_class'::regclass \
+                   AND (d.deptype = 'e' OR d.deptype IN ('a', 'i') \
+                       AND d.refclassid = 'pg_class'::regclass)) \
              ORDER BY c.relname",
             &[&schema],
         )

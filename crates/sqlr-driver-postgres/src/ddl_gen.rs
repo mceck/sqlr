@@ -219,7 +219,18 @@ impl PgDialect {
         if let Some(condition) = &t.condition {
             out.push_str(&format!(" WHEN ({condition})"));
         }
-        out.push_str(&format!(" EXECUTE FUNCTION {}", t.body));
+        // The action is the function's call; written as in the statement, it means the same.
+        let call = ["EXECUTE FUNCTION ", "EXECUTE PROCEDURE "]
+            .iter()
+            .find_map(|words| {
+                let body = t.body.trim_start();
+                let start = body.get(..words.len())?;
+                start
+                    .eq_ignore_ascii_case(words)
+                    .then(|| &body[words.len()..])
+            })
+            .unwrap_or(&t.body);
+        out.push_str(&format!(" EXECUTE FUNCTION {call}"));
         out
     }
 
@@ -750,6 +761,27 @@ mod tests {
             database: None,
             schema: Some("s".into()),
             name: name.into(),
+        }
+    }
+
+    /// The action is the call alone; whoever writes the words of the statement means the same.
+    #[test]
+    fn a_triggers_action_may_repeat_the_words_of_the_statement() {
+        for body in ["s.f()", "EXECUTE FUNCTION s.f()", "execute procedure s.f()"] {
+            let trigger = TriggerDef {
+                name: "tr".into(),
+                table: t("a"),
+                timing: "BEFORE".into(),
+                events: vec!["INSERT".into()],
+                for_each_row: true,
+                condition: None,
+                body: body.into(),
+            };
+            let sql = PgDialect.create_trigger(&trigger);
+            assert!(
+                sql.ends_with("FOR EACH ROW EXECUTE FUNCTION s.f()"),
+                "{sql}"
+            );
         }
     }
 

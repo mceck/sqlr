@@ -215,6 +215,14 @@ impl MyDialect {
             return Ok(definition.clone());
         }
         let (kind, using) = self.index_kind(i)?;
+        // The index of the primary key has a name of its own, which CREATE INDEX refuses.
+        if i.name.eq_ignore_ascii_case("PRIMARY") {
+            return Ok(format!(
+                "ALTER TABLE {} ADD PRIMARY KEY ({}){using}",
+                self.qualified(table),
+                self.key_parts(i)?
+            ));
+        }
         Ok(format!(
             "CREATE {kind}INDEX {} ON {} ({}){using}",
             self.q(&i.name),
@@ -884,6 +892,25 @@ mod tests {
         assert_eq!(plain, ["TRUNCATE TABLE `d``b`.`x`"]);
         // The same statement either way: the UI offers no CASCADE.
         assert_eq!(MyDialect::default().ddl(&[truncate(true)]).unwrap(), plain);
+    }
+
+    #[test]
+    fn the_index_of_the_primary_key_is_written_as_a_key() {
+        let index = SchemaChange::AddIndex {
+            table: t("shapes"),
+            index: IndexDef {
+                name: "PRIMARY".into(),
+                columns: vec![IndexColumn::column("id")],
+                method: Some("BTREE".into()),
+                unique: true,
+                ..Default::default()
+            },
+            concurrently: false,
+        };
+        assert_eq!(
+            MyDialect::default().ddl(&[index]).unwrap(),
+            ["ALTER TABLE `d``b`.`shapes` ADD PRIMARY KEY (`id`) USING BTREE"]
+        );
     }
 
     /// A spatial index is reported as `RTREE` by `information_schema.STATISTICS`

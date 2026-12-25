@@ -24,6 +24,18 @@ use crate::background::{Background, JobDialog, RUN_IN_BACKGROUND, Step};
 /// Rejected rows listed in the import summary.
 const LISTED_REJECTED: usize = 100;
 
+/// Lists the rows a load refused, by their line in the file or else by their place.
+pub(crate) fn rejected_rows(ui: &mut egui::Ui, rejected: &[(u64, String)], by_line: bool) {
+    let error = theme::palette(ui.ctx()).error;
+    let numbers = if by_line { "line" } else { "row" };
+    for (line, reason) in rejected.iter().take(LISTED_REJECTED) {
+        ui.label(RichText::new(format!("{numbers} {line}: {reason}")).color(error));
+    }
+    if rejected.len() > LISTED_REJECTED {
+        ui.label(format!("… {} more", rejected.len() - LISTED_REJECTED));
+    }
+}
+
 type FileFuture = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>;
 
 /// A native file dialog, or the answer a test gave in advance.
@@ -997,17 +1009,8 @@ impl ImportDialog {
             if std::mem::take(&mut self.reveal) {
                 shown.scroll_to_me(Some(egui::Align::TOP));
             }
-            for (line, reason) in rejected.iter().take(LISTED_REJECTED) {
-                // The objects of an array are numbered by their place, not by the file's lines.
-                let numbers = match self.format {
-                    ImportFormat::Json => "row",
-                    _ => "line",
-                };
-                ui.label(RichText::new(format!("{numbers} {line}: {reason}")).color(palette.error));
-            }
-            if rejected.len() > LISTED_REJECTED {
-                ui.label(format!("… {} more", rejected.len() - LISTED_REJECTED));
-            }
+            // The objects of an array are numbered by their place, not by the file's lines.
+            rejected_rows(ui, rejected, !matches!(self.format, ImportFormat::Json));
             match &self.saved {
                 Some(Ok(done)) => {
                     ui.colored_label(palette.success, done);

@@ -286,7 +286,7 @@ impl Engine {
 
 impl Shared {
     /// The connection of the explorer session, once connected.
-    fn meta_connection(&self, conn_id: &str) -> Option<Arc<dyn Connection>> {
+    pub(crate) fn meta_connection(&self, conn_id: &str) -> Option<Arc<dyn Connection>> {
         let inner = self.inner.lock();
         let session = inner.sessions.get(&SessionKey::meta(conn_id))?;
         if session.is_connected() {

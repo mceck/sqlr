@@ -18,7 +18,7 @@ use crate::app::SqlrApp;
 use crate::background::{Background, JobDialog, RUN_IN_BACKGROUND, Step};
 use crate::database_tools::human_bytes;
 use crate::job_failure::JobFailure;
-use crate::transfer_dialogs::{FileAsk, suggested_name};
+use crate::transfer_dialogs::{FileAsk, rejected_rows, suggested_name};
 
 /// A connection the wizard can read from or write to.
 #[derive(Clone, Debug, PartialEq)]
@@ -221,6 +221,12 @@ pub(crate) struct TransferWizard {
     progress: JobProgress,
     log: Vec<String>,
     outcome: Option<Result<String, WizardError>>,
+    /// The run stopped at a file already there: asks whether to replace it.
+    replacing: bool,
+    /// The path the save dialog returned: the system asked about replacing it.
+    agreed: Option<String>,
+    /// The rows the run refused, with the reason of each.
+    rejected: Vec<(u64, String)>,
     /// The run started or ended: its line comes into view, also below a long statement.
     show_run: bool,
     /// Look into the source as soon as its connections are up (an edited task).
@@ -281,6 +287,9 @@ impl TransferWizard {
             progress: JobProgress::default(),
             log: Vec::new(),
             outcome: None,
+            replacing: false,
+            agreed: None,
+            rejected: Vec::new(),
             show_run: false,
             autoprobe: false,
             keep_mapping: false,
@@ -317,6 +326,38 @@ impl TransferWizard {
             wizard.target_kind = TargetKind::New;
         }
         wizard
+    }
+
+    /// The columns that tell which rows exist already.
+    fn upsert_keys(&self) -> Vec<String> {
+        self.upsert_text
+            .split(',')
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
+            .collect()
+    }
+
+    /// The target's own key: the primary one, or else its first unique one.
+    fn target_key(&self, engine: &Engine) -> Vec<String> {
+        let table = table_ref(&self.t_database, &self.t_schema, &self.t_table);
+        match engine.table_info(&self.t_conn, &table) {
+            Some(sqlr_engine::LoadState::Ready(info)) if !info.primary_key.is_empty() => {
+                info.primary_key
+            }
+            Some(sqlr_engine::LoadState::Ready(info)) => {
+                info.unique_keys.into_iter().next().unwrap_or_default()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The target moved to another place: a table that exists is one of the old place, while
+    /// the name of a new one stays wanted.
+    fn forget_table(&mut self) {
+        if self.target_kind != TargetKind::New {
+            self.t_table.clear();
+        }
+        self.upsert_text.clear();
     }
 
     /// Whether the rows would be written into the table they are read from.
@@ -481,13 +522,7 @@ impl TransferWizard {
             return Err(WizardError::NoColumnMapped);
         }
         let mut options = self.options.clone();
-        options.upsert_key = (self.upsert && table_target).then(|| {
-            self.upsert_text
-                .split(',')
-                .map(|k| k.trim().to_string())
-                .filter(|k| !k.is_empty())
-                .collect()
-        });
+        options.upsert_key = (self.upsert && table_target).then(|| self.upsert_keys());
         if options.upsert_key.as_ref().is_some_and(Vec::is_empty) {
             return Err(WizardError::NoUpsertKey);
         }
@@ -603,6 +638,15 @@ impl TransferWizard {
                             // The explorer and the pickers show the table just made.
                             engine.refresh(&self.t_conn, sqlr_core::NodePath::root());
                         }
+                        if matches!(outcome, JobOutcome::TargetExists { .. }) {
+                            // The question needs the dialog, wherever the run was.
+                            self.replacing = true;
+                            self.background = Default::default();
+                            return;
+                        }
+                        if let JobOutcome::Imported { rejected, .. } = &outcome {
+                            self.rejected = rejected.clone();
+                        }
                         self.outcome = Some(summarize(outcome).map_err(WizardError::from));
                         self.show_run = true;
                     }
@@ -655,7 +699,13 @@ impl TransferWizard {
         }
         steps.push(WizardStep::new(
             "Options",
-            (self.options.batch == 0).then(|| "Rows per batch must be at least 1".to_string()),
+            if self.options.batch == 0 {
+                Some("Rows per batch must be at least 1".to_string())
+            } else if self.upsert && self.table_target() && self.upsert_keys().is_empty() {
+                Some("Choose the key columns of the rows to update".to_string())
+            } else {
+                None
+            },
         ));
         let blocked = if self.run.is_some() {
             Some("Transfer is running…".into())
@@ -769,7 +819,7 @@ impl TransferWizard {
                         "Source" => self.source_ui(ui, engine, conns, answer),
                         "Target" => self.target_ui(ui, engine, conns, answer),
                         "Mapping" => self.mapping_ui(ui, engine),
-                        "Options" => self.options_ui(ui, answer),
+                        "Options" => self.options_ui(ui, engine, answer),
                         "Review" => {
                             self.review_ui(ui, engine, conns);
                             self.run_ui(ui);
@@ -836,7 +886,7 @@ impl TransferWizard {
                 if self.options.truncate_first || self.options.disable_constraints {
                     self.confirm_run = true;
                 } else {
-                    self.start(engine, conns);
+                    self.start(engine, conns, false);
                 }
             }
             None => {}
@@ -874,7 +924,32 @@ impl TransferWizard {
             if let Some(confirmed) = answer {
                 self.confirm_run = false;
                 if confirmed {
-                    self.start(engine, conns);
+                    self.start(engine, conns, false);
+                }
+            }
+        }
+        if self.replacing {
+            let answer = crate::confirm::confirm_modal(
+                ctx,
+                crate::confirm::ConfirmSpec::new(
+                    egui::Id::new("transfer_replaces_file"),
+                    theme::icons::WARNING,
+                    "Replace the file?",
+                    "Replace",
+                ),
+                |ui| {
+                    ui.label(format!("{} already exists.", self.t_path.trim()));
+                    ui.colored_label(
+                        theme::palette(ui.ctx()).error,
+                        "The transfer replaces it, and what it holds now is lost.",
+                    );
+                },
+                |_| {},
+            );
+            if let Some(confirmed) = answer {
+                self.replacing = false;
+                if confirmed {
+                    self.start(engine, conns, true);
                 }
             }
         }
@@ -888,12 +963,17 @@ impl TransferWizard {
         event
     }
 
-    fn start(&mut self, engine: &Engine, conns: &[ConnChoice]) {
+    /// `replace`: the person agreed to lose the file at the target.
+    fn start(&mut self, engine: &Engine, conns: &[ConnChoice], replace: bool) {
         self.show_run = true;
         match self.spec() {
-            Ok(spec) => {
+            Ok(mut spec) => {
+                // What the save dialog asked holds for one run: the next one finds its result.
+                let agreed = self.agreed.take().is_some_and(|p| p == self.t_path);
+                spec.options.replace_file = replace || agreed;
                 self.log.clear();
                 self.outcome = None;
+                self.rejected.clear();
                 self.running = format!(
                     "Transfer to {}",
                     describe(self.target_endpoint().as_ref(), conns)
@@ -923,6 +1003,7 @@ impl TransferWizard {
                     }
                     AskFor::Target => {
                         self.t_file = FileKind::of_path(&path);
+                        self.agreed = Some(text.clone());
                         self.t_path = text;
                     }
                     AskFor::Rejected => self.rejected_path = text,
@@ -1114,8 +1195,9 @@ impl TransferWizard {
             }
             SourceKind::File => {
                 ui.horizontal(|ui| {
-                    ui.label("File");
-                    ui.add(TextEdit::singleline(&mut self.s_path).desired_width(420.0));
+                    let label = ui.label("File").id;
+                    ui.add(TextEdit::singleline(&mut self.s_path).desired_width(420.0))
+                        .labelled_by(label);
                     if ui.button("Browse…").clicked() {
                         self.ask = Some((
                             AskFor::Source,
@@ -1270,7 +1352,7 @@ impl TransferWizard {
                     if Self::conn_combo(ui, "tw-target-conn", &targets, &mut self.t_conn) {
                         self.t_database.clear();
                         self.t_schema = default_schema(self.driver_of(conns, &self.t_conn)).into();
-                        self.t_table.clear();
+                        self.forget_table();
                         self.mapping.clear();
                         self.described = None;
                     }
@@ -1284,7 +1366,7 @@ impl TransferWizard {
                     &mut self.t_database,
                 ) {
                     self.t_schema = default_schema(self.driver_of(conns, &self.t_conn)).into();
-                    self.t_table.clear();
+                    self.forget_table();
                     self.mapping.clear();
                     self.described = None;
                 }
@@ -1366,8 +1448,9 @@ impl TransferWizard {
             }
             TargetKind::File => {
                 ui.horizontal(|ui| {
-                    ui.label("File");
-                    ui.add(TextEdit::singleline(&mut self.t_path).desired_width(420.0));
+                    let label = ui.label("File").id;
+                    ui.add(TextEdit::singleline(&mut self.t_path).desired_width(420.0))
+                        .labelled_by(label);
                     if ui.button("Browse…").clicked() {
                         let name = suggested_name("transfer", self.t_file.extension());
                         self.ask = Some((
@@ -1435,7 +1518,7 @@ impl TransferWizard {
         });
     }
 
-    fn options_ui(&mut self, ui: &mut egui::Ui, answer: Option<&PathBuf>) {
+    fn options_ui(&mut self, ui: &mut egui::Ui, engine: &Engine, answer: Option<&PathBuf>) {
         let table_target = self.table_target();
         ui.horizontal(|ui| {
             ui.label("Rows per batch");
@@ -1461,22 +1544,21 @@ impl TransferWizard {
                 );
             }
             ui.horizontal(|ui| {
-                ui.checkbox(&mut self.upsert, "Update rows that exist, by key");
+                let ticked = ui.checkbox(&mut self.upsert, "Update rows that exist, by key");
+                if ticked.changed() && self.upsert && self.upsert_keys().is_empty() {
+                    self.upsert_text = self.target_key(engine).join(", ");
+                }
                 ui.add_enabled_ui(self.upsert, |ui| {
                     ComboBox::from_id_salt("upsert_keys")
+                        // A key may have several columns: the list stays open while they are ticked.
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                         .selected_text(if self.upsert_text.is_empty() {
                             "Choose key columns"
                         } else {
                             &self.upsert_text
                         })
                         .show_ui(ui, |ui| {
-                            let mut keys: Vec<String> = self
-                                .upsert_text
-                                .split(',')
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                                .map(str::to_owned)
-                                .collect();
+                            let mut keys = self.upsert_keys();
                             for name in self.mapping.iter().filter_map(|m| m.target.as_ref()) {
                                 let mut included = keys.contains(name);
                                 if ui.checkbox(&mut included, name).changed() {
@@ -1603,17 +1685,19 @@ impl TransferWizard {
                     ));
                     ui.end_row();
                 }
-                muted(ui, "Batches");
-                ui.label(format!(
-                    "{} each, {}",
-                    sqlr_core::counted(self.options.batch, "row"),
-                    if self.options.commit_per_batch {
-                        "committed one by one (done batches stay if it stops)"
-                    } else {
-                        "committed once at the end"
-                    }
-                ));
-                ui.end_row();
+                if self.target_kind != TargetKind::File {
+                    muted(ui, "Batches");
+                    ui.label(format!(
+                        "{} each, {}",
+                        sqlr_core::counted(self.options.batch, "row"),
+                        if self.options.commit_per_batch {
+                            "committed one by one (done batches stay if it stops)"
+                        } else {
+                            "committed once at the end"
+                        }
+                    ));
+                    ui.end_row();
+                }
                 if self.upsert {
                     muted(ui, "Existing rows");
                     ui.label(format!("Updated by key: {}", self.upsert_text));
@@ -1705,6 +1789,12 @@ impl TransferWizard {
         match &self.outcome {
             Some(Ok(message)) => {
                 ui.colored_label(p.success, message);
+                let by_line = self.source_kind == SourceKind::File
+                    && matches!(
+                        self.s_file,
+                        FileKind::Csv | FileKind::Tsv | FileKind::JsonLines
+                    );
+                rejected_rows(ui, &self.rejected, by_line);
             }
             Some(Err(failure)) => {
                 ui.colored_label(failure.color(&p), failure.to_string());
@@ -1718,6 +1808,7 @@ impl TransferWizard {
             ui.add_space(Spacing::S);
             egui::ScrollArea::vertical()
                 .max_height(240.0)
+                .auto_shrink([false, true])
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
                     for line in &self.log {
@@ -1911,6 +2002,22 @@ mod tests {
                 loads_rows: true,
             },
         ]
+    }
+
+    #[test]
+    fn a_new_table_keeps_its_name_on_another_connection() {
+        let table = TableRef {
+            database: None,
+            schema: None,
+            name: "orders".into(),
+        };
+        let mut wizard = TransferWizard::for_table(&conns(), "a", &table);
+        wizard.target_kind = TargetKind::New;
+        wizard.forget_table();
+        assert_eq!(wizard.t_table, "orders");
+        wizard.target_kind = TargetKind::Existing;
+        wizard.forget_table();
+        assert_eq!(wizard.t_table, "");
     }
 
     #[test]
@@ -2384,7 +2491,7 @@ mod tests {
                 wizard,
             );
         h.run_steps(3);
-        h.state_mut().start(&engine, &conns());
+        h.state_mut().start(&engine, &conns(), false);
         h.run_steps(60);
         let outcome = h.get_by_label("No column is mapped").rect();
         let button = h.get_by_label("Run again").rect();
@@ -2428,8 +2535,13 @@ mod tests {
             assert!(h.query_by_label("Run again").is_none());
             assert_eq!(h.state().step, 3, "Options, before Review");
             assert!(h.state().outcome.is_none());
+            // Each row the run refused is listed with its reason.
+            h.state_mut().step = 5;
+            h.state_mut().outcome = Some(Ok("Read 2 rows, wrote 1, rejected 1".into()));
+            h.state_mut().rejected = vec![(2, "no such day".into())];
+            h.run_steps(2);
+            h.get_by_label("row 2: no such day");
             wizard = h.into_state();
-            wizard.step = 5;
         }
 
         for outcome in [
@@ -2449,7 +2561,7 @@ mod tests {
     fn an_invalid_spec_becomes_an_error_outcome() {
         let engine = engine();
         let mut wizard = TransferWizard::new(&conns());
-        wizard.start(&engine, &[]);
+        wizard.start(&engine, &[], false);
         assert!(wizard.outcome.is_some_and(|o| o.is_err()));
     }
 

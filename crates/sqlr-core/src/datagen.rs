@@ -246,8 +246,13 @@ struct Rng(u64);
 
 impl Rng {
     fn new(seed: u64) -> Self {
+        // Mixed first (splitmix64), so that neighbouring seeds share nothing.
+        let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
         // Zero is a fixed point of xorshift.
-        Self(seed ^ 0x9E37_79B9_7F4A_7C15 | 1)
+        Self(if z == 0 { 1 } else { z })
     }
 
     fn next(&mut self) -> u64 {
@@ -405,6 +410,25 @@ fn type_size(ty: &str) -> Option<(u32, u32)> {
     Some((first, numbers.next().unwrap_or(Some(0))?))
 }
 
+/// The texts between single quotes in a type, with doubled and escaped quotes undone.
+fn quoted_values(ty: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    let mut chars = ty.chars().peekable();
+    while chars.by_ref().any(|c| c == '\'') {
+        let mut value = String::new();
+        while let Some(c) = chars.next() {
+            match c {
+                '\'' if chars.next_if_eq(&'\'').is_some() => value.push('\''),
+                '\'' => break,
+                '\\' => value.extend(chars.next()),
+                c => value.push(c),
+            }
+        }
+        values.push(value);
+    }
+    values
+}
+
 /// The generator that suits `column` by its name and type; a foreign key picks from its
 /// target's keys, a column the database fills itself is left to it.
 pub fn default_generator(column: &TableColumn, fk: Option<&ConstraintDef>) -> Generator {
@@ -447,6 +471,19 @@ pub fn default_generator(column: &TableColumn, fk: Option<&ConstraintDef>) -> Ge
     // A JSON column needs a JSON document: plain text is rejected by the server.
     if (base_type == "json" || base_type == "jsonb") && !ty.contains('[') {
         return Generator::Json { fields: 3 };
+    }
+    // The values an `enum('a','b')`, a `set` or an `Enum8('a' = 1)` accepts.
+    if ["enum", "set"].iter().any(|t| base_type.starts_with(t)) && ty.contains('(') {
+        let values = quoted_values(raw);
+        if !values.is_empty() {
+            return Generator::OneOf(values);
+        }
+    }
+    if base_type == "year" {
+        return Generator::IntRange {
+            min: 1990,
+            max: 2030,
+        };
     }
     let has = |s: &str| name.contains(s);
     let is_text = ty.contains("char") || ty.contains("text") || ty.contains("string");
@@ -519,6 +556,17 @@ pub fn default_generator(column: &TableColumn, fk: Option<&ConstraintDef>) -> Ge
             max: 1000.0,
             decimals: 2,
         };
+    }
+    if base_type == "time" && !ty.contains('[') {
+        let times = ["08:30:00", "11:15:00", "14:45:00", "19:05:00", "23:59:59"];
+        return Generator::OneOf(times.map(String::from).to_vec());
+    }
+    // Words do not fit an interval, a point, an array or a type of the user: such a column is
+    // left to the database when it can be.
+    let holds_words = !ty.contains('[')
+        && (is_text || ty.is_empty() || ty.contains("clob") || ty.contains("any"));
+    if !holds_words && (column.nullable || column.default.is_some()) {
+        return Generator::Default;
     }
     // The longest word has 11 letters.
     match size.filter(|_| is_text) {
@@ -832,6 +880,22 @@ mod tests {
         assert_eq!(parse_timestamp("1970-01-01 25:00"), None);
     }
 
+    /// The dialog moves to the next seed after an insert: its rows must be other rows.
+    #[test]
+    fn the_next_seed_gives_other_rows() {
+        let emails = |seed| {
+            let spec = spec(vec![colgen("email", Generator::Email)], 50, seed);
+            RowGenerator::new(&spec, BTreeMap::new())
+                .next_batch(50)
+                .unwrap()
+        };
+        for seed in 40..46 {
+            let first = emails(seed);
+            let next = emails(seed + 1);
+            assert!(!next.iter().any(|row| first.contains(row)), "seed {seed}");
+        }
+    }
+
     #[test]
     fn same_seed_same_rows() {
         let columns = vec![
@@ -930,12 +994,37 @@ mod tests {
             g("small", "int4", None),
             Generator::IntRange { .. }
         ));
-        // `interval` and `point` contain "int" but are not integers.
+        // `interval` and `point` contain "int" but are not integers, and take no words.
+        for ty in ["interval", "point", "text[]", "int4range", "bytea", "mood"] {
+            assert_eq!(g("other", ty, None), Generator::Default, "{ty}");
+        }
+        let required = TableColumn {
+            nullable: false,
+            ..col("other", "mood", None)
+        };
         assert!(matches!(
-            g("duration", "interval", None),
+            default_generator(&required, None),
             Generator::Lorem { .. }
         ));
-        assert!(matches!(g("where", "point", None), Generator::Lorem { .. }));
+        let one_of =
+            |values: &[&str]| Generator::OneOf(values.iter().map(|v| v.to_string()).collect());
+        assert_eq!(
+            g("kind", "enum('A','b c','it''s')", None),
+            one_of(&["A", "b c", "it's"])
+        );
+        assert_eq!(
+            g("kind", "Nullable(Enum8('a' = 1, 'b' = 2))", None),
+            one_of(&["a", "b"])
+        );
+        assert_eq!(g("tags", "set('x','y')", None), one_of(&["x", "y"]));
+        assert!(matches!(g("at", "time(3)", None), Generator::OneOf(_)));
+        assert_eq!(
+            g("made", "year", None),
+            Generator::IntRange {
+                min: 1990,
+                max: 2030
+            }
+        );
         assert!(matches!(
             g("active", "boolean", None),
             Generator::Bool { .. }

@@ -44,6 +44,7 @@ pub enum ItemKind {
     Cte,
     Table,
     View,
+    Procedure,
     Schema,
     Function,
     Keyword,
@@ -381,7 +382,11 @@ impl<'a> Builder<'a> {
         self.push(&r.name, || CompletionItem {
             label: r.name.clone(),
             insert: format!("{}()", syntax.quote_if_needed(&r.name)),
-            kind: ItemKind::Function,
+            kind: if r.procedure {
+                ItemKind::Procedure
+            } else {
+                ItemKind::Function
+            },
             detail: format!(
                 "{} · {schema}",
                 if r.procedure { "procedure" } else { "function" }
@@ -1025,7 +1030,15 @@ mod tests {
         let procedure = ("order_close()".to_string(), 1);
         assert_eq!(offered("SELECT ord"), std::slice::from_ref(&function));
         assert_eq!(offered("CALL ord"), std::slice::from_ref(&procedure));
-        assert_eq!(offered("SELECT public.ord"), [function, procedure]);
+        assert_eq!(offered("SELECT public.ord"), [procedure, function]);
+        // With nothing typed yet, the procedures come before the schemas that hold others.
+        let all = candidates(
+            &context_of("CALL "),
+            &scope(Vec::new()),
+            &SqlSyntax::ansi(),
+            &source,
+        );
+        assert_eq!(all.items[0].label, "order_close");
         assert!(offered("SELECT * FROM ord").is_empty());
     }
 

@@ -154,8 +154,9 @@ pub enum JobOutcome {
         written: u64,
         rejected: Vec<(u64, String)>,
     },
-    /// The dump wrote nothing: a file is already at its target, and replacing it was not
-    /// agreed ([`sqlr_core::tools::DumpOptions::replace`]).
+    /// The dump or the transfer wrote nothing: a file is already at its target, and replacing
+    /// it was not agreed ([`sqlr_core::tools::DumpOptions::replace`],
+    /// [`sqlr_core::ImportOptions::replace_file`]).
     TargetExists {
         path: PathBuf,
     },

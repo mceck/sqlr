@@ -705,7 +705,8 @@ pub(crate) fn routine_from_row(r: &tokio_postgres::Row, schema: &str, name: &str
     }
 }
 
-/// Every function and procedure of a schema, each row ending with its name.
+/// Every function and procedure of a schema, each row ending with its name. Those of an
+/// extension come and go with it, so they are no part of the schema's own objects.
 pub(crate) const ROUTINES_SQL: &str = "\
 SELECT p.prokind::text, pg_get_function_arguments(p.oid),
        CASE WHEN p.prokind = 'p' THEN NULL ELSE pg_get_function_result(p.oid) END,
@@ -716,6 +717,8 @@ SELECT p.prokind::text, pg_get_function_arguments(p.oid),
 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
 JOIN pg_language l ON l.oid = p.prolang
 WHERE n.nspname = $1 AND p.prokind IN ('f', 'p')
+  AND NOT EXISTS (SELECT 1 FROM pg_depend d
+    WHERE d.objid = p.oid AND d.classid = 'pg_proc'::regclass AND d.deptype = 'e')
 ORDER BY p.proname, p.oid";
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use sqlr_core::{
-    Cell, ColumnMapping, ColumnMeta, DocValue, DriverError, Encoder, Endpoint, ErrorKind,
+    Cell, ColumnMapping, ColumnMeta, Dialect, DocValue, DriverError, Encoder, Endpoint, ErrorKind,
     Execution, ResultChunk, StatementClass, TableRef, TextFormat, TransferSpec, Value,
 };
 use tokio::sync::mpsc;
@@ -300,6 +300,14 @@ impl Shared {
         if job.is_cancelled() {
             return JobOutcome::Cancelled;
         }
+        if let Some(path) = target.file()
+            && !options.replace_file
+            && tokio::fs::try_exists(path).await.unwrap_or(false)
+        {
+            return JobOutcome::TargetExists {
+                path: path.to_path_buf(),
+            };
+        }
         // Documents stay documents only between collections and JSON files.
         let holds_docs = |e: &Endpoint| {
             matches!(
@@ -329,7 +337,14 @@ impl Shared {
         };
         match target {
             Endpoint::File { path, format } => {
-                self.records_to_file(job, records, format, path).await
+                // Statements are written in the words of the database the rows come from.
+                let conn = source.conn().and_then(|conn| self.meta_connection(conn));
+                let dialect = conn
+                    .as_ref()
+                    .and_then(|c| c.relational())
+                    .map(|r| r.dialect());
+                self.records_to_file(job, records, format, path, dialect)
+                    .await
             }
             Endpoint::Table { conn, table } => {
                 let Some((key, io, _)) = &turn else {
@@ -849,6 +864,7 @@ impl Shared {
         records: Records,
         format: TextFormat,
         path: PathBuf,
+        dialect: Option<&dyn Dialect>,
     ) -> JobOutcome {
         let mut out = match OutFile::create(path).await {
             Ok(out) => out,
@@ -904,7 +920,7 @@ impl Shared {
                 mut reader,
                 ..
             } => {
-                let mut encoder = Encoder::new(format, &columns, None).with_spreadsheet_safe();
+                let mut encoder = Encoder::new(format, &columns, dialect).with_spreadsheet_safe();
                 if let Some(formats) = self.export_formats.lock().clone() {
                     encoder = encoder.with_formats(formats, &columns);
                 }
