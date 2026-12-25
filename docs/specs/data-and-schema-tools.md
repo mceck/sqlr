@@ -274,7 +274,7 @@ Truncate and disabling constraints are marked as risky and ask for confirmation 
 
 The generator opens from a table in the Explorer. It reads the table's columns and picks a generator for each from the column name and type; ranges, digits and text lengths stay within the declared size:
 
-- Sequence, integer range, float range, decimal, boolean, date range, timestamp range, UUID.
+- Sequence, integer range, float range, decimal, boolean, date range, timestamp range, UUID (also for a SQL Server `uniqueidentifier`).
 - First name, last name, full name, email, phone, city, country, company, lorem text.
 - A JSON object for a JSON or JSONB column, with a chosen number of generated members.
 - A pattern where `#` is a digit, `?` a letter and `*` a letter or digit.

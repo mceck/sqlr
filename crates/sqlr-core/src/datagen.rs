@@ -520,7 +520,7 @@ pub fn default_generator(column: &TableColumn, fk: Option<&ConstraintDef>) -> Ge
             return Generator::Company;
         }
     }
-    if ty.contains("uuid") || has("uuid") {
+    if ty.contains("uuid") || ty == "uniqueidentifier" || has("uuid") {
         return Generator::Uuid;
     }
     let now = 1_750_000_000;
@@ -1060,6 +1060,8 @@ mod tests {
             Generator::Decimal { .. }
         ));
         assert_eq!(g("ref", "uuid", None), Generator::Uuid);
+        // SQL Server's name for it.
+        assert_eq!(g("ref", "uniqueidentifier", None), Generator::Uuid);
         assert!(matches!(g("notes", "text", None), Generator::Lorem { .. }));
         let fk = ConstraintDef::ForeignKey {
             name: None,
