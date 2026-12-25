@@ -184,6 +184,47 @@ fn a_connection_follows_its_driver_when_it_is_removed_and_installed_again() {
     assert_eq!(running, [true], "the statement ran on another process");
 }
 
+/// Another version of a driver runs in another process: what is open says so at once, and the
+/// next statement connects again.
+#[test]
+fn a_connection_loses_a_driver_that_is_updated_or_restarted() {
+    let data = tempfile::tempdir().unwrap();
+    let engine = engine();
+    engine.configure_drivers(data.path(), 5);
+    let install = |version: &str| {
+        let file = data.path().join(format!("echo-{version}.tar.gz"));
+        std::fs::write(&file, archive(version)).unwrap();
+        engine.inspect_manual_install(file);
+        assert!(wait_until(TIMEOUT, || matches!(
+            engine.manual_install(),
+            sqlr_engine::ManualState::Review(_)
+        )));
+        engine.confirm_manual_install();
+        assert!(wait_until(TIMEOUT * 3, || engine
+            .installed_drivers()
+            .first()
+            .is_some_and(|d| d.active == version)));
+    };
+    let lost = |what: &str| {
+        let found = wait_until(TIMEOUT, || {
+            matches!(
+                engine.session_status("e"),
+                Some(sqlr_engine::SessionStatus::Failed(e)) if e.message.contains(what)
+            )
+        });
+        assert!(found, "{:?}", engine.session_status("e").is_some());
+        assert!(matches!(run_echo(&engine), QueryStatus::Ready { .. }));
+    };
+    install("0.2.0");
+    connect_echo(&engine);
+    install("0.3.0");
+    lost("updated");
+    engine.activate_driver("echo", "0.2.0");
+    lost("updated");
+    engine.restart_driver("echo");
+    lost("restarted");
+}
+
 /// Runs `f` on another thread and fails, instead of hanging the suite, if it takes too long.
 fn within<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
     let (tx, rx) = std::sync::mpsc::channel();

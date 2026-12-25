@@ -99,8 +99,9 @@ impl DriverHub {
     }
 
     /// Registers the active version of every installed driver (a bundled driver with the
-    /// same id wins) and forgets the sidecars of drivers that are gone: their ids.
-    fn sync_drivers(&self, installed: &[InstalledDriver]) -> Vec<String> {
+    /// same id wins) and forgets the sidecars of drivers that are gone. Returns the ids whose
+    /// process ended, with what happened to the driver.
+    fn sync_drivers(&self, installed: &[InstalledDriver]) -> Vec<(String, &'static str)> {
         let mut hub = self.inner.lock();
         let idle = hub.idle;
         let gone: Vec<String> = hub
@@ -115,6 +116,7 @@ impl DriverHub {
             }
             self.drivers.unregister(id);
         }
+        let mut ended: Vec<_> = gone.into_iter().map(|id| (id, "removed")).collect();
         for driver in installed {
             let Some(exe) = driver.executable() else {
                 continue;
@@ -137,11 +139,12 @@ impl DriverHub {
             let sidecar = Arc::new(SidecarDriver::with_manifest(spec, driver.manifest.clone()));
             if let Some(old) = hub.sidecars.insert(driver.id.clone(), sidecar.clone()) {
                 old.restart();
+                ended.push((driver.id.clone(), "updated"));
             }
             self.drivers.register_shared(sidecar);
         }
         hub.installed = installed.to_vec();
-        gone
+        ended
     }
 }
 
@@ -380,6 +383,10 @@ impl Engine {
         if let Some(sidecar) = self.shared.drivers_hub.inner.lock().sidecars.get(id) {
             sidecar.restart();
         }
+        let (shared, id) = (self.shared.clone(), id.to_string());
+        self.shared.send(Command::Spawn(Box::pin(async move {
+            shared.driver_ended(&id, "restarted");
+        })));
         self.shared.repaint();
     }
 
@@ -396,9 +403,9 @@ impl Engine {
 
 /// Records a job's end, re-reads the install directory and registers the drivers it holds.
 impl Shared {
-    /// The sessions of `driver` lost their process: they say so now, not at the next
-    /// statement.
-    fn driver_removed(self: &Arc<Self>, driver: &str) {
+    /// The sessions of `driver` lost their process, because it was `how`: they say so now, not
+    /// at the next statement.
+    fn driver_ended(self: &Arc<Self>, driver: &str, how: &str) {
         let lost: Vec<_> = {
             let inner = self.inner.lock();
             let of_driver = |conn: &str| {
@@ -416,7 +423,7 @@ impl Shared {
         };
         let e = DriverError::new(
             ErrorKind::Connection,
-            "The driver of this connection was removed",
+            format!("The driver of this connection was {how}"),
         );
         for (key, io) in lost {
             self.on_error(&key, &io, &e);
@@ -432,8 +439,8 @@ async fn finish_job(
 ) {
     let r = registry.clone();
     if let Ok(Ok(installed)) = tokio::task::spawn_blocking(move || r.installed()).await {
-        for gone in shared.drivers_hub.sync_drivers(&installed) {
-            shared.driver_removed(&gone);
+        for (id, how) in shared.drivers_hub.sync_drivers(&installed) {
+            shared.driver_ended(&id, how);
         }
     }
     shared
