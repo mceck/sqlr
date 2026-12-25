@@ -216,6 +216,24 @@ fn sessions_harness(sessions: Vec<SessionInfo>) -> Harness<'static, SessionsApp>
     h
 }
 
+/// Beside another group the panel is narrow: every control stays inside it.
+#[test]
+fn the_sessions_toolbar_wraps_in_a_narrow_panel() {
+    let mut h = sessions_harness(vec![session("10", "app", "shop", "active", false)]);
+    for width in [700.0, 520.0, 490.0, 380.0, 300.0] {
+        h.set_size(vec2(width, 500.0));
+        h.run_steps(3);
+        for label in ["Pause", "Hide idle", "Cancel query", "Terminate"] {
+            let right = h.get_by_label(label).rect().right();
+            assert!(right <= width, "{label} ends at {right} of {width}");
+        }
+        for combo in h.get_all_by_role(egui::accesskit::Role::ComboBox) {
+            let right = combo.rect().right();
+            assert!(right <= width, "a filter ends at {right} of {width}");
+        }
+    }
+}
+
 #[test]
 fn own_session_marked() {
     let mut h = sessions_harness(vec![

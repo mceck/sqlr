@@ -1045,6 +1045,7 @@ impl SqlrApp {
                     && t.admin.is_none()
                     && t.ddl.is_none()
                     && t.er.is_none()
+                    && t.restored.is_none()
             })
             .map(|t| {
                 let head = t.editor.model().primary().head;

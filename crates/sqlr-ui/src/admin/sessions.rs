@@ -102,6 +102,24 @@ fn elapsed(ms: i64) -> String {
 }
 
 /// A filter combo over `values`: "All …" or one of them.
+/// Starts a new line when the next `width` points do not fit on this one: a combo box in a
+/// wrapped row would run past its end instead.
+fn wrap_before(ui: &mut egui::Ui, width: f32) -> bool {
+    let wraps = ui.available_size_before_wrap().x < width;
+    if wraps {
+        ui.end_row();
+    }
+    wraps
+}
+
+/// Splits two groups of a toolbar: a line, or the end of the row when the next group's
+/// first control, `width` wide, does not fit.
+fn group_break(ui: &mut egui::Ui, width: f32) {
+    if !wrap_before(ui, width) {
+        ui.separator();
+    }
+}
+
 fn filter_combo(
     ui: &mut egui::Ui,
     id: &str,
@@ -109,10 +127,12 @@ fn filter_combo(
     value: &mut Option<String>,
     values: &BTreeSet<String>,
 ) {
+    wrap_before(ui, 140.0);
     let text = value.clone().unwrap_or_else(|| all.to_string());
     ComboBox::from_id_salt(id)
         .selected_text(text)
         .width(120.0)
+        .truncate()
         .show_ui(ui, |ui| {
             ui.selectable_value(value, None, all);
             for v in values {
@@ -159,7 +179,7 @@ pub fn sessions_table(
                 .range(1..=60)
                 .suffix(" s"),
         );
-        ui.separator();
+        group_break(ui, 100.0);
         ui.checkbox(&mut state.hide_idle, "Hide idle");
         filter_combo(ui, "sessions_user", "All users", &mut state.user, &users);
         filter_combo(
@@ -169,7 +189,7 @@ pub fn sessions_table(
             &mut state.database,
             &databases,
         );
-        ui.separator();
+        group_break(ui, 130.0);
         let id = selected.clone();
         let has = id.is_some() && state.actions_blocked.is_none();
         let blocked = state.actions_blocked.clone().unwrap_or_default();
