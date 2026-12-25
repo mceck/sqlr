@@ -240,7 +240,7 @@ A failed database drop opens a recovery dialog when the Connection supports Serv
 
 ### Administration
 
-Administration panels open from the Connection menu and from the Palette (⌘⇧P), each as a tab. A panel needs a live connection ("Connect first: administration needs a live connection"). A Driver declares what it administers, and panels it does not support stay hidden:
+Administration panels open from the Connection menu and from the Palette (⌘⇧P), each as a tab named after the panel and its Connection ("Sessions and locks (shop)"); when the Connection is renamed the tab follows, unless the user gave it a name of its own. A panel needs a live connection ("Connect first: administration needs a live connection"). A Driver declares what it administers, and panels it does not support stay hidden:
 
 | Panel | Shown when the Driver supports | Bundled drivers |
 |---|---|---|

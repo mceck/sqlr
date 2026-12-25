@@ -823,3 +823,31 @@ fn admin_visual_audit() {
         visual::capture(&mut h, "admin-table-statistics", light);
     }
 }
+
+/// The panels of a renamed connection carry its new name.
+#[test]
+fn a_panel_follows_the_name_of_its_connection() {
+    let (mut h, _driver, _dir) = harness(full_admin());
+    open_sessions(&mut h);
+    h.run_steps(100);
+    h.get_all_by_label("fake-conn")
+        .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+        .unwrap()
+        .click_secondary();
+    h.run_steps(4);
+    // The menu bar has an "Edit" too.
+    h.get_all_by_label("Edit").last().unwrap().click();
+    h.run_steps(5);
+    h.get_all_by_value("fake-conn")
+        .find(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
+        .unwrap()
+        .focus();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text("shop".into()));
+    h.run_steps(2);
+    h.get_by_label("Save").click();
+    step_until(&mut h, "the panel's new title", |h| {
+        h.state().tab_titles() == ["Query 1", "Sessions and locks (shop)"]
+    });
+}

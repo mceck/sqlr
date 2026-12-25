@@ -17,7 +17,9 @@ pub use sessions_tab::SessionsTab;
 pub use users_tab::{UsersDiscard, UsersTab};
 
 use egui::Id;
-use sqlr_core::{ColumnKind, ColumnMeta, Dialect, DisplayHint, RoleDef, SqlSyntax, script};
+use sqlr_core::{
+    ColumnKind, ColumnMeta, ConnectionConfig, Dialect, DisplayHint, RoleDef, SqlSyntax, script,
+};
 use sqlr_engine::{AdminAction, ApplyOptions, Engine, JobId, JobOutcome};
 use sqlr_ui::ToastKind;
 use sqlr_ui::theme::{self, Spacing};
@@ -196,7 +198,36 @@ pub(crate) struct AdminUi {
     ask: Option<Ask>,
 }
 
+/// "Sessions and locks (shop)".
+fn admin_title(panel: AdminPanel, conn: &str) -> String {
+    format!("{} ({conn})", panel.label())
+}
+
 impl SqlrApp {
+    /// The panels of a renamed connection carry its new name, unless the person gave them
+    /// one of their own.
+    pub(crate) fn retitle_admin(&mut self, before: &[ConnectionConfig]) {
+        let renamed: Vec<_> = before
+            .iter()
+            .filter_map(|old| {
+                let now = self.connection(&old.id)?;
+                (now.name != old.name).then(|| (old.clone(), now.name.clone()))
+            })
+            .collect();
+        for (old, name) in renamed {
+            for (_, tab) in self.dock.iter_all_tabs_mut() {
+                let panel = match (&tab.admin, tab.restored.as_deref().map(|r| &r.tab)) {
+                    (Some(a), _) if a.conn() == old.id => a.panel(),
+                    (None, Some(ClosedTab::Admin { conn, panel })) if *conn == old.id => *panel,
+                    _ => continue,
+                };
+                if tab.title == admin_title(panel, &old.name) {
+                    tab.title = admin_title(panel, &name);
+                }
+            }
+        }
+    }
+
     /// Opens (or focuses) an administration panel of `conn`, connected or connecting.
     pub(crate) fn open_admin(&mut self, conn: &str, panel: AdminPanel) {
         if self.wake_restored(
@@ -228,7 +259,7 @@ impl SqlrApp {
             }
         };
         let name = self.connection(conn).map_or(conn, |c| c.name.as_str());
-        let title = format!("{} ({name})", panel.label());
+        let title = admin_title(panel, name);
         let key = self.new_tab(Some(title), Some(conn.to_string()), "");
         if let Some(t) = tab_mut(&mut self.dock, key) {
             t.admin = Some(Box::new(tab));

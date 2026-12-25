@@ -75,9 +75,6 @@ pub fn setting_editor(ui: &mut Ui, def: &SettingDef, value: &mut SettingValue) -
                     }
                 }
             }
-            if def.id == "appearance.ui_scale" {
-                ui.label("Custom");
-            }
             let decimals = if step >= 1.0 {
                 0
             } else if step < 0.1 {
@@ -85,14 +82,26 @@ pub fn setting_editor(ui: &mut Ui, def: &SettingDef, value: &mut SettingValue) -
             } else {
                 1
             };
-            changed |= ui
-                .add(
-                    DragValue::new(f)
-                        .range(min..=max)
-                        .speed(step)
-                        .fixed_decimals(decimals),
+            let value = DragValue::new(f)
+                .range(min..=max)
+                .speed(step)
+                .fixed_decimals(decimals);
+            changed |= if def.id == "appearance.ui_scale" {
+                // One group: it goes to the next line whole, with the name beside the value.
+                let height = ui.spacing().interact_size.y;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(110.0, height),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.label("Custom");
+                        ui.add(value)
+                    },
                 )
-                .changed();
+                .inner
+                .changed()
+            } else {
+                ui.add(value).changed()
+            };
         }
         (SettingKind::Text, SettingValue::Text(s))
         | (SettingKind::Path { .. }, SettingValue::Path(s)) => {

@@ -1642,6 +1642,7 @@ impl SqlrApp {
             Ok(list) => {
                 let before = std::mem::replace(&mut self.connections, list);
                 self.forget_secrets_of_changed_logins(&before);
+                self.retitle_admin(&before);
             }
             Err(e) => {
                 tracing::warn!(error = %e, "reading saved connections failed");
