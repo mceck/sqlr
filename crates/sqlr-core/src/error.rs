@@ -59,6 +59,16 @@ impl DriverError {
         Self::new(ErrorKind::Connection, "The server closed the connection")
     }
 
+    /// The system gave none of the certificates it trusts, as macOS does at times when it is
+    /// busy: nothing is wrong with the server, nor with the secrets.
+    pub fn no_system_certificates() -> Self {
+        Self::new(
+            ErrorKind::Connection,
+            "The system did not provide the certificates it trusts. Try again, or set the CA \
+             certificate of the server in the TLS tab",
+        )
+    }
+
     /// Whether an I/O error means that the other side closed the connection.
     pub fn is_server_closed(kind: std::io::ErrorKind) -> bool {
         use std::io::ErrorKind as Io;

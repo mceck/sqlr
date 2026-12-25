@@ -156,6 +156,9 @@ fn webpki_verifier(
                 tracing::warn!("system root certificates: {e}");
             }
             roots.add_parsable_certificates(native.certs);
+            if roots.is_empty() {
+                return Err(DriverError::no_system_certificates());
+            }
         }
     }
     WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider)

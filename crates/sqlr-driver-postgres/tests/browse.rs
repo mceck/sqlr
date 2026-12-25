@@ -646,8 +646,12 @@ async fn connect_within(
 async fn tls_required_but_unavailable() {
     sqlr_testkit::skip_container_tests!("POSTGRES");
     let (_c, cfg, sec) = pg().await;
+    // With a CA of its own, so that the system's certificates have no part in it.
+    let ca = sqlr_testkit::ca_path();
+    let ca = ca.to_str().unwrap();
     for mode in ["require", "verify-ca", "verify-full"] {
-        let err = connect_within(&with_values(&cfg, &[("ssl_mode", mode)]), &sec)
+        let tls = [("ssl_mode", mode), ("ssl_root_cert", ca)];
+        let err = connect_within(&with_values(&cfg, &tls), &sec)
             .await
             .err()
             .unwrap_or_else(|| panic!("{mode}: must fail"));

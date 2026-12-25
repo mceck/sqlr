@@ -97,6 +97,9 @@ fn root_store(ca: Option<&str>) -> Result<RootCertStore, DriverError> {
                 tracing::warn!("system root certificates: {e}");
             }
             roots.add_parsable_certificates(native.certs);
+            if roots.is_empty() {
+                return Err(DriverError::no_system_certificates());
+            }
         }
     }
     Ok(roots)

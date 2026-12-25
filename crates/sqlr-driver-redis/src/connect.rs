@@ -52,6 +52,19 @@ pub(crate) enum Role {
     Console,
 }
 
+/// Has the system read its certificates once before the first TLS connection. The `redis`
+/// crate reads them on every connect, also with a CA of its own, within the connection
+/// timeout; the first read of a process can take macOS several seconds, and would pass for a
+/// server that does not answer.
+async fn warm_up_system_certificates() {
+    static READ: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+    READ.get_or_init(|| async {
+        // What it finds, errors included, is for the connect to read again.
+        let _ = tokio::task::spawn_blocking(rustls_native_certs::load_native_certs).await;
+    })
+    .await;
+}
+
 /// Where and how to connect. It holds the password, so it has no `Debug`.
 struct Target {
     addr: ConnectionAddr,
@@ -118,6 +131,9 @@ impl Inner {
         let config = AsyncConnectionConfig::new()
             .set_connection_timeout(Some(CONNECT_TIMEOUT))
             .set_response_timeout(timeout);
+        if matches!(self.target.addr, ConnectionAddr::TcpTls { .. }) {
+            warm_up_system_certificates().await;
+        }
         let mut attempt = 0;
         let mut con = loop {
             let client = self.client(db).map_err(map_error)?;
