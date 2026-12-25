@@ -6,6 +6,14 @@ use sqlr_core::{ConnectionConfig, DriverError, ErrorKind};
 /// `error` in plain words when it is the network's. A connection through an SSH tunnel keeps
 /// its message: the address it dialled is not the one the user knows.
 pub(crate) fn explain(cfg: &ConnectionConfig, mut error: DriverError) -> DriverError {
+    if let Some(plain) = certificate(&error.message) {
+        error.message = plain;
+        return error;
+    }
+    for os in ["I/O error: ", ""] {
+        let raw = format!("{os}No such file or directory (os error 2)");
+        error.message = error.message.replace(&raw, "the file does not exist");
+    }
     let value = |key: &str| cfg.values.get(key).map(|v| v.trim()).unwrap_or_default();
     let host = value("host");
     if host.is_empty()
@@ -55,6 +63,35 @@ pub(crate) fn explain(cfg: &ConnectionConfig, mut error: DriverError) -> DriverE
     error
 }
 
+/// What a certificate the TLS library refused means, and what to do about it.
+fn certificate(message: &str) -> Option<String> {
+    let (_, reason) = message.split_once("invalid peer certificate: ")?;
+    if reason.starts_with("UnknownIssuer") {
+        return Some(
+            "The server's certificate is signed by an authority this computer does not know. \
+             Choose the certificate of that authority in the TLS settings of the connection."
+                .into(),
+        );
+    }
+    if reason.to_lowercase().contains("expired") {
+        return Some(
+            "The server's certificate has expired. It must be renewed on the server.".into(),
+        );
+    }
+    // `… valid for name "localhost"; certificate is only valid for DnsName("db.local")`
+    let quoted: Vec<&str> = reason.split('"').skip(1).step_by(2).collect();
+    match quoted.as_slice() {
+        [used, names @ ..] if !names.is_empty() && reason.contains("not valid for name") => {
+            Some(format!(
+                "The server's certificate is for {}, not for {used}. Use that name as the host, \
+                 or a TLS mode that does not check it.",
+                names.join(", ")
+            ))
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,6 +115,40 @@ mod tests {
 
     fn said(cfg: &ConnectionConfig, message: &str) -> String {
         explain(cfg, DriverError::new(ErrorKind::Connection, message)).message
+    }
+
+    #[test]
+    fn a_refused_certificate_says_what_to_do() {
+        let server = cfg(&[("host", "localhost"), ("ssh_enabled", "true")]);
+        let raw = "error performing TLS handshake: invalid peer certificate: ";
+        let unknown = said(&server, &format!("{raw}UnknownIssuer"));
+        assert!(
+            unknown.contains("authority this computer does not know"),
+            "{unknown}"
+        );
+        let name = format!(
+            "{raw}certificate not valid for name \"localhost\"; certificate is only valid for \
+             DnsName(\"db.local\")"
+        );
+        let name = said(&server, &name);
+        assert!(
+            name.contains("is for db.local, not for localhost"),
+            "{name}"
+        );
+        let old = said(
+            &server,
+            &format!("{raw}certificate expired: verification time 1"),
+        );
+        assert!(old.contains("has expired"), "{old}");
+    }
+
+    #[test]
+    fn a_missing_file_is_said_in_plain_words() {
+        let raw = "cannot read TLS root certificate `/ca`: I/O error: No such file or directory (os error 2)";
+        assert_eq!(
+            said(&cfg(&[("host", "db")]), raw),
+            "cannot read TLS root certificate `/ca`: the file does not exist"
+        );
     }
 
     #[test]

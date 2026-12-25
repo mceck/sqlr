@@ -626,14 +626,18 @@ impl Engine {
             .map(|s| s.status.clone())
     }
 
-    /// Whether the connection's last connect had no secret to give, entered or saved.
+    /// Whether the connection's last connect had no secret to give to the database, entered or
+    /// saved; those of its SSH tunnel do not count.
     pub fn sent_no_secret(&self, conn_id: &str) -> bool {
         let inner = self.shared.inner.lock();
         inner
             .conns
             .get(conn_id)
             .and_then(|c| c.resolved.as_ref())
-            .is_some_and(|secrets| secrets.0.values().all(String::is_empty))
+            .is_some_and(|secrets| {
+                let mut own = secrets.0.iter().filter(|(k, _)| !k.starts_with("ssh_"));
+                own.all(|(_, v)| v.is_empty())
+            })
     }
 
     /// Whether `key`'s own session lost its connection or could not get one. The explorer
