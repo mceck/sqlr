@@ -445,6 +445,7 @@ pub fn icon_button(ui: &mut Ui, icon: &str, color: Option<Color32>, label: &str)
         glyph = glyph.color(color);
     }
     let response = ui.add(Button::new(glyph).frame(false));
+    super::focus_ring(ui, response.rect.expand(3.0), &response);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
     response.on_hover_text(label)
 }
@@ -494,14 +495,7 @@ pub fn toolbar_button(
         font(ui, 15.0),
         fg,
     );
-    if response.has_focus() {
-        ui.painter().rect_stroke(
-            rect.shrink(1.0),
-            CornerRadius::same(4),
-            Stroke::new(1.0, palette.accent),
-            egui::StrokeKind::Inside,
-        );
-    }
+    super::focus_ring(ui, rect, &response);
     response.widget_info(|| WidgetInfo::selected(WidgetType::Button, enabled, selected, label));
     response
 }
@@ -522,6 +516,7 @@ pub fn row_button(ui: &mut Ui, icon: &str, label: &str) -> Response {
         font(ui, 13.0),
         palette.text_muted,
     );
+    super::focus_ring(ui, rect, &response);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
     response.on_hover_text(label)
 }

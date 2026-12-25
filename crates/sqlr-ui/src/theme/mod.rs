@@ -277,16 +277,21 @@ pub fn dialog_tab(ui: &mut egui::Ui, active: bool, label: &str) -> Response {
             Stroke::new(2.0, p.accent),
         );
     }
+    focus_ring(ui, rect.shrink(1.0), &response);
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, active, label));
+    response
+}
+
+/// The ring of a control without a frame of its own, inside `rect`, while it has the focus.
+pub fn focus_ring(ui: &egui::Ui, rect: egui::Rect, response: &Response) {
     if response.has_focus() {
         ui.painter().rect_stroke(
-            rect.shrink(2.0),
+            rect.shrink(1.0),
             4,
-            Stroke::new(1.0, p.accent),
+            Stroke::new(1.0, palette(ui.ctx()).accent),
             egui::StrokeKind::Inside,
         );
     }
-    response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, active, label));
-    response
 }
 
 /// A compact toggle for a segmented control (theme choice, fetch presets).

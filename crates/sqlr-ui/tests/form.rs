@@ -710,3 +710,85 @@ fn free_form_properties_validate_and_round_trip() {
     state.values.insert("property.bad;key".into(), "8MB".into());
     assert!(!state.validate(&manifest).is_empty());
 }
+
+/// The caption of a checkbox can be clicked, but takes no place in the order of Tab.
+#[test]
+fn tab_goes_on_past_a_checkbox() {
+    let mut manifest = rich_manifest();
+    manifest.fields = vec![
+        rich_field("host", "Host", FieldType::Text, Some("localhost"), "Main"),
+        rich_field("all", "Show all", FieldType::Bool, Some("false"), "Main"),
+        rich_field("user", "User", FieldType::Text, None, "Main"),
+    ];
+    let mut h = rich_harness();
+    h.state_mut().state = FormState::new(&manifest);
+    h.state_mut().manifest = manifest;
+    h.run_steps(2);
+    let host = h.get_by_label("Host").accesskit_node().id();
+    h.get_all_by_label("Host").last().unwrap().focus();
+    h.run_steps(2);
+    for _ in 0..2 {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+    }
+    assert_ne!(h.get_by_label("User").accesskit_node().id(), host);
+    assert!(h.get_by_label("User").is_focused());
+    h.get_all_by_label("Show all").next().unwrap().click();
+    h.run_steps(2);
+    assert_eq!(h.state().state.values["all"], "true");
+}
+
+/// An empty property leaves the choice to the settings or the driver, and says so.
+#[test]
+fn a_property_that_is_not_set_says_default_and_can_go_back_to_it() {
+    use egui::accesskit::Role;
+    let mut manifest = manifest();
+    manifest.id = "sqlite".into();
+    manifest.fields = sqlr_core::driver_property_fields("sqlite");
+    let mut h = rich_harness();
+    h.state_mut().state = FormState::new(&manifest);
+    h.state_mut().manifest = manifest;
+    h.run_steps(2);
+    for (name, chosen, stored) in [
+        ("foreign_keys", "Off", "false"),
+        ("journal_mode", "WAL", "WAL"),
+    ] {
+        let shown = |h: &Harness<'static, App>| {
+            let combo = h.get_by_role_and_label(Role::ComboBox, name);
+            combo.accesskit_node().value().unwrap_or_default()
+        };
+        assert_eq!(shown(&h), "Default", "{name}");
+        for (pick, value) in [(chosen, stored), ("Default", "")] {
+            h.get_by_role_and_label(Role::ComboBox, name).click();
+            h.run_steps(3);
+            h.get_by_role_and_label(Role::Button, pick).click();
+            h.run_steps(3);
+            assert_eq!(shown(&h), pick, "{name}");
+            let key = format!("property.{name}");
+            assert_eq!(h.state().state.values[&key], value, "{name}");
+        }
+    }
+    // The label is the property's name; what it does comes with the pointer.
+    h.get_by_role_and_label(Role::Label, "cache_size").hover();
+    h.run_steps(30);
+    h.get_by_label_contains("Pages kept in memory");
+}
+
+#[test]
+fn every_field_ends_at_the_same_edge() {
+    use egui::accesskit::Role;
+    let mut h = rich_harness();
+    let right = h.get_by_role_and_label(Role::TextInput, "Host").rect();
+    let browse = h.get_by_label("Browse…").rect();
+    assert!(
+        (browse.right() - right.right()).abs() < 1.0,
+        "{browse:?} {right:?}"
+    );
+    h.get_by_label("TLS").click();
+    h.run_steps(2);
+    let combo = h.get_by_role_and_label(Role::ComboBox, "SSL mode").rect();
+    assert!(
+        (combo.right() - right.right()).abs() < 1.0,
+        "{combo:?} {right:?}"
+    );
+}

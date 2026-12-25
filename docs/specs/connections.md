@@ -53,6 +53,8 @@ Each Driver's manifest declares its form fields: key, label, type (text, passwor
 - Defaults fill a new form: the field's default, `false` for a boolean, the first option of a choice.
 - A secret field's value goes to the vault only; the form's debug output lists secret keys without values. Password fields are masked, with a toggle to show them.
 - A file field has Browse…, which opens a native file dialog in the folder of the current value; picking a database file names an unnamed Connection after the file.
+- A property that is not set shows "Default": the settings or the Driver decide, and choosing "Default" again clears it. An on/off property is a choice of Default, On and Off. Its caption is the name the server knows; pointing at it tells what it does, in the words of the settings.
+- Tab goes through the fields in the order they are read; a click on the caption of a checkbox counts as one on the box, without a stop of its own.
 - A Driver with free-form properties lets the user add name and value pairs, stored as `property.<name>` values. Enter in either box adds the pair and goes back to the name for the next one.
 - Switching the Driver of a new Connection rebuilds the form and keeps the name, Folder, color, profile, "Save password" and Agent access.
 - Every Driver that declares the SSH Capability gets the SSH group described below, added by the engine, which runs the tunnel for every Driver.

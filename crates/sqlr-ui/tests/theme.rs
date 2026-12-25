@@ -1,4 +1,5 @@
 use egui::{Color32, FontFamily, vec2};
+use egui_kittest::kittest::Queryable;
 use sqlr_core::NodeKind;
 use sqlr_ui::theme::{self, Palette, contrast_ratio, icons};
 
@@ -470,5 +471,33 @@ fn menu_entries_have_the_color_of_text() {
             theme::menu_style(ctx).apply(&mut style);
             assert_eq!(style.visuals.widgets.inactive.fg_stroke.color, p.text);
         });
+    }
+}
+
+/// A button without a frame shows where the keyboard is.
+#[test]
+fn flat_buttons_draw_their_focus() {
+    use sqlr_ui::theme::icons;
+    type Draw = fn(&mut egui::Ui) -> egui::Response;
+    let draws: [Draw; 2] = [
+        |ui| icons::icon_button(ui, icons::ADD, None, "Add"),
+        |ui| icons::row_button(ui, icons::ADD, "Add"),
+    ];
+    for draw in draws {
+        let mut h = egui_kittest::Harness::new_ui(move |ui| {
+            draw(ui);
+        });
+        h.run_steps(2);
+        let accent = theme::palette(&h.ctx).accent;
+        let ringed = |h: &egui_kittest::Harness<'_>| {
+            h.output()
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.stroke.color == accent))
+        };
+        assert!(!ringed(&h));
+        h.get_by_label("Add").focus();
+        h.run_steps(2);
+        assert!(ringed(&h));
     }
 }

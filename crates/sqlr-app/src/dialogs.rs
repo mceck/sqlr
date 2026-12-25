@@ -24,7 +24,7 @@ use sqlr_ui::ToastKind;
 use sqlr_ui::text_edit_secret;
 use sqlr_ui::theme::{self, Spacing, icons};
 use sqlr_ui::{
-    FORM_LABEL_WIDTH, FormAction, FormState, TestStatus, connection_form_body,
+    FORM_LABEL_WIDTH, FormAction, FormState, TestStatus, combo_width, connection_form_body,
     connection_form_status, connection_identity, form_row,
 };
 
@@ -266,6 +266,7 @@ fn source_row(
             Color32::from_rgb(r, g, b),
         );
     }
+    theme::focus_ring(ui, rect, &response);
     response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, selected, name));
     response.on_hover_text(name)
 }
@@ -296,6 +297,7 @@ pub(crate) fn nav_item(ui: &mut egui::Ui, icon: &str, label: &str, active: bool)
         FontId::proportional(13.0),
         if active { p.text } else { p.text_muted },
     );
+    theme::focus_ring(ui, rect, &response);
     response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, active, label));
     response
 }
@@ -1076,7 +1078,7 @@ impl ConnDialog {
                     driver,
                 );
             };
-            let width = (ui.available_width() - 8.0).max(120.0);
+            let width = combo_width(ui);
             let combo = ComboBox::from_id_salt("connection_driver")
                 .selected_text(entry(name, p.text))
                 .width(width)

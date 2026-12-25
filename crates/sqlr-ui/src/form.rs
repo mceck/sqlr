@@ -27,6 +27,20 @@ fn field_width(ui: &egui::Ui) -> f32 {
     (ui.available_width() - Spacing::XS).max(160.0)
 }
 
+/// The width of a combo box that ends where the text fields do.
+pub fn combo_width(ui: &egui::Ui) -> f32 {
+    field_width(ui)
+}
+
+/// The room to leave in a row for the button `label` after a field.
+fn button_room(ui: &egui::Ui, label: &str) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text = ui
+        .painter()
+        .layout_no_wrap(label.into(), font, Color32::PLACEHOLDER);
+    text.size().x + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum TestStatus {
     Running,
@@ -657,6 +671,7 @@ fn is_shown(state: &FormState, field: &FieldSpec) -> bool {
 fn field_edit(
     ui: &mut egui::Ui,
     state: &mut FormState,
+    driver: &str,
     field: &FieldSpec,
     focus: bool,
 ) -> FormAction {
@@ -673,13 +688,22 @@ fn field_edit(
     };
     let value = map.entry(field.key.clone()).or_default();
     let mut action = FormAction::None;
+    // A session property without a value: the settings or the driver decide.
+    let optional = field.group == "Properties" && field.default.is_none();
     let focused = |response: egui::Response| {
         if focus {
             response.request_focus();
         }
         response
     };
+    let mut label = None;
     match &field.ty {
+        FieldType::Bool if optional => {
+            let options = [("true", "On"), ("false", "Off")];
+            label = Some(form_row(ui, &caption, |ui| {
+                Some(choice(ui, value, &field.key, &options, true))
+            }));
+        }
         FieldType::Bool => {
             let mut checked = value == "true";
             let before = checked;
@@ -693,8 +717,10 @@ fn field_edit(
                 });
                 Some(check)
             });
-            // The caption is far from the box: a click on it counts too.
-            if label.interact(Sense::click()).clicked() {
+            // The caption is far from the box: a click on it counts too. It takes no focus,
+            // which the label under it would give up again, and Tab would start over.
+            let click = ui.interact(label.rect, label.id.with("caption"), Sense::CLICK);
+            if click.clicked() {
                 checked = !checked;
             }
             if checked != before {
@@ -702,10 +728,12 @@ fn field_edit(
             }
         }
         FieldType::Port | FieldType::Number => {
-            form_row(ui, &caption, |ui| {
+            label = Some(form_row(ui, &caption, |ui| {
                 let response = focused(crate::text_menu::text_edit(
                     ui,
-                    TextEdit::singleline(value).desired_width(96.0),
+                    TextEdit::singleline(value)
+                        .hint_text(if optional { "Default" } else { "" })
+                        .desired_width(96.0),
                 ));
                 if response.changed() {
                     value.retain(|c| c.is_ascii_digit());
@@ -714,7 +742,7 @@ fn field_edit(
                     }
                 }
                 Some(response)
-            });
+            }));
         }
         FieldType::Password => {
             form_row(ui, &caption, |ui| {
@@ -730,10 +758,10 @@ fn field_edit(
         FieldType::File { .. } => {
             form_row(ui, &caption, |ui| {
                 ui.horizontal(|ui| {
-                    let width = field_width(ui);
+                    let width = field_width(ui) - button_room(ui, "Browse…");
                     let path = focused(crate::text_menu::text_edit(
                         ui,
-                        TextEdit::singleline(value).desired_width(width - 88.0),
+                        TextEdit::singleline(value).desired_width(width),
                     ));
                     if ui.button("Browse…").clicked() {
                         action = FormAction::PickFile {
@@ -756,28 +784,20 @@ fn field_edit(
             }
         }
         FieldType::Choice(options) => {
-            form_row(ui, &caption, |ui| {
-                let selected = options
-                    .iter()
-                    .find(|(v, _)| v == value)
-                    .map_or(value.as_str(), |(_, l)| l.as_str())
-                    .to_string();
-                let combo = egui::ComboBox::from_id_salt(("connection_form_choice", &field.key))
-                    .selected_text(selected)
-                    .width(field_width(ui) - 8.0)
-                    .show_ui(ui, |ui| {
-                        for (v, l) in options {
-                            ui.selectable_value(value, v.clone(), l);
-                        }
-                    });
-                Some(combo.response)
-            });
+            let options: Vec<_> = options
+                .iter()
+                .map(|(v, l)| (v.as_str(), l.as_str()))
+                .collect();
+            label = Some(form_row(ui, &caption, |ui| {
+                Some(choice(ui, value, &field.key, &options, optional))
+            }));
         }
         FieldType::Text => {
-            form_row(ui, &caption, |ui| {
+            label = Some(form_row(ui, &caption, |ui| {
                 let hint = match field.key.as_str() {
                     "ssh_jump_host" => "Optional",
                     "ssh_jump_user" => "Same as SSH user",
+                    _ if optional => "Default",
                     _ => "",
                 };
                 let edit = TextEdit::singleline(value)
@@ -788,10 +808,43 @@ fn field_edit(
                 } else {
                     focused(crate::text_menu::text_edit(ui, edit))
                 })
-            });
+            }));
         }
     }
+    // The caption of a property is its name on the server; the settings say what it does.
+    if let Some(label) = label
+        && let Some(property) = field.key.strip_prefix("property.")
+        && let Some(setting) = sqlr_core::setting_def(&format!("drivers.{driver}.{property}"))
+    {
+        label.on_hover_text(setting.description);
+    }
     action
+}
+
+/// A combo box over `(value, label)` options; an `optional` one starts with "Default", which
+/// stores nothing.
+fn choice(
+    ui: &mut egui::Ui,
+    value: &mut String,
+    key: &str,
+    options: &[(&str, &str)],
+    optional: bool,
+) -> egui::Response {
+    let none = optional.then_some(("", "Default"));
+    let options = || none.iter().chain(options);
+    let selected = options()
+        .find(|(v, _)| v == value)
+        .map_or(value.as_str(), |(_, l)| *l)
+        .to_string();
+    egui::ComboBox::from_id_salt(("connection_form_choice", key))
+        .selected_text(selected)
+        .width(combo_width(ui))
+        .show_ui(ui, |ui| {
+            for (v, l) in options() {
+                ui.selectable_value(value, v.to_string(), *l);
+            }
+        })
+        .response
 }
 
 /// The URL box: pasting or typing a URL fills the fields it names.
@@ -997,7 +1050,13 @@ pub fn connection_form_body(
             if !is_shown(state, field) {
                 continue;
             }
-            let a = field_edit(ui, state, field, focus.is_some_and(|f| f.key == field.key));
+            let a = field_edit(
+                ui,
+                state,
+                &manifest.id,
+                field,
+                focus.is_some_and(|f| f.key == field.key),
+            );
             if a != FormAction::None {
                 action = a;
             }
@@ -1032,7 +1091,7 @@ pub fn connection_form_body(
         for key in extras {
             let name = key.trim_start_matches("property.").to_string();
             form_row(ui, &name, |ui| {
-                let width = field_width(ui) - 88.0;
+                let width = field_width(ui) - button_room(ui, "Remove");
                 let value = state.values.get_mut(&key)?;
                 let field = crate::text_edit(ui, TextEdit::singleline(value).desired_width(width));
                 let remove = ui.button("Remove");
