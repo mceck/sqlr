@@ -288,7 +288,7 @@ fn a_target_that_fails_says_why_once() {
 fn a_transfer_on_one_connection_makes_a_copy() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = harness(dir.path());
-    context_menu(&mut h, "db-b", "Delete");
+    context_menu(&mut h, "db-b", "Delete…");
     h.run_steps(5);
     h.get_all_by_label("Delete").last().unwrap().click();
     let deadline = Instant::now() + TIMEOUT;

@@ -82,7 +82,6 @@ impl SqlrApp {
         self.new_tab(None, Some(conn.to_string()), "");
     }
 
-    /// Connects a failed connection again and shows its tree.
     /// Changes one connection's agent exposure through the same store path as the dialog.
     pub(crate) fn set_agent_access(&mut self, id: &str, access: sqlr_core::AgentAccess) {
         let Some(cfg) = self.connection(id).cloned() else {

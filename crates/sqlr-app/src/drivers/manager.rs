@@ -137,14 +137,15 @@ impl SqlrApp {
             return;
         };
         let rows = self.driver_rows();
-        let response = theme::Dialog::new("driver_manager", theme::icons::DATABASE, "Drivers")
-            .subtitle("The database drivers sqlr can connect with")
-            .width(800.0)
-            .show(ctx, |d| {
-                let action = d.body(|ui| driver_manager(ui, &mut state, &rows));
-                d.footer(|f| f.cancel_as("Close"));
-                action
-            });
+        let response =
+            theme::Dialog::new("driver_manager", theme::icons::DATABASE, "Driver Manager")
+                .subtitle("The database drivers sqlr can connect with")
+                .width(800.0)
+                .show(ctx, |d| {
+                    let action = d.body(|ui| driver_manager(ui, &mut state, &rows));
+                    d.footer(|f| f.cancel_as("Close"));
+                    action
+                });
         let action = response.inner;
         if response.closed {
             // Closing the window gives up an install the user did not start.

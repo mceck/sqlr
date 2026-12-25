@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use egui_kittest::{Harness, kittest::Queryable};
+use egui_kittest::{
+    Harness,
+    kittest::{By, Queryable},
+};
 use sqlr_core::{
     ConnectionConfig, ConnectionProfile, Level, Node, NodeKind, NodePath, Secrets, TableRef,
 };
@@ -356,7 +359,13 @@ fn capture_case(
                     "Agents",
                     "Drivers",
                 ] {
+                    // The sidebar of the dialog, not the panels behind it.
+                    let sidebar = h
+                        .get(By::new().predicate(|n| n.placeholder() == Some("Search settings")))
+                        .rect()
+                        .left();
                     h.get_all_by_label(section)
+                        .filter(|n| n.rect().left() >= sidebar)
                         .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
                         .expect("preference section")
                         .click();

@@ -352,7 +352,7 @@ fn snippet_row(
             ui.close();
         }
         menu::separator(ui);
-        if menu::danger_item(ui, icons::DELETE, "Delete").clicked() {
+        if menu::danger_item(ui, icons::DELETE, "Delete…").clicked() {
             actions.push(SnippetAction::Delete(snippet.id.clone()));
             ui.close();
         }

@@ -1808,7 +1808,7 @@ fn connection_menu_ends_with_a_separated_danger_delete() {
         "the row is not highlighted while its menu is open"
     );
     // Delete is last, after a separator, in the error color.
-    let delete = h.get_by_label("Delete").rect();
+    let delete = h.get_by_label("Delete…").rect();
     let previous = h.get_by_label("Agent access ⏵").rect();
     assert!(delete.top() > previous.bottom());
     let separator = h.output().shapes.iter().any(|shape| match &shape.shape {
@@ -1820,7 +1820,7 @@ fn connection_menu_ends_with_a_separated_danger_delete() {
         _ => false,
     });
     assert!(separator, "no separator between Agent access and Delete");
-    assert_eq!(text_color(&h, "Delete"), Some(palette.error));
+    assert_eq!(text_color(&h, "Delete…"), Some(palette.error));
     // Entries keep their own icons: Duplicate and Copy connection URL differ.
     assert_ne!(theme::icons::DUPLICATE, theme::icons::LINK);
 }
@@ -1842,7 +1842,7 @@ fn menu_labels_align_with_and_without_icons() {
             .unwrap_or_else(|| panic!("{text} was not painted"))
     };
     let edit = label_x(&h, "Edit");
-    for other in ["Agent access", "Delete", "New query tab"] {
+    for other in ["Agent access", "Delete…", "New query tab"] {
         assert!(
             (label_x(&h, other) - edit).abs() < 0.5,
             "{other} is not aligned with Edit"

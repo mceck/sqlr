@@ -2093,7 +2093,7 @@ fn connection_menu(
 
     // Delete.
     menu::separator(ui);
-    if menu::danger_item(ui, icons::DELETE, "Delete").clicked() {
+    if menu::danger_item(ui, icons::DELETE, "Delete…").clicked() {
         act(ui, TreeAction::Delete(id()));
     }
 }

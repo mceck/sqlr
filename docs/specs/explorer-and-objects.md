@@ -81,7 +81,7 @@ Details per Driver are in [Drivers](drivers.md).
 - **Edit**, **Duplicate** (the Connection and its stored secrets under a new name), **Copy connection URL** (never with a password; "<name> has no connection URL" when the Driver has none), **Move to folder ▸**;
 - **Dump database…** and **Restore database…** on the Connection's configured database (SQLite: `main`) when the Driver declares `dump`; the administration panels the Driver supports: **Users and roles**, **Sessions and locks**, **Server properties**;
 - **Agent access ▸ None / Read / Write**, with the current level checked (see [Agents and terminal](agents-and-terminal.md)). Changing it to None closes the Connection's Agent sessions;
-- **Delete**.
+- **Delete…**, which asks first.
 
 **Node menu.** Entries appear only where they apply:
 

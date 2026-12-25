@@ -1843,7 +1843,7 @@ fn shortcuts_wait_while_a_modal_dialog_is_open() {
     let (mut h, driver) = harness_with_script(&dir, orders_table_script());
     type_total(&mut h, true);
     let before = selects(&driver);
-    context_menu(&mut h, "fake-conn", "Delete");
+    context_menu(&mut h, "fake-conn", "Delete…");
     wait_for_label(&mut h, "Delete connection");
     h.run_steps(3);
     // Under the prompt, the chords do not reach the tab behind it.
@@ -2360,7 +2360,7 @@ fn reopening_a_tab_of_a_deleted_connection_says_so() {
     step_until(&mut h, "the tab to close", |h| {
         h.state().tab_titles() == ["Query 1"]
     });
-    context_menu(&mut h, "fake-conn", "Delete");
+    context_menu(&mut h, "fake-conn", "Delete…");
     wait_for_label(&mut h, "Delete connection");
     h.run_steps(3);
     h.get_all_by_label("Delete").last().unwrap().click();
@@ -2383,7 +2383,7 @@ fn a_query_whose_connection_was_deleted_asks_for_another_one() {
     let (mut h, driver) = harness_with_driver(&dir);
     open_orders(&mut h);
     replace_text(&mut h, "delete from orders");
-    context_menu(&mut h, "fake-conn", "Delete");
+    context_menu(&mut h, "fake-conn", "Delete…");
     wait_for_label(&mut h, "Delete connection");
     h.run_steps(3);
     h.get_all_by_label("Delete").last().unwrap().click();
@@ -3639,7 +3639,7 @@ fn esc_closes_a_modal_before_stopping() {
     let dir = tempfile::tempdir().unwrap();
     let (mut h, _) = blocking_harness(&dir);
     start_blocking_run(&mut h);
-    context_menu(&mut h, "fake-conn", "Delete");
+    context_menu(&mut h, "fake-conn", "Delete…");
     wait_for_label(&mut h, "Cancel");
     esc_leaves_run(&mut h, "the delete confirmation was open");
     assert!(h.query_by_label("Cancel").is_none(), "Esc closed the modal");

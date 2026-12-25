@@ -337,7 +337,7 @@ fn snippet_context_menu_and_new() {
     h.run_steps(2);
     h.get_by_label("Insert");
     h.get_by_label("Open in new tab");
-    h.get_by_label("Delete");
+    h.get_by_label("Delete…");
     h.get_by_label("Edit…").click();
     h.run_steps(2);
     assert!(
