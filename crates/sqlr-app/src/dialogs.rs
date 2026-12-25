@@ -1618,6 +1618,7 @@ impl SqlrApp {
         match result {
             Ok(()) => {
                 let mut saved = None;
+                let mut new_secrets = true;
                 if let Some(mut dialog) = self.conn_dialog.take_if(|d| d.is_saving_id(id)) {
                     dialog.finish(&self.engine);
                     let connect = dialog.connect_after_save();
@@ -1625,6 +1626,7 @@ impl SqlrApp {
                         saved = Some(connect);
                     }
                     let typed = dialog.typed_secrets();
+                    new_secrets = dialog.form.secrets_changed();
                     if editing && !dialog.form.save_secrets && !typed.0.is_empty() {
                         // For the reconnect, which would ask for them.
                         self.entered_secrets.insert(id.to_string(), typed);
@@ -1636,7 +1638,7 @@ impl SqlrApp {
                     }
                 }
                 if editing {
-                    self.connection_saved(id);
+                    self.connection_saved(id, new_secrets);
                 }
                 if let Some(connect) = saved {
                     self.reveal_connection(id);

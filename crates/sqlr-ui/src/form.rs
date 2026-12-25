@@ -464,6 +464,12 @@ impl FormState {
         self.clean.as_ref().is_some_and(|c| **c != self.content())
     }
 
+    /// A password or another secret differs from its last [`FormState::mark_clean`].
+    pub fn secrets_changed(&self) -> bool {
+        let now = self.content().secrets;
+        self.clean.as_ref().is_some_and(|c| c.secrets != now)
+    }
+
     /// The stored value of a secret field was read: it fills the field unless the user typed
     /// in it already.
     pub fn stored_secret(&mut self, key: String, value: String) {

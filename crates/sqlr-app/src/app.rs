@@ -169,7 +169,7 @@ pub struct SqlrApp {
     /// Shared by editor, engine and MCP; cloning it never performs I/O.
     pub(crate) secret_store: Arc<dyn sqlr_store::SecretStore>,
     /// Connections whose saved edit reconnects them once the new listing arrives.
-    pub(crate) reconnect_on_listing: Vec<String>,
+    pub(crate) reconnect_on_listing: Vec<(String, bool)>,
     /// Edited connections the user asked to open, waiting for the store to list them.
     pub(crate) connect_on_listing: Vec<String>,
     pub(crate) settings: Settings,
@@ -1661,9 +1661,14 @@ impl SqlrApp {
             .iter()
             .filter_map(|c| Some((c.id.clone(), drivers.get(&c.driver)?.dialect_for(c)?)))
             .collect();
-        for id in std::mem::take(&mut self.reconnect_on_listing) {
+        for (id, new_secrets) in std::mem::take(&mut self.reconnect_on_listing) {
             self.entered_with_edit.remove(&id);
-            if self.is_live(&id) {
+            // A new name or color leaves the sessions and their transactions alone.
+            let relabelled = !new_secrets
+                && self
+                    .connection(&id)
+                    .is_some_and(|cfg| self.engine.adopt_labels(cfg));
+            if self.is_live(&id) && !relabelled {
                 self.request_reconnect(&id);
             }
         }
@@ -2033,11 +2038,13 @@ impl SqlrApp {
         self.connect(id)
     }
 
-    /// Adopts a saved connection edit. A live connection reconnects at once; with open
+    /// Adopts a saved connection edit. A live connection reconnects at once when the edit
+    /// changes what it connects with (`new_secrets`: a password too); with open
     /// transactions, [`SqlrApp::request_reconnect`] asks first.
-    pub(crate) fn connection_saved(&mut self, id: &str) {
+    pub(crate) fn connection_saved(&mut self, id: &str, new_secrets: bool) {
         // It reconnects with the config as saved, once the store listed it.
-        self.reconnect_on_listing.push(id.to_string());
+        self.reconnect_on_listing
+            .push((id.to_string(), new_secrets));
         self.reload_connections();
     }
 
@@ -2576,7 +2583,7 @@ mod tests {
         let mut cfg = app.connection("c1").unwrap().clone();
         change(&mut cfg);
         saved_repo(dir).save(&cfg, &Secrets::default()).unwrap();
-        app.connection_saved("c1");
+        app.connection_saved("c1", false);
         wait("the listing", || {
             app.poll_store();
             app.connection("c1") == Some(&cfg)
@@ -2898,16 +2905,35 @@ mod tests {
         app.connect("c1");
         wait("the first connect", || fake.connects().len() == 1);
 
+        // The name and the color are not worth a session.
         let mut edited = cfg;
         edited.name = "renamed".into();
+        edited.color = Some([1, 2, 3]);
         saved_repo(&dir).save(&edited, &Secrets::default()).unwrap();
-        app.connection_saved("c1");
+        app.connection_saved("c1", false);
+        wait("the new name", || {
+            app.poll_store();
+            app.connection("c1") == Some(&edited)
+        });
+        assert!(app.is_live("c1"));
+        assert_eq!(fake.connects().len(), 1);
+
+        edited.values.insert("host".into(), "elsewhere".into());
+        saved_repo(&dir).save(&edited, &Secrets::default()).unwrap();
+        app.connection_saved("c1", false);
 
         wait("the reconnect", || {
             app.poll_store();
             fake.connects().len() == 2
         });
-        assert_eq!(fake.connects()[1].0.name, "renamed");
+        assert_eq!(fake.connects()[1].0.values["host"], "elsewhere");
         assert_eq!(app.connection("c1").unwrap().name, "renamed");
+
+        // A new password is used at once too.
+        app.connection_saved("c1", true);
+        wait("the second reconnect", || {
+            app.poll_store();
+            fake.connects().len() == 3
+        });
     }
 }

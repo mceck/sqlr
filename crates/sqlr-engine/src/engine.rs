@@ -507,6 +507,29 @@ impl Engine {
         self.shared.repaint();
     }
 
+    /// Takes the name, folder, color, agent access and secret keeping of `cfg` for a
+    /// connection that is open, whose sessions go on. `false`, and nothing changes, when
+    /// `cfg` differs in anything else: that takes a new [`Engine::connect`].
+    pub fn adopt_labels(&self, cfg: &ConnectionConfig) -> bool {
+        let mut inner = self.shared.inner.lock();
+        let Some(entry) = inner.conns.get_mut(&cfg.id) else {
+            return false;
+        };
+        let relabelled = ConnectionConfig {
+            name: cfg.name.clone(),
+            group: cfg.group.clone(),
+            color: cfg.color,
+            save_secrets: cfg.save_secrets,
+            agent_access: cfg.agent_access,
+            ..entry.cfg.clone()
+        };
+        let only_labels = relabelled == *cfg;
+        if only_labels {
+            entry.cfg = relabelled;
+        }
+        only_labels
+    }
+
     /// The secrets a connect of `cfg` would use: `given`, then, when the connection saves
     /// its secrets, the stored ones for every other secret field. A temporary test session
     /// under another id connects with them (and `save_secrets` off).

@@ -1440,3 +1440,28 @@ fn a_transaction_with_writes_refuses_a_statement_that_cannot_run_inside_one() {
     assert!(tx.needs_decision(), "the pending write is untouched");
     assert_eq!((tx.phase, tx.statements), (TxPhase::Open, 1));
 }
+
+/// A new name or color does not cost the person their sessions.
+#[test]
+fn a_connection_takes_new_labels_while_it_is_open() {
+    let (engine, fake, manual) = setup(writes(), dev());
+    ok(&engine, &manual, "select 1");
+    let opened = fake.connects().len();
+    let mut cfg = config("c", "fake");
+    cfg.name = "renamed".into();
+    cfg.color = Some([1, 2, 3]);
+    cfg.group = Some("work".into());
+    assert!(engine.adopt_labels(&cfg));
+    ok(&engine, &manual, "select 1");
+    assert_eq!(fake.connects().len(), opened);
+
+    // What the connection is made of is not a label.
+    let mut other = cfg.clone();
+    other.values.insert("host".into(), "elsewhere".into());
+    assert!(!engine.adopt_labels(&other));
+    let mut other = cfg.clone();
+    other.profile = Some("production".into());
+    assert!(!engine.adopt_labels(&other));
+    cfg.id = "unknown".into();
+    assert!(!engine.adopt_labels(&cfg));
+}
