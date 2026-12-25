@@ -331,6 +331,10 @@ pub struct SqlrApp {
         HashMap<String, Vec<crate::agents::PendingConnectionWrite>>,
     /// The integrated terminal (session-only visibility and height).
     pub(crate) terminal: sqlr_terminal::TerminalTabs,
+    /// The question before a command running in a terminal is ended.
+    pub(crate) terminal_ask: Option<crate::agents::TerminalAsk>,
+    /// The answer let a quit go on: its next close request does not ask again.
+    pub(crate) terminal_quit: bool,
     /// Persistent terminal directory and background MCP configuration writer.
     pub(crate) terminal_workspace: crate::terminal_workspace::TerminalWorkspace,
     /// Agent installations: the background worker and the endpoint they were last synced to.
@@ -507,6 +511,8 @@ impl SqlrApp {
             approval_alert: Default::default(),
             pending_connection_writes: HashMap::new(),
             terminal: Default::default(),
+            terminal_ask: None,
+            terminal_quit: false,
             terminal_workspace: Default::default(),
             agent_installs: Default::default(),
             ui_ctx: None,
@@ -632,6 +638,7 @@ impl SqlrApp {
         self.end_prompts(ui.ctx(), failed);
         self.auto_connect_tabs();
         self.confirm_ui(ui.ctx());
+        self.terminal_ask_ui(ui.ctx());
         // Before the editors, so the palette's keys reach it first.
         self.palette_ui(ui.ctx());
 

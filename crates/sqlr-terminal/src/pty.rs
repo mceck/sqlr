@@ -54,6 +54,17 @@ impl BackendFactory for PortablePty {
                 pixel_height: 0,
             });
         });
+        #[cfg(unix)]
+        let busy = Box::new(move || {
+            // An interactive shell runs each command in a process group of its own, which
+            // holds the terminal until it ends.
+            let leader = master.lock().process_group_leader();
+            leader
+                .zip(pid)
+                .is_some_and(|(leader, pid)| leader > 0 && leader as u32 != pid)
+        });
+        #[cfg(not(unix))]
+        let busy = Box::new(|| false);
         let killer = Arc::new(Mutex::new(killer));
         let kill = Box::new(move || {
             let _ = killer.lock().kill();
@@ -82,6 +93,7 @@ impl BackendFactory for PortablePty {
             writer,
             resize,
             kill,
+            busy,
             wait,
             pid,
         })

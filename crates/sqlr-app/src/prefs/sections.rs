@@ -89,7 +89,13 @@ impl Editing<'_> {
             && effective.as_bool()
             && from != *self.scope;
 
-        let mut edited = effective;
+        // The profile itself may have it on: no setting turns that off.
+        let of_profile = self.scopes.flag_of_profile(def.id, self.scope);
+        let locked = locked || of_profile.is_some();
+        let mut edited = match of_profile {
+            Some(_) => SettingValue::Bool(true),
+            None => effective,
+        };
         let mut changed = false;
         let mut reset = false;
         ui.add_space(Spacing::XS);
@@ -141,10 +147,15 @@ impl Editing<'_> {
                     {
                         reset = true;
                     }
-                    if !overridden && *self.scope != Level::Global {
-                        let from = self.scopes.name(&from);
-                        let text = RichText::new(format!("from {from}")).small().weak();
-                        ui.add(egui::Label::new(text).extend());
+                    let origin = match of_profile {
+                        Some(profile) => Some(format!("on in the {profile} profile")),
+                        None if !overridden && *self.scope != Level::Global => {
+                            Some(format!("from {}", self.scopes.name(&from)))
+                        }
+                        None => None,
+                    };
+                    if let Some(origin) = origin {
+                        ui.add(egui::Label::new(RichText::new(origin).small().weak()).extend());
                     }
                 },
             );

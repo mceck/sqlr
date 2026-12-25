@@ -1635,35 +1635,98 @@ impl SqlrApp {
         };
         let actions = self.terminal.show(ui, &theme, repaint);
         for action in actions {
-            match action {
-                sqlr_terminal::TerminalAction::NewTab => self.terminal.new_tab(),
-                sqlr_terminal::TerminalAction::NewShellTab => self.terminal.new_shell_tab(),
-                sqlr_terminal::TerminalAction::SelectTab(id) => self.terminal.select(id),
-                sqlr_terminal::TerminalAction::CloseTab(id) => self.terminal.close_tab(id),
-                sqlr_terminal::TerminalAction::CloseTabsLeft(id) => {
-                    self.terminal.close_tabs_left(id)
-                }
-                sqlr_terminal::TerminalAction::CloseTabsRight(id) => {
-                    self.terminal.close_tabs_right(id)
-                }
-                sqlr_terminal::TerminalAction::Restart => {
-                    let repaint: Arc<dyn Fn() + Send + Sync> = {
-                        let ctx = ui.ctx().clone();
-                        Arc::new(move || ctx.request_repaint())
-                    };
-                    self.terminal.restart(repaint);
-                }
-                sqlr_terminal::TerminalAction::Hide => self.terminal.close(),
-                sqlr_terminal::TerminalAction::OpenSettings => {
-                    self.prefs = Some(crate::prefs::PrefsWindow::new_for_section(
-                        &self.layered,
-                        sqlr_core::Level::Global,
-                        "Terminal",
-                    ));
-                }
+            if self.terminal.busy_in(&action) > 0 {
+                self.terminal_ask = Some(TerminalAsk::Action(action));
+            } else {
+                self.terminal_action(&action, ui.ctx());
             }
         }
     }
+
+    fn terminal_action(&mut self, action: &sqlr_terminal::TerminalAction, ctx: &egui::Context) {
+        use sqlr_terminal::TerminalAction as T;
+        match action {
+            T::NewTab => self.terminal.new_tab(),
+            T::NewShellTab => self.terminal.new_shell_tab(),
+            T::SelectTab(id) => self.terminal.select(*id),
+            T::CloseTab(id) => self.terminal.close_tab(*id),
+            T::CloseTabsLeft(id) => self.terminal.close_tabs_left(*id),
+            T::CloseTabsRight(id) => self.terminal.close_tabs_right(*id),
+            T::Restart => {
+                let ctx = ctx.clone();
+                self.terminal
+                    .restart(Arc::new(move || ctx.request_repaint()));
+            }
+            T::Hide => self.terminal.close(),
+            T::OpenSettings => {
+                self.prefs = Some(crate::prefs::PrefsWindow::new_for_section(
+                    &self.layered,
+                    sqlr_core::Level::Global,
+                    "Terminal",
+                ));
+            }
+        }
+    }
+
+    /// The question before commands running in the terminal are ended. One that ended by
+    /// itself meanwhile needs no answer.
+    pub(crate) fn terminal_ask_ui(&mut self, ctx: &egui::Context) {
+        let Some(ask) = &self.terminal_ask else {
+            return;
+        };
+        let (busy, end) = match ask {
+            TerminalAsk::Quit => (self.terminal.busy(), "Quitting sqlr"),
+            TerminalAsk::Action(action) => (
+                self.terminal.busy_in(action),
+                match action {
+                    sqlr_terminal::TerminalAction::Restart => "Starting it again",
+                    sqlr_terminal::TerminalAction::CloseTab(_) => "Closing the tab",
+                    _ => "Closing the tabs",
+                },
+            ),
+        };
+        let (text, button) = match busy {
+            0 | 1 => (
+                format!("A command is still running in this terminal. {end} ends it."),
+                "End command",
+            ),
+            n => (
+                format!("Commands are still running in {n} terminals. {end} ends them."),
+                "End commands",
+            ),
+        };
+        let text = match ask {
+            TerminalAsk::Quit => text.replace("in this terminal", "in the terminal"),
+            TerminalAsk::Action(_) => text,
+        };
+        let answer = if busy == 0 {
+            Some(true)
+        } else {
+            let icon = sqlr_ui::theme::icons::TERMINAL;
+            let dialog =
+                sqlr_ui::theme::Dialog::new("terminal_ask", icon, "Command running").width(420.0);
+            sqlr_ui::theme::confirm(ctx, dialog, button, |ui| {
+                ui.label(text);
+            })
+        };
+        let Some(end) = answer else {
+            return;
+        };
+        match self.terminal_ask.take() {
+            Some(TerminalAsk::Action(action)) if end => self.terminal_action(&action, ctx),
+            Some(TerminalAsk::Quit) if end => {
+                self.terminal_quit = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// What waits for the answer to [`SqlrApp::terminal_ask_ui`].
+pub(crate) enum TerminalAsk {
+    Action(sqlr_terminal::TerminalAction),
+    Quit,
 }
 
 #[cfg(test)]

@@ -232,7 +232,9 @@ fn build(inputs: &BundleInputs, context: &BundleContext<'_>, outline: &mut Bundl
             recent_count - RECENT_INCIDENTS
         ));
     }
-    outline.incidents = recent.len() + usize::from(inputs.incident.is_some());
+    // The one it is about is usually among the recent ones too.
+    let another = |i: &Incident| recent.iter().all(|r| r.id != i.id);
+    outline.incidents = recent.len() + usize::from(inputs.incident.as_ref().is_some_and(another));
     let selected_logs_truncated = inputs
         .incident
         .as_ref()

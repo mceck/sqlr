@@ -214,6 +214,8 @@ fn the_diagnostics_window_lists_an_incident_and_toggles_the_sql_setting() {
         h.query_by_label_contains("the migration stopped half way")
             .is_some()
     });
+    // In words, not by the name it has in the file.
+    h.get_by_label_contains(" · Your report · the migration stopped half way");
     h.get_by_label_contains("the migration stopped half way")
         .click();
     h.run_steps(2);

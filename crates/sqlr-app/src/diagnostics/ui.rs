@@ -440,10 +440,11 @@ impl SqlrApp {
             if ui.button("Report a Problem…").clicked() {
                 *new_report = true;
             }
-            if let Some(status) = &self.diagnostics_ui.status {
-                theme::hint(ui, status);
-            }
         });
+        // On a line of its own: beside the buttons it would break after its first words.
+        if let Some(status) = &self.diagnostics_ui.status {
+            theme::hint(ui, status);
+        }
         if let Some(outline) = &self.diagnostics_ui.outline {
             theme::hint(
                 ui,
@@ -493,9 +494,9 @@ impl SqlrApp {
                 for incident in &incidents {
                     let selected = self.diagnostics_ui.selected.as_deref() == Some(&incident.id);
                     let label = format!(
-                        "{}  {:<16}  {}{}",
+                        "{} · {} · {}{}",
                         format_when(incident.at_ms),
-                        incident.kind.as_str(),
+                        incident.kind.label(),
                         incident.message.lines().next().unwrap_or(""),
                         if incident.acknowledged {
                             "  (dismissed)"
@@ -519,7 +520,7 @@ impl SqlrApp {
                 .spacing([Spacing::L, Spacing::XS])
                 .show(ui, |ui| {
                     ui.label("Kind");
-                    ui.label(incident.kind.as_str());
+                    ui.label(incident.kind.label());
                     ui.end_row();
                     ui.label("When");
                     ui.label(format_when(incident.at_ms));

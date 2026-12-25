@@ -813,3 +813,72 @@ fn terminal_tab_context_menu_closes_the_clicked_tab_or_its_neighbours() {
     h.run_steps(3);
     assert!(!h.state().terminal_visible_for_tests());
 }
+
+/// Closing a tab, or starting it again, ends the command running in it: it asks first.
+#[cfg(unix)]
+#[test]
+fn a_terminal_tab_with_a_running_command_asks_before_it_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    // An interactive shell gives its commands a process group of their own.
+    let app = app_with_shell(dir.path(), "exec /bin/sh -i");
+    let mut h = Harness::builder()
+        .with_size((1100.0, 760.0))
+        .with_step_dt(0.01)
+        .build_ui_state(|ui, app: &mut SqlrApp| app.ui(ui), app);
+    h.run_steps(3);
+    h.get_by_label("Terminal").click();
+    wait_for_terminal_canvas(&mut h);
+    let wait_text = |h: &mut Harness<'_, SqlrApp>, wanted: &str| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !h.state().terminal_text_for_tests().contains(wanted) {
+            assert!(
+                Instant::now() < deadline,
+                "{:?}",
+                h.state().terminal_text_for_tests()
+            );
+            h.step();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let close = format!("Close {}", shell_name());
+    wait_text(&mut h, "$");
+    h.run_steps(3);
+    h.event(egui::Event::Text("echo star''ted; sleep 60".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    wait_text(&mut h, "started");
+    // The echo runs in the shell itself; the sleep follows at once.
+    std::thread::sleep(Duration::from_millis(300));
+
+    h.get_by_label(&close).click();
+    h.run_steps(3);
+    h.get_by_label("A command is still running in this terminal. Closing the tab ends it.");
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(h.state().terminal_visible_for_tests(), "kept");
+
+    h.get_by_label("Restart").click();
+    h.run_steps(3);
+    h.get_by_label("A command is still running in this terminal. Starting it again ends it.");
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+
+    h.get_by_label(&close).click();
+    h.run_steps(3);
+    h.get_by_label("End command").click();
+    h.run_steps(3);
+    assert!(!h.state().terminal_visible_for_tests(), "closed");
+
+    // At the prompt there is nothing to lose.
+    h.get_by_label("Terminal").click();
+    wait_for_terminal_canvas(&mut h);
+    wait_text(&mut h, "$");
+    h.run_steps(3);
+    h.event(egui::Event::Text("echo rea''dy".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    wait_text(&mut h, "ready");
+    h.get_by_label(&close).click();
+    h.run_steps(3);
+    assert!(!h.state().terminal_visible_for_tests());
+}

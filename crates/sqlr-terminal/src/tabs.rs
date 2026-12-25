@@ -162,6 +162,30 @@ impl TerminalTabs {
         self.open();
     }
 
+    /// How many of the shells `action` ends are running a command.
+    pub fn busy_in(&self, action: &TerminalAction) -> usize {
+        let at = |id: &u64| self.tabs.iter().position(|t| t.id == *id);
+        let all = self.tabs.len();
+        let ended = match action {
+            TerminalAction::CloseTab(id) => at(id).map(|i| i..i + 1),
+            TerminalAction::CloseTabsLeft(id) => at(id).map(|i| 0..i),
+            TerminalAction::CloseTabsRight(id) => at(id).map(|i| i + 1..all),
+            TerminalAction::Restart if self.active < all => Some(self.active..self.active + 1),
+            _ => None,
+        };
+        self.busy_among(ended.unwrap_or(0..0))
+    }
+
+    /// How many shells are running a command.
+    pub fn busy(&self) -> usize {
+        self.busy_among(0..self.tabs.len())
+    }
+
+    fn busy_among(&self, tabs: std::ops::Range<usize>) -> usize {
+        let busy = |t: &&Tab| t.panel.session().is_some_and(|s| s.busy());
+        self.tabs[tabs].iter().filter(busy).count()
+    }
+
     /// Removes a tab and reaps its PTY on a worker, keeping the UI responsive.
     pub fn close_tab(&mut self, id: u64) {
         let Some(index) = self.tabs.iter().position(|t| t.id == id) else {

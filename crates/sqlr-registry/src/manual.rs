@@ -87,9 +87,13 @@ async fn read_manual_archive(file: &std::path::Path) -> Result<Vec<u8>, Registry
     // Every gzip file starts so.
     if !bytes.starts_with(&[0x1f, 0x8b]) {
         let name = file.file_name().unwrap_or(file.as_os_str());
-        return Err(RegistryError::NotAnArchive(
-            name.to_string_lossy().into_owned(),
-        ));
+        let name = name.to_string_lossy().into_owned();
+        let named_so = [".tar.gz", ".tgz"].iter().any(|e| name.ends_with(e));
+        return Err(if named_so {
+            RegistryError::DamagedArchive(name)
+        } else {
+            RegistryError::NotAnArchive(name)
+        });
     }
     Ok(bytes)
 }

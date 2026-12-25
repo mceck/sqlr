@@ -182,3 +182,19 @@ async fn local_index_fetch_accepts_the_limit_and_refuses_one_more_byte() {
         Err(RegistryError::Fetch { .. })
     ));
 }
+
+/// A download cut short has the right name and the wrong content.
+#[tokio::test]
+async fn an_archive_that_cannot_be_read_is_not_told_its_own_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("driver.tar.gz");
+    std::fs::write(&file, "not an archive").unwrap();
+    let error = registry(dir.path())
+        .install_manual(&file)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "driver.tar.gz is damaged or incomplete: download it again"
+    );
+}

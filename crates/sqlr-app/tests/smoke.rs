@@ -5703,3 +5703,62 @@ fn about_shows_the_version() {
     h.run_steps(5);
     assert!(h.query_by_label_contains("Version ").is_none());
 }
+
+/// The profile of a connection has flags of its own: its settings show them on, and say who
+/// switched them on.
+#[test]
+fn the_settings_of_a_connection_show_the_flags_of_its_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_profile(&dir, "production");
+    press(&mut h, Modifiers::COMMAND, Key::Comma);
+    h.run_steps(5);
+    // The first one is the explorer's.
+    h.get_all_by_label("Connections").last().unwrap().click();
+    h.run_steps(3);
+    let on = |h: &Harness<'static, SqlrApp>| {
+        let flag = h.get_by_role_and_label(Role::CheckBox, "Confirm writes");
+        let node = flag.accesskit_node();
+        (
+            node.toggled() == Some(egui::accesskit::Toggled::True),
+            node.is_disabled(),
+        )
+    };
+    assert_eq!(on(&h), (false, false), "the global value");
+    let mut shown = "Global";
+    for level in ["Profile: Production", "Connection: fake-conn"] {
+        h.get(By::new().role(Role::ComboBox).value(shown)).click();
+        shown = level;
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::Button, level).click();
+        h.run_steps(3);
+        assert_eq!(on(&h), (true, true), "{level}");
+        assert_eq!(
+            h.query_all_by_label("on in the Production profile").count(),
+            2,
+            "{level}: writes and destructive statements"
+        );
+    }
+}
+
+#[test]
+fn the_shortcuts_window_is_searched_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(&dir);
+    replace_text(&mut h, "select 1");
+    h.get_by_label("Help").click();
+    h.run_steps(2);
+    h.get_by_label("Keyboard Shortcuts").click();
+    h.run_steps(5);
+    type_text(&mut h, "savepoint-nothing");
+    h.run_steps(2);
+    assert!(h.query_by_label("Toggle line comment").is_none());
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    h.run_steps(3);
+    assert_eq!(h.state_mut().active_text().unwrap(), "select 1");
+    // The next time it lists them all.
+    h.get_by_label("Help").click();
+    h.run_steps(2);
+    h.get_by_label("Keyboard Shortcuts").click();
+    h.run_steps(5);
+    h.get_by_label("Toggle line comment");
+}

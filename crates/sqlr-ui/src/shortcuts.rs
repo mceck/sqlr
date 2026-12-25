@@ -20,6 +20,8 @@ pub enum ShortcutsAction {
 #[derive(Default)]
 pub struct ShortcutsView {
     pub query: String,
+    /// The search field already took the keyboard, once for each opening.
+    searching: bool,
 }
 
 /// Whether `action` matches a lower-cased `query` by name, group or keys.
@@ -47,13 +49,16 @@ impl ShortcutsView {
                     action = Some(ShortcutsAction::OpenKeymap);
                 }
                 ui.add_space(Spacing::M);
-                crate::text_menu::text_edit(
+                let search = crate::text_menu::text_edit(
                     ui,
                     TextEdit::singleline(&mut self.query)
                         .id_salt("shortcuts_search")
                         .hint_text("Search commands or keys")
                         .desired_width(f32::INFINITY),
                 );
+                if !std::mem::replace(&mut self.searching, true) {
+                    search.request_focus();
+                }
             });
         });
         if preset != VSCODE {

@@ -45,6 +45,8 @@ pub struct BackendParts {
     pub writer: Box<dyn Write + Send>,
     pub resize: Box<dyn Fn(u16, u16) + Send + Sync>,
     pub kill: Box<dyn Fn() + Send + Sync>,
+    /// Whether the child runs a command of its own in the foreground, as a shell does.
+    pub busy: Box<dyn Fn() -> bool + Send + Sync>,
     /// Blocks until the child exits (run on the monitor thread).
     pub wait: Box<dyn FnOnce() -> Result<u32, PtyError> + Send>,
     pub pid: Option<u32>,
@@ -82,6 +84,7 @@ pub struct TerminalSession {
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     resize_fn: Box<dyn Fn(u16, u16) + Send + Sync>,
     kill_fn: Arc<dyn Fn() + Send + Sync>,
+    busy_fn: Box<dyn Fn() -> bool + Send + Sync>,
     status: Arc<Mutex<TerminalStatus>>,
     reader: Option<JoinHandle<()>>,
     monitor: Option<JoinHandle<()>>,
@@ -120,6 +123,7 @@ impl TerminalSession {
                     writer: Arc::new(Mutex::new(Box::new(std::io::sink()))),
                     resize_fn: Box::new(|_, _| {}),
                     kill_fn: Arc::new(|| {}),
+                    busy_fn: Box::new(|| false),
                     status,
                     reader: None,
                     monitor: None,
@@ -218,6 +222,7 @@ impl TerminalSession {
             writer,
             resize_fn: parts.resize,
             kill_fn: kill,
+            busy_fn: parts.busy,
             status,
             reader,
             monitor,
@@ -280,6 +285,11 @@ impl TerminalSession {
 
     pub fn clear(&self) {
         self.emulator.clear();
+    }
+
+    /// Whether ending this session would end a command started in its shell.
+    pub fn busy(&self) -> bool {
+        self.status().is_running() && (self.busy_fn)()
     }
 
     /// Kills the process group after a short grace period. The monitor still reports the
@@ -355,6 +365,7 @@ mod tests {
                 writer: Box::new(std::io::sink()),
                 resize: Box::new(|_, _| {}),
                 kill: Box::new(|| {}),
+                busy: Box::new(|| false),
                 wait: Box::new(move || {
                     assert_ne!(exit, u32::MAX, "monitor panic");
                     Ok(exit)

@@ -31,7 +31,7 @@ flowchart TB
   R[Value panel<br/>right, 280 px]
   O[Operations panel<br/>bottom, 200 px]
   H[History panel<br/>bottom, 220 px]
-  X[Terminal<br/>bottom, 400 px]
+  X[Terminal<br/>bottom, 340 px]
   S[Status bar, 26 px]
   T --> B
   B --> L
@@ -127,7 +127,7 @@ Search matches every word typed against a setting's identifier, section, label, 
 
 Apply writes the changed settings and the Keymap through the settings store on a background thread and keeps the window open. Save does the same and closes. Cancel restores the values the window opened with; Escape and ✕ ask first when something is not saved. Enter in a field ends its edit and saves nothing. While two actions share a shortcut, Save and Apply are disabled with the reason, and the Keymap section names the shortcut and the actions.
 
-A section with settings that accept more than one level shows a scope picker: Global, each Connection profile, and each Connection, defaulting to Global. Changing a value at a lower level stores an override; a dot marks it and a Reset action removes it. Each row says which level its value comes from. Settings that accept only the global level are locked at a lower level, with a note. Safety flags are shown locked on at the level where they are on.
+A section with settings that accept more than one level shows a scope picker: Global, each Connection profile, and each Connection, defaulting to Global. Changing a value at a lower level stores an override; a dot marks it and a Reset action removes it. Each row says which level its value comes from. Settings that accept only the global level are locked at a lower level, with a note. Safety flags are shown locked on below the level where they are on. A flag the Connection profile has on by itself is shown on and locked too, for the profile and its Connections, with "on in the `<name>` profile".
 
 Open settings folder opens the configuration folder with the operating system's file manager.
 

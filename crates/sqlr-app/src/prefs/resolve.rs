@@ -89,6 +89,8 @@ pub(crate) fn tightened(
 pub(crate) struct Scopes {
     /// `(id, name)`.
     pub profiles: Vec<(String, String)>,
+    /// The safety flags each profile has on by itself: `(profile id, setting id)`.
+    pub flags: Vec<(String, &'static str)>,
     /// `(id, name, profile id)`.
     pub connections: Vec<(String, String, String)>,
 }
@@ -99,6 +101,19 @@ impl Scopes {
             profiles: profiles
                 .iter()
                 .map(|p| (p.id.clone(), p.name.clone()))
+                .collect(),
+            flags: profiles
+                .iter()
+                .flat_map(|p| {
+                    [
+                        ("safety.read_only", p.read_only),
+                        ("safety.confirm_writes", p.confirm_writes),
+                        ("safety.confirm_destructive", p.confirm_destructive),
+                    ]
+                    .into_iter()
+                    .filter(|(_, on)| *on)
+                    .map(|(setting, _)| (p.id.clone(), setting))
+                })
                 .collect(),
             connections: connections
                 .iter()
@@ -138,6 +153,17 @@ impl Scopes {
                 )
             }
         }
+    }
+
+    /// The name of the profile that has the safety flag `setting` on by itself, whatever the
+    /// settings say, at `level`.
+    pub(crate) fn flag_of_profile(&self, setting: &str, level: &Level) -> Option<&str> {
+        let (_, profile) = self.resolve_key(level)?;
+        self.flags
+            .iter()
+            .any(|(id, flag)| id == profile && *flag == setting)
+            .then(|| self.profiles.iter().find(|(id, _)| id == profile))?
+            .map(|(_, name)| name.as_str())
     }
 
     /// What [`LayeredSettings::get`] resolves a value at `level` with.

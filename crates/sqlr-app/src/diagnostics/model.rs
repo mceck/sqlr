@@ -44,6 +44,19 @@ impl IncidentKind {
         }
     }
 
+    /// The kind in words, for the window; [`Self::as_str`] is its name in files and logs.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Panic => "Crash",
+            Self::Startup => "Failed start",
+            Self::UncleanShutdown => "Unexpected quit",
+            Self::EnginePanic => "Internal error",
+            Self::SidecarCrash => "Driver crash",
+            Self::Error => "Error",
+            Self::Manual => "Your report",
+        }
+    }
+
     /// The kind a structured `error!` event names in its `incident` field; an error event
     /// without one is an [`IncidentKind::Error`].
     pub fn from_event(value: Option<&str>) -> Self {

@@ -37,6 +37,10 @@ impl ShortcutsDialog {
             d.footer(|f| f.cancel_as("Close"));
         });
         self.open = !response.closed && action.is_none();
+        if !self.open {
+            // The next time it lists every command again, ready to be searched.
+            self.view = ShortcutsView::default();
+        }
         action
     }
 }

@@ -1557,6 +1557,11 @@ fn keyboard(
     if null && state.can_set_null() {
         state.set_selected_null(input.rows);
     }
+    // Looking for rows is what the filter is for.
+    if !state.fixed_rows && ui.input_mut(|i| keymap.consume(i, sqlr_core::ActionId::Find)) {
+        state.refocus_filter = true;
+        ui.ctx().request_repaint();
+    }
     if ui.input_mut(|i| keymap.consume(i, sqlr_core::ActionId::SortByColumn)) {
         state.sort_by_selected_column();
     }

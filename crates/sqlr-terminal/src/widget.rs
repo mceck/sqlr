@@ -1091,6 +1091,7 @@ mod tests {
                     kill: Box::new(move || {
                         killed.store(true, std::sync::atomic::Ordering::SeqCst);
                     }),
+                    busy: Box::new(|| false),
                     wait: Box::new(move || {
                         while !stopped.load(std::sync::atomic::Ordering::SeqCst) {
                             std::thread::sleep(Duration::from_millis(1));
@@ -1202,6 +1203,7 @@ mod tests {
                     writer: Box::new(self.clone()),
                     resize: Box::new(|_, _| {}),
                     kill: Box::new(move || killed.store(true, Ordering::SeqCst)),
+                    busy: Box::new(|| false),
                     wait: Box::new(move || {
                         while !stopped.load(Ordering::SeqCst) {
                             std::thread::sleep(Duration::from_millis(1));

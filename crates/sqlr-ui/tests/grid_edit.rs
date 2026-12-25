@@ -2127,3 +2127,16 @@ fn escape_closes_the_column_list_and_leaves_the_keyboard_in_the_filter() {
     h.run_steps(2);
     assert_eq!(h.state().state.where_filter, "nan");
 }
+
+/// The Find key looks for rows: it goes to the filter, and what is typed next is no edit.
+#[test]
+fn find_goes_from_the_cells_to_the_row_filter() {
+    let mut h = harness_with(sequential(5), true, Some(editable()));
+    h.get_by_label("name 1").click();
+    h.run_steps(2);
+    press(&mut h, Modifiers::COMMAND, Key::F);
+    h.event(Event::Text("id".into()));
+    h.run_steps(2);
+    assert_eq!(h.state().state.where_filter, "id");
+    assert_eq!(h.state().state.edits.as_ref().unwrap().pending(), 0);
+}

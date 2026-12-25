@@ -170,7 +170,7 @@ The Diagnostics window opens from Help → Diagnostics…, including the native 
 
 **This session** shows the application version, build profile and target, the App session identifier, uptime, the operating system version and architecture, the data directory, the driver count and the number of connected Connections, with a note when another instance uses the same data directory. From here the person can build a bundle with **Copy diagnostics**, **Save bundle…** or **Open GitHub issue…**, open **Report a Problem…**, and see the size and truncation summary of the last bundle plus its collapsible preview.
 
-**Incidents** lists the recent Incidents with time, kind, message and a dismissed marker. Selecting one shows its kind, time, message, thread, source location, note, event fields, environment and log excerpt, with **Copy**, **Save…** and **Open GitHub issue…**.
+**Incidents** lists the recent Incidents with time, kind in words ("Unexpected quit", "Driver crash", "Your report"), message and a dismissed marker. Selecting one shows its kind, time, message, thread, source location, note, event fields, environment and log excerpt, with **Copy**, **Save…** and **Open GitHub issue…**.
 
 **Logs** offers the level for this App session, a note when `RUST_LOG` controls it, the statement that files rotate daily and the newest fourteen are kept, and **Open logs folder**.
 

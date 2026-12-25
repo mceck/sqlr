@@ -660,6 +660,11 @@ impl SqlrApp {
             self.finish_open_tabs();
             return;
         }
+        if !std::mem::take(&mut self.terminal_quit) && self.terminal.busy() > 0 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.terminal_ask = Some(crate::agents::TerminalAsk::Quit);
+            return;
+        }
         let holder = self
             .dock
             .iter_all_tabs_mut()
