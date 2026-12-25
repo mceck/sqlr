@@ -310,7 +310,7 @@ async fn the_objects_of_an_extension_are_no_part_of_a_schema() {
         .await
         .objects
         .iter()
-        .map(|o| o.object_ref().name.clone())
+        .map(|o| o.object_ref().name)
         .collect();
     assert_eq!(names, ["own"]);
 }
