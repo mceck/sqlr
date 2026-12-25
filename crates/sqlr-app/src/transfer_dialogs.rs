@@ -721,6 +721,22 @@ impl ImportFormat {
     }
 }
 
+/// Why the file at `path` could not be read: `message`, or where to take a workbook or a
+/// Parquet file, which only the transfer wizard reads.
+fn unreadable(path: Option<&Path>, message: String) -> String {
+    let ext = path
+        .and_then(Path::extension)
+        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("xlsx" | "parquet") => {
+            "This dialog reads CSV, TSV and JSON files. Use Transfer data for an Excel workbook \
+             or a Parquet file."
+                .into()
+        }
+        _ => message,
+    }
+}
+
 /// The preview of a file: its column names and first rows as a grid.
 struct Preview {
     columns: Vec<String>,
@@ -1286,7 +1302,9 @@ impl ImportDialog {
                     self.unmapped = true;
                     self.preview = Some(Preview::new(columns, &rows));
                 }
-                JobOutcome::Failed(e) => self.error = Some(e.message),
+                JobOutcome::Failed(e) => {
+                    self.error = Some(unreadable(self.path.as_deref(), e.message));
+                }
                 _ => {}
             }
         }
@@ -1805,6 +1823,14 @@ mod tests {
             SaveRejectsError::Cancelled.to_string(),
             "Saving the rejected rows was cancelled"
         );
+    }
+
+    #[test]
+    fn a_workbook_is_sent_to_the_transfer_wizard() {
+        let said = |name: &str| unreadable(Some(Path::new(name)), "not UTF-8".into());
+        assert!(said("Sales.XLSX").contains("Use Transfer data"));
+        assert!(said("sales.parquet").contains("Use Transfer data"));
+        assert_eq!(said("sales.csv"), "not UTF-8");
     }
 
     #[test]
