@@ -2313,11 +2313,12 @@ fn apply_failure_strip(
     // The buttons keep their place at the right, however long the message is.
     const BUTTONS: f32 = 210.0;
     ui.horizontal_top(|ui| {
+        // Outside the text, so that its second line starts under the first.
+        ui.add_space(Spacing::M);
         let text = (ui.available_width() - BUTTONS).max(120.0);
         ui.allocate_ui(egui::vec2(text, 0.0), |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.set_min_width(text);
-                ui.add_space(Spacing::M);
                 icons::paint(ui, icons::FAILED, p.error);
                 ui.label(RichText::new("Nothing was applied").strong().color(p.error));
                 ui.label(failure.message.as_str());

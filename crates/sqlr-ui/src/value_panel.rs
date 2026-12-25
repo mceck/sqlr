@@ -313,7 +313,10 @@ pub fn value_editor(
         if ui.button("Save").clicked() {
             match edit.save(meta) {
                 Ok(value) => action = Some(ValueEditAction::Save(value)),
-                Err(e) => edit.error = Some(e.to_string()),
+                Err(e) => {
+                    edit.error = Some(e.to_string());
+                    edit.focus = true;
+                }
             }
         }
         let null = ui

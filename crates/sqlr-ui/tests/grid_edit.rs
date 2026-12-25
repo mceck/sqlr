@@ -1388,6 +1388,42 @@ fn value_editor_validates_json_and_hex() {
     let _ = &json;
 }
 
+/// A value the editor refuses is typed again at once, without a click on the text.
+#[test]
+fn a_refused_value_leaves_the_keyboard_in_its_editor() {
+    use sqlr_ui::{ValueEdit, value_editor};
+    for (meta, value) in [
+        (
+            ColumnMeta::new("j", "jsonb", ColumnKind::Text, DisplayHint::Json),
+            Value::Text("1".into()),
+        ),
+        (
+            ColumnMeta::new("b", "bytea", ColumnKind::Bytes, DisplayHint::Binary),
+            Value::Bytes(vec![1]),
+        ),
+    ] {
+        let edit = ValueEdit::new(0, 0, &meta, &value);
+        let mut h = Harness::builder()
+            .with_size(vec2(500.0, 400.0))
+            .build_ui_state(
+                move |ui, edit: &mut ValueEdit| {
+                    value_editor(ui, &meta, edit, false);
+                },
+                edit,
+            );
+        h.run_steps(3);
+        h.event(Event::Text("{oops".into()));
+        h.run_steps(2);
+        h.get_by_label("Save").click();
+        h.run_steps(3);
+        assert!(h.state().error.is_some());
+        h.event(Event::Text("!".into()));
+        h.run_steps(2);
+        let text = &h.state().text;
+        assert!(text.contains('!'), "{text}");
+    }
+}
+
 #[test]
 fn a_geometry_is_edited_as_the_text_the_grid_shows() {
     use sqlr_ui::ValueEdit;
