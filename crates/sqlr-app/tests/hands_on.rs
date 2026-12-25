@@ -190,6 +190,7 @@ fn run(h: &mut App, line: &str, shots: &Path, out: &mut String) {
         "middle" => on(h, PointerButton::Middle, none, 1),
         "cmdclick" => on(h, PointerButton::Primary, Modifiers::COMMAND, 1),
         "shiftclick" => on(h, PointerButton::Primary, Modifiers::SHIFT, 1),
+        "altclick" => on(h, PointerButton::Primary, Modifiers::ALT, 1),
         "hover" => match find(h, rest) {
             Some(at) => h.event(Event::PointerMoved(at)),
             None => {
