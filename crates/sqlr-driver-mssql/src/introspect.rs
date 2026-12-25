@@ -292,6 +292,17 @@ pub(crate) async fn load_schema(
         def.indexes = indexes.remove(&name).unwrap_or_default();
         defs.push(ObjectDef::Table(def));
     }
+    // Nothing to read, or no such schema: a name typed wrong must not look empty.
+    if defs.is_empty()
+        && query(client, "SELECT 1 FROM sys.schemas WHERE name = @P1", schema)
+            .await?
+            .is_empty()
+    {
+        return Err(DriverError::new(
+            ErrorKind::Other,
+            format!("schema {schema} not found"),
+        ));
+    }
     Ok(SchemaSnapshot {
         engine: "sqlserver".into(),
         schema: schema.to_string(),

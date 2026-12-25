@@ -259,3 +259,15 @@ async fn a_schema_with_more_than_a_page_of_columns_loads_whole() {
     assert_eq!(in_catalog, Some(250));
     assert_eq!(tree.unwrap().len(), 250);
 }
+
+#[tokio::test]
+async fn a_schema_name_typed_wrong_is_no_empty_schema() {
+    sqlr_testkit::skip_container_tests!();
+    let conn = support::connect().await;
+    let introspect = conn.relational().unwrap().introspect().unwrap();
+    let missing = introspect.load_schema(None, "NOPE").await.unwrap_err();
+    assert_eq!(missing.message, "schema NOPE not found");
+    // The user of the pluggable database's administrator owns nothing.
+    let empty = introspect.load_schema(None, "PDBADMIN").await.unwrap();
+    assert!(empty.objects.is_empty());
+}

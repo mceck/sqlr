@@ -119,11 +119,15 @@ async fn a_schema_loads_with_its_keys_indexes_and_views() {
         .await
         .unwrap();
     assert!(matches!(object, ObjectDef::Table(t) if t.table.name == "orders"));
-    let empty = rel
-        .introspect()
-        .unwrap()
-        .load_schema(None, "nope")
-        .await
-        .unwrap();
+}
+
+#[tokio::test]
+async fn a_schema_name_typed_wrong_is_no_empty_schema() {
+    sqlr_testkit::skip_container_tests!();
+    let (_c, conn) = support::connect().await;
+    let introspect = conn.relational().unwrap().introspect().unwrap();
+    let missing = introspect.load_schema(None, "nope").await.unwrap_err();
+    assert_eq!(missing.message, "schema nope not found");
+    let empty = introspect.load_schema(None, "guest").await.unwrap();
     assert!(empty.objects.is_empty());
 }

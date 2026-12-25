@@ -287,6 +287,22 @@ pub(crate) async fn load_schema(
         def.indexes = indexes.remove(&name).unwrap_or_default();
         defs.push(ObjectDef::Table(def));
     }
+    // Nothing to read, or no such schema: a name typed wrong must not look empty.
+    if defs.is_empty()
+        && query(
+            conn,
+            "SELECT 1 FROM all_users WHERE username = :1",
+            &[schema],
+        )
+        .await?
+        .rows
+        .is_empty()
+    {
+        return Err(DriverError::new(
+            ErrorKind::Other,
+            format!("schema {schema} not found"),
+        ));
+    }
     Ok(SchemaSnapshot {
         engine: "oracle".into(),
         schema: schema.to_string(),

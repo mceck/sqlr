@@ -10,6 +10,13 @@ use sqlr_testkit::{TestLock, service};
 const PASSWORD: &str = "yourStrong(!)Password";
 
 pub async fn server() -> (TestLock, Arc<dyn Connection>) {
+    let (lock, conn) = connect().await;
+    cleanup(&conn).await;
+    (lock, conn)
+}
+
+/// [`server`] as it is: for a test that writes nothing.
+pub async fn connect() -> (TestLock, Arc<dyn Connection>) {
     let (host, port) = service("MSSQL");
     let lock = TestLock::acquire("mssql");
     let cfg = ConnectionConfig {
@@ -42,7 +49,6 @@ pub async fn server() -> (TestLock, Arc<dyn Connection>) {
             Err(_) => tokio::time::sleep(Duration::from_millis(500)).await,
         }
     };
-    cleanup(&conn).await;
     (lock, conn)
 }
 
