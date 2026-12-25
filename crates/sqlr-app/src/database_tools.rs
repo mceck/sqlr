@@ -93,8 +93,13 @@ struct ToolDialog {
     left: String,
     /// The outcome has just come: bring it into view.
     news: bool,
+    /// When Stop was pressed: the button that starts the job takes its place.
+    stopped_at: Option<Instant>,
     background: Background,
 }
+
+/// A second click this soon after Stop is the same gesture, not a new start.
+const DOUBLE_CLICK: Duration = Duration::from_millis(600);
 
 impl ToolDialog {
     fn new(conn: &str, conn_name: &str, database: &str, kind: DumpKind) -> Self {
@@ -112,6 +117,7 @@ impl ToolDialog {
             outcome: None,
             left: String::new(),
             news: false,
+            stopped_at: None,
             background: Background::default(),
         }
     }
@@ -215,10 +221,14 @@ impl ToolDialog {
             f.left().label(self.progress_text());
             if f.button(&format!("Stop {}", verb.to_lowercase()), true) {
                 engine.cancel_job(id);
+                self.stopped_at = Some(Instant::now());
             }
             f.cancel_as(RUN_IN_BACKGROUND);
             return false;
         }
+        let same_gesture = self
+            .stopped_at
+            .is_some_and(|at| at.elapsed() < DOUBLE_CLICK);
         let run = if danger {
             f.danger(verb, blocked)
         } else {
@@ -229,7 +239,7 @@ impl ToolDialog {
         } else {
             "Cancel"
         });
-        run
+        run && !same_gesture
     }
 
     fn log_ui(&self, ui: &mut egui::Ui) {
@@ -1737,6 +1747,27 @@ mod tests {
                 },
                 dialog,
             )
+    }
+
+    /// Restore takes the place of "Stop restore", under the pointer.
+    #[test]
+    fn the_second_click_of_a_stop_does_not_start_again() {
+        use egui_kittest::kittest::Queryable;
+        let engine = engine();
+        let mut dialog = RestoreDialog::new("c", "Production", "orders", "postgres").unwrap();
+        dialog.state.path = "/tmp/orders.sql".into();
+        dialog.options.recreate = true;
+        dialog.state.stopped_at = Some(Instant::now());
+        let mut h = restore_harness(&engine, dialog);
+        h.run_steps(2);
+        h.get_by_label("Restore").click();
+        h.run_steps(2);
+        assert!(!h.state().confirming && h.state().state.job.is_none());
+
+        h.state_mut().state.stopped_at = Instant::now().checked_sub(DOUBLE_CLICK);
+        h.get_by_label("Restore").click();
+        h.run_steps(2);
+        assert!(h.state().confirming);
     }
 
     #[test]

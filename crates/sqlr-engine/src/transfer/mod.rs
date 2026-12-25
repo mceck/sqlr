@@ -1039,6 +1039,8 @@ impl Shared {
                     notes.push(note);
                 }
             }
+            // The explorer shows how many rows a table has.
+            self.refresh_loaded_nodes(&key.conn);
         }
         outcome
     }

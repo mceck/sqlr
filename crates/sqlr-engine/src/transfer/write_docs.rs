@@ -253,6 +253,10 @@ impl Shared {
         job.set_cancel(None);
         // There is no transaction to undo: what was inserted stays.
         job.set_kept(out.written);
+        if out.written > 0 {
+            // The explorer shows how many documents a collection has.
+            self.refresh_loaded_nodes(&key.conn);
+        }
         if job.is_cancelled() {
             return JobOutcome::Cancelled;
         }

@@ -6,11 +6,13 @@ use crate::support;
 use std::path::{Path, PathBuf};
 
 use sqlr_core::{
-    ColumnMapping, ConnectionConfig, CsvOptions, Endpoint, Secrets, TableRef, TextFormat,
+    ColumnMapping, ConnectionConfig, CsvOptions, Endpoint, NodePath, Secrets, TableRef, TextFormat,
     TransferOptions, TransferSpec, Transform, Value,
 };
 use sqlr_driver_sqlite::SqliteDriver;
-use sqlr_engine::{DriverRegistry, Engine, JobId, JobOutcome, QueryId, QueryStatus, SessionStatus};
+use sqlr_engine::{
+    DriverRegistry, Engine, JobId, JobOutcome, LoadState, QueryId, QueryStatus, SessionStatus,
+};
 use support::{TIMEOUT, config, dev, no_repaint, wait_until};
 
 /// An engine with one SQLite connection per `(id, file)`.
@@ -148,6 +150,43 @@ fn table_to_table_between_connections() {
             vec![Value::Int(3), t(""), Value::Float(3.0)],
         ]
     );
+}
+
+/// The explorer shows how many rows a table has: a load reads the nodes it shows again.
+#[test]
+fn a_load_browses_the_loaded_nodes_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = two_dbs(dir.path());
+    run(
+        &engine,
+        "b",
+        "CREATE TABLE dst (id INTEGER, name TEXT, score REAL)",
+    );
+    let main = NodePath(vec!["main".into(), "tables".into()]);
+    let shown = |label: &str| match engine.children("b", &main) {
+        Some(LoadState::Ready(nodes)) => format!("{nodes:?}").contains(label),
+        _ => false,
+    };
+    engine.browse("b", main.clone());
+    assert!(wait_until(TIMEOUT, || shown("dst")));
+    // Seen only when the node is read again.
+    let other = engine_with(&[("other", &dir.path().join("b.db"))]);
+    run(&other, "other", "CREATE TABLE made_elsewhere (id INTEGER)");
+    assert!(!shown("made_elsewhere"));
+
+    let job = engine.transfer(spec(
+        src_table(),
+        Endpoint::Table {
+            conn: "b".into(),
+            table: table("dst"),
+        },
+    ));
+    let outcome = finished(&engine, job);
+    assert!(
+        matches!(outcome, JobOutcome::Imported { written: 3, .. }),
+        "{outcome:?}"
+    );
+    assert!(wait_until(TIMEOUT, || shown("made_elsewhere")));
 }
 
 /// A copy beside the table: the rows are read before any is written, also when the target is

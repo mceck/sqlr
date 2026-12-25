@@ -48,6 +48,7 @@ The Explorer is the left-hand tree where the user finds every Connection and, be
 
 - A failed connect shows, under the Connection, the first line of the error, then **Retry** (connect again and show the tree), **Edit** (the connection dialog) and **Details** (a popup "Could not connect" with the full error and **Copy error**).
 - A Connection whose Driver is not installed shows a message with **Install…** (the Driver Manager, see [Drivers](drivers.md)) and **Edit**.
+- After a load that wrote something (an import, a transfer, generated data) the loaded Nodes of the target Connection are browsed again, as after a DDL statement: they show row counts. What they show stays until the answer comes.
 - A failed child load shows **Retry**, which refreshes that Node, and the error message beside it, cut to the row with the full text in its tooltip. Other Nodes keep working.
 - A browse error that means the connection was lost also fails the explorer session (see [Query execution](query-execution.md)).
 

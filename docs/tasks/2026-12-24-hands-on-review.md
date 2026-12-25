@@ -141,7 +141,7 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [x] T7 Dump: each format, options, tool missing, wrong executable, cancelled, file exists
 - [x] T8 Restore: each format, objects that exist, hints and retries, cancelled
 - [x] T9 Operations: running, finished, failed, cancel, details, empty
-- [ ] T10 Users and roles: list, new, edit, privileges, drop, no rights
+- [x] T10 Users and roles: list, new, edit, privileges, drop, no rights
 - [x] T11 Sessions and locks: refresh, pause, filter, cancel query, terminate, a blocking tree
 - [x] T12 Server properties: search, edit, database sizes, table statistics
 
@@ -449,3 +449,8 @@ Ticked when fixed.
 - [x] Oracle: `VARCHAR2(40 CHAR)` was shown as `VARCHAR2(40)`.
 - [x] A failed SQLite restore did not show the line that stopped it; a stopped restore, load or data generation did not say what it left behind.
 - [x] MySQL: a mistyped user was answered with an unknown authentication plugin. A JDBC driver jar that is not there was reported as a missing class. Deleting a connection did not say which staged edits go with it.
+- [x] **Oracle: every load of about 300 rows or more failed (ORA-01000) and wrote nothing**; so did a long list in the explorer.
+- [x] **Users and roles: the privilege grid moved while it was edited, so a second click could grant on the wrong table.** After a change refused halfway MySQL and MariaDB ran the applied statements again; the role form lost the keyboard after an error.
+- [x] The explorer kept the old row counts after an import, a transfer or generated data; a double click on "Stop restore" started the restore again.
+- [ ] MySQL, MariaDB: "Member of" grants a role but does not make it active at login. SQL Server has no Users and roles, nor Sessions and locks.
+- [ ] A combo box opened with the mouse does not take the arrow keys (egui's own).
