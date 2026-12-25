@@ -40,7 +40,7 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [x] W9 Command palette: search, no match, disabled commands, shortcuts shown, connections
 - [x] W10 Go to a table: recent objects, closed connection, loading, no match, long names, views
 - [ ] W11 Native menu bar: every entry, enabled state, agreement with the in-window menus
-- [ ] W12 Side panels: explorer, value, history hidden and shown, resized, remembered
+- [x] W12 Side panels: explorer, value, history hidden and shown, resized, remembered
 - [ ] W13 UI scale 0.75, 1.5 and 2; smallest window
 - [ ] W14 Light theme and System theme on every main surface; accent color
 - [ ] W15 Command line: open a file, a URL, a wrong argument

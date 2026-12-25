@@ -120,7 +120,7 @@ pub fn er_canvas(
 ) -> Option<ErAction> {
     let p = theme::palette(ui.ctx());
     let mut action = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui.button("Relayout").clicked() {
             action = Some(ErAction::Relayout);
         }

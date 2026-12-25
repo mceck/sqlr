@@ -70,6 +70,18 @@ fn harness(tables: usize) -> Harness<'static, App> {
     h
 }
 
+/// Beside another group the diagram is narrow: its buttons wrap and nothing leaves the panel.
+#[test]
+fn the_toolbar_wraps_in_a_narrow_panel() {
+    let mut h = harness(2);
+    for width in [470.0, 360.0, 240.0] {
+        h.set_size(vec2(width, 600.0));
+        h.run_steps(3);
+        let right = h.get_by_label("Export SVG").rect().right();
+        assert!(right <= width, "Export ends at {right} of {width}");
+    }
+}
+
 #[test]
 fn er_canvas_drag_moves_table() {
     let mut h = harness(2);

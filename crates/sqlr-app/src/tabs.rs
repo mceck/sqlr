@@ -296,6 +296,9 @@ pub struct QueryTab {
     pub(crate) lost_connection: bool,
 }
 
+/// The color an object kind has in a palette.
+type KindColor = fn(&theme::Palette) -> Color32;
+
 impl QueryTab {
     pub fn new(
         key: u64,
@@ -363,6 +366,37 @@ impl QueryTab {
             && self.ddl.is_none()
             && self.er.is_none()
             && self.restored.is_none()
+    }
+
+    /// The icon of what the tab holds, and its color when it is the kind's own rather than
+    /// the connection's. A tab of the last session has the one it will have once opened.
+    pub(crate) fn icon(&self) -> (&'static str, Option<KindColor>) {
+        use crate::closed_tabs::ClosedTab;
+        let admin = |panel: sqlr_ui::AdminPanel| match panel {
+            sqlr_ui::AdminPanel::Users => icons::KEY,
+            sqlr_ui::AdminPanel::Sessions => icons::CONNECTION,
+            sqlr_ui::AdminPanel::Server => icons::SETTINGS,
+        };
+        let object = |kind| {
+            let (icon, color) = sqlr_ui::kind_icon(kind);
+            (icon, Some(color))
+        };
+        if let Some(tab) = self.object.as_deref() {
+            return object(tab.state.as_ref().map_or(tab.object.kind, |s| s.kind()));
+        }
+        if let Some(tab) = self.admin.as_deref() {
+            return (admin(tab.panel()), None);
+        }
+        let icon = match self.restored.as_deref().map(|r| &r.tab) {
+            Some(ClosedTab::Object { object: o, .. }) => return object(o.kind),
+            Some(ClosedTab::Admin { panel, .. }) => admin(*panel),
+            Some(ClosedTab::Er { .. }) => icons::SCHEMA,
+            Some(ClosedTab::Ddl { .. }) => icons::SQL,
+            None if self.er.is_some() => icons::SCHEMA,
+            None if self.ddl.is_some() => icons::SQL,
+            _ => icons::DATABASE,
+        };
+        (icon, None)
     }
 
     pub fn is_running(&self, engine: &Engine) -> bool {
@@ -1047,47 +1081,13 @@ impl egui_dock::TabViewer for Viewer<'_> {
             None => p.text_disabled,
         };
         let font = FontId::proportional(13.0);
-        let admin_icon = |panel: sqlr_ui::AdminPanel| match panel {
-            sqlr_ui::AdminPanel::Users => icons::KEY,
-            sqlr_ui::AdminPanel::Sessions => icons::CONNECTION,
-            sqlr_ui::AdminPanel::Server => icons::SETTINGS,
-        };
         // Whatever the tab holds, what closing it would drop is counted beside its name.
         let unapplied = tab.unapplied();
-        let (icon, icon_color) = match tab.object.as_deref_mut() {
-            Some(object) => {
-                tab.title = object.title();
-                let kind = object
-                    .state
-                    .as_ref()
-                    .map_or(object.object.kind, |s| s.kind());
-                let (icon, color) = sqlr_ui::kind_icon(kind);
-                (icon, color(&p))
-            }
-            None => match tab.admin.as_deref() {
-                Some(admin) => (admin_icon(admin.panel()), icon_color),
-                None if tab.restored.is_some() => {
-                    // The icon it had, and will have again once opened.
-                    match tab.restored.as_deref().map(|r| &r.tab) {
-                        Some(crate::closed_tabs::ClosedTab::Object { object, .. }) => {
-                            let (icon, color) = sqlr_ui::kind_icon(object.kind);
-                            (icon, color(&p))
-                        }
-                        Some(crate::closed_tabs::ClosedTab::Admin { panel, .. }) => {
-                            (admin_icon(*panel), icon_color)
-                        }
-                        Some(crate::closed_tabs::ClosedTab::Er { .. }) => {
-                            (icons::SCHEMA, icon_color)
-                        }
-                        Some(crate::closed_tabs::ClosedTab::Ddl { .. }) => (icons::SQL, icon_color),
-                        _ => (icons::DATABASE, icon_color),
-                    }
-                }
-                None if tab.er.is_some() => (icons::SCHEMA, icon_color),
-                None if tab.ddl.is_some() => (icons::SQL, icon_color),
-                None => (icons::DATABASE, icon_color),
-            },
-        };
+        if let Some(object) = tab.object.as_deref() {
+            tab.title = object.title();
+        }
+        let (icon, kind_color) = tab.icon();
+        let icon_color = kind_color.map_or(icon_color, |color| color(&p));
         let mut job = LayoutJob::default();
         job.append(
             icon,

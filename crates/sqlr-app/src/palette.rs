@@ -465,6 +465,7 @@ impl SqlrApp {
         let mut targets = Vec::new();
         // Icon and shortcut of each command, in order; set once the items are built.
         let mut command_meta = Vec::new();
+        let mut tab_icons = Vec::new();
         let mut push = |label: String, detail: String, group, fuzzy, target| {
             items.push(PaletteItem {
                 label,
@@ -712,6 +713,7 @@ impl SqlrApp {
                     );
                 }
                 for (_, tab) in self.dock.iter_all_tabs() {
+                    tab_icons.push(tab.icon().0);
                     let conn = tab.conn.as_deref().and_then(|id| self.connection(id));
                     push(
                         format!("Tab: {}", tab.title),
@@ -759,6 +761,10 @@ impl SqlrApp {
         for (item, (icon, shortcut)) in commands.zip(command_meta) {
             item.icon = Some(icon);
             item.shortcut = shortcut;
+        }
+        let tabs = items.iter_mut().filter(|i| i.group == PaletteGroup::Tab);
+        for (item, icon) in tabs.zip(tab_icons) {
+            item.icon = Some(icon);
         }
         if mode == PaletteMode::Objects {
             for (item, target) in items.iter_mut().zip(&targets) {
@@ -1119,6 +1125,7 @@ pub(crate) mod tests {
             .expect("the tab is listed");
         app.palette_choose(targets[at].clone(), &egui::Context::default());
         assert_eq!(app.active_tab().unwrap().title, "Monthly totals");
+        assert_eq!(items[at].icon, Some(app.active_tab().unwrap().icon().0));
     }
 
     #[test]
