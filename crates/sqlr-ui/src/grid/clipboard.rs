@@ -245,31 +245,54 @@ impl Drop for PasteRowsWork {
 }
 
 impl PasteRowsDialog {
-    fn new(data: Arc<GridClipboard>, external: bool, input: &GridInput<'_>) -> Self {
-        let mapping = data
-            .columns
-            .iter()
-            .map(|source| {
-                if external {
-                    None
-                } else {
-                    input
-                        .rows
-                        .columns()
-                        .iter()
-                        .position(|target| target.name == source.name)
-                }
-            })
-            .collect();
-        Self {
+    /// `anchor` is the first selected column.
+    fn new(
+        data: Arc<GridClipboard>,
+        external: bool,
+        columns: &[ColumnMeta],
+        edits: Option<&super::EditBuffer>,
+        anchor: usize,
+    ) -> Self {
+        let mut dialog = Self {
+            header: external && first_row_names_columns(&data, columns),
             data,
-            mapping,
+            mapping: Vec::new(),
             regenerate: true,
             external,
-            header: false,
             error: None,
             work: None,
-        }
+        };
+        dialog.map_columns(columns, edits, anchor);
+        dialog
+    }
+
+    /// Proposes a destination for each source column: by name when the names are known,
+    /// otherwise in order, from the first column when the source is as wide as the grid and
+    /// from `anchor` when it is narrower, as a paste of cells does.
+    fn map_columns(
+        &mut self,
+        columns: &[ColumnMeta],
+        edits: Option<&super::EditBuffer>,
+        anchor: usize,
+    ) {
+        let width = self.data.columns.len();
+        let names = self.header.then(|| self.data.rows.first()).flatten();
+        self.mapping = (0..width)
+            .map(|source| {
+                let target = match names {
+                    Some(names) => column_named(columns, &names.get(source)?.as_ref()?.display()),
+                    None if !self.external => {
+                        column_named(columns, &self.data.columns[source].name)
+                    }
+                    None if width == columns.len() => Some(source),
+                    None if width < columns.len() => Some(anchor + source),
+                    None => None,
+                };
+                target.filter(|&col| {
+                    col < columns.len() && edits.is_none_or(|edits| edits.writable(col))
+                })
+            })
+            .collect();
     }
 
     fn prepare(
@@ -395,6 +418,29 @@ impl PasteRowsDialog {
     }
 }
 
+/// The column called `name`, or the only one so called but for the case.
+fn column_named(columns: &[ColumnMeta], name: &str) -> Option<usize> {
+    let name = name.trim();
+    columns.iter().position(|c| c.name == name).or_else(|| {
+        let mut alike = columns
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.name.eq_ignore_ascii_case(name));
+        let (col, _) = alike.next()?;
+        alike.next().is_none().then_some(col)
+    })
+}
+
+/// Whether the first of several rows holds nothing but names of `columns`.
+fn first_row_names_columns(data: &GridClipboard, columns: &[ColumnMeta]) -> bool {
+    data.rows.len() > 1
+        && data.rows[0].iter().all(|value| {
+            value
+                .as_ref()
+                .is_some_and(|name| column_named(columns, &name.display()).is_some())
+        })
+}
+
 pub(super) fn begin_paste_rows(
     ctx: &Context,
     state: &mut GridState,
@@ -403,14 +449,14 @@ pub(super) fn begin_paste_rows(
 ) {
     match clipboard_data(ctx, text) {
         Ok((data, external)) if !data.rows.is_empty() => {
-            let mut dialog = PasteRowsDialog::new(data, external, input);
-            if let Some(edits) = &state.edits {
-                for mapping in &mut dialog.mapping {
-                    if mapping.is_some_and(|col| !edits.writable(col)) {
-                        *mapping = None;
-                    }
-                }
-            }
+            let anchor = state.selected_cols().first().copied().unwrap_or(0);
+            let dialog = PasteRowsDialog::new(
+                data,
+                external,
+                input.rows.columns(),
+                state.edits.as_ref(),
+                anchor,
+            );
             state.paste_dialog = Some(dialog)
         }
         Ok(_) => {}
@@ -485,30 +531,11 @@ pub(super) fn mapping_ui(ui: &mut egui::Ui, state: &mut GridState, input: &GridI
                     .checkbox(&mut dialog.header, "First row contains column names")
                     .changed()
             {
-                dialog.mapping = dialog
-                    .data
-                    .columns
-                    .iter()
-                    .enumerate()
-                    .map(|(i, _)| {
-                        if !dialog.header {
-                            return None;
-                        }
-                        let name = dialog.data.rows.first()?.get(i)?.as_ref()?.display();
-                        input
-                            .rows
-                            .columns()
-                            .iter()
-                            .enumerate()
-                            .find_map(|(col, c)| {
-                                (c.name == name
-                                    && state.edits.as_ref().is_some_and(|e| e.writable(col)))
-                                .then_some(col)
-                            })
-                    })
-                    .collect();
+                let anchor = state.selected_cols().first().copied().unwrap_or(0);
+                dialog.map_columns(input.rows.columns(), state.edits.as_ref(), anchor);
             }
             egui::ScrollArea::vertical()
+                .id_salt("paste_mapping_scroll")
                 .max_height(300.0)
                 .show(ui, |ui| {
                     egui::Grid::new("paste_column_mapping")
@@ -572,33 +599,40 @@ pub(super) fn mapping_ui(ui: &mut egui::Ui, state: &mut GridState, input: &GridI
                 });
             ui.separator();
             ui.label("Preview (first 5 rows)");
-            egui::ScrollArea::horizontal().show(ui, |ui| {
-                egui::Grid::new("paste_rows_preview")
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for values in dialog
-                            .data
-                            .rows
-                            .iter()
-                            .skip(usize::from(dialog.header))
-                            .take(5)
-                        {
-                            for value in values {
-                                ui.label(value.as_ref().map_or_else(
-                                    || "(not selected)".into(),
-                                    |v| v.display().into_owned(),
-                                ));
+            egui::ScrollArea::horizontal()
+                .id_salt("paste_preview_scroll")
+                .show(ui, |ui| {
+                    egui::Grid::new("paste_rows_preview")
+                        .striped(true)
+                        .show(ui, |ui| {
+                            for values in dialog
+                                .data
+                                .rows
+                                .iter()
+                                .skip(usize::from(dialog.header))
+                                .take(5)
+                            {
+                                for value in values {
+                                    ui.label(value.as_ref().map_or_else(
+                                        || "(not selected)".into(),
+                                        |v| v.display().into_owned(),
+                                    ));
+                                }
+                                ui.end_row();
                             }
-                            ui.end_row();
-                        }
-                    });
-            });
+                        });
+                });
             if let Some(error) = &dialog.error {
                 ui.colored_label(crate::theme::palette(ui.ctx()).error, error);
             }
         });
         d.footer(|f| {
-            let apply = !working && f.primary("Add pending rows", None);
+            let unmapped = dialog.mapping.iter().all(Option::is_none);
+            let apply = !working
+                && f.primary(
+                    "Add pending rows",
+                    unmapped.then_some("Choose a destination for a column first"),
+                );
             f.cancel();
             apply
         })
@@ -713,7 +747,7 @@ mod tests {
                 Some(Value::Int(42)),
             ],
         );
-        let dialog = PasteRowsDialog::new(data, false, &input);
+        let dialog = PasteRowsDialog::new(data, false, input.rows.columns(), None, 0);
         let mut grid = GridState {
             edits: Some(edits),
             ..Default::default()
@@ -747,7 +781,7 @@ mod tests {
                 Some(Value::Text("Lovelace".into())),
             ],
         );
-        let mut dialog = PasteRowsDialog::new(data, false, &input);
+        let mut dialog = PasteRowsDialog::new(data, false, input.rows.columns(), None, 0);
         let mut grid = GridState {
             edits: Some(edits),
             ..Default::default()
@@ -787,7 +821,7 @@ mod tests {
             &["id", "name"],
             vec![Some(Value::Int(42)), Some(Value::Text(String::new()))],
         );
-        let mut dialog = PasteRowsDialog::new(data, false, &input);
+        let mut dialog = PasteRowsDialog::new(data, false, input.rows.columns(), None, 0);
         dialog.regenerate = false;
         let mut grid = GridState {
             edits: Some(edits),

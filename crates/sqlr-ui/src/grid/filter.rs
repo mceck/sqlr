@@ -165,24 +165,34 @@ pub(crate) fn bar(ui: &mut egui::Ui, state: &mut GridState, input: &GridInput<'_
         }
     }
 
+    let mut cleared = false;
     let field = egui::Frame::NONE
         .inner_margin(egui::Margin::symmetric(Spacing::M as i8, Spacing::S as i8))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = Spacing::S;
                 icons::paint(ui, icons::FILTER, theme::palette(ui.ctx()).text_muted);
-                crate::text_menu::text_edit(
+                let clear = !where_filter.is_empty();
+                let button = if clear { 20.0 + Spacing::S } else { 0.0 };
+                let field = crate::text_menu::text_edit(
                     ui,
                     TextEdit::singleline(where_filter)
                         .id(id)
                         .hint_text("Filter rows (SQL WHERE), e.g. status = 'paid' ↵")
-                        .desired_width(f32::INFINITY),
-                )
+                        .desired_width(ui.available_width() - button),
+                );
+                cleared = clear && icons::row_button(ui, icons::CLOSE, "Clear filter").clicked();
+                field
             })
             .inner
         })
         .inner;
 
+    if cleared {
+        where_filter.clear();
+        completion.close();
+        actions.push(GridAction::FilterOnServer(String::new()));
+    }
     let run = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
     if run || std::mem::take(refocus) {
         // The condition is often refined, or corrected after an error: keep typing.

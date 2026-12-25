@@ -460,6 +460,23 @@ fn where_field_filters_on_the_server() {
 }
 
 #[test]
+fn a_filter_is_cleared_with_one_click() {
+    let mut h = harness_with(sequential(5), true, None);
+    assert!(h.query_by_label("Clear filter").is_none());
+    h.state_mut().state.where_filter = "id > 2".into();
+    h.run_steps(2);
+    h.get_by_label("Clear filter").click();
+    h.run_steps(3);
+    assert_eq!(h.state().state.where_filter, "");
+    assert!(
+        h.state()
+            .actions
+            .contains(&GridAction::FilterOnServer(String::new()))
+    );
+    assert!(h.query_by_label("Clear filter").is_none());
+}
+
+#[test]
 fn where_completion_inserts_the_matching_column() {
     let mut h = harness_with(sequential(5), true, None);
     h.get_by_role(egui::accesskit::Role::TextInput).click();
@@ -1504,6 +1521,75 @@ fn paste_as_new_rows_matches_names_and_can_be_undone() {
     assert_eq!(h.state().state.edits.as_ref().unwrap().inserted_rows(), 0);
     press(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
     assert_eq!(h.state().state.edits.as_ref().unwrap().inserted_rows(), 2);
+}
+
+/// Opens "Paste as new rows…" on `name 1` with text from another program.
+fn paste_rows(text: &str) -> Harness<'static, App> {
+    let mut h = harness_with(sequential(3), false, Some(editable()));
+    menu(&mut h, "name 1", "Paste as new rows…");
+    h.event(Event::Paste(text.into()));
+    h.run_steps(2);
+    h
+}
+
+fn inserted_names(h: &Harness<'static, App>) -> Vec<Option<Value>> {
+    let edits = h.state().state.edits.as_ref().unwrap();
+    edits
+        .inserted_row_numbers()
+        .into_iter()
+        .map(|row| edits.value(&h.state().rows, row, 1))
+        .collect()
+}
+
+#[test]
+fn pasted_rows_with_the_column_names_first_are_mapped_by_them() {
+    let mut h = paste_rows("Name\tID\nAda\t10\nBob\t11");
+    h.get_by_label("2 rows · 2 source columns");
+    h.get_by_label("Add pending rows").click();
+    h.run_steps(3);
+    assert_eq!(
+        inserted_names(&h),
+        [
+            Some(Value::Text("Ada".into())),
+            Some(Value::Text("Bob".into()))
+        ]
+    );
+}
+
+#[test]
+fn pasted_rows_without_names_start_at_the_selected_column() {
+    // As wide as the grid: column by column.
+    let mut h = paste_rows("10\tAda\n11\tBob");
+    h.get_by_label("Add pending rows").click();
+    h.run_steps(3);
+    assert_eq!(
+        inserted_names(&h),
+        [
+            Some(Value::Text("Ada".into())),
+            Some(Value::Text("Bob".into()))
+        ]
+    );
+    // Narrower: from the selected column on, as a paste of cells.
+    let h = paste_rows("Ada\nBob");
+    h.get_by_label("2 rows · 1 source column");
+    assert!(h.query_by_label("Skip").is_none());
+}
+
+#[test]
+fn pasted_rows_need_a_mapped_column() {
+    // One column more than the grid has: which one goes where is for the user to say.
+    let mut h = paste_rows("a\tb\tc");
+    h.run_steps(1);
+    assert!(
+        h.get_by_label("Add pending rows")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        h.query_all_by_label("Choose a destination for a column first")
+            .next()
+            .is_some()
+    );
 }
 
 #[test]
