@@ -741,7 +741,7 @@ pub fn map_type(from_dialect: &str, type_name: &str, to_dialect: &str) -> (Strin
             TypeClass::Text => "clob".into(),
             // Without `char` it counts bytes, and 40 accented letters do not fit in 40.
             TypeClass::Varchar(Some(n)) => format!("varchar2({n} char)"),
-            TypeClass::Varchar(None) => "varchar2(4000)".into(),
+            TypeClass::Varchar(None) => "clob".into(),
             TypeClass::Char(Some(n)) => format!("char({n} char)"),
             TypeClass::Char(None) => "char(1 char)".into(),
             TypeClass::Bytes => "blob".into(),
@@ -756,7 +756,7 @@ pub fn map_type(from_dialect: &str, type_name: &str, to_dialect: &str) -> (Strin
             TypeClass::Uuid => "varchar2(36)".into(),
             TypeClass::Json | TypeClass::Array => "clob".into(),
             TypeClass::Enum => "varchar2(255 char)".into(),
-            TypeClass::Unknown => "varchar2(4000)".into(),
+            TypeClass::Unknown => "clob".into(),
         },
         "duckdb" => match &class {
             TypeClass::Int2 => "smallint".into(),
@@ -1207,6 +1207,10 @@ mod tests {
             map("oracle", "VARCHAR2(40 CHAR)", "postgres"),
             "varchar(40)"
         );
+        // A string without a limit, or a type that is not known, can be longer than 4000.
+        assert_eq!(map("duckdb", "varchar", "oracle"), "clob");
+        assert_eq!(map("sqlserver", "nvarchar", "oracle"), "clob");
+        assert_eq!(map("postgres", "geometry", "oracle"), "clob");
         // An unknown target keeps the source type and says so instead of using SQLite types.
         let (ty, warning) = map_type("postgres", "bigint", "unknown-db");
         assert_eq!(ty, "bigint");
