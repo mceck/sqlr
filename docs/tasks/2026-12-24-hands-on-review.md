@@ -48,7 +48,7 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 ### Connections
 
 - [ ] C1 New connection by form, for every driver: defaults, required fields, port out of range, alignment, order of Tab
-- [ ] C2 Connection URL: every scheme, password moved to its field, unknown parameter, wrong scheme, malformed
+- [x] C2 Connection URL: every scheme, password moved to its field, unknown parameter, wrong scheme, malformed
 - [ ] C3 Test connection: running, success with version, failure, cancelled, required fields empty
 - [ ] C4 Save; Save and connect; Save password off
 - [ ] C5 Changing driver in the form keeps what is common; drafts of several connections; Discard changes
@@ -430,3 +430,4 @@ Ticked when fixed.
 - [x] "Delete" in the menus of a connection and of a snippet did not tell that it asks first; the Driver Manager was titled "Drivers"; the setting for destructive statements did not name UPDATE without WHERE; About had the icon of a warning.
 - [x] The question before quitting read "Quit and stop: an export?".
 - [x] Oracle: a large page took seconds (20 MB: 13 s), because its answer was read again from the start at every packet.
+- [x] A URL pasted after one with `sslmode=require` kept that mode without showing it; PostgreSQL did not say where the SSL mode is changed when the server has no TLS.

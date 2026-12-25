@@ -567,6 +567,24 @@ fn the_url_follows_a_field_that_is_edited() {
     assert_eq!(h.state().state.url, "");
 }
 
+/// The first URL asked for TLS and the second does not: nothing on screen would tell why the
+/// connection still does.
+#[test]
+fn a_url_without_an_option_takes_back_what_the_one_before_asked() {
+    let mut h = rich_harness();
+    let App {
+        state, manifest, ..
+    } = h.state_mut();
+    state.enter_url("postgresql://h/db?sslmode=require".into(), manifest);
+    assert_eq!(state.values["ssl_mode"], "require");
+    state.enter_url("postgresql://h/other".into(), manifest);
+    assert_eq!(state.values["ssl_mode"], "disable");
+    // Chosen in its own field, it is not the URL's to take back.
+    state.values.insert("ssl_mode".into(), "verify_full".into());
+    state.enter_url("postgresql://h/third".into(), manifest);
+    assert_eq!(state.values["ssl_mode"], "verify_full");
+}
+
 #[test]
 fn form_url_paste_fills_fields() {
     let mut h = rich_harness();

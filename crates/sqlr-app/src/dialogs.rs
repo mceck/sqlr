@@ -438,7 +438,7 @@ impl ConnDialog {
 
     pub fn edit(cfg: &ConnectionConfig, secrets: &Secrets, manifest: &DriverManifest) -> Self {
         let mut form = FormState::from_config(cfg, secrets, manifest);
-        form.url = sqlr_core::connection_url(cfg, manifest).unwrap_or_default();
+        form.show_url(cfg, manifest);
         form.mark_clean();
         Self {
             editing: Some(cfg.id.clone()),

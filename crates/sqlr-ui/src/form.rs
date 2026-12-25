@@ -104,6 +104,9 @@ pub struct FormState {
     url_password_moved: bool,
     /// What no field took of the entered URL.
     url_unused: Vec<String>,
+    /// The fields that have their value from an option of the URL in the box: the next URL
+    /// without that option gives them their default back.
+    url_options: Vec<String>,
     /// The database of a URL whose driver is not installed: the URL box offers to.
     pub missing_driver: Option<String>,
     /// A URL of another driver, as entered, for the caller to switch to.
@@ -199,6 +202,7 @@ impl FormState {
             url_error: None,
             url_password_moved: false,
             url_unused: Vec::new(),
+            url_options: Vec::new(),
             missing_driver: None,
             other_url: None,
             focus_first: false,
@@ -547,11 +551,18 @@ impl FormState {
     /// The URL box says what the fields say.
     fn rebuild_url(&mut self, manifest: &DriverManifest) {
         let (cfg, _) = self.to_config(String::new(), manifest);
-        self.url = sqlr_core::connection_url(&cfg, manifest).unwrap_or_default();
+        self.show_url(&cfg, manifest);
         self.url_error = None;
         self.url_password_moved = false;
         self.url_unused.clear();
         self.missing_driver = None;
+    }
+
+    /// Puts the URL of `cfg` in the box.
+    pub fn show_url(&mut self, cfg: &ConnectionConfig, manifest: &DriverManifest) {
+        self.url = sqlr_core::connection_url(cfg, manifest).unwrap_or_default();
+        self.url_options = parse_connection_url(&self.url)
+            .map_or_else(|_| Vec::new(), |u| u.option_fields(manifest));
     }
 
     /// The URL behind the last [`FormAction::OtherDriver`].
@@ -667,7 +678,16 @@ impl FormState {
                     UrlError::PasswordRefused.to_string()
                 });
             }
-            Ok(url) => self.url_unused = url.apply(manifest, &mut self.values),
+            Ok(url) => {
+                // What the URL before this one asked for, and nothing on screen tells any more.
+                let options = url.option_fields(manifest);
+                for key in std::mem::replace(&mut self.url_options, options) {
+                    let field = manifest.fields.iter().find(|f| f.key == key);
+                    let default = field.and_then(|f| f.default.clone());
+                    self.values.insert(key, default.unwrap_or_default());
+                }
+                self.url_unused = url.apply(manifest, &mut self.values);
+            }
         }
         None
     }

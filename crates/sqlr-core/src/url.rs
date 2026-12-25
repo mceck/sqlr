@@ -623,6 +623,25 @@ fn normalized(key: &str) -> String {
 }
 
 impl ConnectionUrl {
+    /// The fields the URL sets beside its address: by a parameter, or TLS by its scheme.
+    pub fn option_fields(&self, manifest: &DriverManifest) -> Vec<String> {
+        let mut names: Vec<String> = self.params.iter().map(|(k, _)| normalized(k)).collect();
+        if names.iter().any(|n| n == "encrypt") {
+            names.push("encryption".into());
+        }
+        if self.scheme == "rediss" {
+            names.push("tls".into());
+        }
+        let address = ["host", "port", "database", "service", "user", "path"];
+        manifest
+            .fields
+            .iter()
+            .filter(|f| !f.secret && !address.contains(&f.key.as_str()))
+            .filter(|f| names.contains(&normalized(&f.key)))
+            .map(|f| f.key.clone())
+            .collect()
+    }
+
     /// Writes the URL's parts into the form `values` of `manifest`'s fields: `host`, `port`,
     /// `database`, `user`, `path`, and each parameter whose name matches a field key
     /// (ignoring case, `_` and `-`). A choice takes the option matching the value the same way.

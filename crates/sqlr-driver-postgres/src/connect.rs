@@ -323,6 +323,11 @@ fn connect_error(e: tokio_postgres::Error) -> DriverError {
     let mut err = map_error(e);
     if err.message.starts_with("error performing TLS handshake") {
         err.kind = ErrorKind::Connection;
+        if err.message.contains("server does not support TLS") {
+            err.message = "The server does not support TLS, but the SSL mode requires it. Set the \
+                           SSL mode to Prefer or Disable, or enable TLS on the server."
+                .into();
+        }
     }
     err
 }
