@@ -147,12 +147,12 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 
 ### Settings, help, agents
 
-- [ ] S1 Each section: every control, its description, limits, wrong value, reset
+- [x] S1 Each section: every control, its description, limits, wrong value, reset
 - [x] S2 Search; levels (global, profile, connection) and where a value comes from
 - [x] S3 Data formats: presets, custom, wrong pattern, example
 - [x] S4 Keymap: search, record, conflict, reset; Shortcuts window
 - [x] S5 About, updates (none, failure without network)
-- [ ] S6 Driver Manager: installed, available, install, update, remove, failure, archive from disk with review
+- [x] S6 Driver Manager: installed, available, install, update, remove, failure, archive from disk with review
 - [x] S7 Diagnostics: list, details, review of a bundle, kinds in words; old incidents go by themselves, there is no delete; Report a Problem
 - [x] S8 Terminal: open, several tabs, colors, copy and paste, resize, exit, wrong shell
 - [x] S9 Agents: enable, port in use, copy endpoint, rotate token, install and remove for an agent

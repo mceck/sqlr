@@ -951,8 +951,8 @@ fn build_defs() -> Vec<SettingDef> {
         safety(
             "safety.confirm_destructive",
             "Confirm destructive statements",
-            "Ask before DROP, TRUNCATE and DELETE without WHERE. Connections and profiles can require this confirmation, even when the global default is off.",
-            &["confirm", "drop", "truncate", "delete"],
+            "Ask before statements that lose data in bulk: DROP, TRUNCATE, and DELETE or UPDATE without WHERE. Connections and profiles can require this confirmation, even when the global default is off.",
+            &["confirm", "drop", "truncate", "delete", "update"],
         ),
         agents_readable(
             "agents.enabled",
