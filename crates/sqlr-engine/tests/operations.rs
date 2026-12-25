@@ -42,6 +42,34 @@ fn cancel_hung_connect_ends_cancelled_within_1s() {
         |o| o.kind == OperationKind::Connect && o.id != op.id && o.state == OperationState::Running
     )));
 }
+/// What waits for the connection is not an operation of its own: a connect that hangs, and
+/// its end, are told once.
+#[test]
+fn a_connect_that_never_came_is_the_only_operation() {
+    let fake = FakeDriver::new(FakeScript {
+        block_on_connect: true,
+        ..Default::default()
+    });
+    let mut drivers = DriverRegistry::default();
+    drivers.register(fake);
+    let engine = Engine::new(drivers, no_repaint());
+    engine.connect(config("c", "fake"), Secrets::default(), dev());
+    engine.browse("c", sqlr_core::NodePath::root());
+    engine.load_catalog("c", sqlr_core::CatalogNeed::Schemas);
+    let kinds = || -> Vec<_> {
+        let all = engine.operations().into_iter();
+        all.map(|o| (o.kind, o.state)).collect()
+    };
+    assert!(wait_until(TIMEOUT, || !kinds().is_empty()));
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(kinds(), [(OperationKind::Connect, OperationState::Running)]);
+    engine.disconnect("c");
+    assert!(wait_until(TIMEOUT, || kinds()
+        == [(OperationKind::Connect, OperationState::Cancelled)]));
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(kinds().len(), 1);
+}
+
 #[test]
 fn a_retried_query_keeps_one_operation() {
     let fake = FakeDriver::new(FakeScript {

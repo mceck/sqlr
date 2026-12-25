@@ -1465,6 +1465,23 @@ fn tree_hides_loaded_empty_folders_unless_asked() {
     assert!(h.query_by_label("Loading…").is_none());
 }
 
+/// While the server has not answered, the row says so and can be stopped.
+#[test]
+fn a_connection_under_way_can_be_stopped() {
+    let mut source = StubSource::new();
+    source.local_badge = ConnBadge::Connecting;
+    let mut h = harness(source);
+    let state = &mut h.state_mut().state;
+    state.set_expanded("local", &NodePath::root(), true);
+    state.selected = Some(("local".into(), NodePath::root()));
+    h.run_steps(2);
+    h.get_by_label("Connecting…");
+    h.get_by_label("Stop connecting").click();
+    h.run_steps(2);
+    let stopped = TreeAction::Disconnect("local".into());
+    assert!(h.state().actions.contains(&stopped));
+}
+
 /// The loading row's spinner is icon-sized, not a full row wide: egui's default spinner
 /// takes the 26 pt interact size and crowds the "Loading…" row.
 #[test]

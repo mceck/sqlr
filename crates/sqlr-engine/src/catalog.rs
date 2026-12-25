@@ -500,6 +500,16 @@ impl Shared {
             Some(_) => io.database_reads.acquire().await.ok(),
             None => None,
         };
+        // Until then there is only the connect, an operation of its own.
+        if self.connected(&key, &io).await.is_err() {
+            if self
+                .catalog
+                .finish(&conn_id, database.as_deref(), &need, token, None, &self.db)
+            {
+                self.repaint();
+            }
+            return;
+        }
         let cancel = Arc::new(tokio::sync::Notify::new());
         let operation = self.operations.start(
             crate::OperationKind::Browse,
@@ -508,29 +518,26 @@ impl Shared {
             crate::operations::Target::Read(cancel.clone()),
         );
         let request = async {
-            match self.connected(&key, &io).await {
-                Err(_) => None,
-                Ok(_) => {
-                    let result = match self
-                        .session_connection(&key, &io, database.as_deref())
-                        .await
-                    {
-                        Ok(conn) => fetch(&*conn, &need).await,
-                        Err(e) => Err(e),
-                    };
-                    if let Err(e) = &result {
-                        self.on_error(&key, &io, e);
-                    }
-                    Some(result)
-                }
-            }
+            let conn = self
+                .session_connection(&key, &io, database.as_deref())
+                .await;
+            let result = match conn {
+                Ok(conn) => fetch(&*conn, &need).await,
+                Err(e) => Err(e),
+            };
+            result.inspect_err(|e| {
+                self.on_error(&key, &io, e);
+            })
         };
-        let outcome = tokio::select! {biased;_ = cancel.notified()=>Some(Err(DriverError::new(ErrorKind::Cancelled,"Cancelled"))),outcome=request=>outcome};
+        let outcome = tokio::select! {
+            biased;
+            _ = cancel.notified() => Err(DriverError::new(ErrorKind::Cancelled, "Cancelled")),
+            outcome = request => outcome,
+        };
         let state = match &outcome {
-            Some(Ok(_)) => crate::OperationState::Done { ok: true },
-            Some(Err(e)) if e.kind == ErrorKind::Cancelled => crate::OperationState::Cancelled,
-            Some(Err(e)) => crate::OperationState::Failed(e.to_string()),
-            None => crate::OperationState::Cancelled,
+            Ok(_) => crate::OperationState::Done { ok: true },
+            Err(e) if e.kind == ErrorKind::Cancelled => crate::OperationState::Cancelled,
+            Err(e) => crate::OperationState::Failed(e.to_string()),
         };
         self.operations.finish(operation, state);
         if self.catalog.finish(
@@ -538,7 +545,7 @@ impl Shared {
             database.as_deref(),
             &need,
             token,
-            outcome,
+            Some(outcome),
             &self.db,
         ) {
             self.repaint();

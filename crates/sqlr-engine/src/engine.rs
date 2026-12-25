@@ -3016,6 +3016,48 @@ impl Shared {
         self.connected(&key, &io).await
     }
 
+    /// Reads the children of `path`, as an operation that can be cancelled.
+    async fn read_nodes(
+        self: &Arc<Self>,
+        key: &SessionKey,
+        path: &NodePath,
+        io: &Arc<SessionIo>,
+        conn: &dyn Connection,
+    ) -> LoadState<Vec<Node>> {
+        let cancel = Arc::new(Notify::new());
+        let operation = self.operations.start(
+            crate::OperationKind::Browse,
+            match path.segments().last() {
+                Some(name) => format!("Read {name}"),
+                None => "Read objects".into(),
+            },
+            Some(key.conn.clone()),
+            crate::operations::Target::Read(cancel.clone()),
+        );
+        let read = tokio::select! {
+            biased;
+            _ = cancel.notified() => Err(DriverError::new(ErrorKind::Cancelled, "Cancelled")),
+            read = conn.browse(path) => read.inspect_err(|e| {
+                self.on_error(key, io, e);
+            }),
+        };
+        let (state, outcome) = match read {
+            Ok(nodes) => (
+                LoadState::Ready(nodes),
+                crate::OperationState::Done { ok: true },
+            ),
+            Err(e) if e.kind == ErrorKind::Cancelled => {
+                (LoadState::Failed(e), crate::OperationState::Cancelled)
+            }
+            Err(e) => {
+                let outcome = crate::OperationState::Failed(e.to_string());
+                (LoadState::Failed(e), outcome)
+            }
+        };
+        self.operations.finish(operation, outcome);
+        state
+    }
+
     async fn browse(
         self: Arc<Self>,
         conn_id: String,
@@ -3024,38 +3066,11 @@ impl Shared {
         soft: bool,
     ) {
         let key = SessionKey::meta(&conn_id);
-        let cancel = Arc::new(Notify::new());
-        let operation = self.operations.start(
-            crate::OperationKind::Browse,
-            match path.segments().last() {
-                Some(name) => format!("Read {name}"),
-                None => "Read objects".into(),
-            },
-            Some(conn_id.clone()),
-            crate::operations::Target::Read(cancel.clone()),
-        );
-        let request = async {
-            match self.connected(&key, &io).await {
-                Err(e) => LoadState::Failed(e),
-                Ok(conn) => match conn.browse(&path).await {
-                    Ok(nodes) => LoadState::Ready(nodes),
-                    Err(e) => {
-                        self.on_error(&key, &io, &e);
-                        LoadState::Failed(e)
-                    }
-                },
-            }
+        // Until then there is only the connect, an operation of its own.
+        let state = match self.connected(&key, &io).await {
+            Err(e) => LoadState::Failed(e),
+            Ok(conn) => self.read_nodes(&key, &path, &io, &*conn).await,
         };
-        let state = tokio::select! {biased;_ = cancel.notified()=>LoadState::Failed(DriverError::new(ErrorKind::Cancelled,"Cancelled")),state=request=>state};
-        let outcome = match &state {
-            LoadState::Ready(_) => crate::OperationState::Done { ok: true },
-            LoadState::Failed(e) if e.kind == ErrorKind::Cancelled => {
-                crate::OperationState::Cancelled
-            }
-            LoadState::Failed(e) => crate::OperationState::Failed(e.to_string()),
-            _ => crate::OperationState::Done { ok: false },
-        };
-        self.operations.finish(operation, outcome);
 
         {
             let mut inner = self.inner.lock();

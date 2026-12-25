@@ -672,6 +672,7 @@ enum Row<'a> {
     },
     Loading {
         depth: usize,
+        connecting: bool,
     },
     Failed {
         conn: &'a str,
@@ -722,6 +723,10 @@ impl<'a> Flattener<'a, '_> {
         parent: Option<NodeKind>,
         rows: &mut Vec<Row<'a>>,
     ) {
+        let loading = || Row::Loading {
+            depth,
+            connecting: badge_connecting,
+        };
         match self.source.children(conn, path) {
             Children::Ready(nodes) => {
                 if nodes.is_empty() {
@@ -777,11 +782,11 @@ impl<'a> Flattener<'a, '_> {
                     }
                 }
                 if holding {
-                    rows.push(Row::Loading { depth });
+                    rows.push(loading());
                 }
             }
-            Children::Loading => rows.push(Row::Loading { depth }),
-            Children::NotLoaded if badge_connecting => rows.push(Row::Loading { depth }),
+            Children::Loading => rows.push(loading()),
+            Children::NotLoaded if badge_connecting => rows.push(loading()),
             Children::NotLoaded => {}
             Children::Failed(message) => rows.push(Row::Failed {
                 conn,
@@ -1259,7 +1264,7 @@ fn render_row(
                         ui.set_max_width(360.0);
                         theme::section_title(ui, "Could not connect");
                         ui.add_space(Spacing::S);
-                        ui.add(egui::Label::new(*message).wrap());
+                        ui.add(egui::Label::new(crate::sentence(message)).wrap());
                         ui.add_space(Spacing::M);
                         if ui.button("Copy error").clicked() {
                             ui.ctx().copy_text(message.to_string());
@@ -1307,11 +1312,16 @@ fn render_row(
                 }
             });
         }
-        Row::Loading { depth } => {
+        Row::Loading { depth, connecting } => {
             row_ui(ui, |ui| {
                 ui.add_space(*depth as f32 * INDENT + ARROW_WIDTH);
                 loading_ring(ui);
-                ui.label(RichText::new("Loading…").color(palette.text_muted));
+                let text = if *connecting {
+                    "Connecting…"
+                } else {
+                    "Loading…"
+                };
+                ui.label(RichText::new(text).color(palette.text_muted));
             });
         }
         Row::Failed {
@@ -1878,7 +1888,12 @@ fn conn_row(
             // The row's actions stay anchored to the right edge, away from the name.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if actions_shown {
-                    if icons::row_button(ui, icons::DISCONNECT, "Disconnect connection").clicked() {
+                    let stop = if conn.badge == ConnBadge::Connecting {
+                        "Stop connecting"
+                    } else {
+                        "Disconnect connection"
+                    };
+                    if icons::row_button(ui, icons::DISCONNECT, stop).clicked() {
                         actions.push(TreeAction::Disconnect(conn.id.to_string()));
                     }
                     if icons::row_button(ui, icons::REFRESH, "Reconnect").clicked() {
@@ -1966,7 +1981,12 @@ fn connection_menu(
         act(ui, TreeAction::NewEditorTab(id()));
     }
     if connected {
-        if menu::item(ui, icons::DISCONNECT, "Disconnect", None).clicked() {
+        let stop = if conn.badge == ConnBadge::Connecting {
+            "Stop connecting"
+        } else {
+            "Disconnect"
+        };
+        if menu::item(ui, icons::DISCONNECT, stop, None).clicked() {
             act(ui, TreeAction::Disconnect(id()));
         }
     } else if menu::item(ui, icons::CONNECTION, "Connect", None).clicked() {

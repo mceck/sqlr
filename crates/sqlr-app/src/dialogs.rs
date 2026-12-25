@@ -1510,7 +1510,7 @@ impl SqlrApp {
                 title: "Delete folder",
                 action: "Delete",
                 prompt: &prompt,
-                detail: Some("Its connections move to the top level; none is deleted."),
+                detail: Some(&folder_delete_detail(&name)),
             };
             match confirm_delete(ctx, ask) {
                 Confirm::Pending => {}
@@ -1802,6 +1802,15 @@ impl SqlrApp {
             self.tree.selected = None;
         }
     }
+}
+
+/// Where the content of the folder `path` goes when it is deleted.
+fn folder_delete_detail(path: &str) -> String {
+    let to = match path.rsplit_once('/') {
+        Some((parent, _)) => format!("\"{parent}\""),
+        None => "the top level".to_string(),
+    };
+    format!("Its connections and folders move to {to}; none is deleted.")
 }
 
 /// A free name for a duplicate: `"<name> copy"`, then `"<name> copy 2"`, and so on.
@@ -2213,6 +2222,14 @@ mod tests {
         h.run_steps(3);
         assert_eq!(h.state().install, Some("mongodb"));
         assert_eq!(h.state().editing.as_deref(), Some("shop"));
+    }
+
+    #[test]
+    fn deleting_a_folder_says_where_its_content_goes() {
+        let detail = "Its connections and folders move to the top level; none is deleted.";
+        assert_eq!(folder_delete_detail("Shop"), detail);
+        let detail = "Its connections and folders move to \"Shop/EU\"; none is deleted.";
+        assert_eq!(folder_delete_detail("Shop/EU/North"), detail);
     }
 
     #[test]
