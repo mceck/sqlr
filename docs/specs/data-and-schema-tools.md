@@ -184,7 +184,7 @@ For a new table, the source column types are mapped to the target Driver's own t
 - PostgreSQL to MySQL: a time-zone timestamp becomes `datetime(6)` with its values stored as UTC and the zone dropped; an interval becomes `varchar(64)`; an enum becomes `varchar(255)`; an array becomes `json`.
 - MySQL unsigned integers widen to the next signed type that holds their range, and an unsigned 64-bit integer becomes `decimal(20,0)`.
 - To SQLite: integers become `integer`, small and double floats become `real`, booleans become `boolean`, bytes become `blob`, and a decimal with more than 15 digits stays `text` so its value remains exact.
-- SQL Server uses its integer widths, Unicode strings, binary, date, time and timestamp types. Oracle uses numbers, character types, CLOBs and BLOBs. DuckDB, ClickHouse, Snowflake, SAP HANA and the generic JDBC target each use their own type mappings.
+- SQL Server uses its integer widths, Unicode strings, binary, date, time and timestamp types. Oracle uses numbers, character types, CLOBs and BLOBs; its sized strings count characters (`varchar2(40 char)`), as the other databases' do. DuckDB, ClickHouse, Snowflake, SAP HANA and the generic JDBC target each use their own type mappings.
 - A sized Unicode string over 4000 units on SQL Server becomes `nvarchar(max)`. Oracle character strings over 4000 units, or fixed strings over 2000, become CLOBs; HANA strings over 5000 units become NCLOBs. Each widening reports a warning.
 - Decimals beyond a destination's precision or scale limits become text with a warning, preserving the source digits. The precision limits are 38 for SQL Server, Oracle, DuckDB, Snowflake and HANA, and 76 for ClickHouse. An unconstrained source decimal also becomes text on those targets.
 - A source type the mapping does not recognize becomes text, with a warning naming the original type. A destination without a mapping keeps the source type and reports that it needs review.
@@ -201,7 +201,8 @@ Values are converted only when their target column type requires it:
 - Decimal number: text is trimmed and parsed; `NaN` and infinities are accepted.
 - Boolean: `true`, `false`, `yes`, `no`, `1` and `0`, compared without regard to case.
 - Binary: text that starts with `0x` is read as hexadecimal bytes; other text is stored as its UTF-8 bytes.
-- Date and time: an instant with a time-zone offset is folded to UTC.
+- Date and time without a zone: an instant with a time-zone offset is folded to UTC.
+- Date and time with a zone: the offset is written as `+02:00` right after the time, the one form every server reads (PostgreSQL writes `+02`, Oracle ` +02:00`).
 - Text: the value as it is.
 - A NULL stays NULL at every type.
 

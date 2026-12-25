@@ -323,7 +323,8 @@ fn type_params(type_name: &str) -> Vec<u32> {
     };
     type_name[open + 1..open + close]
         .split(',')
-        .filter_map(|p| p.trim().parse().ok())
+        // Oracle may say what it counts: `varchar2(40 char)`.
+        .filter_map(|p| p.split_whitespace().next()?.parse().ok())
         .collect()
 }
 
@@ -738,10 +739,11 @@ pub fn map_type(from_dialect: &str, type_name: &str, to_dialect: &str) -> (Strin
             TypeClass::Float8 => "binary_double".into(),
             TypeClass::Bool => "number(1)".into(),
             TypeClass::Text => "clob".into(),
-            TypeClass::Varchar(Some(n)) => format!("varchar2({n})"),
+            // Without `char` it counts bytes, and 40 accented letters do not fit in 40.
+            TypeClass::Varchar(Some(n)) => format!("varchar2({n} char)"),
             TypeClass::Varchar(None) => "varchar2(4000)".into(),
-            TypeClass::Char(Some(n)) => format!("char({n})"),
-            TypeClass::Char(None) => "char(1)".into(),
+            TypeClass::Char(Some(n)) => format!("char({n} char)"),
+            TypeClass::Char(None) => "char(1 char)".into(),
             TypeClass::Bytes => "blob".into(),
             TypeClass::Date => "date".into(),
             TypeClass::Time => {
@@ -753,7 +755,7 @@ pub fn map_type(from_dialect: &str, type_name: &str, to_dialect: &str) -> (Strin
             TypeClass::Interval => "interval day to second".into(),
             TypeClass::Uuid => "varchar2(36)".into(),
             TypeClass::Json | TypeClass::Array => "clob".into(),
-            TypeClass::Enum => "varchar2(255)".into(),
+            TypeClass::Enum => "varchar2(255 char)".into(),
             TypeClass::Unknown => "varchar2(4000)".into(),
         },
         "duckdb" => match &class {
@@ -1193,6 +1195,18 @@ mod tests {
         // Oracle has no `text`; varchar2 is the right string type.
         assert_eq!(map("postgres", "text", "oracle"), "clob");
         assert_eq!(map("postgres", "bigint", "oracle"), "number(19)");
+        // Oracle counts bytes unless told otherwise: 40 accented letters need more than 40.
+        assert_eq!(
+            map("postgres", "varchar(40)", "oracle"),
+            "varchar2(40 char)"
+        );
+        assert_eq!(map("mysql", "char(36)", "oracle"), "char(36 char)");
+        assert_eq!(map("mysql", "enum('a')", "oracle"), "varchar2(255 char)");
+        // …and such a length is read back.
+        assert_eq!(
+            map("oracle", "VARCHAR2(40 CHAR)", "postgres"),
+            "varchar(40)"
+        );
         // An unknown target keeps the source type and says so instead of using SQLite types.
         let (ty, warning) = map_type("postgres", "bigint", "unknown-db");
         assert_eq!(ty, "bigint");

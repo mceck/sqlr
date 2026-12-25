@@ -36,7 +36,7 @@ use sqlr_core::{
 use sqlr_core::ColumnMapping;
 pub use sqlr_core::ImportOptions;
 
-use self::convert::{apply_transform, utc_naive};
+use self::convert::{apply_transform, full_offset, utc_naive};
 use self::error::{ConvertError, MappingError, TransferFileError};
 use self::write_table::RejectedFile;
 use tokio::io::AsyncWriteExt;
@@ -234,6 +234,8 @@ enum Target {
     Bytes,
     /// A date and time without a zone: an offset in the text is folded into UTC.
     Datetime,
+    /// A date and time with a zone: its offset is written as every server reads it.
+    DatetimeOffset,
     Json,
     /// Anything else: the server converts the text.
     Text,
@@ -259,6 +261,7 @@ impl Target {
             "datetime" | "datetime2" | "timestamp" if !t.contains("with time zone") => {
                 Target::Datetime
             }
+            "timestamp" | "timestamptz" | "datetimeoffset" => Target::DatetimeOffset,
             "json" | "jsonb" => Target::Json,
             _ => Target::Text,
         }
@@ -336,7 +339,8 @@ fn convert(column: &str, value: Value, target: Target) -> Result<Value, ConvertE
         },
         (Target::Bytes, Value::Bytes(b)) => Value::Bytes(b),
         (Target::Datetime, Value::Text(t)) => Value::Text(utc_naive(&t)),
-        (Target::Datetime, v) => v,
+        (Target::DatetimeOffset, Value::Text(t)) => Value::Text(full_offset(&t)),
+        (Target::Datetime | Target::DatetimeOffset, v) => v,
         (Target::Int, v) => return Err(bad("an integer", &v)),
         (Target::Float, v) => return Err(bad("a number", &v)),
         (Target::Bool, v) => return Err(bad("a boolean", &v)),
@@ -1900,8 +1904,15 @@ mod tests {
         assert_eq!(Target::of("datetime(6)"), Target::Datetime);
         assert_eq!(Target::of("timestamp"), Target::Datetime);
         assert_eq!(Target::of("timestamp without time zone"), Target::Datetime);
-        assert_eq!(Target::of("timestamp with time zone"), Target::Text);
-        assert_eq!(Target::of("timestamptz"), Target::Text);
+        assert_eq!(
+            Target::of("timestamp with time zone"),
+            Target::DatetimeOffset
+        );
+        assert_eq!(
+            Target::of("TIMESTAMP(6) WITH TIME ZONE"),
+            Target::DatetimeOffset
+        );
+        assert_eq!(Target::of("timestamptz"), Target::DatetimeOffset);
         assert_eq!(Target::of("jsonb"), Target::Json);
         assert_eq!(
             convert(
@@ -1911,6 +1922,33 @@ mod tests {
             ),
             Ok(Value::Text("2024-03-09 10:00:00".into()))
         );
+        // SQL Server reads an offset only with its minutes, which PostgreSQL leaves out, and
+        // DuckDB only next to the time, which Oracle sets apart.
+        assert_eq!(Target::of("datetimeoffset(7)"), Target::DatetimeOffset);
+        for (from, to) in [
+            ("2024-03-09 12:00:00.5+02", "2024-03-09 12:00:00.5+02:00"),
+            ("1890-01-01 00:00:00-05", "1890-01-01 00:00:00-05:00"),
+            ("2024-03-09 12:00:00+0530", "2024-03-09 12:00:00+05:30"),
+            ("2024-03-09 12:00:00+05:30", "2024-03-09 12:00:00+05:30"),
+            (
+                "2024-03-09 12:00:00.5 +02:00",
+                "2024-03-09 12:00:00.5+02:00",
+            ),
+            ("2024-03-09T12:00:00Z", "2024-03-09T12:00:00Z"),
+            ("0044-03-15 12:00:00+00 BC", "0044-03-15 12:00:00+00 BC"),
+            (
+                "2024-03-09 12:00:00 Europe/Rome",
+                "2024-03-09 12:00:00 Europe/Rome",
+            ),
+            ("2024-03-09 12:00:00", "2024-03-09 12:00:00"),
+            ("2024-03-09", "2024-03-09"),
+            ("soon é+2", "soon é+2"),
+        ] {
+            assert_eq!(
+                convert("c", Value::Text(from.into()), Target::DatetimeOffset),
+                Ok(Value::Text(to.into()))
+            );
+        }
         let t = |s: &str| Value::Text(s.into());
         assert_eq!(convert("c", t(" 42 "), Target::Int), Ok(Value::Int(42)));
         assert_eq!(

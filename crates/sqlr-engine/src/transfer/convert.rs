@@ -35,6 +35,8 @@ pub(super) fn utc_naive(text: &str) -> String {
         return text.to_string();
     };
     let (clock, offset) = rest.split_at(at);
+    // Oracle sets the offset apart: `12:34:56 +02:00`.
+    let clock = clock.trim_end();
     let sign = match offset.as_bytes()[0] {
         b'-' => -1,
         _ => 1,
@@ -102,6 +104,28 @@ pub(super) fn utc_naive(text: &str) -> String {
     out
 }
 
+/// `text` (a timestamp) with its UTC offset written as `±hh:mm` right after the time: `…+02`,
+/// `…+0200` and `… +02:00` become `…+02:00`. Any other text comes back as it is.
+pub(super) fn full_offset(text: &str) -> String {
+    // A `-` before the time is the date's own.
+    let sign = text.find(':').and_then(|time| {
+        let clock = &text.as_bytes()[time..];
+        Some(time + clock.iter().rposition(|b| matches!(b, b'+' | b'-'))?)
+    });
+    let Some((clock, offset)) = sign.map(|at| text.split_at(at)) else {
+        return text.to_string();
+    };
+    let digits: String = offset[1..].replacen(':', "", 1);
+    let minutes = match digits.len() {
+        _ if !digits.bytes().all(|b| b.is_ascii_digit()) => return text.to_string(),
+        2 => "00",
+        4 => &digits[2..],
+        _ => return text.to_string(),
+    };
+    let clock = clock.trim_end();
+    format!("{clock}{}{}:{minutes}", &offset[..1], &digits[..2])
+}
+
 fn days_in_month(y: i64, m: i64) -> i64 {
     match m {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
@@ -148,6 +172,7 @@ mod tests {
         assert_eq!(utc("2024-03-09 12:34:56.5+02:00"), "2024-03-09 10:34:56.5");
         assert_eq!(utc("2024-03-09 00:30:00-01:30"), "2024-03-09 02:00:00");
         assert_eq!(utc("2024-03-09T23:00:00Z"), "2024-03-09 23:00:00");
+        assert_eq!(utc("2024-03-09 12:34:56.5 +02:00"), "2024-03-09 10:34:56.5");
         // Across midnight, month and year.
         assert_eq!(utc("2024-03-01 01:00:00+02:00"), "2024-02-29 23:00:00");
         assert_eq!(utc("2023-12-31 23:00:00-02:00"), "2024-01-01 01:00:00");
