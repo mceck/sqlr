@@ -5,7 +5,9 @@
 mod engine_objects;
 use crate::support;
 
+use sqlr_core::{Endpoint, TableRef, TextFormat, TransferOptions, TransferSpec, Value};
 use sqlr_driver_postgres::PostgresDriver;
+use sqlr_engine::{DriverRegistry, Engine, QueryStatus, SessionKey, SessionStatus};
 
 #[test]
 fn engine_creates_alters_and_drops_a_table() {
@@ -16,30 +18,35 @@ fn engine_creates_alters_and_drops_a_table() {
     rt.block_on(async move { drop(container) });
 }
 
-/// The statements of a transfer into a file run on the database the rows come from.
-#[test]
-fn a_transfer_writes_statements_in_the_sources_own_words() {
-    use sqlr_core::{ConnectionProfile, Endpoint, TextFormat, TransferOptions, TransferSpec};
-    use sqlr_engine::{DriverRegistry, Engine, SessionStatus};
-    sqlr_testkit::skip_container_tests!("POSTGRES");
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let (container, cfg, sec) = rt.block_on(support::pg());
+fn wait(done: &dyn Fn() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !done() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    done()
+}
+
+fn connected(cfg: sqlr_core::ConnectionConfig, sec: sqlr_core::Secrets) -> Engine {
     let mut drivers = DriverRegistry::default();
     drivers.register(PostgresDriver::new());
     let engine = Engine::new(drivers, std::sync::Arc::new(|| {}));
     let conn = cfg.id.clone();
-    let wait = |done: &dyn Fn() -> bool| {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while !done() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        done()
-    };
-    engine.connect(cfg, sec, ConnectionProfile::builtins().remove(0));
+    engine.connect(cfg, sec, sqlr_core::ConnectionProfile::builtins().remove(0));
     assert!(wait(&|| matches!(
         engine.session_status(&conn),
         Some(SessionStatus::Connected(_))
     )));
+    engine
+}
+
+/// The statements of a transfer into a file run on the database the rows come from.
+#[test]
+fn a_transfer_writes_statements_in_the_sources_own_words() {
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (container, cfg, sec) = rt.block_on(support::pg());
+    let conn = cfg.id.clone();
+    let engine = connected(cfg, sec);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rows.sql");
     let job = engine.transfer(TransferSpec {
@@ -62,5 +69,73 @@ fn a_transfer_writes_statements_in_the_sources_own_words() {
         .is_some_and(|j| j.outcome.is_some())));
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("::bytea"), "{text}");
+    rt.block_on(async move { drop(container) });
+}
+
+/// Rows keep their ids in a column PostgreSQL numbers by itself (`GENERATED ALWAYS`), which
+/// refuses them in a plain `INSERT`.
+#[test]
+fn a_transfer_writes_the_ids_of_an_always_identity() {
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (container, cfg, sec) = rt.block_on(support::pg());
+    let conn = cfg.id.clone();
+    let engine = connected(cfg, sec);
+    let key = SessionKey::meta(&conn);
+    let run = |sql: &str| {
+        let q = engine.execute_in(&key, None, sql.into(), 100);
+        assert!(wait(&|| engine
+            .result(q)
+            .is_some_and(|r| r.read().status != QueryStatus::Running)));
+        let result = engine.result(q).unwrap();
+        let result = result.read();
+        assert!(
+            matches!(result.status, QueryStatus::Ready { .. }),
+            "{sql}: {:?}",
+            result.status
+        );
+        (0..result.rows.row_count())
+            .map(|r| {
+                let cell = |c| Value::from_cell(result.rows.cell(r, c).unwrap());
+                (cell(0), cell(1))
+            })
+            .collect::<Vec<_>>()
+    };
+    run("CREATE TABLE numbered (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text)");
+    let load = |sql: &str, upsert: bool| {
+        let job = engine.transfer(TransferSpec {
+            source: Endpoint::Query {
+                conn: conn.clone(),
+                database: None,
+                sql: sql.into(),
+            },
+            target: Endpoint::Table {
+                conn: conn.clone(),
+                table: TableRef {
+                    database: None,
+                    schema: Some("public".into()),
+                    name: "numbered".into(),
+                },
+            },
+            mapping: Vec::new(),
+            options: TransferOptions {
+                upsert_key: upsert.then(|| vec!["id".into()]),
+                ..TransferOptions::default()
+            },
+        });
+        assert!(wait(&|| engine
+            .job(job)
+            .is_some_and(|j| j.outcome.is_some())));
+        format!("{:?}", engine.job(job).unwrap().outcome)
+    };
+    let row = |id, name: &str| (Value::Int(id), Value::Text(name.into()));
+    let outcome = load("SELECT 7 AS id, 'seven' AS name", false);
+    let rows = "SELECT id, name FROM numbered ORDER BY id";
+    assert_eq!(run(rows), [row(7, "seven")], "{outcome}");
+    let outcome = load(
+        "SELECT * FROM (VALUES (7, 'VII'), (8, 'VIII')) v(id, name)",
+        true,
+    );
+    assert_eq!(run(rows), [row(7, "VII"), row(8, "VIII")], "{outcome}");
     rt.block_on(async move { drop(container) });
 }

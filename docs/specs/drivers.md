@@ -186,6 +186,7 @@ Every Bundled driver is registered at startup. Installed Sidecar drivers are reg
 - A whole schema is read for Schema compare in nine catalog queries, whatever the number of objects.
 - Object editing: create, drop and rename databases, schemas, tables, views, materialized views, indexes, sequences, functions, procedures and triggers; alter tables, views, materialized views, functions and procedures; transactional DDL; comments; no column reordering.
 - Administration: roles from `pg_roles`, grants from the catalogs' ACLs (owners' implicit privileges included), sessions from `pg_stat_activity`, locks from `pg_locks` with `pg_blocking_pids`, settings, database sizes and table statistics.
+- A load (Import, Transfer) that maps a column to a `GENERATED ALWAYS` identity keeps the values it brings: its `INSERT` says `OVERRIDING SYSTEM VALUE`.
 
 #### MySQL and MariaDB
 

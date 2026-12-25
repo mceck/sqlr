@@ -54,6 +54,11 @@ impl Dialect for PgDialect {
         format!("${index}")
     }
 
+    /// `GENERATED ALWAYS` identities refuse a value without it.
+    fn insert_automatic_clause(&self) -> &'static str {
+        " OVERRIDING SYSTEM VALUE"
+    }
+
     fn upsert_sql(&self, insert: &str, key: &[String], update: &[String]) -> Option<String> {
         let keys: Vec<String> = key.iter().map(|k| self.quote_ident(k)).collect();
         let action = if update.is_empty() {

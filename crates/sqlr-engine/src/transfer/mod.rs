@@ -834,8 +834,16 @@ impl Shared {
         let placeholders: Vec<String> = (1..=columns.len())
             .map(|i| dialect.placeholder(i))
             .collect();
+        let automatic = columns
+            .iter()
+            .any(|c| info.column(&c.name).is_some_and(|c| c.automatic));
+        let clause = if automatic {
+            dialect.insert_automatic_clause()
+        } else {
+            ""
+        };
         let mut insert = format!(
-            "INSERT INTO {table} ({}) VALUES ({})",
+            "INSERT INTO {table} ({}){clause} VALUES ({})",
             names.join(", "),
             placeholders.join(", ")
         );
@@ -855,8 +863,12 @@ impl Shared {
                 .map(|c| c.name.clone())
                 .collect();
             let raw: Vec<String> = columns.iter().map(|c| c.name.clone()).collect();
-            insert = match dialect.upsert_row_sql(&table, &raw, &placeholders, upsert_key, &update)
-            {
+            let upsert = if clause.is_empty() {
+                dialect.upsert_row_sql(&table, &raw, &placeholders, upsert_key, &update)
+            } else {
+                dialect.upsert_sql(&insert, upsert_key, &update)
+            };
+            insert = match upsert {
                 Some(sql) => sql,
                 None => {
                     return JobOutcome::Failed(DriverError::new(
@@ -880,9 +892,7 @@ impl Shared {
             None
         };
         // The session's own settings the load relies on, set for its length.
-        let own_values = columns
-            .iter()
-            .any(|c| info.column(&c.name).is_some_and(|c| c.automatic))
+        let own_values = automatic
             .then(|| dialect.load_automatic_sql(&table))
             .flatten();
         let session: Vec<_> = dialect
