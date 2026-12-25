@@ -4,8 +4,8 @@ use egui::TextEdit;
 use sqlr_core::{EditingForms, IndexColumn, IndexDef, SqlSyntax, TableRef};
 
 use super::{
-    ObjectEditorContext, caption, captioned, check_field, choice, expr_field, focus_new_part,
-    form_grid, master_detail, part_name, sql_view, take_new_part_focus, text_field,
+    ObjectEditorContext, caption, captioned, check_field, choice, expr_field, focus_and_select,
+    focus_new_part, form_grid, master_detail, part_name, sql_view, take_new_part_focus, text_field,
 };
 use crate::picker::{Picked, PickerText, name_picker};
 use crate::theme::{self, Spacing, icons};
@@ -145,6 +145,8 @@ pub(super) fn index_form(
         "Key columns (a column name, or an expression in parentheses)",
     );
     let mut remove = None;
+    let added = egui::Id::new(("object_new_key", id));
+    let last = index.columns.len().saturating_sub(1);
     for (k, part) in index.columns.iter_mut().enumerate() {
         ui.horizontal(|ui| {
             let response = crate::text_menu::text_edit(
@@ -153,6 +155,9 @@ pub(super) fn index_form(
                     .desired_width(200.0)
                     .font(theme::monospace(ui.ctx())),
             );
+            if k == last && ui.data_mut(|d| d.remove_temp::<bool>(added)).is_some() {
+                focus_and_select(ui, &response, &part.expr);
+            }
             if response.changed() {
                 part.expression = !columns.contains(&part.expr)
                     && part.expr.starts_with('(')
@@ -198,6 +203,7 @@ pub(super) fn index_form(
             .cloned()
             .unwrap_or_default();
         index.columns.push(IndexColumn::column(&next));
+        ui.data_mut(|d| d.insert_temp(added, true));
     }
 }
 

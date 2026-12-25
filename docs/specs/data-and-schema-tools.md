@@ -295,7 +295,7 @@ Objects are matched by kind, name and, for routines, signature. The objects an e
 Opening the migration script closes the dialog and shows the script in its Editor tab, on the target's Connection and in the target's database; its first line names both sides in full. The script transforms the target into the source:
 
 1. A header comment, then a warning block listing every destructive step.
-2. New sequences.
+2. New and changed sequences. A changed one is altered in place, so it keeps its counter and the columns that read it.
 3. New tables without foreign keys or triggers.
 4. Removed views first, so their dependents can go.
 5. Changed tables. A change the database cannot make is a comment with its reason; the other changes of the table are still written.

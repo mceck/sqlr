@@ -9,7 +9,7 @@ use crate::schema::{
     ColumnDef, ConstraintDef, IndexDef, ObjectDef, ObjectKind, ObjectRef, TableDef, TriggerDef,
     ViewDef,
 };
-use crate::schema_change::{SchemaChange, diff_table};
+use crate::schema_change::{SchemaChange, diff_object, diff_table};
 use crate::table::TableRef;
 
 /// Every object of one schema, loaded in bulk (not one query per object).
@@ -700,6 +700,10 @@ pub fn compare(
                     (ObjectDef::Routine(_), ObjectDef::Routine(r)) => {
                         (vec![SchemaChange::ReplaceRoutine(r.clone())], false)
                     }
+                    // In place: it keeps its counter, and the columns that read it.
+                    (ObjectDef::Sequence(_), ObjectDef::Sequence(_)) => {
+                        (diff_object(have, wanted_def), false)
+                    }
                     // Anything else is dropped and created again.
                     _ => (
                         vec![
@@ -866,7 +870,7 @@ pub fn migration_script(
     let views = [ObjectKind::View, ObjectKind::MaterializedView];
     let routines = [ObjectKind::Function, ObjectKind::Procedure];
 
-    // Sequences first; a changed one is dropped and created again.
+    // Sequences first: the tables below can read them.
     for d in active
         .iter()
         .filter(|d| d.object.kind == ObjectKind::Sequence && d.kind != DiffKind::Removed)
@@ -1669,5 +1673,32 @@ mod tests {
         assert_eq!(one, two);
         assert!(one.find("CREATE TABLE a").unwrap() < one.find("CREATE TABLE b").unwrap());
         let _ = (IndexDef::default(), ObjectKind::Table);
+    }
+
+    #[test]
+    fn a_changed_sequence_is_altered() {
+        let sequence = |schema: &str, increment| {
+            ObjectDef::Sequence(SequenceDef {
+                sequence: t(schema, "seq"),
+                data_type: None,
+                start: Some(1),
+                increment: Some(increment),
+                min_value: None,
+                max_value: None,
+                cache: None,
+                cycle: false,
+                comment: None,
+            })
+        };
+        let source = snapshot("s", vec![sequence("s", 5)]);
+        let target = snapshot("t", vec![sequence("t", 1)]);
+        let diffs = compare(&source, &target, &Lines);
+        // Dropping it would lose its counter, and fails while a column takes its values.
+        assert!(
+            matches!(&diffs[..], [d] if !d.destructive
+                && matches!(&d.changes[..], [SchemaChange::SetOptions { object, .. }]
+                    if object.schema.as_deref() == Some("t"))),
+            "{diffs:?}"
+        );
     }
 }

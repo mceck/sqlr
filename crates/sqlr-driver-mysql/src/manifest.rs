@@ -180,6 +180,7 @@ fn editing() -> ObjectEditing {
 pub(crate) fn mariadb_editing() -> ObjectEditing {
     let mut editing = editing();
     editing.create.push(ObjectKind::Sequence);
+    editing.alter.push(ObjectKind::Sequence);
     editing
 }
 

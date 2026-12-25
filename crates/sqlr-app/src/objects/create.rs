@@ -183,7 +183,14 @@ impl CreateDialog {
                     returns: returns.map(String::from),
                     language: language.map(String::from),
                     body: body.into(),
-                    options: Vec::new(),
+                    // With binary logging on, its default, MySQL refuses a function that
+                    // does not say what it does with data.
+                    options: match (self.dialect.as_str(), function) {
+                        ("mysql" | "mariadb", true) => {
+                            vec![("data_access".into(), "READS SQL DATA".into())]
+                        }
+                        _ => Vec::new(),
+                    },
                 })
             }
             ObjectKind::Index => ObjectDef::Index {
@@ -242,5 +249,20 @@ mod tests {
             dialog(ObjectKind::Database).definition(),
             Some(ObjectDef::Database(_))
         ));
+    }
+
+    /// With binary logging on (its default) MySQL refuses a function that does not say what
+    /// it does with data.
+    #[test]
+    fn a_new_mysql_function_says_what_it_does_with_data() {
+        let mut d = dialog(ObjectKind::Function);
+        d.dialect = "mysql".into();
+        let Some(ObjectDef::Routine(r)) = d.definition() else {
+            panic!("no routine")
+        };
+        assert_eq!(
+            r.options,
+            [("data_access".to_string(), "READS SQL DATA".to_string())]
+        );
     }
 }

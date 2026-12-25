@@ -158,7 +158,8 @@ pub(super) fn page_editor(
 }
 
 /// The DDL sub-tab: the object's DDL as loaded, then the pending statements.
-pub(super) fn ddl_tab(ui: &mut egui::Ui, ctx: &ObjectEditorContext) {
+/// `wrong`: what the edited definition misses to be written as statements.
+pub(super) fn ddl_tab(ui: &mut egui::Ui, ctx: &ObjectEditorContext, wrong: Option<&str>) {
     // The current definition has the whole page while nothing is pending.
     let pending = !matches!(&ctx.pending_ddl, None | Some(Ok([])));
     let room = if pending {
@@ -176,6 +177,10 @@ pub(super) fn ddl_tab(ui: &mut egui::Ui, ctx: &ObjectEditorContext) {
     }
     ui.add_space(Spacing::M);
     caption(ui, "Pending DDL");
+    if let Some(wrong) = wrong {
+        caption(ui, wrong);
+        return;
+    }
     match &ctx.pending_ddl {
         None => {
             caption(ui, "No pending changes");

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use crate::schema::{
     ColumnDef, ConstraintDef, IndexDef, LoadedAs, ObjectDef, ObjectKind, ObjectRef, PartitionDef,
-    RoutineDef, TableDef, ViewDef,
+    RoutineDef, SequenceDef, TableDef, ViewDef,
 };
 use crate::table::TableRef;
 
@@ -660,6 +660,13 @@ pub fn diff_object(before: &ObjectDef, after: &ObjectDef) -> Vec<SchemaChange> {
         }
         (ObjectDef::Sequence(b), ObjectDef::Sequence(a)) => {
             out.extend(renamed(&a.sequence.name));
+            let options = sequence_options(b, a);
+            if !options.is_empty() {
+                out.push(SchemaChange::SetOptions {
+                    object: after.object_ref(),
+                    options,
+                });
+            }
             out.extend(comment(&b.comment, &a.comment));
         }
         (ObjectDef::Schema(b), ObjectDef::Schema(a)) => {
@@ -703,6 +710,63 @@ pub fn diff_object(before: &ObjectDef, after: &ObjectDef) -> Vec<SchemaChange> {
         _ => {}
     }
     out
+}
+
+/// What differs between two sequences, as the options [`sequence_clauses`] writes.
+fn sequence_options(before: &SequenceDef, after: &SequenceDef) -> Vec<(String, Option<String>)> {
+    let number = |n: Option<i64>| n.map(|n| n.to_string());
+    let of = |s: &SequenceDef| {
+        [
+            ("data_type", s.data_type.clone()),
+            ("increment", number(s.increment)),
+            ("min_value", number(s.min_value)),
+            ("max_value", number(s.max_value)),
+            ("start", number(s.start)),
+            ("cache", number(s.cache)),
+            ("cycle", s.cycle.then(|| "true".to_string())),
+        ]
+    };
+    of(before)
+        .into_iter()
+        .zip(of(after))
+        .filter(|(b, a)| b != a)
+        .map(|(_, (key, value))| (key.to_string(), value))
+        .collect()
+}
+
+/// The clauses of an `ALTER SEQUENCE` that sets `options` (see [`SchemaChange::SetOptions`]),
+/// as PostgreSQL and MariaDB write them, but for the words of `no_cycle`; `cache` is the
+/// server's default. `None` when one is no option of a sequence, or is no number.
+pub fn sequence_clauses(
+    options: &[(String, Option<String>)],
+    cache: i64,
+    no_cycle: &str,
+) -> Option<String> {
+    let clauses: Option<Vec<String>> = options
+        .iter()
+        .map(|(key, value)| {
+            let number = match value {
+                Some(value) if key != "data_type" && key != "cycle" => {
+                    Some(value.parse::<i64>().ok()?)
+                }
+                _ => None,
+            };
+            Some(match (key.as_str(), number) {
+                ("data_type", _) => format!("AS {}", value.as_deref().unwrap_or("bigint")),
+                ("increment", n) => format!("INCREMENT BY {}", n.unwrap_or(1)),
+                ("min_value", Some(n)) => format!("MINVALUE {n}"),
+                ("min_value", None) => "NO MINVALUE".into(),
+                ("max_value", Some(n)) => format!("MAXVALUE {n}"),
+                ("max_value", None) => "NO MAXVALUE".into(),
+                ("start", n) => format!("START WITH {}", n.unwrap_or(1)),
+                ("cache", n) => format!("CACHE {}", n.unwrap_or(cache)),
+                ("cycle", _) if value.as_deref() == Some("true") => "CYCLE".into(),
+                ("cycle", _) => no_cycle.into(),
+                _ => return None,
+            })
+        })
+        .collect();
+    Some(clauses?.join(" "))
 }
 
 #[cfg(test)]
@@ -1300,5 +1364,73 @@ mod tests {
         let mut added_first = base();
         added_first.columns.insert(0, col("first"));
         assert!(column_order_changed(&before, &added_first));
+    }
+
+    #[test]
+    fn a_changed_sequence_is_altered_and_keeps_its_counter() {
+        let before = crate::schema::SequenceDef {
+            sequence: TableRef {
+                database: None,
+                schema: Some("s".into()),
+                name: "seq".into(),
+            },
+            data_type: Some("bigint".into()),
+            start: Some(1),
+            increment: Some(1),
+            min_value: Some(1),
+            max_value: Some(100),
+            cache: Some(1),
+            cycle: false,
+            comment: None,
+        };
+        let mut after = before.clone();
+        after.increment = Some(5);
+        after.max_value = None;
+        after.cycle = true;
+        let object = ObjectDef::Sequence(before.clone()).object_ref();
+        assert_eq!(
+            diff_object(
+                &ObjectDef::Sequence(before.clone()),
+                &ObjectDef::Sequence(after)
+            ),
+            [SchemaChange::SetOptions {
+                object,
+                options: vec![
+                    ("increment".into(), Some("5".into())),
+                    ("max_value".into(), None),
+                    ("cycle".into(), Some("true".into())),
+                ],
+            }]
+        );
+        let same = ObjectDef::Sequence(before);
+        assert_eq!(diff_object(&same, &same), []);
+    }
+
+    #[test]
+    fn the_clauses_of_an_altered_sequence() {
+        let clauses = |options: &[(&str, Option<&str>)]| {
+            let options: Vec<_> = options
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.map(String::from)))
+                .collect();
+            sequence_clauses(&options, 1, "NO CYCLE")
+        };
+        assert_eq!(
+            clauses(&[
+                ("data_type", Some("integer")),
+                ("increment", Some("-5")),
+                ("min_value", Some("-10")),
+                ("max_value", None),
+                ("start", Some("7")),
+                ("cache", None),
+                ("cycle", Some("true")),
+            ])
+            .unwrap(),
+            "AS integer INCREMENT BY -5 MINVALUE -10 NO MAXVALUE START WITH 7 CACHE 1 CYCLE"
+        );
+        assert_eq!(clauses(&[("cycle", None)]).unwrap(), "NO CYCLE");
+        // A number is written as is, so it has to be one.
+        assert!(clauses(&[("cache", Some("1; DROP"))]).is_none());
+        assert!(clauses(&[("owner", Some("me"))]).is_none());
     }
 }

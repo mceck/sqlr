@@ -1037,7 +1037,14 @@ fn object_editor_body(
         ui.spacing_mut().item_spacing.x = Spacing::S;
         let idle = ctx.busy.is_none();
         let can_apply = idle && pending > 0 && !blocking && ctx.apply_blocked.is_none();
-        let preview = icons::button(ui, idle && pending > 0, icons::SEARCH, None, "Preview DDL");
+        // What misses a part has no statement to show.
+        let wrong = problems.iter().find(|p| p.error).map(|p| p.text.as_str());
+        let can_preview = idle && pending > 0 && !blocking;
+        let preview = icons::button(ui, can_preview, icons::SEARCH, None, "Preview DDL");
+        let preview = match next_step.or(wrong) {
+            Some(reason) => preview.on_disabled_hover_text(reason),
+            None => preview,
+        };
         if preview.clicked() {
             action = Some(ObjectEditorAction::Preview);
         }
@@ -1047,7 +1054,6 @@ fn object_editor_body(
                 "Apply the pending changes",
                 sqlr_core::ActionId::Apply,
             ));
-        let wrong = problems.iter().find(|p| p.error).map(|p| p.text.as_str());
         let apply = match ctx.apply_blocked.or(next_step).or(wrong) {
             Some(reason) => apply.on_disabled_hover_text(reason),
             None => apply,
@@ -1149,7 +1155,10 @@ fn object_editor_body(
     let editable = (state.is_new() || editing.alter.contains(&kind)) && ctx.busy.is_none();
     let tab = state.tab;
     match tab {
-        ObjectSubTab::Ddl => pending::ddl_tab(ui, ctx),
+        ObjectSubTab::Ddl => {
+            let wrong = problems.iter().find(|p| p.error).map(|p| p.text.as_str());
+            pending::ddl_tab(ui, ctx, next_step.or(wrong));
+        }
         // The caller draws the page (the result tabs' grid, changes bar and editing).
         ObjectSubTab::Data => {
             if !std::mem::replace(&mut state.data_requested, true) {
@@ -1329,7 +1338,7 @@ fn content(
             routine::routine_tab(ui, r, &editing.forms, ctx)
         }
         (ObjectSubTab::Definition, ObjectDef::Sequence(s)) => {
-            page_scroll(ui, |ui| properties::sequence_tab(ui, s, editing))
+            page_scroll(ui, |ui| properties::sequence_tab(ui, s, editing, is_new))
         }
         (ObjectSubTab::Definition, ObjectDef::Index { table, index }) => {
             indexes::index_object_tab(ui, table, index, &editing.forms, ctx, is_new)

@@ -5,7 +5,7 @@
 use sqlr_core::{
     ColumnDef, ConstraintDef, DatabaseDef, DdlGen, Dialect, DriverError, ErrorKind, FkAction,
     Identity, IndexDef, ObjectDef, ObjectKind, ObjectRef, Placement, RoutineDef, SchemaChange,
-    SchemaDef, SequenceDef, TableDef, TableRef, TriggerDef, ViewDef, script,
+    SchemaDef, SequenceDef, TableDef, TableRef, TriggerDef, ViewDef, script, sequence_clauses,
 };
 
 use crate::dialect::PgDialect;
@@ -584,6 +584,12 @@ impl PgDialect {
     ) -> Result<Vec<String>, DriverError> {
         let name = self.object_name(object);
         let kind = object.kind.keyword();
+        // One statement: a new minimum can need the new maximum.
+        if object.kind == ObjectKind::Sequence
+            && let Some(clauses) = sequence_clauses(options, 1, "NO CYCLE")
+        {
+            return Ok(vec![format!("ALTER SEQUENCE {name} {clauses}")]);
+        }
         let mut out = Vec::new();
         for (key, value) in options {
             let statement = match (object.kind, key.as_str(), value.as_deref()) {
@@ -1043,6 +1049,22 @@ mod tests {
         assert_eq!(
             PgDialect.ddl(&[truncate(true)]).unwrap(),
             ["TRUNCATE TABLE \"s\".\"a\"\"b\" CASCADE"]
+        );
+    }
+
+    #[test]
+    fn a_sequence_is_altered_in_one_statement() {
+        let change = SchemaChange::SetOptions {
+            object: ObjectRef::relation(ObjectKind::Sequence, &t("seq")),
+            options: vec![
+                ("increment".into(), Some("5".into())),
+                ("max_value".into(), None),
+                ("cycle".into(), Some("true".into())),
+            ],
+        };
+        assert_eq!(
+            PgDialect.ddl(&[change]).unwrap(),
+            ["ALTER SEQUENCE \"s\".\"seq\" INCREMENT BY 5 NO MAXVALUE CYCLE"]
         );
     }
 }

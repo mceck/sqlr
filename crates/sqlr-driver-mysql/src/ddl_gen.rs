@@ -2,10 +2,12 @@
 //! comments through [`MyDialect::comment_literal`]; expression fields are written as is.
 //! Option values (engine, character set, collation) must be plain words.
 
+use std::collections::HashSet;
+
 use sqlr_core::{
     ColumnDef, ConstraintDef, DatabaseDef, DdlGen, Dialect, DriverError, ErrorKind, FkAction,
     IndexDef, ObjectDef, ObjectKind, ObjectRef, RoutineDef, SchemaChange, SequenceDef, TableDef,
-    TableRef, TriggerDef, ViewDef, diff_table, natural_column_order, script,
+    TableRef, TriggerDef, ViewDef, diff_table, script, sequence_clauses,
 };
 
 use crate::dialect::MyDialect;
@@ -476,6 +478,16 @@ impl MyDialect {
         object: &ObjectRef,
         options: &[(String, Option<String>)],
     ) -> Result<Vec<String>, DriverError> {
+        // One statement: a new minimum can need the new maximum.
+        if self.mariadb
+            && object.kind == ObjectKind::Sequence
+            && let Some(clauses) = sequence_clauses(options, 1000, "NOCYCLE")
+        {
+            return Ok(vec![format!(
+                "ALTER SEQUENCE {} {clauses}",
+                self.qualified(&object.table_ref())
+            )]);
+        }
         let mut out = Vec::new();
         for (key, value) in options {
             if self.mariadb && key == "system_versioning" && object.kind == ObjectKind::Table {
@@ -687,26 +699,67 @@ impl DdlGen for MyDialect {
         Ok(script(&self.create(def)?))
     }
 
-    /// The changes, then `MODIFY COLUMN … FIRST | AFTER …` for the columns from the first
-    /// one out of place onward, when `after` reorders them.
+    /// The changes, with each new column added in its place, then `MODIFY COLUMN … AFTER …`
+    /// for the columns that change place among the others: as few as can be, because each one
+    /// can write the whole table again.
     fn table_ddl(&self, before: &TableDef, after: &TableDef) -> Result<Vec<String>, DriverError> {
-        let mut out = self.ddl(&diff_table(before, after))?;
-        let natural = natural_column_order(before, after);
-        let first_moved = after
+        let table = self.qualified(&after.table);
+        // The place of the column at `i` of `after`, behind the one before it.
+        let place = |i: usize| match i {
+            0 => "FIRST".to_string(),
+            _ => format!("AFTER {}", self.q(&after.columns[i - 1].name)),
+        };
+        let mut out = Vec::new();
+        // The columns as the server has them, by their current names.
+        let mut order: Vec<String> = before.columns.iter().map(|c| c.name.clone()).collect();
+        for change in diff_table(before, after) {
+            let mut statements = self.change(&change)?;
+            match &change {
+                SchemaChange::DropColumn { name, .. } => order.retain(|c| c != name),
+                SchemaChange::AlterColumn { before, after, .. } => {
+                    for name in order.iter_mut().filter(|c| **c == before.name) {
+                        name.clone_from(&after.name);
+                    }
+                }
+                SchemaChange::AddColumn { column, .. } => {
+                    let at = after.columns.iter().position(|c| c.name == column.name);
+                    let index = match at {
+                        Some(0) => Some(0),
+                        // The one before it can still have its old name: then it is added at
+                        // the end, and moved below.
+                        Some(i) => order
+                            .iter()
+                            .position(|c| *c == after.columns[i - 1].name)
+                            .map(|p| p + 1),
+                        None => None,
+                    };
+                    match (index, at) {
+                        (Some(index), Some(at)) if index < order.len() => {
+                            for statement in &mut statements {
+                                statement.push(' ');
+                                statement.push_str(&place(at));
+                            }
+                            order.insert(index, column.name.clone());
+                        }
+                        _ => order.push(column.name.clone()),
+                    }
+                }
+                _ => {}
+            }
+            out.extend(statements);
+        }
+        let positions: Vec<usize> = after
             .columns
             .iter()
-            .zip(&natural)
-            .position(|(c, n)| c.name != *n);
-        if let Some(from) = first_moved {
-            for i in from..after.columns.len() {
-                let place = match i {
-                    0 => "FIRST".to_string(),
-                    _ => format!("AFTER {}", self.q(&after.columns[i - 1].name)),
-                };
+            .map(|c| order.iter().position(|o| *o == c.name).unwrap_or(0))
+            .collect();
+        let stay = longest_increasing(&positions);
+        for (i, column) in after.columns.iter().enumerate() {
+            if !stay.contains(&i) {
                 out.push(format!(
-                    "ALTER TABLE {} MODIFY COLUMN {} {place}",
-                    self.qualified(&after.table),
-                    self.column_definition(&after.columns[i])
+                    "ALTER TABLE {table} MODIFY COLUMN {} {}",
+                    self.column_definition(column),
+                    place(i)
                 ));
             }
         }
@@ -714,10 +767,28 @@ impl DdlGen for MyDialect {
     }
 }
 
+/// The indexes of a longest run of `values` that only grows: what does not have to move for
+/// all of them to be in order.
+fn longest_increasing(values: &[usize]) -> HashSet<usize> {
+    // The smallest end of a run of each length, and what comes before each value.
+    let mut ends: Vec<usize> = Vec::new();
+    let mut previous: Vec<Option<usize>> = Vec::with_capacity(values.len());
+    for (i, value) in values.iter().enumerate() {
+        let length = ends.partition_point(|&e| values[e] < *value);
+        previous.push(length.checked_sub(1).map(|l| ends[l]));
+        if length == ends.len() {
+            ends.push(i);
+        } else {
+            ends[length] = i;
+        }
+    }
+    std::iter::successors(ends.last().copied(), |&i| previous[i]).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlr_core::{Identity, IndexColumn};
+    use sqlr_core::{Identity, IndexColumn, LoadedAs};
 
     fn t(name: &str) -> TableRef {
         TableRef {
@@ -837,8 +908,15 @@ mod tests {
             [
                 "ALTER TABLE `d``b`.`x` MODIFY COLUMN `c` int NULL FIRST",
                 "ALTER TABLE `d``b`.`x` MODIFY COLUMN `b` int NULL AFTER `c`",
-                "ALTER TABLE `d``b`.`x` MODIFY COLUMN `a` int NULL AFTER `b`",
             ]
+        );
+        // The first one moved to the end is one move, however many follow it.
+        let mut after = before.clone();
+        after.columns.rotate_left(1);
+        let ddl = MyDialect::default().table_ddl(&before, &after).unwrap();
+        assert_eq!(
+            ddl,
+            ["ALTER TABLE `d``b`.`x` MODIFY COLUMN `a` int NULL AFTER `c`"]
         );
         // Without a reorder nothing moves.
         let mut renamed = before.clone();
@@ -980,5 +1058,71 @@ mod tests {
         let ddl = mariadb.create_ddl(&ObjectDef::Table(def)).unwrap();
         assert!(!ddl.contains("NOT NULL"), "{ddl}");
         assert!(!ddl.contains(" STORED NULL"), "{ddl}");
+    }
+
+    #[test]
+    fn a_new_column_is_added_in_its_place() {
+        let col = |name: &str| ColumnDef {
+            name: name.into(),
+            type_name: "int".into(),
+            nullable: true,
+            ..Default::default()
+        };
+        let mut before = TableDef::new(t("x"));
+        before.columns = vec![col("a"), col("b"), col("c")];
+        let mut after = before.clone();
+        after.columns.insert(1, col("n1"));
+        after.columns.insert(2, col("n2"));
+        after.columns.insert(0, col("first"));
+        after.columns.push(col("last"));
+        assert_eq!(
+            MyDialect::default().table_ddl(&before, &after).unwrap(),
+            [
+                "ALTER TABLE `d``b`.`x` ADD COLUMN `first` int NULL FIRST",
+                "ALTER TABLE `d``b`.`x` ADD COLUMN `n1` int NULL AFTER `a`",
+                "ALTER TABLE `d``b`.`x` ADD COLUMN `n2` int NULL AFTER `n1`",
+                "ALTER TABLE `d``b`.`x` ADD COLUMN `last` int NULL",
+            ]
+        );
+        // Beside a renamed column and a dropped one.
+        before.mark_loaded();
+        let mut after = before.clone();
+        after.columns.remove(1);
+        after.columns[1].name = "cc".into();
+        after.columns.insert(
+            1,
+            ColumnDef {
+                loaded_as: LoadedAs::New,
+                ..col("n")
+            },
+        );
+        let ddl = MyDialect::default().table_ddl(&before, &after).unwrap();
+        assert!(
+            !ddl.iter().any(|s| s.contains("MODIFY")),
+            "one ADD in its place: {ddl:#?}"
+        );
+        assert!(
+            ddl.contains(&"ALTER TABLE `d``b`.`x` ADD COLUMN `n` int NULL AFTER `a`".to_string()),
+            "{ddl:#?}"
+        );
+    }
+
+    #[test]
+    fn a_mariadb_sequence_is_altered() {
+        let change = [SchemaChange::SetOptions {
+            object: ObjectRef::relation(ObjectKind::Sequence, &t("seq")),
+            options: vec![
+                ("increment".into(), Some("5".into())),
+                ("cycle".into(), None),
+            ],
+        }];
+        let mariadb = MyDialect {
+            mariadb: true,
+            ..MyDialect::default()
+        };
+        assert_eq!(
+            mariadb.ddl(&change).unwrap(),
+            ["ALTER SEQUENCE `d``b`.`seq` INCREMENT BY 5 NOCYCLE"]
+        );
     }
 }

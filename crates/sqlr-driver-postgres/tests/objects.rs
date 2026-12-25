@@ -1005,3 +1005,34 @@ async fn truncate_cascade_empties_referencing_tables() {
         assert_eq!(n, 0, "{t}");
     }
 }
+
+/// A changed sequence is altered where it is: it keeps its counter and the columns that read
+/// it.
+#[tokio::test]
+async fn a_sequence_is_altered_in_place() {
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    let env = Env::new(
+        "CREATE SCHEMA app; CREATE SEQUENCE app.seq MAXVALUE 100;
+         CREATE TABLE app.t(id bigint DEFAULT nextval('app.seq'));
+         INSERT INTO app.t DEFAULT VALUES;",
+    )
+    .await;
+    let object = obj(ObjectKind::Sequence, "app", "seq");
+    let before = env.load(&object).await;
+    let ObjectDef::Sequence(mut wanted) = before.clone() else {
+        panic!("{before:?}")
+    };
+    wanted.increment = Some(10);
+    wanted.max_value = Some(5000);
+    wanted.cycle = true;
+    wanted.cache = Some(1);
+    let wanted = ObjectDef::Sequence(wanted);
+    env.apply(&sqlr_core::diff_object(&before, &wanted)).await;
+    assert_eq!(env.load(&object).await, wanted);
+    let row = env
+        .raw
+        .query_one("SELECT nextval('app.seq')", &[])
+        .await
+        .unwrap();
+    assert_eq!(row.get::<_, i64>(0), 11);
+}

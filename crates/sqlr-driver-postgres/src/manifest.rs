@@ -123,7 +123,7 @@ fn editing() -> ObjectEditing {
         Trigger,
     ];
     ObjectEditing {
-        alter: vec![Table, View, MaterializedView, Function, Procedure],
+        alter: vec![Table, View, MaterializedView, Function, Procedure, Sequence],
         drop: creatable.clone(),
         rename: creatable.clone(),
         create: creatable,

@@ -761,6 +761,17 @@ async fn mariadb_sequences_and_versioned_tables() {
     };
     assert_eq!(table.option("system_versioning"), Some("true"));
 
+    let ObjectDef::Sequence(mut wanted) = before[0].clone() else {
+        panic!("{before:?}")
+    };
+    wanted.increment = Some(3);
+    wanted.max_value = Some(500);
+    wanted.cycle = false;
+    let wanted = ObjectDef::Sequence(wanted);
+    env.apply(&sqlr_core::diff_object(&before[0], &wanted))
+        .await;
+    assert_eq!(env.load(&sequence).await, wanted);
+
     env.apply(&[
         SchemaChange::SetComment {
             object: sequence.clone(),

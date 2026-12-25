@@ -327,13 +327,23 @@ pub(super) fn number_field(
 
 /// A sequence's fields; only a new sequence changes them (existing ones are renamed and
 /// commented only).
-pub(super) fn sequence_tab(ui: &mut egui::Ui, s: &mut SequenceDef, editing: &ObjectEditing) {
+pub(super) fn sequence_tab(
+    ui: &mut egui::Ui,
+    s: &mut SequenceDef,
+    editing: &ObjectEditing,
+    is_new: bool,
+) {
     form_grid(ui, "sequence", |ui| {
         caption(ui, "Data type");
         optional_text(ui, &mut s.data_type, 160.0, "bigint");
         ui.end_row();
         caption(ui, "Start");
-        number(ui, &mut s.start, "1");
+        ui.horizontal(|ui| {
+            number(ui, &mut s.start, "1");
+            if !is_new {
+                theme::hint(ui, "For a restart: the next value stays the same");
+            }
+        });
         ui.end_row();
         caption(ui, "Increment");
         number(ui, &mut s.increment, "1");

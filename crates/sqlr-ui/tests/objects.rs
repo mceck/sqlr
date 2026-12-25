@@ -1067,3 +1067,124 @@ fn a_column_added_after_deleting_the_last_one_is_new() {
     h.run();
     assert_eq!(column_changes(&mut h), ["-note", "+column1"]);
 }
+
+/// The key column just added can be typed over at once, like any other new part.
+#[test]
+fn a_new_key_column_is_ready_to_be_typed() {
+    let mut h = harness(orders(&["id", "total"]), editing(true));
+    h.get_by_label("Indexes").click();
+    h.run_steps(2);
+    h.get_by_label("Add index").click();
+    h.run_steps(4);
+    h.get_by_label("Add key column").click();
+    h.run_steps(4);
+    h.event(Event::Text("(id + 1)".into()));
+    h.run_steps(2);
+    h.get_by_label("orders_idx1 (id, (id + 1))");
+}
+
+/// There is no statement for a foreign key that names no table yet.
+#[test]
+fn what_is_not_complete_has_no_preview() {
+    let mut h = harness(orders(&["id", "customer"]), editing(true));
+    h.get_by_label("Foreign keys").click();
+    h.run_steps(2);
+    h.get_by_label("Add foreign key").click();
+    h.run_steps(2);
+    assert!(h.get_by_label("Preview DDL").accesskit_node().is_disabled());
+    h.get_by_label("DDL").click();
+    h.run_steps(2);
+    assert!(
+        h.query_all_by_label("A foreign key has no target table")
+            .count()
+            >= 2,
+        "beside the name, and in place of the statement"
+    );
+}
+
+/// The names of a schema that is not loaded can be the ones looked for.
+#[test]
+fn a_filter_without_matches_leaves_the_schemas_to_load() {
+    let mut h = harness(orders(&["id", "customer"]), editing(true));
+    h.state_mut().tables = (0..20)
+        .map(|i| (t(&format!("table_{i}")), vec!["id".into()]))
+        .collect();
+    h.state_mut().schemas = vec![sqlr_ui::PickerGroup {
+        name: "billing".into(),
+        loading: false,
+    }];
+    h.get_by_label("Foreign keys").click();
+    h.run_steps(2);
+    h.get_by_label("Add foreign key").click();
+    h.run_steps(2);
+    h.get(By::new().role(Role::ComboBox).value("Choose a table…"))
+        .click();
+    h.run_steps(3);
+    h.event(Event::Text("invoice".into()));
+    h.run_steps(3);
+    h.get_by_label("No matches in the tables loaded");
+    h.get_by_label("billing…").click();
+    h.run_steps(3);
+    assert_eq!(h.state().wanted.as_deref(), Some("billing"));
+    // Its tables come in under the same filter.
+    let mut invoice = t("invoice");
+    invoice.schema = Some("billing".into());
+    h.state_mut().tables.push((invoice, vec!["id".into()]));
+    h.state_mut().schemas.clear();
+    h.run_steps(3);
+    h.get_by_label("billing.invoice").click();
+    h.run_steps(3);
+    h.get_by_label("(customer) → billing.invoice");
+}
+
+/// The list of a short schema grows with the tables of the schema chosen in it.
+#[test]
+fn a_list_that_grows_shows_its_rows() {
+    let mut h = harness(orders(&["id", "customer"]), editing(true));
+    h.state_mut().tables.clear();
+    h.state_mut().schemas = vec![sqlr_ui::PickerGroup {
+        name: "billing".into(),
+        loading: false,
+    }];
+    h.get_by_label("Foreign keys").click();
+    h.run_steps(2);
+    h.get_by_label("Add foreign key").click();
+    h.run_steps(2);
+    h.get(By::new().role(Role::ComboBox).value("Choose a table…"))
+        .click();
+    h.run_steps(3);
+    h.get_by_label("billing…").click();
+    h.run_steps(3);
+    h.state_mut().tables = (0..10)
+        .map(|i| (t(&format!("table_{i}")), vec!["id".into()]))
+        .collect();
+    h.state_mut().schemas.clear();
+    h.run_steps(3);
+    h.get_by_label("table_7").click();
+    h.run_steps(3);
+    h.get_by_label("(customer) → table_7");
+}
+
+/// A sequence that exists says what its start is for: the next value does not change.
+#[test]
+fn an_existing_sequence_is_edited() {
+    let sequence = sqlr_core::SequenceDef {
+        sequence: t("seq"),
+        data_type: Some("bigint".into()),
+        start: Some(1),
+        increment: Some(1),
+        min_value: Some(1),
+        max_value: Some(100),
+        cache: Some(7),
+        cycle: false,
+        comment: None,
+    };
+    let mut own = editing(true);
+    own.alter.push(ObjectKind::Sequence);
+    let mut h = harness(orders(&["id"]), own);
+    h.state_mut().state = ObjectEditorState::new(ObjectDef::Sequence(sequence));
+    h.run_steps(2);
+    h.get_by_label_contains("the next value stays");
+    retype(&mut h, "7", "20");
+    assert_eq!(pending(&mut h), 1);
+}

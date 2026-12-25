@@ -7,6 +7,8 @@ use crate::theme::{self, Spacing};
 
 /// With fewer names than this, all are in sight and a filter would only be in the way.
 const FILTER_FROM: usize = 12;
+/// The height of the list.
+const LIST_HEIGHT: f32 = 280.0;
 /// The matches drawn at once.
 const SHOWN: usize = 200;
 
@@ -44,6 +46,8 @@ struct PickerState {
     at: usize,
     /// The filter took the keyboard when it appeared.
     focused: bool,
+    /// The list keeps its whole height, whatever is in it.
+    steady: bool,
 }
 
 /// A combo box of `names`, called only while it is open. Typing filters them, the arrows
@@ -89,7 +93,8 @@ fn list(
     let mut state = state.unwrap_or_default();
     let mut picked = None;
     let mut moved = false;
-    if names.len() + groups.len() >= FILTER_FROM {
+    let filtered = names.len() + groups.len() >= FILTER_FROM;
+    if filtered {
         // Before the field sees them: it would move its caret.
         let (down, up) = ui.input_mut(|i| {
             (
@@ -121,20 +126,33 @@ fn list(
     let filter = state.filter.trim().to_lowercase();
     let matches = |name: &str| filter.is_empty() || name.to_lowercase().contains(&filter);
     let found: Vec<usize> = (0..names.len()).filter(|&i| matches(&names[i])).collect();
-    let others: Vec<usize> = (0..groups.len())
+    let mut others: Vec<usize> = (0..groups.len())
         .filter(|&i| matches(&groups[i].name))
         .collect();
+    let none = found.is_empty() && others.is_empty();
+    if none {
+        // The name can be in one of those not loaded.
+        others = (0..groups.len()).collect();
+    }
     let shown = found.len().min(SHOWN);
     state.at = state.at.min((shown + others.len()).saturating_sub(1));
     let enter = ui.input(|i| i.key_pressed(Key::Enter)) && !first_frame;
     let marked = !filter.is_empty() || state.at > 0;
     egui::ScrollArea::vertical()
-        .max_height(280.0)
+        .max_height(LIST_HEIGHT)
         .show(ui, |ui| {
+            // A popup never grows past its first size: a list that can get longer has the
+            // whole room from the start.
+            if filtered || !groups.is_empty() || state.steady {
+                state.steady = true;
+                ui.set_min_height(LIST_HEIGHT);
+            }
             if names.is_empty() && !text.empty.is_empty() {
                 theme::hint(ui, text.empty);
-            } else if found.is_empty() && others.is_empty() {
+            } else if none && groups.is_empty() {
                 theme::hint(ui, "No matches");
+            } else if none {
+                theme::hint(ui, "No matches in the tables loaded");
             }
             for (row, &i) in found.iter().take(shown).enumerate() {
                 let on = marked && row == state.at;
@@ -174,8 +192,8 @@ fn list(
             }
         });
     if let Some(Picked::Group(_)) = picked {
-        // Its names come into the list above.
-        state = PickerState::default();
+        // Its names come into the list above, under the same filter: they start with its name.
+        state.at = 0;
     }
     ui.data_mut(|d| d.insert_temp(id, state));
     picked
