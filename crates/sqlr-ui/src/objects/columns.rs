@@ -122,7 +122,10 @@ pub(super) fn columns_tab(
             *selected = Some(at);
             *scroll_to = Some(at);
             // The next thing to type is its name.
-            ui.data_mut(|d| d.insert_temp(name_focus_id(), at));
+            ui.data_mut(|d| {
+                d.insert_temp(name_focus_id(), at);
+                d.insert_temp(new_type_id(), at);
+            });
         }
         let has = selected.is_some();
         if icons::short_button(ui, has, icons::DUPLICATE, None, "Duplicate", "Duplicate").clicked()
@@ -290,6 +293,12 @@ pub(super) fn columns_tab(
 /// Where the row whose name field takes the focus is kept until that row is drawn.
 fn name_focus_id() -> egui::Id {
     egui::Id::new("object_columns_name_focus")
+}
+
+/// Where the row of the column just added is kept until its type is chosen: that type is only
+/// a proposal, which the first thing typed replaces.
+fn new_type_id() -> egui::Id {
+    egui::Id::new("object_columns_new_type")
 }
 
 /// A fixed-width, vertically centered cell, so header and rows line up.
@@ -478,6 +487,14 @@ fn column_row(
         }
         let response = crate::text_menu::text_edit(ui, type_edit);
         named(&response, format!("Type of {label}"));
+        // Once the click that gave it the keyboard is over: until then it places the caret.
+        if response.has_focus()
+            && ui.data(|d| d.get_temp::<usize>(new_type_id())) == Some(i)
+            && !ui.input(|i| i.pointer.any_down() || i.pointer.any_released())
+        {
+            ui.data_mut(|d| d.remove::<usize>(new_type_id()));
+            crate::text_menu::select_all(ui.ctx(), response.id, c.type_name.chars().count());
+        }
         if response.gained_focus() {
             *selected = Some(i);
         }

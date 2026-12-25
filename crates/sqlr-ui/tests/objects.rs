@@ -195,6 +195,27 @@ fn a_new_column_is_ready_to_be_named() {
     );
 }
 
+/// The type a new column starts with is a proposal: typing replaces it, once.
+#[test]
+fn typing_replaces_the_type_of_a_new_column() {
+    let mut h = harness(orders(&["id", "total"]), editing(true));
+    h.get_by_label("Add column").click();
+    h.run_steps(4);
+    h.event(Event::Text("status".into()));
+    h.run_steps(2);
+    h.get_by_label("Type of status").click();
+    h.run_steps(3);
+    for text in ["big", "int"] {
+        h.event(Event::Text(text.into()));
+        h.run_steps(2);
+    }
+    let changes = h.state_mut().state.changes().to_vec();
+    assert!(
+        matches!(&changes[..], [SchemaChange::AddColumn { column, .. }] if column.type_name == "bigint"),
+        "{changes:?}"
+    );
+}
+
 /// PostgreSQL before 18 has no virtual columns.
 #[test]
 fn a_new_generated_column_is_stored_where_the_driver_says_so() {

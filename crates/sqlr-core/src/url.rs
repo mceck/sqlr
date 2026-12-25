@@ -705,18 +705,43 @@ fn percent_encode(text: &str) -> String {
     out
 }
 
+/// The fields a URL holds outside its parameters.
+const URL_PARTS: &[&str] = &[
+    "scheme", "user", "host", "port", "database", "service", "path", "url",
+];
+
 /// The URL of a saved connection, as the form's URL box reads it back:
-/// `scheme://[user@]host[:port][/database]`, or `sqlite:///path` for a file. It never holds
-/// a secret (configs keep none). `None` for a driver without URL schemes.
+/// `scheme://[user@]host[:port][/database][?field=value&…]`, or `sqlite:///path` for a file.
+/// The parameters are the other fields that differ from their default, without those of the
+/// SSH tunnel. It never holds a secret (configs keep none). `None` for a driver without URL
+/// schemes.
 pub fn connection_url(
     cfg: &crate::config::ConnectionConfig,
     manifest: &DriverManifest,
 ) -> Option<String> {
-    let scheme = manifest.url_schemes.first()?;
     let value = |key: &str| {
         cfg.value(manifest, key)
             .map(str::trim)
             .filter(|v| !v.is_empty())
+    };
+    let schemes = &manifest.url_schemes;
+    let scheme = schemes
+        .iter()
+        .find(|s| Some(s.as_str()) == value("scheme"))
+        .or(schemes.first())?;
+    let params: Vec<String> = manifest
+        .fields
+        .iter()
+        .filter(|f| !URL_PARTS.contains(&f.key.as_str()) && !f.key.starts_with("ssh_"))
+        .filter(|f| !f.secret && !is_password_key(&f.key))
+        .filter_map(|f| {
+            let v = value(&f.key).filter(|v| Some(*v) != f.default.as_deref())?;
+            Some(format!("{}={}", percent_encode(&f.key), percent_encode(v)))
+        })
+        .collect();
+    let query = match params.len() {
+        0 => String::new(),
+        _ => format!("?{}", params.join("&")),
     };
     if FILE_SCHEMES.contains(&scheme.as_str()) {
         let path = value("path").unwrap_or_default();
@@ -734,9 +759,9 @@ pub fn connection_url(
             .collect::<Vec<_>>()
             .join("/");
         return Some(if path.starts_with('/') {
-            format!("{scheme}://{path}")
+            format!("{scheme}://{path}{query}")
         } else {
-            format!("{scheme}:{path}")
+            format!("{scheme}:{path}{query}")
         });
     }
     let mut url = format!("{scheme}://");
@@ -758,6 +783,7 @@ pub fn connection_url(
         url.push('/');
         url.push_str(&percent_encode(database));
     }
+    url.push_str(&query);
     Some(redact_url(&url))
 }
 
@@ -965,6 +991,57 @@ mod tests {
         let parsed = parse_connection_url(&url).unwrap();
         assert_eq!(parsed.user.as_deref(), Some("bob@corp"));
         assert_eq!(parsed.port, Some(6543));
+    }
+
+    #[test]
+    fn a_rebuilt_url_keeps_what_differs_from_the_defaults() {
+        let choice = |key: &str, options: &[&str]| FieldSpec {
+            default: Some(options[0].into()),
+            ..field(
+                key,
+                FieldType::Choice(
+                    options
+                        .iter()
+                        .map(|o| (o.to_string(), o.to_string()))
+                        .collect(),
+                ),
+            )
+        };
+        let mut manifest = secret_manifest(&["password"]);
+        manifest.url_schemes = vec!["http".into(), "https".into()];
+        manifest.fields.extend([
+            choice("scheme", &["http", "https"]),
+            choice("sslmode", &["prefer", "require"]),
+            choice("role", &["any", "primary"]),
+            field("options", FieldType::Text),
+            field("ssh_host", FieldType::Text),
+        ]);
+        let url = "https://db/?sslmode=require&options=a%3Db%26c";
+        let mut values = BTreeMap::new();
+        let parsed = parse_connection_url(url).unwrap();
+        parsed.apply(&manifest, &mut values);
+        values.insert("ssh_host".into(), "jump".into());
+        let cfg = crate::ConnectionConfig {
+            id: "c".into(),
+            name: "c".into(),
+            driver: "pg".into(),
+            group: None,
+            color: None,
+            values: values.clone(),
+            profile: None,
+            save_secrets: true,
+            agent_access: Default::default(),
+        };
+        let rebuilt = connection_url(&cfg, &manifest).unwrap();
+        let mut again = BTreeMap::new();
+        let parsed = parse_connection_url(&rebuilt).unwrap();
+        parsed.apply(&manifest, &mut again);
+        values.remove("ssh_host");
+        values.insert("port".into(), "443".into());
+        again.insert("port".into(), "443".into());
+        assert_eq!(again, values, "{rebuilt}");
+        assert!(rebuilt.starts_with("https://db"), "{rebuilt}");
+        assert!(!rebuilt.contains("role"), "{rebuilt}");
     }
 
     #[test]

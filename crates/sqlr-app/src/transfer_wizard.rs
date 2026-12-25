@@ -674,6 +674,13 @@ impl TransferWizard {
         }
     }
 
+    fn target_connection_failed(&self, engine: &Engine) -> bool {
+        matches!(
+            engine.session_status(&self.t_conn),
+            Some(SessionStatus::Failed(_))
+        )
+    }
+
     fn steps(&self, engine: &Engine) -> Vec<WizardStep> {
         let mut steps = vec![
             WizardStep::new("Source", self.source_missing()),
@@ -698,8 +705,13 @@ impl TransferWizard {
                         &table_ref(&self.t_database, &self.t_schema, &self.t_table),
                     ) {
                         Some(sqlr_engine::LoadState::Ready(_)) => None,
+                        // The reason is in the page: beside the connection, or under the
+                        // table.
                         Some(sqlr_engine::LoadState::Failed(_)) => {
-                            Some("Choose a table that exists, or New table".into())
+                            Some(match self.target_connection_failed(engine) {
+                                true => "The target connection failed".into(),
+                                false => "Choose a table that exists, or New table".into(),
+                            })
                         }
                         _ => Some("Checking the target table…".into()),
                     }
@@ -1449,6 +1461,9 @@ impl TransferWizard {
                                 ),
                             );
                         }
+                        // Said beside the connection already.
+                        Some(sqlr_engine::LoadState::Failed(_))
+                            if self.target_connection_failed(engine) => {}
                         Some(sqlr_engine::LoadState::Failed(e)) => {
                             ui.colored_label(
                                 theme::palette(ui.ctx()).error,

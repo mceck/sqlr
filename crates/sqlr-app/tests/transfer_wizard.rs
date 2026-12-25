@@ -261,6 +261,28 @@ fn a_transfer_asks_before_it_replaces_a_file() {
     assert!(std::fs::read_to_string(&target).unwrap().starts_with("id"));
 }
 
+/// A target that does not open is said once, beside its connection.
+#[test]
+fn a_target_that_fails_says_why_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(dir.path());
+    std::fs::write(
+        dir.path().join("b.db"),
+        "not a database, only text ".repeat(40),
+    )
+    .unwrap();
+    open_wizard(&mut h);
+    h.get_by_label("Load preview").click();
+    wait_for_label(&mut h, "3 columns, first 3 rows");
+    h.get_by_label("Next").click();
+    wait_for_label_containing(&mut h, "not a database");
+    h.run_steps(20);
+    let said =
+        |h: &Harness<'static, SqlrApp>| h.query_all_by_label_contains("not a database").count();
+    assert_eq!(said(&h), 1);
+    h.get_by_label("The target connection failed");
+}
+
 /// With one connection the wizard proposes a copy beside the table, never the table itself.
 #[test]
 fn a_transfer_on_one_connection_makes_a_copy() {

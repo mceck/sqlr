@@ -249,13 +249,16 @@ fn source_row(
         vec2(16.0, 16.0),
     );
     icons::paint_database_at(ui, icon, driver);
-    ui.painter().text(
-        egui::pos2(rect.left() + 32.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        name,
-        FontId::proportional(13.0),
-        p.text,
+    // The room left of the colour dot.
+    let end = rect.right() - if tint.is_some() { 24.0 } else { 8.0 };
+    let galley = egui::WidgetText::from(egui::RichText::new(name).size(13.0)).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        end - rect.left() - 32.0,
+        egui::FontSelection::Default,
     );
+    let at = egui::pos2(rect.left() + 32.0, rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(at, galley, p.text);
     if let Some([r, g, b]) = tint {
         ui.painter().circle_filled(
             egui::pos2(rect.right() - 12.0, rect.center().y),

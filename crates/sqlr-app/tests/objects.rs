@@ -339,12 +339,12 @@ fn a_failed_drop_asks_again_with_the_reason() {
     });
     expand_to_orders(&mut h);
     context_menu(&mut h, "orders", None, "Drop…");
-    wait_for_label(&mut h, "Drop table orders?");
+    wait_for_label(&mut h, "The table and its rows are deleted.");
     h.get_by_label("Drop").click();
     step_until(&mut h, "the reason", |h| {
         h.query_by_label_contains("Nothing was changed.").is_some()
     });
-    h.get_by_label("Drop table orders?");
+    h.get_by_label("The table and its rows are deleted.");
     h.get_by_label("Drop").click();
     let drops = || {
         let ran = driver.executed();
@@ -379,14 +379,17 @@ fn drop_table_confirms() {
     let (mut h, driver, _dir) = harness(FakeScript::default());
     expand_to_orders(&mut h);
     context_menu(&mut h, "orders", None, "Drop…");
-    wait_for_label(&mut h, "Drop table orders?");
+    wait_for_label(&mut h, "The table and its rows are deleted.");
     h.get_by_label("Cancel").click();
     h.run_steps(3);
-    assert!(h.query_by_label("Drop table orders?").is_none());
+    assert!(
+        h.query_by_label("The table and its rows are deleted.")
+            .is_none()
+    );
     assert!(driver.executed().is_empty());
 
     context_menu(&mut h, "orders", None, "Drop…");
-    wait_for_label(&mut h, "Drop table orders?");
+    wait_for_label(&mut h, "The table and its rows are deleted.");
     h.get_by_label("Drop").click();
     step_until(&mut h, "orders to leave the explorer", |h| {
         h.query_by_label("orders").is_none()
@@ -456,7 +459,7 @@ fn an_open_editor_follows_a_rename_and_closes_with_a_drop() {
     h.run_steps(5);
     wait_for_label(&mut h, "No pending changes");
     context_menu(&mut h, "purchases", None, "Drop…");
-    wait_for_label(&mut h, "Drop table purchases?");
+    wait_for_label(&mut h, "The table and its rows are deleted.");
     h.get_by_label("Drop").click();
     step_until(&mut h, "the tab to close", |h| {
         h.state().tab_titles() == ["Query 1"]
@@ -576,7 +579,7 @@ fn a_failed_refresh_is_shown() {
     h.run_steps(2);
     wait_for_label(&mut h, "1 pending change");
     context_menu(&mut h, "orders", None, "Drop…");
-    wait_for_label(&mut h, "Drop table orders?");
+    wait_for_label(&mut h, "The table and its rows are deleted.");
     h.get_by_label("Drop").click();
     wait_for_label(&mut h, "Dropped table orders");
     let refresh = editor_refresh(&h);

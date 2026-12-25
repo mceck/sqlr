@@ -93,7 +93,7 @@ struct DestructiveDialog {
     object: ObjectRef,
     /// The dialog's title ("Drop table orders").
     heading: String,
-    /// The question in its body.
+    /// What it does, in its body.
     title: String,
     statements: Vec<String>,
     /// The statements with `CASCADE`, when the dialect has it, and whether it is checked.
@@ -468,7 +468,13 @@ impl SqlrApp {
         };
         let dialog = Destructive {
             heading: format!("Drop {what} {}", node.name),
-            title: format!("Drop {what} {}?", node.name),
+            title: match object.kind {
+                ObjectKind::Table | ObjectKind::MaterializedView => {
+                    format!("The {what} and its rows are deleted.")
+                }
+                ObjectKind::Database => "The database and all it holds are deleted.".into(),
+                _ => format!("The {what} is deleted."),
+            },
             cascade_label: "Cascade: also drop the objects that depend on it",
             done: format!("Dropped {what} {}", node.name),
             verb: "Drop",
