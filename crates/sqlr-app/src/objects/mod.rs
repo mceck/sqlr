@@ -999,7 +999,12 @@ impl SqlrApp {
                     ));
                 }
                 if !stops.is_empty() {
-                    what.push(format!("stop: {}", stops.join(", ")));
+                    let last = stops.pop().unwrap_or_default();
+                    what.push(if stops.is_empty() {
+                        format!("stop {last}")
+                    } else {
+                        format!("stop {} and {last}", stops.join(", "))
+                    });
                 }
                 return (!what.is_empty()).then(|| {
                     (

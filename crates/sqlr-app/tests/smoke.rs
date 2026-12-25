@@ -2138,7 +2138,7 @@ fn quitting_names_the_tab_whose_query_runs() {
     start_blocking_run(&mut h);
     let title = h.state_mut().active_tab_for_tests().unwrap().1;
     assert!(!close_window(&mut h));
-    wait_for_label(&mut h, &format!("Quit and stop: the query of {title}?"));
+    wait_for_label(&mut h, &format!("Quit and stop the query of {title}?"));
     answer(&mut h, "Cancel");
     assert!(!is_disabled(&h, "Stop"), "it still runs");
 }

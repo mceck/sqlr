@@ -426,3 +426,6 @@ Ticked when fixed.
 - [x] Agents that went away without a word held their session: after eight, every new one was refused for up to 30 minutes.
 - [x] Without a network the update check showed the address of a request, and a driver download said that the release has no driver files.
 - [x] Agent requests: a destructive one had the color of any write.
+- [x] macOS: no Window menu, so ⌘M, Zoom and full screen were missing from the menus; Explorer and Terminal did not show their keys.
+- [x] "Delete" in the menus of a connection and of a snippet did not tell that it asks first; the Driver Manager was titled "Drivers"; the setting for destructive statements did not name UPDATE without WHERE; About had the icon of a warning.
+- [x] The question before quitting read "Quit and stop: an export?".

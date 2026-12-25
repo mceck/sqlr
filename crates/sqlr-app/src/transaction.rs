@@ -1053,7 +1053,7 @@ mod tests {
             .events
             .push(egui::ViewportEvent::Close);
         h.run_steps(3);
-        h.get_by_label("Quit and stop: Dump of shop?");
+        h.get_by_label("Quit and stop the dump of shop?");
         h.key_press(egui::Key::Escape);
         h.run_steps(5);
         // Once it ends a toast tells its outcome (the stand-in's), not the dialog.

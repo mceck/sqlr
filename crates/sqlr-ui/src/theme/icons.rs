@@ -71,6 +71,7 @@ pub const GO_TO: &str = ph::LIST_MAGNIFYING_GLASS;
 pub const ROWS: &str = ph::ROWS;
 pub const TIMER: &str = ph::TIMER;
 pub const WARNING: &str = ph::WARNING;
+pub const INFO: &str = ph::INFO;
 pub const SUCCESS: &str = ph::CHECK_CIRCLE;
 pub const FAILED: &str = ph::X_CIRCLE;
 pub const CANCELLED: &str = ph::PROHIBIT;

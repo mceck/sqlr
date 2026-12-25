@@ -117,7 +117,12 @@ impl SqlrApp {
         let mut names: Vec<String> = self
             .job_dialogs()
             .filter_map(|d| d.running_job())
-            .map(|(_, name)| name)
+            // "Dump of shop", in a sentence.
+            .map(|(_, name)| {
+                let mut chars = name.chars();
+                let first = chars.next().map(|c| c.to_lowercase().to_string());
+                format!("the {}{}", first.unwrap_or_default(), chars.as_str())
+            })
             .collect();
         let exports = self
             .jobs
