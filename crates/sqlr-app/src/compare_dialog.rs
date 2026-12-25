@@ -611,6 +611,8 @@ mod tests {
                 driver: (*driver).into(),
                 database_is_schema: *driver == "mysql",
                 loads_rows: true,
+                updates_by_key: true,
+                switches_keys_off: true,
             })
             .collect()
     }

@@ -30,6 +30,18 @@ pub(crate) struct ConnChoice {
     pub database_is_schema: bool,
     /// Whether it can be a target.
     pub loads_rows: bool,
+    /// Whether a load can update the rows that exist, by key.
+    pub updates_by_key: bool,
+    /// Whether a load can switch the foreign keys off.
+    pub switches_keys_off: bool,
+}
+
+/// Whether `dialect` can write an insert that updates the row with the same key.
+fn updates_by_key(dialect: &dyn sqlr_core::Dialect) -> bool {
+    let columns = ["id".to_string(), "name".to_string()];
+    let placeholders = [dialect.placeholder(1), dialect.placeholder(2)];
+    let (key, update) = columns.split_at(1);
+    (dialect.upsert_row_sql("t", &columns, &placeholders, key, update)).is_some()
 }
 
 impl ConnChoice {
@@ -415,7 +427,11 @@ impl TransferWizard {
 
     /// The options that only make sense for a table that is already there are off for a new
     /// one, also when they were ticked before the target changed.
-    fn settle_options(&mut self) {
+    fn settle_options(&mut self, conns: &[ConnChoice]) {
+        if let Some(target) = conns.iter().find(|c| c.id == self.t_conn) {
+            self.upsert &= target.updates_by_key;
+            self.options.disable_constraints &= target.switches_keys_off;
+        }
         if self.target_kind != TargetKind::Existing {
             self.options.truncate_first = false;
             self.options.disable_constraints = false;
@@ -860,7 +876,7 @@ impl TransferWizard {
         {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
-        self.settle_options();
+        self.settle_options(conns);
         let steps = self.steps(engine);
         self.step = self.step.min(steps.len() - 1);
         let event = WizardEvent::None;
@@ -881,7 +897,7 @@ impl TransferWizard {
                         "Source" => self.source_ui(ui, engine, conns, answer),
                         "Target" => self.target_ui(ui, engine, conns, answer),
                         "Mapping" => self.mapping_ui(ui, engine),
-                        "Options" => self.options_ui(ui, engine, answer),
+                        "Options" => self.options_ui(ui, engine, conns, answer),
                         "Review" => {
                             self.review_ui(ui, engine, conns);
                             self.run_ui(ui);
@@ -1602,7 +1618,13 @@ impl TransferWizard {
         });
     }
 
-    fn options_ui(&mut self, ui: &mut egui::Ui, engine: &Engine, answer: Option<&PathBuf>) {
+    fn options_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        engine: &Engine,
+        conns: &[ConnChoice],
+        answer: Option<&PathBuf>,
+    ) {
         let table_target = self.table_target();
         ui.horizontal(|ui| {
             ui.label("Rows per batch");
@@ -1627,8 +1649,14 @@ impl TransferWizard {
                     "Removes every existing row before loading. You will confirm on Review.",
                 );
             }
+            let target = conns.iter().find(|c| c.id == self.t_conn);
+            let updates_by_key = target.is_none_or(|c| c.updates_by_key);
+            let switches_keys_off = target.is_none_or(|c| c.switches_keys_off);
             ui.horizontal(|ui| {
-                let ticked = ui.checkbox(&mut self.upsert, "Update rows that exist, by key");
+                let ticked = ui.add_enabled(
+                    updates_by_key,
+                    egui::Checkbox::new(&mut self.upsert, "Update rows that exist, by key"),
+                );
                 if ticked.changed() && self.upsert && self.upsert_keys().is_empty() {
                     self.upsert_text = self.target_key(engine).join(", ");
                 }
@@ -1657,11 +1685,27 @@ impl TransferWizard {
                         });
                 });
             });
-            ui.checkbox(
-                &mut self.options.disable_constraints,
-                RichText::new("Switch foreign keys off during the load")
-                    .color(theme::palette(ui.ctx()).error),
+            ui.add_enabled(
+                switches_keys_off,
+                egui::Checkbox::new(
+                    &mut self.options.disable_constraints,
+                    RichText::new("Switch foreign keys off during the load")
+                        .color(theme::palette(ui.ctx()).error),
+                ),
             );
+            let missing: Vec<&str> = [
+                (updates_by_key, "updating rows by key"),
+                (switches_keys_off, "switching foreign keys off"),
+            ]
+            .into_iter()
+            .filter_map(|(can, what)| (!can).then_some(what))
+            .collect();
+            if let Some(target) = target.filter(|_| !missing.is_empty()) {
+                theme::hint(
+                    ui,
+                    &format!("Not possible on {}: {}.", target.name, missing.join(", ")),
+                );
+            }
         }
         if table_target {
             ui.checkbox(
@@ -1912,15 +1956,16 @@ impl SqlrApp {
         self.connections
             .iter()
             .filter(|c| !self.is_document(&c.id) && !self.is_key_value(&c.id))
-            .map(|c| ConnChoice {
+            .map(|c| (c, self.dialects.get(&c.id)))
+            .map(|(c, dialect)| ConnChoice {
                 id: c.id.clone(),
                 name: c.name.clone(),
                 driver: c.driver.clone(),
-                database_is_schema: self
-                    .dialects
-                    .get(&c.id)
-                    .is_some_and(|d| d.database_is_schema()),
+                database_is_schema: dialect.is_some_and(|d| d.database_is_schema()),
                 loads_rows: self.engine.loads_rows(&c.driver),
+                // Known once it is connected, as a target is when its options are shown.
+                updates_by_key: dialect.is_none_or(|d| updates_by_key(d.as_ref())),
+                switches_keys_off: dialect.is_none_or(|d| d.constraints_toggle_sql().is_some()),
             })
             .collect()
     }
@@ -2101,6 +2146,8 @@ mod tests {
                 driver: "sqlite".into(),
                 database_is_schema: false,
                 loads_rows: true,
+                updates_by_key: true,
+                switches_keys_off: true,
             },
             ConnChoice {
                 id: "b".into(),
@@ -2108,6 +2155,8 @@ mod tests {
                 driver: "postgres".into(),
                 database_is_schema: false,
                 loads_rows: true,
+                updates_by_key: true,
+                switches_keys_off: true,
             },
         ]
     }
@@ -2155,6 +2204,8 @@ mod tests {
                 driver: "clickhouse".into(),
                 database_is_schema: false,
                 loads_rows: false,
+                updates_by_key: true,
+                switches_keys_off: true,
             },
         );
         assert_eq!(TransferWizard::for_table(&conns, "a", &table).t_conn, "b");
@@ -2525,6 +2576,47 @@ mod tests {
         wizard.step = 10;
         frame(&mut wizard, &engine, &conns(), None);
         assert!(wizard.step < wizard.steps(&engine).len());
+    }
+
+    /// Said at the options, not after the run.
+    #[test]
+    fn what_the_target_cannot_do_is_not_offered() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut conns = conns();
+        conns[1].updates_by_key = false;
+        conns[1].switches_keys_off = false;
+        let mut wizard = TransferWizard::new(&conns);
+        wizard.s_conn = "a".into();
+        wizard.s_table = "src".into();
+        wizard.t_conn = "b".into();
+        wizard.t_table = "dst".into();
+        wizard.mapping = vec![ColumnMapping::new(0, Some("id".into()))];
+        wizard.probe = Some((wizard.source_key(), probe()));
+        wizard.step = 3;
+        // Ticked for another target.
+        wizard.upsert = true;
+        wizard.upsert_text = "id".into();
+        wizard.options.disable_constraints = true;
+        let engine = engine();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1000.0, 800.0))
+            .build_ui_state(
+                |ui, wizard: &mut TransferWizard| {
+                    wizard.options_ui(ui, &engine, &conns, None);
+                },
+                wizard,
+            );
+        h.state_mut().settle_options(&conns);
+        h.run_steps(3);
+        for option in [
+            "Update rows that exist, by key",
+            "Switch foreign keys off during the load",
+        ] {
+            assert!(h.get_by_label(option).accesskit_node().is_disabled());
+        }
+        h.get_by_label("Not possible on B: updating rows by key, switching foreign keys off.");
+        assert!(!h.state().upsert);
+        assert!(!h.state().options.disable_constraints);
     }
 
     #[test]
