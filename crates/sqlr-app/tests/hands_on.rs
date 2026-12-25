@@ -94,10 +94,7 @@ fn app(dir: &Path) -> SqlrApp {
 fn frames(h: &mut App, for_ms: u64, copied: &mut String) {
     let end = Instant::now() + Duration::from_millis(for_ms);
     loop {
-        h.step();
-        for command in &h.output().platform_output.commands {
-            let _ = writeln!(copied, "  -> {command:?}");
-        }
+        step(h, copied);
         if Instant::now() >= end {
             return;
         }
@@ -176,7 +173,22 @@ fn find(h: &App, what: &str) -> Option<Pos2> {
     pick(true).or_else(|| pick(false))
 }
 
-fn click(h: &mut App, at: Pos2, button: PointerButton, modifiers: Modifiers, times: usize) {
+/// One frame, with what it copied.
+fn step(h: &mut App, copied: &mut String) {
+    h.step();
+    for command in &h.output().platform_output.commands {
+        let _ = writeln!(copied, "  -> {command:?}");
+    }
+}
+
+fn click(
+    h: &mut App,
+    at: Pos2,
+    button: PointerButton,
+    modifiers: Modifiers,
+    times: usize,
+    copied: &mut String,
+) {
     h.event(Event::PointerMoved(at));
     h.step();
     for _ in 0..times {
@@ -190,7 +202,7 @@ fn click(h: &mut App, at: Pos2, button: PointerButton, modifiers: Modifiers, tim
                 },
                 modifiers,
             );
-            h.step();
+            step(h, copied);
         }
     }
 }
@@ -213,7 +225,7 @@ fn chord(text: &str) -> Option<(Modifiers, Key)> {
 fn run(h: &mut App, line: &str, shots: &Path, out: &mut String) {
     let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
     let mut on = |h: &mut App, button, modifiers, times| match find(h, rest) {
-        Some(at) => click(h, at, button, modifiers, times),
+        Some(at) => click(h, at, button, modifiers, times, out),
         None => {
             let _ = writeln!(out, "NOT FOUND: {line}");
         }
