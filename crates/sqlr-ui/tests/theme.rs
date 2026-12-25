@@ -138,7 +138,12 @@ fn a_custom_accent_keeps_its_text_readable() {
             [0x2E, 0x7D, 0x32],
         ] {
             let p = base.with_accent(rgb);
-            assert_eq!(p.accent, Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
+            // Kept as chosen unless it would be lost on the surfaces (yellow on white).
+            let chosen = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+            let stands_out =
+                |c| contrast_ratio(c, p.bg_panel) >= 3.0 && contrast_ratio(c, p.bg_editor) >= 3.0;
+            assert!(stands_out(p.accent), "{rgb:?}: {:?}", p.accent);
+            assert_eq!(p.accent == chosen, stands_out(chosen), "{rgb:?}");
             // Black or white, whichever is better: at least 4.5:1 for these samples.
             let on = contrast_ratio(p.accent_text, p.accent);
             assert!(on >= 4.5, "{rgb:?}: {on}");

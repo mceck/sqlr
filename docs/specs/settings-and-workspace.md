@@ -304,7 +304,7 @@ The themes are System, Light and Dark. System follows the operating system's set
 
 Scrollable dialog bodies and form panes, including Connections, Settings and Connection profiles, keep 4 logical pixels of padding above and below their content. At either end of the scroll range, the first and last controls and their focus borders remain fully visible.
 
-The accent color is configurable. Text and icons on the accent are chosen for contrast, and a custom accent that is too light for the surface is adjusted toward readable contrast.
+The accent color is configurable: seven colors that go with both themes are one click away, beside a picker for any other. Text and icons on the accent are chosen for contrast, and a custom accent that is too light for the surface is adjusted toward readable contrast.
 
 The interface uses the bundled Inter typeface, with a semibold cut for headings, and the bundled Phosphor icon font. The editor and the result grid use the monospace typeface built into the interface toolkit, at the configured size. The terminal uses the same monospace family at its own size.
 

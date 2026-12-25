@@ -60,12 +60,18 @@ impl Palette {
     pub const DEFAULT_ACCENT: [u8; 3] = [0x2E, 0x6F, 0xF0];
 
     /// This palette with `rgb` as its accent: the text on it is white or black, whichever
-    /// contrasts more, and the soft accent is the color washed into the panel.
+    /// contrasts more, and the soft accent is the color washed into the panel. A color too
+    /// close to the surfaces is moved toward the text color until lines and icons drawn in
+    /// it stand out (3:1).
     pub fn with_accent(mut self, rgb: [u8; 3]) -> Self {
         if rgb == Self::DEFAULT_ACCENT {
             return self;
         }
-        let accent = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+        let chosen = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+        let accent = self.moved_to_text(chosen, |c| {
+            super::contrast_ratio(c, self.bg_panel) >= 3.0
+                && super::contrast_ratio(c, self.bg_editor) >= 3.0
+        });
         self.accent = accent;
         // Whichever of black and white contrasts more: at least 4.5:1 on any accent.
         self.accent_text = if super::contrast_ratio(Color32::BLACK, accent)
@@ -84,13 +90,17 @@ impl Palette {
     /// `accent` moved toward the text color in small steps until it reads on the selection
     /// and stands out of an input.
     fn readable_accent(&self, accent: Color32) -> Color32 {
-        let readable = |c: Color32| {
+        self.moved_to_text(accent, |c| {
             super::contrast_ratio(c, self.selection) >= 4.5
                 && super::contrast_ratio(c, self.bg_input) >= 3.0
-        };
+        })
+    }
+
+    /// `color`, or the nearest step from it to the text color that is `enough`.
+    fn moved_to_text(&self, color: Color32, enough: impl Fn(Color32) -> bool) -> Color32 {
         (0..=20)
-            .map(|step| accent.lerp_to_gamma(self.text, step as f32 / 20.0))
-            .find(|&c| readable(c))
+            .map(|step| color.lerp_to_gamma(self.text, step as f32 / 20.0))
+            .find(|&c| enough(c))
             .unwrap_or(self.text)
     }
 

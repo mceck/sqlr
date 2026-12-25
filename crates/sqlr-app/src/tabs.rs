@@ -1489,6 +1489,8 @@ fn pane_strip(
         let wheel = std::mem::replace(&mut ui.style_mut().always_scroll_the_only_direction, true);
         egui::ScrollArea::horizontal()
             .id_salt("panes")
+            // It would underline the names; a cut one says that there is more.
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .max_width((ui.available_width() - room).max(40.0))
             .show(ui, |ui| {
                 ui.style_mut().always_scroll_the_only_direction = wheel;

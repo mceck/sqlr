@@ -43,7 +43,7 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [x] W12 Side panels: explorer, value, history hidden and shown, resized, remembered
 - [ ] W13 UI scale 0.75, 1.5 and 2; smallest window
 - [ ] W14 Light theme and System theme on every main surface; accent color
-- [ ] W15 Command line: open a file, a URL, a wrong argument
+- [x] W15 Command line: version, help, a wrong argument, an option without its value (it opens no file and no URL: that is not a feature)
 
 ### Connections
 

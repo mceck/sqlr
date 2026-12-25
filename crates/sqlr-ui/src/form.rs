@@ -887,25 +887,36 @@ fn color_picker(ui: &mut egui::Ui, color: &mut Option<[u8; 3]>) {
             *color = None;
         }
         for (name, preset) in COLOR_PRESETS {
-            let (rect, response) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
-            let fill = Color32::from_rgb(preset[0], preset[1], preset[2]);
-            ui.painter().circle_filled(rect.center(), 7.0, fill);
-            if *color == Some(preset) {
-                ui.painter().circle_stroke(
-                    rect.center(),
-                    9.0,
-                    egui::Stroke::new(1.5, ui.visuals().strong_text_color()),
-                );
-            }
-            let selected = *color == Some(preset);
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, name)
-            });
-            if response.on_hover_text(name).clicked() {
+            if color_dot(ui, name, preset, *color == Some(preset)).clicked() {
                 *color = Some(preset);
             }
         }
     });
+}
+
+/// A color to choose with one click, with a ring around the chosen one.
+pub(crate) fn color_dot(
+    ui: &mut egui::Ui,
+    name: &str,
+    rgb: [u8; 3],
+    selected: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
+    let fill = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+    ui.painter().circle_filled(rect.center(), 7.0, fill);
+    if selected || response.has_focus() {
+        let ring = if selected {
+            ui.visuals().strong_text_color()
+        } else {
+            crate::theme::palette(ui.ctx()).focus
+        };
+        ui.painter()
+            .circle_stroke(rect.center(), 9.0, egui::Stroke::new(1.5, ring));
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, name)
+    });
+    response.on_hover_text(name)
 }
 
 /// Name, group and color, the three fields every driver has.

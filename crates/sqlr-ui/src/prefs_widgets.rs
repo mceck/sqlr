@@ -188,7 +188,18 @@ pub fn setting_editor(ui: &mut Ui, def: &SettingDef, value: &mut SettingValue) -
             }
         }
         (SettingKind::Color, SettingValue::Color(c)) => {
-            changed |= ui.color_edit_button_srgb(c).changed();
+            for (name, preset) in ACCENTS {
+                if crate::form::color_dot(ui, name, preset, *c == preset).clicked() && *c != preset
+                {
+                    *c = preset;
+                    changed = true;
+                }
+            }
+            let custom = ui.color_edit_button_srgb(c);
+            custom.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::ColorButton, true, "Custom color")
+            });
+            changed |= custom.on_hover_text("Custom color").changed();
         }
         // A value of the wrong type is replaced by the default, which the caller stores.
         _ => {
@@ -198,6 +209,17 @@ pub fn setting_editor(ui: &mut Ui, def: &SettingDef, value: &mut SettingValue) -
     }
     changed
 }
+
+/// Accents that go with both themes, the built-in one first.
+const ACCENTS: [(&str, [u8; 3]); 7] = [
+    ("Blue", theme::Palette::DEFAULT_ACCENT),
+    ("Teal", [0x0E, 0x8A, 0x92]),
+    ("Green", [0x2F, 0x8F, 0x4E]),
+    ("Orange", [0xD0, 0x6A, 0x1B]),
+    ("Red", [0xD6, 0x45, 0x45]),
+    ("Pink", [0xC8, 0x4A, 0x9A]),
+    ("Purple", [0x85, 0x5F, 0xE0]),
+];
 
 /// The dot beside a value that is set at the level being edited.
 pub fn override_dot(ui: &mut Ui, tooltip: &str) {
@@ -290,4 +312,32 @@ fn properties_editor(ui: &mut Ui, key: &str, text: &mut String) -> bool {
     }
     ui.ctx().data_mut(|d| d.insert_temp(id, draft));
     changed && valid
+}
+
+#[cfg(test)]
+mod color_tests {
+    use super::*;
+    use egui_kittest::kittest::Queryable;
+
+    #[test]
+    fn an_accent_is_one_click_and_reads_in_both_themes() {
+        for (name, rgb) in ACCENTS {
+            for base in [theme::Palette::dark(), theme::Palette::light()] {
+                let [r, g, b] = rgb;
+                let chosen = egui::Color32::from_rgb(r, g, b);
+                assert_eq!(base.with_accent(rgb).accent, chosen, "{name}");
+            }
+        }
+        let def = sqlr_core::setting_def("appearance.accent").unwrap();
+        let mut h = egui_kittest::Harness::new_ui_state(
+            |ui, value: &mut SettingValue| {
+                ui.horizontal(|ui| setting_editor(ui, def, value));
+            },
+            def.default.clone(),
+        );
+        h.get_by_label("Custom color");
+        h.get_by_label("Teal").click();
+        h.run_steps(2);
+        assert_eq!(*h.state(), SettingValue::Color([0x0E, 0x8A, 0x92]));
+    }
 }
