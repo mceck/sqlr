@@ -828,13 +828,8 @@ fn field_edit(
                 .inner
             });
             if value == ":memory:" {
-                ui.horizontal(|ui| {
-                    ui.add_space(FORM_LABEL_WIDTH + Spacing::M);
-                    ui.label(
-                        egui::RichText::new("Kept in memory: it is empty at every connection.")
-                            .small()
-                            .color(theme::palette(ui.ctx()).text_muted),
-                    );
+                field_note(ui, |ui| {
+                    theme::hint(ui, "Kept in memory: it is empty at every connection.");
                 });
             }
         }
@@ -902,6 +897,14 @@ fn choice(
         .response
 }
 
+/// A line under a field, in its column; it wraps there.
+fn field_note(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.add_space(FORM_LABEL_WIDTH + Spacing::M);
+        ui.vertical(|ui| ui.horizontal_wrapped(add));
+    });
+}
+
 /// The URL box: pasting or typing a URL fills the fields it names.
 fn url_box(ui: &mut egui::Ui, state: &mut FormState, manifest: &DriverManifest) -> FormAction {
     let mut action = FormAction::None;
@@ -946,14 +949,8 @@ fn url_box(ui: &mut egui::Ui, state: &mut FormState, manifest: &DriverManifest) 
             }
         }
     });
-    let note = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
-        ui.horizontal(|ui| {
-            ui.add_space(FORM_LABEL_WIDTH + Spacing::M);
-            add(ui);
-        });
-    };
     if let Some(name) = &state.missing_driver {
-        note(ui, &mut |ui| {
+        field_note(ui, |ui| {
             let error = theme::palette(ui.ctx()).error;
             ui.colored_label(error, format!("The {name} driver is not installed."));
             if ui.link("Install it…").clicked() {
@@ -961,21 +958,19 @@ fn url_box(ui: &mut egui::Ui, state: &mut FormState, manifest: &DriverManifest) 
             }
         });
     } else if let Some(error) = &state.url_error {
-        note(ui, &mut |ui| {
+        field_note(ui, |ui| {
             ui.colored_label(theme::palette(ui.ctx()).error, error);
         });
     } else {
         if state.url_password_moved {
-            note(ui, &mut |ui| {
+            field_note(ui, |ui| {
                 theme::hint(ui, "The password moved to the Password field");
             });
         }
         if !state.url_unused.is_empty() {
             let text = format!("Not used by this driver: {}", state.url_unused.join(", "));
-            note(ui, &mut |ui| {
-                let muted = theme::palette(ui.ctx()).text_muted;
-                let text = egui::RichText::new(&text).small().color(muted);
-                ui.add(egui::Label::new(text).wrap());
+            field_note(ui, |ui| {
+                theme::hint(ui, &text);
             });
         }
     }

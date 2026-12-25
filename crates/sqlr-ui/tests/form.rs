@@ -837,3 +837,32 @@ fn a_chosen_file_reaches_the_url() {
     s.set_value("path", "/data/b.db".into(), &m);
     assert_eq!(s.url, "sqlite:///data/b.db");
 }
+
+/// In a narrow window the notes under the URL wrap instead of making the dialog wider.
+#[test]
+fn the_notes_under_the_url_wrap() {
+    let mut m = rich_manifest();
+    m.fields.push(FieldSpec {
+        secret: true,
+        ..rich_field("password", "Password", FieldType::Password, None, "Main")
+    });
+    let scheme = m.url_schemes[0].clone();
+    for (rest, note) in [
+        ("u:pw@h/shop", "The password moved"),
+        ("h/shop?first_unknown=1&second_unknown=2", "Not used by"),
+        ("h1:1,h2:2/shop", "Keep one host"),
+    ] {
+        let mut s = FormState::new(&m);
+        s.enter_url(format!("{scheme}://{rest}"), &m);
+        let m = m.clone();
+        let mut h = Harness::builder().with_size((330.0, 700.0)).build_ui_state(
+            move |ui, s: &mut FormState| {
+                connection_form(ui, s, &m, None);
+            },
+            s,
+        );
+        h.run_steps(3);
+        let rect = h.get_by_label_contains(note).rect();
+        assert!(rect.right() <= 330.0, "{note}: {rect:?}");
+    }
+}
