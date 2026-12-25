@@ -112,6 +112,11 @@ impl FileKind {
         }
     }
 
+    /// Whether the file is text, in some encoding.
+    fn is_text(self) -> bool {
+        !matches!(self, FileKind::Xlsx | FileKind::Parquet)
+    }
+
     /// The format a file's extension suggests.
     pub fn of_path(path: &Path) -> Self {
         Self::named(path).unwrap_or(FileKind::Csv)
@@ -1295,10 +1300,7 @@ impl TransferWizard {
                         ui.checkbox(&mut self.s_header, "First row holds the column names");
                     }
                 });
-                if matches!(
-                    self.s_file,
-                    FileKind::Csv | FileKind::Tsv | FileKind::Json | FileKind::JsonLines
-                ) {
+                if self.s_file.is_text() {
                     ui.horizontal(|ui| {
                         ui.label("Encoding");
                         ui.add(
@@ -1795,7 +1797,7 @@ impl TransferWizard {
                     ui.label(&self.rejected_path);
                     ui.end_row();
                 }
-                if self.source_kind == SourceKind::File {
+                if self.source_kind == SourceKind::File && self.s_file.is_text() {
                     muted(ui, "Encoding");
                     ui.label(if self.s_encoding.is_empty() {
                         "Detected (UTF-8 by default)"
@@ -2390,6 +2392,8 @@ mod tests {
             FileKind::JsonLines
         );
         assert_eq!(FileKind::of_path(Path::new("x")), FileKind::Csv);
+        // Only text has an encoding to choose and to review.
+        assert!(FileKind::Tsv.is_text() && !FileKind::Parquet.is_text());
     }
 
     #[test]
