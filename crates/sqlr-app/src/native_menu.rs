@@ -234,6 +234,19 @@ impl NativeMenu {
             ],
         )?;
 
+        // Window: AppKit runs these on the key window, and lists the open ones below them.
+        let window = Submenu::with_items(
+            "Window",
+            true,
+            &[
+                &PredefinedMenuItem::minimize(Some("Minimize")),
+                &PredefinedMenuItem::maximize(Some("Zoom")),
+                &PredefinedMenuItem::fullscreen(Some("Enter Full Screen")),
+                &PredefinedMenuItem::separator(),
+                &PredefinedMenuItem::bring_all_to_front(Some("Bring All to Front")),
+            ],
+        )?;
+
         // Help.
         let shortcuts = MenuItem::new("Keyboard Shortcuts", true, None);
         let check_updates = MenuItem::new("Check for Updates…", true, None);
@@ -254,7 +267,7 @@ impl NativeMenu {
             ],
         )?;
 
-        let menu = Menu::with_items(&[&app, &file, &edit, &view, &query, &tools, &help])?;
+        let menu = Menu::with_items(&[&app, &file, &edit, &view, &query, &tools, &window, &help])?;
 
         // The AppKit callback only knows the item id, so the ids are mapped to commands
         // once, here.
@@ -389,6 +402,7 @@ impl NativeMenu {
         }));
 
         menu.init_for_nsapp();
+        window.set_as_windows_menu_for_nsapp();
         // AppKit names the first menu after the process (`sqlr-app` for a cargo binary).
         // The app is called sqlr everywhere else, so keep the menu bar consistent.
         app.set_text("sqlr");
@@ -437,29 +451,19 @@ impl NativeMenu {
             return;
         }
         for (item, action) in &self.key_items {
-            let accelerator = map.chord_for(*action).and_then(|c| {
-                let name = if c.key.len() == 1 && c.key.as_bytes()[0].is_ascii_alphabetic() {
-                    format!("Key{}", c.key)
-                } else {
-                    c.key.clone()
-                };
-                let code = name.parse::<Code>().ok()?;
-                let mut mods = Modifiers::empty();
-                if c.mods.cmd {
-                    mods |= Modifiers::META;
-                }
-                if c.mods.ctrl {
-                    mods |= Modifiers::CONTROL;
-                }
-                if c.mods.alt {
-                    mods |= Modifiers::ALT;
-                }
-                if c.mods.shift {
-                    mods |= Modifiers::SHIFT;
-                }
-                Some(Accelerator::new(mods, code))
-            });
-            if let Err(e) = item.set_accelerator(accelerator) {
+            if let Err(e) = item.set_accelerator(accelerator(map, *action)) {
+                tracing::warn!("could not update shortcut: {e}");
+            }
+        }
+        use sqlr_core::ActionId as A;
+        for (item, action) in [
+            (&self.explorer, A::ToggleExplorer),
+            (&self.value_panel, A::ToggleValuePanel),
+            (&self.history, A::ToggleHistory),
+            (&self.terminal, A::ToggleTerminal),
+            (&self.soft_wrap, A::ToggleSoftWrap),
+        ] {
+            if let Err(e) = item.set_accelerator(accelerator(map, action)) {
                 tracing::warn!("could not update shortcut: {e}");
             }
         }
@@ -491,6 +495,29 @@ impl NativeMenu {
             self.history.set_checked(history);
         }
     }
+}
+
+/// The keys of `action` as AppKit takes them; `None` when it has none, or one that a menu
+/// cannot show.
+fn accelerator(map: &sqlr_core::Keymap, action: sqlr_core::ActionId) -> Option<Accelerator> {
+    let chord = map.chord_for(action)?;
+    let name = match chord.key.as_str() {
+        // The names of egui and of the menu library differ for these.
+        "Backtick" => "Backquote".to_string(),
+        "OpenBracket" => "BracketLeft".to_string(),
+        "CloseBracket" => "BracketRight".to_string(),
+        "Equals" => "Equal".to_string(),
+        key if key.len() == 1 && key.as_bytes()[0].is_ascii_alphabetic() => format!("Key{key}"),
+        key if key.len() == 1 && key.as_bytes()[0].is_ascii_digit() => format!("Digit{key}"),
+        key => key.to_string(),
+    };
+    let code = name.parse::<Code>().ok()?;
+    let mut mods = Modifiers::empty();
+    mods.set(Modifiers::META, chord.mods.cmd);
+    mods.set(Modifiers::CONTROL, chord.mods.ctrl);
+    mods.set(Modifiers::ALT, chord.mods.alt);
+    mods.set(Modifiers::SHIFT, chord.mods.shift);
+    Some(Accelerator::new(mods, code))
 }
 
 /// ⌘<key> on macOS.
@@ -657,4 +684,24 @@ fn load_icon() -> Option<Retained<NSImage>> {
     let bytes = crate::icon::native_icon_png()?;
     let data = NSData::with_bytes(&bytes);
     NSImage::initWithData(NSImage::alloc(), &data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlr_core::{ActionId as A, Keymap};
+
+    #[test]
+    fn a_menu_shows_the_keys_of_the_keymap() {
+        let map = Keymap::preset("sqlr").unwrap();
+        let keys = |action| accelerator(&map, action);
+        assert_eq!(keys(A::ToggleExplorer), Some(cmd(Code::KeyB)));
+        assert_eq!(
+            keys(A::ToggleTerminal),
+            Some(Accelerator::new(Modifiers::CONTROL, Code::Backquote))
+        );
+        assert_eq!(keys(A::GoToTab1), Some(cmd(Code::Digit1)));
+        assert_eq!(keys(A::OutdentLine), Some(cmd(Code::BracketLeft)));
+        assert_eq!(keys(A::ToggleHistory), None);
+    }
 }
