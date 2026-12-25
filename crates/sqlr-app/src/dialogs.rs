@@ -769,8 +769,11 @@ impl ConnDialog {
                                     if manifest.fields.iter().any(|f| f.secret && (f.group != "SSH" || self.form.values.get("ssh_enabled").is_some_and(|v| v == "true"))) {
                                         ui.add_space(Spacing::S);
                                         form_row(ui, "", |ui| {
-                                            ui.checkbox(&mut self.form.save_secrets, "Save password securely on this device")
-                                                .on_hover_text("Otherwise sqlr asks for the password when it connects");
+                                            // Top down, so a narrow window wraps the text.
+                                            ui.vertical(|ui| {
+                                                ui.checkbox(&mut self.form.save_secrets, "Save password securely on this device")
+                                                    .on_hover_text("Otherwise sqlr asks for the password when it connects");
+                                            });
                                             None
                                         });
                                     }
@@ -1045,20 +1048,24 @@ impl ConnDialog {
                 .iter()
                 .find(|p| p.id == current)
                 .map_or(current, |p| p.name.as_str());
-            ComboBox::from_id_salt("connection_profile")
-                .selected_text(name)
-                .width(320.0)
-                .show_ui(ui, |ui| {
-                    for p in profiles {
-                        if ui.selectable_label(p.id == current, &p.name).clicked() {
-                            self.form.profile =
-                                (p.id != ConnectionProfile::DEVELOPMENT).then(|| p.id.clone());
+            // In a narrow window the button goes under the list.
+            let layout = Layout::left_to_right(Align::Center).with_main_wrap(true);
+            ui.with_layout(layout, |ui| {
+                ComboBox::from_id_salt("connection_profile")
+                    .selected_text(name)
+                    .width((ui.available_width() - 8.0).min(320.0))
+                    .show_ui(ui, |ui| {
+                        for p in profiles {
+                            if ui.selectable_label(p.id == current, &p.name).clicked() {
+                                self.form.profile =
+                                    (p.id != ConnectionProfile::DEVELOPMENT).then(|| p.id.clone());
+                            }
                         }
-                    }
-                });
-            if ui.button("Manage profiles…").clicked() {
-                self.manage_profiles = true;
-            }
+                    });
+                if ui.button("Manage profiles…").clicked() {
+                    self.manage_profiles = true;
+                }
+            });
         });
     }
 

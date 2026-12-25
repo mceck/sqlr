@@ -3473,6 +3473,62 @@ fn chip_switches_and_disconnects() {
     });
 }
 
+/// A 1280x800 window at a UI scale of 2: every dialog and the palette stay inside it.
+#[test]
+fn dialogs_fit_a_small_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(&dir);
+    expand_to_orders(&mut h);
+    h.set_size(egui::vec2(640.0, 400.0));
+    h.run_steps(5);
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 400.0));
+    let mut out = Vec::new();
+    for command in [
+        "New connection…",
+        "Import connections…",
+        "Export connections…",
+        "Settings…",
+        "Keyboard shortcuts",
+        "Driver Manager…",
+        "Connection profiles…",
+        "Transfer data…",
+        "Compare schemas…",
+        "Save as snippet…",
+        "Diagnostics…",
+        "Report a problem…",
+        "About sqlr",
+    ] {
+        press(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::P);
+        h.run_steps(3);
+        let palette = h
+            .ctx
+            .memory(|m| m.area_rect(egui::Id::new("sqlr_palette")))
+            .expect("the palette");
+        if !window.contains_rect(palette) {
+            out.push(format!("palette for {command}: {palette:?}"));
+        }
+        type_text(&mut h, command);
+        h.run_steps(3);
+        press(&mut h, Modifiers::NONE, Key::Enter);
+        h.run_steps(8);
+        let dialogs: Vec<_> = h
+            .query_all(By::new().role(Role::Dialog))
+            .map(|n| n.rect())
+            .collect();
+        if dialogs.is_empty() {
+            out.push(format!("{command}: no dialog"));
+        }
+        for rect in dialogs {
+            if !window.contains_rect(rect) {
+                out.push(format!("{command}: {rect:?}"));
+            }
+        }
+        press(&mut h, Modifiers::NONE, Key::Escape);
+        h.run_steps(5);
+    }
+    assert!(out.is_empty(), "{}", out.join("\n"));
+}
+
 #[test]
 fn chrome_fits_small_window() {
     let dir = tempfile::tempdir().unwrap();

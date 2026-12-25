@@ -2053,7 +2053,8 @@ pub(crate) fn hint(ui: &mut egui::Ui, text: &str) {
     ui.add_space(Spacing::M);
     ui.horizontal(|ui| {
         ui.add_space(Spacing::M);
-        ui.label(RichText::new(text).color(theme::palette(ui.ctx()).text_muted));
+        let text = RichText::new(text).color(theme::palette(ui.ctx()).text_muted);
+        ui.add(egui::Label::new(text).wrap());
     });
 }
 

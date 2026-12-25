@@ -845,7 +845,7 @@ fn url_box(ui: &mut egui::Ui, state: &mut FormState, manifest: &DriverManifest) 
 }
 
 fn color_picker(ui: &mut egui::Ui, color: &mut Option<[u8; 3]>) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui
             .selectable_label(color.is_none(), "None")
             .on_hover_text("No color")

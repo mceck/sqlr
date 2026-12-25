@@ -358,3 +358,5 @@ Ticked when fixed.
 - [ ] Oracle: no packages, synonyms or row counts in the tree; named time zones show in UTC; collections, objects and cursors are placeholders.
 - [ ] DuckDB: a syntax error marks a manual transaction as failed; no object editors, DDL or Compare (the sidecar protocol does not carry them).
 - [x] Dialogs: a white strip between the header or the footer and its line.
+- [x] In a small window, or at a UI scale of 2, New connection ran out of the screen on both sides and the palette past its bottom; the window had no smallest size.
+- [x] Diagnostics, Report a problem and About could not be found in the command palette.

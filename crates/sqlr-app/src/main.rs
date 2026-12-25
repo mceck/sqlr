@@ -105,7 +105,8 @@ fn main() -> eframe::Result {
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("sqlr")
-        .with_inner_size([1280.0, 800.0]);
+        .with_inner_size([1280.0, 800.0])
+        .with_min_inner_size([640.0, 400.0]);
     // macOS: the toolbar is the title bar, as in VS Code. The content runs behind a
     // transparent title bar and the traffic lights sit on the toolbar's left.
     #[cfg(target_os = "macos")]

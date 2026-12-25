@@ -195,6 +195,10 @@ pub fn palette(
     let just_opened = std::mem::take(&mut state.just_opened);
     let query_id = Id::new("sqlr_palette_query");
     let colors = theme::palette(ctx);
+    // In a small window it keeps clear of the edges, and the list gives way.
+    let screen = ctx.content_rect().size();
+    let width = WIDTH.min(screen.x - 4.0 * Spacing::M);
+    let list_height = MAX_LIST_HEIGHT.min(screen.y - TOP - 130.0).max(60.0);
     let area = egui::Area::new(Id::new("sqlr_palette"))
         .order(egui::Order::Foreground)
         .anchor(Align2::CENTER_TOP, vec2(0.0, TOP))
@@ -203,7 +207,7 @@ pub fn palette(
                 .corner_radius(Spacing::RADIUS_M)
                 .inner_margin(Spacing::M)
                 .show(ui, |ui| {
-                    ui.set_width(WIDTH);
+                    ui.set_width(width);
                     // The placeholder names the palette's own shortcut, so it is learned here.
                     let (hint, action) = match state.mode {
                         Some(PaletteMode::Objects) => {
@@ -270,9 +274,9 @@ pub fn palette(
                     }
                     egui::ScrollArea::vertical()
                         .id_salt("sqlr_palette_rows")
-                        .max_height(MAX_LIST_HEIGHT)
+                        .max_height(list_height)
                         // The area offers only its last height: a short list must grow back.
-                        .min_scrolled_height(MAX_LIST_HEIGHT)
+                        .min_scrolled_height(list_height)
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
                             // Object rows keep their groups together only unranked.
