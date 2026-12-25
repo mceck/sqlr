@@ -1159,6 +1159,93 @@ fn wrapped_rows_sit_on_whole_pixels() {
     );
 }
 
+/// The text of every visual row of line 0, read off the carets' positions.
+fn visual_rows(h: &H) -> Vec<String> {
+    let text = h.state().0.text();
+    let mut rows: Vec<(f32, String)> = Vec::new();
+    for (col, c) in text.lines().next().unwrap_or_default().chars().enumerate() {
+        let y = screen(h, p(0, col)).y;
+        match rows.last_mut() {
+            Some((at, row)) if (*at - y).abs() < 1.0 => row.push(c),
+            _ => rows.push((y, c.to_string())),
+        }
+    }
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+#[test]
+fn soft_wrap_breaks_between_words_and_inside_one_only_when_it_is_too_long() {
+    let text = format!(
+        "select first_name, last_name from customers {}",
+        "x".repeat(60)
+    );
+    let h = harness_wrapped(&text, vec2(260.0, 600.0));
+    let rows = visual_rows(&h);
+    let words: Vec<&str> = text.split(' ').collect();
+    assert!(rows.len() >= 4, "{rows:?}");
+    for row in rows.iter().filter(|row| !row.starts_with('x')) {
+        for word in row.split_whitespace() {
+            assert!(words.contains(&word), "{word:?} was cut: {rows:?}");
+        }
+    }
+    let long = rows.iter().filter(|row| row.starts_with('x')).count();
+    assert!(long >= 2, "the long word fills several rows: {rows:?}");
+    // Every row starts at the left edge: the caret there is not at the end of the row above.
+    let left = screen(&h, p(0, 0)).x;
+    let mut col = 0;
+    for row in &rows {
+        assert!((screen(&h, p(0, col)).x - left).abs() < 1.0, "{row:?}");
+        col += row.chars().count();
+    }
+}
+
+#[test]
+fn a_click_past_the_end_of_a_wrapped_row_stays_on_that_row() {
+    let text = "select first_name, last_name from customers where city = 'Rome'";
+    let mut h = harness_wrapped(text, vec2(260.0, 600.0));
+    let first = visual_rows(&h)[0].trim_end().chars().count();
+    let row_end = screen(&h, p(0, first));
+    click_at(&mut h, Pos2::new(250.0, row_end.y + 4.0), Modifiers::NONE);
+    assert_eq!(primary(&h).head, p(0, first), "after the row's last word");
+}
+
+#[test]
+fn arrows_keep_their_column_through_a_shorter_wrapped_row() {
+    // Rows: a long one, a short one before a word that does not fit, a long one.
+    let text = format!("{} ab {} tail", "a".repeat(20), "b".repeat(20));
+    let mut h = harness_wrapped(&text, vec2(260.0, 600.0));
+    h.state_mut().0.set_soft_wrap(true);
+    h.state_mut().0.request_focus();
+    h.state_mut().0.set_carets(vec![Caret::at(p(0, 18))]);
+    h.run_steps(2);
+    let x = screen(&h, p(0, 18)).x;
+    let rows = visual_rows(&h).len();
+    for _ in 1..rows {
+        key(&mut h, Modifiers::NONE, Key::ArrowDown);
+    }
+    for _ in 1..rows {
+        key(&mut h, Modifiers::NONE, Key::ArrowUp);
+    }
+    assert_eq!(primary(&h).head, p(0, 18), "x was {x}");
+}
+
+#[test]
+fn a_caret_far_inside_a_wrapped_line_scrolls_into_view() {
+    // The line starts off screen and is taller than the view.
+    let text = format!("{}{}", "select 1;\n".repeat(200), "word ".repeat(700));
+    let mut h = harness_wrapped(&text, vec2(260.0, 200.0));
+    let at = p(200, 2_500);
+    h.state_mut().0.set_carets(vec![Caret::at(at)]);
+    h.state_mut().0.request_focus();
+    h.state_mut().0.reveal_caret();
+    h.run_steps(30);
+    let y = h.state().0.screen_pos(at).expect("caret on screen").y;
+    assert!(
+        (0.0..200.0).contains(&y),
+        "the caret scrolled into view, y = {y}"
+    );
+}
+
 #[test]
 fn rebuilt_wrap_index_counts_a_long_line_as_one_row() {
     // The long line is far below the viewport, so no galley corrects its count.

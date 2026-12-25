@@ -29,7 +29,7 @@ use crate::editor::model::{Caret, EditCommand, EditorModel, Motion};
 use crate::editor::popup::CompletionPopup;
 use crate::editor::scope::ScopeWorker;
 use crate::editor::syntax::{LEX_BUDGET, LONG_LINE_BYTES, SyntaxLayer};
-use crate::editor::wrap::WrapIndex;
+use crate::editor::wrap::{WrapIndex, wrap_width};
 use crate::theme::{self, EditorColors, Palette};
 
 /// Chars laid out on each side of the visible part of a long line.
@@ -188,6 +188,8 @@ pub struct EditorState {
     wrap: WrapIndex,
     /// Edits since the last frame, for the wrap index to splice in.
     wrap_changes: Vec<Change>,
+    /// Where ↑ or ↓ left the caret between wrapped rows, and the x it is keeping.
+    row_goal: Option<(Pos, f32)>,
     /// The last key press ran a keymap chord with ⌥ and no ⌘ or Ctrl: the text it also
     /// produces (macOS sends "ˆ" for ⇧⌥I) is dropped if it comes before the next key press,
     /// in this frame or a later one.
@@ -250,6 +252,7 @@ impl EditorState {
             tint: None,
             wrap: WrapIndex::default(),
             wrap_changes: Vec::new(),
+            row_goal: None,
             skip_chord_text: false,
         }
     }
@@ -661,20 +664,24 @@ impl EditorState {
         let rh = self.geom.row_height;
         let (first_row, row, x) = match self.line_geom(line) {
             Some(g) if !g.long => (g.first_row, row_of_col(g, col), self.x_in(g, col)),
-            _ => (
-                if self.soft_wrap {
-                    self.wrap.row_start(line)
-                } else {
-                    line
-                },
-                0,
-                self.x_of(line, col),
-            ),
+            None if self.soft_wrap => {
+                let (row, start) = self.far_row(line, col);
+                let x = self.geom.text_origin.x + (col - start) as f32 * self.geom.char_width;
+                (self.wrap.row_start(line), row, x)
+            }
+            _ if self.soft_wrap => (self.wrap.row_start(line), 0, self.x_of(line, col)),
+            _ => (line, 0, self.x_of(line, col)),
         };
         Rect::from_min_size(
             pos2(x, self.geom.text_origin.y + (first_row + row) as f32 * rh),
             vec2(1.5, rh),
         )
+    }
+
+    /// The visual row of `col` within a wrapped line that was not laid out, and the char
+    /// that row starts at.
+    fn far_row(&self, line: usize, col: usize) -> (usize, usize) {
+        self.wrap.row_in_line(&self.model.buffer().line(line), col)
     }
 
     /// Moves the primary caret one wrapped row up or down; true if it moved.
@@ -693,7 +700,11 @@ impl EditorState {
         }
         let rows = g.galley.rows.len();
         let row = row_of_col(g, head.col);
-        let x = g.galley.pos_from_cursor(CCursor::new(head.col)).min.x;
+        // Through a shorter row the caret keeps the x it started from.
+        let x = match self.row_goal {
+            Some((at, x)) if at == head => x,
+            _ => x_of_col(g, head.col),
+        };
         let n = self.model.buffer().len_lines();
         let (line, row) = if down {
             if row + 1 < rows {
@@ -719,12 +730,9 @@ impl EditorState {
         let Some(g) = self.line_geom(line) else {
             return false;
         };
-        let col = g
-            .galley
-            .cursor_from_pos(vec2(x, (row as f32 + 0.5) * rh))
-            .index
-            .0;
+        let col = col_in_row(g, row, x);
         let target = self.model.buffer().clamp(Pos { line, col });
+        self.row_goal = Some((target, x));
         let anchor = if select { primary.anchor } else { target };
         self.model.set_carets(vec![Caret {
             anchor,
@@ -740,7 +748,7 @@ impl EditorState {
         if g.long {
             return origin + col as f32 * self.geom.char_width;
         }
-        origin + g.galley.pos_from_cursor(CCursor::new(col)).min.x
+        origin + x_of_col(g, col)
     }
 
     /// Screen x of `col` on `line`, laid out or not.
@@ -763,12 +771,7 @@ impl EditorState {
         };
         let dx = (p.x - self.geom.text_origin.x).max(0.0);
         let col = match self.line_geom(line) {
-            Some(g) if !g.long => {
-                g.galley
-                    .cursor_from_pos(vec2(dx, (row as f32 + 0.5) * rh))
-                    .index
-                    .0
-            }
+            Some(g) if !g.long => col_in_row(g, row, dx),
             _ => (dx / self.geom.char_width.max(1.0)).round() as usize,
         };
         buf.clamp(Pos { line, col })
@@ -1020,6 +1023,35 @@ fn row_of_col(g: &LineGeom, col: usize) -> usize {
     g.galley.rows.len() - 1
 }
 
+/// The x of `col` in its row of a laid-out line. Where a line breaks softly, `col` is the
+/// start of the next row, as in [`row_of_col`].
+fn x_of_col(g: &LineGeom, col: usize) -> f32 {
+    let cursor = CCursor {
+        prefer_next_row: true,
+        ..CCursor::new(col)
+    };
+    g.galley.pos_from_cursor(cursor).min.x
+}
+
+/// The col nearest to `x` on visual row `row` of a laid-out line. Past the end of a row that
+/// goes on below, it is the last one still on that row.
+fn col_in_row(g: &LineGeom, row: usize, x: f32) -> usize {
+    let rows = &g.galley.rows;
+    let row = row.min(rows.len().saturating_sub(1));
+    let chars = |i: usize| rows[i].char_count_including_newline().0;
+    let start: usize = (0..row).map(chars).sum();
+    let Some(placed) = rows.get(row) else {
+        return 0;
+    };
+    let col = placed.char_at(x - placed.pos.x).0;
+    let last = if row + 1 < rows.len() {
+        chars(row).saturating_sub(1)
+    } else {
+        chars(row)
+    };
+    start + col.min(last)
+}
+
 /// Lines of the statement holding the primary caret.
 fn statement_lines(state: &mut EditorState) -> Option<Range<usize>> {
     if !state.statement_tint {
@@ -1163,7 +1195,7 @@ pub fn query_editor(
     };
     // From the outer rect, not the scroll viewport: scrollbars come and go, and the row
     // index must not be rebuilt every time the viewport loses a few points.
-    let wrap_width = (outer.width() - gutter_w - 8.0).max(40.0).floor();
+    let wrap_width = wrap_width((outer.width() - gutter_w - 8.0).max(40.0), cw);
 
     let area = ScrollArea::both()
         .id_salt(id.with("scroll"))
@@ -1171,11 +1203,10 @@ pub fn query_editor(
     let response = area
         .show_viewport(ui, |ui, viewport| {
             let n = state.model.buffer().len_lines();
-            let wrap_width = wrap_width.max(40.0);
             if state.soft_wrap {
                 let changes = std::mem::take(&mut state.wrap_changes);
                 let buf = state.model.buffer();
-                ctx.fonts_mut(|f| state.wrap.update(f, &font, buf, wrap_width, &changes));
+                ctx.fonts_mut(|f| state.wrap.update(f, &font, buf, wrap_width, ppp, &changes));
             }
             let total_rows = if state.soft_wrap {
                 state.wrap.total()
@@ -1450,8 +1481,8 @@ pub fn query_editor(
                 }
             }
             for span in &state.marker_spans {
-                let line = state.model.buffer().pos_of_char(span.start).line;
-                let y = state.geom.text_origin.y + (line as f32 + 0.5) * rh;
+                let at = state.model.buffer().pos_of_char(span.start);
+                let y = state.caret_rect(at.line, at.col).center().y;
                 painter.circle_filled(pos2(view.min.x + 5.0, y), 3.0, state.palette.error);
             }
 
@@ -1837,19 +1868,23 @@ fn paint_find_matches(state: &EditorState, painter: &egui::Painter) {
                     state.colors.find_match,
                 );
             } else {
-                // The match crosses a soft break: paint the tail of one row and the head of
-                // the next.
-                painter.rect_filled(
-                    Rect::from_min_max(pos2(xa, y), pos2(state.geom.view.max.x, y + rh)),
-                    0.0,
-                    state.colors.find_match,
-                );
-                let y = state.geom.text_origin.y + (g.first_row + rb) as f32 * rh;
-                painter.rect_filled(
-                    Rect::from_min_max(pos2(state.geom.text_origin.x, y), pos2(xb, y + rh)),
-                    0.0,
-                    state.colors.find_match,
-                );
+                // The match crosses a soft break: the tail of one row, the rows between and
+                // the head of the last.
+                let left = state.geom.text_origin.x;
+                for row in ra..=rb {
+                    let x0 = if row == ra { xa } else { left };
+                    let x1 = if row == rb {
+                        xb
+                    } else {
+                        left + g.galley.rows[row].size.x
+                    };
+                    let y = state.geom.text_origin.y + (g.first_row + row) as f32 * rh;
+                    painter.rect_filled(
+                        Rect::from_min_max(pos2(x0, y), pos2(x1, y + rh)),
+                        0.0,
+                        state.colors.find_match,
+                    );
+                }
             }
         }
     }
@@ -1868,7 +1903,10 @@ fn paint_statement_tint(state: &EditorState, painter: &egui::Painter) {
         }
         let y = state.geom.text_origin.y + g.first_row as f32 * rh;
         painter.rect_filled(
-            Rect::from_min_size(pos2(view.min.x, y), vec2(view.width(), rh)),
+            Rect::from_min_size(
+                pos2(view.min.x, y),
+                vec2(view.width(), g.galley.rows.len().max(1) as f32 * rh),
+            ),
             0.0,
             state.palette.statement_tint,
         );
@@ -1914,7 +1952,6 @@ fn paint_selections(state: &EditorState, painter: &egui::Painter) {
             }
             let (ra, rb) = (row_of_col(g, ca), row_of_col(g, cb));
             let (xa, xb) = (state.x_in(g, ca), state.x_in(g, cb));
-            let right = state.geom.view.max.x;
             let left = state.geom.text_origin.x;
             for row in ra..=rb {
                 let x0 = if row == ra { xa } else { left };
@@ -1925,7 +1962,7 @@ fn paint_selections(state: &EditorState, painter: &egui::Painter) {
                         xb
                     }
                 } else {
-                    right
+                    left + g.galley.rows[row].size.x
                 };
                 if x1 <= x0 && ra == rb {
                     continue;
@@ -1971,6 +2008,13 @@ fn paint_markers(state: &mut EditorState, ui: &Ui, painter: &egui::Painter, id: 
         let (row, first_row) = state
             .line_geom(a.line)
             .map_or((0, a.line), |g| (row_of_col(g, a.col), g.first_row));
+        // A token that goes on in the next row is marked to the end of its first one.
+        let xb = match state.line_geom(a.line) {
+            Some(g) if !g.long && row_of_col(g, a.col + b) > row => {
+                state.geom.text_origin.x + g.galley.rows[row].size.x
+            }
+            _ => xb,
+        };
         let y = state.geom.text_origin.y + (first_row + row + 1) as f32 * rh - 2.0;
         painter.add(wavy(xa, xb, y, state.palette.error));
         let hover = Rect::from_min_max(pos2(xa, y - rh + 2.0), pos2(xb.max(xa + 2.0), y + 2.0));

@@ -157,7 +157,8 @@ fn job(
     if let Some(max_width) = wrap {
         job.wrap = TextWrapping {
             max_width,
-            break_anywhere: true,
+            // At a space, and inside a word only when it is longer than the row.
+            break_anywhere: false,
             ..Default::default()
         };
     }
