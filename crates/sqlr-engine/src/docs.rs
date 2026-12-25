@@ -924,6 +924,7 @@ impl Shared {
                 self.settle_docs(q, QueryStatus::Ready { more: false }, Vec::new());
             }
             Err(e) => {
+                let e = self.explain_lost(&key.conn, e);
                 let notes: Vec<RunMessage> = self.on_error(&key, &io, &e).into_iter().collect();
                 // The connection was lost since the last statement (a driver process that
                 // ended, a server that was restarted): a read runs again, on a new one.

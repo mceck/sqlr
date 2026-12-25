@@ -217,6 +217,58 @@ fn a_read_on_a_lost_connection_runs_again() {
     assert_eq!(driver.runs().len(), runs + 1, "a write is not sent twice");
 }
 
+/// A driver that connects at each request meets a server that is gone while it runs a
+/// statement: the tab says it as a failed connect does, not in the HTTP client's words.
+#[test]
+fn a_request_to_a_server_that_is_gone_names_the_server() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let open = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let serving = open.clone();
+    let server = std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            if !serving.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
+            let _ = stream.read(&mut [0; 4096]);
+            let body = r#"{"version":{"number":"8.15.5"},"id":"p","hits":{"hits":[]}}"#;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nX-elastic-product: Elasticsearch\r\n\
+                 Content-Type: application/json\r\nConnection: close\r\n\
+                 Content-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let mut drivers = DriverRegistry::default();
+    drivers.register(sqlr_driver_elastic::ElasticDriver::new());
+    let engine = Engine::new(drivers, no_repaint());
+    let mut cfg = config("d", "elasticsearch");
+    cfg.values = [("host", "127.0.0.1"), ("port", &port.to_string())]
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .into();
+    engine.connect(cfg, Secrets::default(), dev());
+    assert!(wait_until(TIMEOUT, || matches!(
+        engine.session_status("d"),
+        Some(SessionStatus::Connected(_))
+    )));
+    let tab = engine.session("d", Some(1));
+    let run = |text: &str| settled(&engine, engine.run_doc(&tab, None, text.into(), 10));
+    assert!(matches!(run("GET x/_search"), QueryStatus::Ready { .. }));
+    open.store(false, std::sync::atomic::Ordering::SeqCst);
+    let _ = std::net::TcpStream::connect(("127.0.0.1", port));
+    server.join().unwrap();
+    let plain = format!("Nothing is listening at 127.0.0.1:{port}");
+    for text in ["POST x/_doc\n{\"a\": 1}", "GET x/_search"] {
+        let QueryStatus::Failed(e) = run(text) else {
+            panic!("`{text}` ran without a server");
+        };
+        assert!(e.message.starts_with(&plain), "`{text}`: {}", e.message);
+    }
+}
+
 /// The explorer follows what the statements of a tab create.
 #[test]
 fn a_statement_that_makes_a_collection_refreshes_the_explorer() {

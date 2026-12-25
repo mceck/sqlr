@@ -3332,7 +3332,25 @@ impl Shared {
         if cancelled {
             QueryStatus::Cancelled
         } else {
-            error_status(e)
+            let conn = self.result_key(q).map(|key| key.conn);
+            error_status(self.explain_lost(conn.as_deref().unwrap_or_default(), e))
+        }
+    }
+
+    /// `e` of a statement in the words of a failed connect when the server was gone: a driver
+    /// that speaks HTTP connects at each request.
+    pub(crate) fn explain_lost(&self, conn: &str, e: DriverError) -> DriverError {
+        if e.kind != ErrorKind::Connection {
+            return e;
+        }
+        let cfg = self.inner.lock().conns.get(conn).map(|c| c.cfg.clone());
+        match cfg {
+            // Still a lost connection, which the tab offers to open again.
+            Some(cfg) => DriverError {
+                kind: ErrorKind::Connection,
+                ..crate::connect_error::explain(&cfg, e)
+            },
+            None => e,
         }
     }
 

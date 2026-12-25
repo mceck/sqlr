@@ -80,7 +80,7 @@ The form's URL box accepts `scheme://[user@]host[:port][/database][?key=value&â€
 
 "Test connection" connects the form's current values on a temporary Session, with the Development profile, and reports the server's product and version, the time the connect took (SSH setup, the Driver's connect and a ping) in milliseconds, and the SSH host key fingerprint when a tunnel was used ("new, recorded" on first use). A failure and its hint are written in full under the form, where they wrap and scroll after four lines, and stay until a value the server sees changes; the footer only says that it could not connect. A running test has a Stop button, and none starts while a value is wrong or missing: a wrong one is named under its field. The temporary Session ends when the dialog closes, those values change or another test starts.
 
-A failure to reach the server is told in plain words with the address: nothing is listening there, the host was not found, it cannot be reached, it did not answer in time, and what to check for each. A refused port is told at once, for MongoDB too, whose client would keep trying until its time is over. Other failures, and those of a connection through SSH, keep the Driver's or the tunnel's message.
+A failure to reach the server is told in plain words with the address: nothing is listening there, the host was not found, it cannot be reached, it did not answer in time, and what to check for each. A statement says the same when its server is gone, on a Driver that connects at each request, such as Elasticsearch. A refused port is told at once, for MongoDB too, whose client would keep trying until its time is over. Other failures, and those of a connection through SSH, keep the Driver's or the tunnel's message.
 
 ### Connecting
 
