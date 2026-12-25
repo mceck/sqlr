@@ -122,6 +122,7 @@ fn chip(ui: &mut egui::Ui, text: &str, fg: egui::Color32, bg: egui::Color32) -> 
     ui.painter().rect_filled(rect, 10, bg);
     ui.painter()
         .galley(rect.center() - galley.size() / 2.0, galley, fg);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
     response
 }
 
@@ -133,12 +134,39 @@ fn action_button(ui: &mut egui::Ui, icon: &str, label: &str) -> egui::Response {
     response
 }
 
+/// What the card says on its right: where the connection comes from, what to review, its
+/// security settings and its driver; or why it cannot be imported.
+fn connection_chips(ui: &mut egui::Ui, p: &theme::Palette, r: &Row) {
+    let c = &r.config;
+    if let Some(reason) = &r.disabled {
+        chip(ui, reason, p.text_muted, p.bg_input);
+        return;
+    }
+    if !r.origin.is_empty() {
+        chip(ui, &format!("from {}", r.origin), p.accent, p.bg_input);
+    }
+    for note in &r.notes {
+        chip(ui, note.badge, p.warning, p.bg_input).on_hover_text(note.detail);
+    }
+    let ssh = c.values.get("ssh_enabled").is_some_and(|v| v == "true");
+    for tag in [
+        ssh.then_some("SSH"),
+        requires_tls(c).then_some("TLS"),
+        c.profile.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        chip(ui, tag, p.success, p.bg_input);
+    }
+    chip(ui, &r.driver_name, p.text_muted, p.bg_input);
+}
+
 /// One connection of the preview as a card: checkbox, driver icon tile, name with its
 /// address, and chips for the driver, security settings and anything to review.
 fn connection_row(ui: &mut egui::Ui, p: &theme::Palette, index: usize, r: &mut Row) {
     let disabled = r.disabled.is_some();
     let on = r.selected && !disabled;
-    let c = &r.config;
     // The whole card takes the click; the keyboard stops once, at its checkbox.
     let sense = egui::Sense::CLICK;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 58.0), sense);
@@ -161,6 +189,12 @@ fn connection_row(ui: &mut egui::Ui, p: &theme::Palette, index: usize, r: &mut R
     } else {
         (p.text, p.text_muted)
     };
+    let detail = connection_detail(&r.config);
+    let detail = if detail.is_empty() {
+        "No address in the source".to_string()
+    } else {
+        detail
+    };
     let inner = rect.shrink2(egui::vec2(12.0, 0.0));
     let mut toggle = false;
     ui.scope_builder(
@@ -176,7 +210,7 @@ fn connection_row(ui: &mut egui::Ui, p: &theme::Palette, index: usize, r: &mut R
                     egui::WidgetType::Checkbox,
                     !disabled,
                     selected,
-                    format!("Select {}", c.name),
+                    format!("Select {}", r.config.name),
                 )
             });
             toggle = check.changed();
@@ -187,47 +221,19 @@ fn connection_row(ui: &mut egui::Ui, p: &theme::Palette, index: usize, r: &mut R
             ui.add_space(Spacing::S);
             let (tile, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
             ui.painter().rect_filled(tile, 8, p.bg_input);
-            theme::icons::paint_database_at(ui, tile.shrink(6.0), &c.driver);
+            theme::icons::paint_database_at(ui, tile.shrink(6.0), &r.config.driver);
             ui.add_space(Spacing::M);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.add_space(9.0);
-                ui.label(
-                    RichText::new(&c.name)
-                        .font(theme::semibold(ui.ctx(), 14.0))
-                        .color(name_color),
-                );
-                let detail = connection_detail(c);
-                let detail = if detail.is_empty() {
-                    "No address in the source".to_string()
-                } else {
-                    detail
-                };
-                ui.label(RichText::new(detail).small().color(detail_color));
-            });
+            // The chips first, on the right: the name and the address take what is left.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(reason) = &r.disabled {
-                    chip(ui, reason, p.text_muted, p.bg_input);
-                    return;
-                }
-                if !r.origin.is_empty() {
-                    chip(ui, &format!("from {}", r.origin), p.accent, p.bg_input);
-                }
-                for note in &r.notes {
-                    chip(ui, note.badge, p.warning, p.bg_input).on_hover_text(note.detail);
-                }
-                let ssh = c.values.get("ssh_enabled").is_some_and(|v| v == "true");
-                for tag in [
-                    ssh.then_some("SSH"),
-                    requires_tls(c).then_some("TLS"),
-                    c.profile.as_deref(),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    chip(ui, tag, p.success, p.bg_input);
-                }
-                chip(ui, &r.driver_name, p.text_muted, p.bg_input);
+                connection_chips(ui, p, r);
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add_space(9.0);
+                    let name = RichText::new(&r.config.name).font(theme::semibold(ui.ctx(), 14.0));
+                    ui.add(egui::Label::new(name.color(name_color)).truncate());
+                    let detail = RichText::new(&detail).small().color(detail_color);
+                    ui.add(egui::Label::new(detail).truncate());
+                });
             });
         },
     );
@@ -984,6 +990,24 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         h.run_steps(3);
+    }
+
+    /// In a narrow window a long address ends before the chips.
+    #[test]
+    fn the_chips_of_a_card_do_not_cover_its_address() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = harness(dir.path(), (640.0, 700.0));
+        let mut long = row("a");
+        long.config.values.insert(
+            "host".into(),
+            "a-very-long-name-of-a-server-in-some-region.example.net".into(),
+        );
+        long.origin = "DataGrip / JetBrains".into();
+        h.state_mut().dialog.rows = vec![long];
+        h.run_steps(3);
+        let address = h.get_by_label_contains("a-very-long-name").rect();
+        let chip = h.get_by_label("PostgreSQL").rect();
+        assert!(address.right() < chip.left(), "{address:?} {chip:?}");
     }
 
     /// Each row is one stop of Tab, and is in sight when it has the keyboard.
