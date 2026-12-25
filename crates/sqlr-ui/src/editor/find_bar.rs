@@ -147,6 +147,9 @@ impl FindBar {
                 if follow && !self.needle.is_empty() {
                     actions.push(FindAction::Follow);
                 }
+                if follow {
+                    self.replaced = None;
+                }
                 pressed |= follow && !needle.changed();
                 let replaced = self.replaced.filter(|(_, at)| *at == revision);
                 let (count, none) = match (replaced, matches) {

@@ -410,6 +410,25 @@ fn find_bar_next_and_replace_all() {
 }
 
 #[test]
+fn a_new_search_takes_the_count_of_the_last_replacement_away() {
+    let mut h = harness("abc abc");
+    click_pos(&mut h, p(0, 0), Modifiers::NONE);
+    key(&mut h, Modifiers::COMMAND | Modifiers::ALT, Key::F);
+    h.get_by_role_and_label(Role::TextInput, "Find")
+        .type_text("abc");
+    h.run_steps(2);
+    h.get_by_label("Replace all").click();
+    h.run_steps(2);
+    h.get_by_label("2 replaced");
+    h.get_by_role_and_label(Role::TextInput, "Find").focus();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, "Find")
+        .type_text("z");
+    h.run_steps(3);
+    h.get_by_label("No results");
+}
+
+#[test]
 fn find_follows_what_is_typed_and_shows_the_match() {
     let mut h = harness(&format!("abx\n{}abc\n", "\n".repeat(400)));
     click_pos(&mut h, p(0, 0), Modifiers::NONE);
