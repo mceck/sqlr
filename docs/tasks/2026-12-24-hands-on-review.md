@@ -164,26 +164,26 @@ The same tour on each server. A cell is `✓` when tried and right, `✓*` when 
 
 | | SQLite | PostgreSQL | MySQL | MariaDB | SQL Server | Oracle | ClickHouse | DuckDB | MongoDB | Redis | Elastic |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| Form, URL, test, connect | ✓ | | | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓* |
-| Wrong password, server gone, retry | ✓ | | | | ✓* | ✓* | ✓* | ✓ | ✓* | ✓* | ✓* |
-| Tree: every folder and node | ✓ | | | | ✓* | open | ✓* | ✓ | ✓ | ✓ | ✓ |
-| Menus of every node | ✓ | | | | ✓* | ✓* | ✓* | ✓ | ✓ | ✓ | ✓ |
-| Open data, paging, sort, filter | ✓* | | | | ✓* | ✓* | ✓* | open | ✓* | ✓ | ✓* |
-| Every data type shown | ✓ | | | | open | open | ✓ | ✓ | open | ✓* | open |
-| Edit, add, delete, apply | ✓ | | | | ✓* | ✓* | – | ✓ | ✓ | ✓ | ✓* |
-| Error message and position | ✓ | | | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓* | ✓ |
-| Script, notices, rows affected | ✓ | | | | ✓* | ✓* | ✓* | ✓ | ✓ | – | ✓* |
-| Stop a running statement | ✓ | | | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓* | ✓* |
-| Transactions, savepoints | ✓ | | | | ✓* | ✓* | – | open | – | – | – |
-| Read-only | ✓ | | | | ✓* | ✓* | ✓* | ✓ | ✓ | ✓ | ✓* |
-| Completion and highlighting | ✓ | | | | ✓* | ✓* | ✓* | ✓ | ✓ | ✓* | ✓ |
-| Explain, Explain Analyze | ✓ | | | | ✓* | open | – | – | – | – | – |
-| Object editors, create, drop | open | | | | open | ✓* | – | – | ✓ | ✓* | ✓* |
-| DDL viewer, Generate SQL | ✓ | | | | ✓* | open | ✓* | – | – | – | – |
-| Import, export, transfer | ✓ | | | | ✓* | ✓* | ✓* | ✓ | ✓* | ✓ | ✓* |
-| Dump, restore | ✓* | | | | – | – | – | – | ✓* | – | – |
-| Compare, ER diagram | ✓ | | | | ✓* | ✓* | – | – | – | – | – |
-| Administration panels | ✓ | | | | – | – | – | – | – | – | – |
+| Form, URL, test, connect | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓* |
+| Wrong password, server gone, retry | ✓ | open | open | ✓ | ✓* | ✓* | ✓* | ✓ | ✓* | ✓* | ✓* |
+| Tree: every folder and node | ✓ | open | ✓ | ✓ | ✓* | open | ✓* | ✓ | ✓ | ✓ | ✓ |
+| Menus of every node | ✓ | ✓ | open | ✓ | ✓* | ✓* | ✓* | ✓ | ✓ | ✓ | ✓ |
+| Open data, paging, sort, filter | ✓* | ✓ | ✓ | ✓ | ✓* | ✓* | ✓* | open | ✓* | ✓ | ✓* |
+| Every data type shown | ✓ | ✓ | open | open | open | open | ✓ | ✓ | open | ✓* | open |
+| Edit, add, delete, apply | ✓ | open | open | open | ✓* | ✓* | – | ✓ | ✓ | ✓ | ✓* |
+| Error message and position | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓* | ✓ |
+| Script, notices, rows affected | ✓ | open | open | open | ✓* | ✓* | ✓* | ✓ | ✓ | – | ✓* |
+| Stop a running statement | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓* | ✓* |
+| Transactions, savepoints | ✓ | ✓ | ✓ | ✓ | ✓* | ✓* | – | open | – | – | – |
+| Read-only | ✓ | ✓ | ✓ | ✓ | ✓* | ✓* | ✓* | ✓ | ✓ | ✓ | ✓* |
+| Completion and highlighting | ✓ | open | ✓ | open | ✓* | ✓* | ✓* | ✓ | ✓ | ✓* | ✓ |
+| Explain, Explain Analyze | ✓ | ✓ | ✓ | ✓ | ✓* | open | – | – | – | – | – |
+| Object editors, create, drop | open | open | open | open | open | ✓* | – | – | ✓ | ✓* | ✓* |
+| DDL viewer, Generate SQL | ✓ | ✓ | ✓ | ✓ | ✓* | open | ✓* | – | – | – | – |
+| Import, export, transfer | ✓ | open | open | open | ✓* | ✓* | ✓* | ✓ | ✓* | ✓ | ✓* |
+| Dump, restore | ✓* | ✓ | ✓ | ✓ | – | – | – | – | ✓* | – | – |
+| Compare, ER diagram | ✓ | open | ✓ | ✓ | ✓* | ✓* | – | – | – | – | – |
+| Administration panels | ✓ | open | open | open | – | – | – | – | – | – | – |
 
 #### Only in one driver
 
@@ -330,7 +330,7 @@ Ticked when fixed.
 - [ ] Redis: a New key draft is lost when the name is taken; Escape drops the focus of the console.
 - [x] The Delete key did nothing on selected rows; a restored active tab was not scrolled into view.
 - [ ] On a document tab Explain, Format SQL, Commit and Rollback look enabled.
-- [ ] No New sequence on MariaDB, no folder for MySQL events, no functions in completion; a dump replaces a file without asking.
+- [x] No New sequence on MariaDB, no folder for MySQL events, no functions in completion; a dump replaces a file without asking.
 - [x] Any edit of a connection, even its color, asked for the password again; one typed in the form with "Save password" off was dropped.
 - [x] Drop of a database: PostgreSQL offered a Cascade it does not have; its sessions could only be ended one by one, each with a question; the old error stayed after they were gone; the editor of the dropped database stayed open.
 - [x] DDL tab: its bar did not look like the object editor's; a failure was a line in red with nothing to do about it.
@@ -370,10 +370,10 @@ Ticked when fixed.
 - [x] A load into a GENERATED ALWAYS identity gave the rows new ids.
 - [ ] `:name` parameters (Q9) do not exist and no spec has them: a product decision, not a defect.
 - [x] A lost server still shows as connected after a statement failed because of it.
-- [ ] SQL INSERT export and copy name generated columns, so the script fails.
-- [ ] No keyboard command sorts a column.
-- [ ] Soft wrap cuts words in two.
-- [ ] Smaller, in execution: Explain offers Retry where it cannot help; a `select` without columns says "1 row affected"; Explain errors have no position; the first password question says "The server refused the login"; History ▸ Insert glues the text at the caret; the "Cancelled" toast of an export does not say what.
+- [x] SQL INSERT export and copy name generated columns, so the script fails.
+- [x] No keyboard command sorts a column.
+- [x] Soft wrap cuts words in two.
+- [x] Smaller, in execution: Explain offers Retry where it cannot help; a `select` without columns says "1 row affected"; Explain errors have no position; the first password question says "The server refused the login"; History ▸ Insert glues the text at the caret; the "Cancelled" toast of an export does not say what.
 - [x] A tall window opened a few pixels off and moved under the pointer in its first frames.
 - [x] A tab dropped in a window of its own lost the focus (Run and the status bar were about the tab behind it), and nothing in its menu brought it back.
 - [x] "Close all tabs" with several edited tabs asked about the last one only and left the others open; with a transaction as well, two questions lay over each other.
@@ -391,3 +391,15 @@ Ticked when fixed.
 - [x] Table editor: deleting a column and renaming the next one dropped the renamed one and gave its name, and its place, to the values of the deleted one; a column added after deleting the last one took over its values. Compare schemas took two unrelated columns in one position for a rename.
 - [x] Compare schemas: the side-by-side definitions cut the ends of the lines, where they differ, and marked an equal last line as changed.
 - [x] ER diagram: no way to read a name when zoomed out far; no pinch.
+- [x] **Settings: the first character typed in a field took the keyboard away from it, and the rest was lost.**
+- [x] **Grid: a double click on a NULL and a click elsewhere left an empty text as a pending change.**
+- [x] About did nothing on Windows and Linux, and was not in their Help menu; Report a Problem did not focus its note.
+- [x] The explorer could not be hidden; failed and cancelled operations had the same mark; the last lines of a compared definition were cut.
+- [x] The lists of the administration panels were blank when a search found nothing.
+- [x] A diagram or a compare failed for good once the server had closed the connection; Compare proposed a connection that is down.
+- [x] PostgreSQL: the CREATE TABLE of a serial column named a sequence that did not exist. Import called a workbook "not UTF-8".
+- [ ] PostgreSQL: after a load with explicit ids the counter of the column is not moved on; a partition in another schema never converges in Compare; no folder for types, no triggers in the tree.
+- [ ] MySQL: a new function is refused until Deterministic is ticked; moving a new column writes a statement for every later one; Rename is offered on PRIMARY; ZEROFILL and YEAR 0 are not shown as the server does. MariaDB: JSON is plain text in query results.
+- [ ] Only the first result set of a procedure is shown. Transfers write a row at a time, and call every Parquet column text.
+- [ ] The dot of a connection stays green while a tab says that nothing is listening.
+- [ ] No key goes from the SQL editor to the grid or the tree.
