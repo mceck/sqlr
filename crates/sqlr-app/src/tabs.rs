@@ -1618,7 +1618,7 @@ fn explain_controls(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>) 
     let conn = tab.conn.clone();
     let enabled = cx.explain && conn.is_some() && target.is_some();
     let tip = if !cx.explain {
-        "This database does not provide query plans".to_string()
+        crate::availability::NO_PLANS.to_string()
     } else if conn.is_none() {
         "Open a connection to explain this statement".to_string()
     } else if let Some(target) = &target {

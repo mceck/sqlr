@@ -20,6 +20,10 @@ pub(crate) struct Availability {
     /// A cell of the shown Result is selected.
     cell: bool,
     transaction: bool,
+    /// The driver of the tab's connection has no query plans.
+    no_plans: bool,
+    /// The driver of the tab's connection has no transactions.
+    no_transactions: bool,
     /// The active tab or the explorer names a connection.
     connection: bool,
     closed: bool,
@@ -32,6 +36,8 @@ const NO_TAB: &str = "No tab is open";
 const NO_EDITOR: &str = "Open a query tab first";
 const NOT_SQL: &str = "This tab does not run SQL";
 pub(crate) const NO_TRANSACTION: &str = "No transaction is open";
+pub(crate) const NO_PLANS: &str = "This database does not provide query plans";
+const HAS_NO_TRANSACTIONS: &str = "This database does not have transactions";
 const NO_CONNECTIONS: &str = "Add a connection first";
 
 impl Availability {
@@ -43,10 +49,12 @@ impl Availability {
             C::CloseTab | C::Refresh => unless(self.tab, NO_TAB),
             C::NewTabOnConnection => unless(self.connection, "Select a connection first"),
             C::Run | C::RunScript => unless(self.editor, NO_EDITOR),
+            C::Explain | C::ExplainAnalyze if self.sql => unless(!self.no_plans, NO_PLANS),
             C::Explain | C::ExplainAnalyze | C::Key(ActionId::FormatSql) => {
                 unless(self.sql, if self.tab { NOT_SQL } else { NO_EDITOR })
             }
             C::Stop => unless(self.running, "Nothing is running"),
+            C::Commit | C::Rollback if self.no_transactions => Some(HAS_NO_TRANSACTIONS),
             C::Commit | C::Rollback => unless(self.transaction, NO_TRANSACTION),
             C::ExportResult => unless(self.result, "Run a query first"),
             C::SortByColumn => unless(self.cell, "Select a cell of a result first"),
@@ -84,6 +92,11 @@ impl SqlrApp {
             ..Default::default()
         };
         let key = self.active_key();
+        let driver = key
+            .and_then(|key| self.tab(key)?.conn.clone())
+            .and_then(|conn| self.connections.iter().find(|c| c.id == conn))
+            .and_then(|c| self.manifest(&c.driver))
+            .map(|m| m.capabilities);
         let engine = &self.engine;
         let Some(tab) = key.and_then(|key| tab_mut(&mut self.dock, key)) else {
             return base;
@@ -110,6 +123,8 @@ impl SqlrApp {
                 .and_then(|q| tab.grids.get(&q))
                 .is_some_and(sqlr_ui::GridState::has_selection),
             transaction,
+            no_plans: driver.as_ref().is_some_and(|d| !d.explain),
+            no_transactions: driver.as_ref().is_some_and(|d| !d.transactions),
             connection: node || tab.conn.is_some(),
             ..base
         }
@@ -157,5 +172,62 @@ mod tests {
         }
         assert_eq!(now.blocked(&AppCommand::Commit), Some(NO_TRANSACTION));
         assert_eq!(now.blocked(&AppCommand::Key(ActionId::ToggleComment)), None);
+    }
+
+    /// A database without plans or transactions will never have one: that is the reason, not
+    /// "No transaction is open".
+    #[test]
+    fn a_command_the_database_does_not_have_says_so() {
+        let now = Availability {
+            tab: true,
+            editor: true,
+            sql: true,
+            no_plans: true,
+            no_transactions: true,
+            ..Default::default()
+        };
+        for command in [AppCommand::Explain, AppCommand::ExplainAnalyze] {
+            assert_eq!(now.blocked(&command), Some(NO_PLANS), "{command:?}");
+        }
+        for command in [AppCommand::Commit, AppCommand::Rollback] {
+            assert_eq!(
+                now.blocked(&command),
+                Some(HAS_NO_TRANSACTIONS),
+                "{command:?}"
+            );
+        }
+        assert_eq!(now.blocked(&AppCommand::Key(ActionId::FormatSql)), None);
+        let document = Availability { sql: false, ..now };
+        assert_eq!(document.blocked(&AppCommand::Explain), Some(NOT_SQL));
+    }
+
+    /// The states come from the driver of the tab's connection.
+    #[test]
+    fn a_tab_on_a_driver_without_transactions_knows_it() {
+        let (mut app, _dir) = bare_app();
+        let drivers = app.engine.drivers();
+        drivers.register_shared(sqlr_driver_elastic::ElasticDriver::new());
+        drivers.register_shared(sqlr_driver_sqlite::SqliteDriver::new());
+        for (id, driver) in [("m", "elasticsearch"), ("s", "sqlite")] {
+            app.connections.push(sqlr_core::ConnectionConfig {
+                id: id.into(),
+                name: id.into(),
+                driver: driver.into(),
+                group: None,
+                color: None,
+                values: Default::default(),
+                profile: None,
+                save_secrets: false,
+                agent_access: Default::default(),
+            });
+        }
+        app.new_tab(None, Some("m".into()), "GET _search");
+        let now = app.availability();
+        assert_eq!(now.blocked(&AppCommand::Commit), Some(HAS_NO_TRANSACTIONS));
+        assert!(now.blocked(&AppCommand::Explain).is_some());
+        app.new_tab(None, Some("s".into()), "select 1");
+        let now = app.availability();
+        assert_eq!(now.blocked(&AppCommand::Commit), Some(NO_TRANSACTION));
+        assert_eq!(now.blocked(&AppCommand::Explain), None);
     }
 }

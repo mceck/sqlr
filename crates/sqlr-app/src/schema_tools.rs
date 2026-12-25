@@ -40,10 +40,7 @@ impl SqlrApp {
             return;
         };
         if !self.explain_supported(&conn) {
-            self.notify_as(
-                ToastKind::Info,
-                "This database does not provide query plans",
-            );
+            self.notify_as(ToastKind::Info, crate::availability::NO_PLANS);
             return;
         }
         let Some(target) = target else {
