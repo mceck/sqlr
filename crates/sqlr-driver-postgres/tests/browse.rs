@@ -635,7 +635,7 @@ async fn connect_within(
     sec: &Secrets,
 ) -> Result<std::sync::Arc<dyn sqlr_core::Connection>, sqlr_core::DriverError> {
     tokio::time::timeout(
-        Duration::from_secs(15),
+        Duration::from_secs(60),
         PostgresDriver::new().connect(cfg, sec),
     )
     .await

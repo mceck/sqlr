@@ -207,10 +207,17 @@ async fn roles_list_and_create_alter_drop(server: Server) {
     cfg.values.insert("user".into(), "app `user`".into());
     // It has no privileges on the test database.
     cfg.values.remove("database");
-    MysqlDriver::new()
+    let conn = MysqlDriver::new()
         .connect(&cfg, &secrets("it's \\ secret"))
         .await
         .unwrap_or_else(|e| panic!("log in as the new user: {e:?}"));
+    // Its role is active without a `SET ROLE`.
+    let rel = conn.relational().unwrap();
+    let Execution::Rows(mut active) = rel.execute("SELECT CURRENT_ROLE()").await.unwrap() else {
+        panic!("rows");
+    };
+    let active = active.next_chunk(1).await.unwrap().unwrap();
+    assert!(format!("{:?}", active.cell(0, 0)).contains("reader"));
 
     // Rename, lock, drop the limit and the membership.
     let after = RoleDef {

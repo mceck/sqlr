@@ -422,13 +422,13 @@ async fn browse_mappings_and_document_writes() {
         .unwrap_err();
     assert!(stale.message.contains("changed"), "{stale:?}");
     let missing = DocValue::String("nope".into());
-    assert_eq!(
-        d(&conn)
-            .replace_doc(&target, &missing, &edited)
-            .await
-            .unwrap(),
-        0
-    );
+    let renamed = d(&conn).replace_doc(&target, &missing, &edited).await;
+    assert_eq!(renamed.unwrap_err().kind, ErrorKind::Unsupported);
+    if let DocValue::Document(f) = &mut edited {
+        f.retain(|(k, _)| k != "_id");
+    }
+    let gone = d(&conn).replace_doc(&target, &missing, &edited).await;
+    assert_eq!(gone.unwrap(), 0);
     assert_eq!(d(&conn).delete_doc(&target, &id).await.unwrap(), 1);
     assert_eq!(d(&conn).delete_doc(&target, &id).await.unwrap(), 0);
     assert_eq!(

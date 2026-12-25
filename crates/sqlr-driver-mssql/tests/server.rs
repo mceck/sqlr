@@ -504,6 +504,8 @@ async fn the_server_s_messages_and_error_places_reach_the_caller() {
     };
     while rows.next_chunk(10).await.unwrap().is_some() {}
     assert_eq!(rows.take_notices(), ["before", "after"]);
+    // The second result still holds the connection.
+    rows.close().await.unwrap();
 
     let error = |sql: &'static str| async move {
         match rel.execute(sql).await {

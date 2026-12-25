@@ -270,6 +270,12 @@ pub fn role_form(
                     }
                 });
             });
+        if support.members_of_roles_only && account && state.after.member_of.len() > 1 {
+            caption(
+                ui,
+                "MariaDB makes one of them active at login: SET ROLE turns on another",
+            );
+        }
     }
 }
 

@@ -145,6 +145,9 @@ fn yes(value: Option<String>) -> bool {
     value.is_some_and(|v| v.eq_ignore_ascii_case("y") || v.eq_ignore_ascii_case("true") || v == "1")
 }
 
+/// The option of a [`RoleDef`] that names a role active at login.
+const DEFAULT_ROLE: &str = "default_role";
+
 const MYSQL_USERS_SQL: &str = "\
 SELECT User, Host, account_locked, max_user_connections, Super_priv, Create_priv,
        Create_user_priv, Repl_slave_priv
@@ -152,7 +155,8 @@ FROM mysql.user ORDER BY User, Host";
 
 const MARIADB_USERS_SQL: &str = "\
 SELECT u.User, u.Host, JSON_VALUE(g.Priv, '$.account_locked'), u.max_user_connections,
-       u.Super_priv, u.Create_priv, u.Create_user_priv, u.Repl_slave_priv, u.is_role
+       u.Super_priv, u.Create_priv, u.Create_user_priv, u.Repl_slave_priv, u.is_role,
+       u.default_role
 FROM mysql.user u
 LEFT JOIN mysql.global_priv g ON g.Host = u.Host AND g.User = u.User
 ORDER BY u.User, u.Host";
@@ -200,6 +204,29 @@ async fn roles(conn: &mut Conn, mariadb: bool) -> Result<Vec<RoleDef>, DriverErr
         })
         .collect()
     };
+    // (account, role active at its login)
+    let defaults: Vec<(String, String)> = if mariadb {
+        users
+            .iter()
+            .map(|r| (grantee(&string(r, 0), &string(r, 1)), string(r, 9)))
+            .filter(|(_, role)| !role.is_empty())
+            .collect()
+    } else {
+        rows(
+            conn,
+            "SELECT USER, HOST, DEFAULT_ROLE_USER, DEFAULT_ROLE_HOST FROM mysql.default_roles",
+            &[],
+        )
+        .await?
+        .iter()
+        .map(|r| {
+            (
+                grantee(&string(r, 0), &string(r, 1)),
+                grantee(&string(r, 2), &string(r, 3)),
+            )
+        })
+        .collect()
+    };
     let mut out = Vec::new();
     for r in &users {
         let name = string(r, 0);
@@ -226,6 +253,11 @@ async fn roles(conn: &mut Conn, mariadb: bool) -> Result<Vec<RoleDef>, DriverErr
             replication: yes(text(r, 7)),
             inherit: true,
             member_of,
+            options: defaults
+                .iter()
+                .filter(|(account, _)| *account == me)
+                .map(|(_, role)| (DEFAULT_ROLE.to_string(), role.clone()))
+                .collect(),
             host: (!host.is_empty()).then_some(host),
             name,
             ..Default::default()
@@ -304,7 +336,50 @@ fn role_ddl(d: &MyDialect, before: Option<&RoleDef>, after: &RoleDef) -> Vec<Str
     {
         out.push(format!("GRANT {} TO {me}", grantee_account(d, role)));
     }
+    if after.host.is_some() && after.login {
+        out.extend(default_roles_ddl(d, &me, before, after));
+    }
     out
+}
+
+/// A granted role does nothing until it is active: the statement that makes the roles added
+/// to `me` active at login, beside the ones that are. MariaDB has room for one only, and
+/// keeps naming it once it is revoked.
+fn default_roles_ddl(
+    d: &MyDialect,
+    me: &str,
+    before: Option<&RoleDef>,
+    after: &RoleDef,
+) -> Option<String> {
+    let had = |r: &String| before.is_some_and(|b| b.member_of.contains(r));
+    let added = after.member_of.iter().filter(|r| !had(r));
+    let defaults: Vec<&String> = before
+        .iter()
+        .flat_map(|b| &b.options)
+        .filter(|(k, _)| k == DEFAULT_ROLE)
+        .map(|(_, role)| role)
+        .collect();
+    let kept = defaults
+        .iter()
+        .copied()
+        .filter(|r| after.member_of.contains(r));
+    if d.mariadb {
+        if kept.clone().next().is_some() {
+            return None;
+        }
+        // The one that was active went: another of its roles takes the place.
+        let left = after.member_of.iter().filter(|_| !defaults.is_empty());
+        return match added.chain(left).next() {
+            Some(role) => Some(format!(
+                "SET DEFAULT ROLE {} FOR {me}",
+                grantee_account(d, role)
+            )),
+            None => (!defaults.is_empty()).then(|| format!("SET DEFAULT ROLE NONE FOR {me}")),
+        };
+    }
+    added.clone().next()?;
+    let roles: Vec<String> = kept.chain(added).map(|r| grantee_account(d, r)).collect();
+    Some(format!("SET DEFAULT ROLE {} TO {me}", roles.join(", ")))
 }
 
 /// A privilege of a `SET` column (`Select`, `Create View`, `Show view`) as a keyword.
@@ -859,6 +934,7 @@ mod tests {
                  WITH MAX_USER_CONNECTIONS 3 ACCOUNT UNLOCK",
                 "GRANT `reader`@`%` TO `a``b`@`%`",
                 "GRANT `plain` TO `a``b`@`%`",
+                "SET DEFAULT ROLE `reader`@`%`, `plain` TO `a``b`@`%`",
             ]
         );
         let loaded = RoleDef {
@@ -885,6 +961,83 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(role_ddl(&d, None, &role), ["CREATE ROLE `r`"]);
+    }
+
+    fn member(roles: &[&str], defaults: &[&str]) -> RoleDef {
+        RoleDef {
+            name: "u".into(),
+            host: Some("%".into()),
+            login: true,
+            member_of: roles.iter().map(|r| r.to_string()).collect(),
+            options: defaults
+                .iter()
+                .map(|r| (DEFAULT_ROLE.to_string(), r.to_string()))
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_granted_role_is_active_at_login() {
+        let d = MyDialect::default();
+        // What another tool left inactive (`b`) stays so.
+        let before = member(&["a@%", "b@%"], &["a@%"]);
+        let after = RoleDef {
+            member_of: vec!["a@%".into(), "b@%".into(), "c@%".into()],
+            ..before.clone()
+        };
+        assert_eq!(
+            role_ddl(&d, Some(&before), &after),
+            [
+                "GRANT `c`@`%` TO `u`@`%`",
+                "SET DEFAULT ROLE `a`@`%`, `c`@`%` TO `u`@`%`",
+            ]
+        );
+        // MySQL forgets the default with the membership; a locked account (a role) has no
+        // login.
+        let fewer = RoleDef {
+            member_of: vec!["b@%".into()],
+            ..before.clone()
+        };
+        assert_eq!(
+            role_ddl(&d, Some(&before), &fewer),
+            ["REVOKE `a`@`%` FROM `u`@`%`"]
+        );
+        let role = RoleDef {
+            login: false,
+            ..member(&["a@%"], &[])
+        };
+        assert_eq!(role_ddl(&d, None, &role).len(), 2);
+    }
+
+    /// MariaDB has one default role, and keeps naming it after it is revoked.
+    #[test]
+    fn mariadb_has_one_role_active_at_login() {
+        let d = MyDialect {
+            mariadb: true,
+            ..MyDialect::default()
+        };
+        let set = |before: &RoleDef, roles: &[&str]| {
+            let after = RoleDef {
+                member_of: roles.iter().map(|r| r.to_string()).collect(),
+                ..before.clone()
+            };
+            role_ddl(&d, Some(before), &after)
+                .into_iter()
+                .filter(|s| s.starts_with("SET DEFAULT"))
+                .collect::<Vec<_>>()
+        };
+        let none = member(&[], &[]);
+        assert_eq!(
+            set(&none, &["a", "b"]),
+            ["SET DEFAULT ROLE `a` FOR `u`@`%`"]
+        );
+        let one = member(&["a", "b"], &["a"]);
+        assert!(set(&one, &["a", "b", "c"]).is_empty());
+        assert_eq!(set(&one, &["b"]), ["SET DEFAULT ROLE `b` FOR `u`@`%`"]);
+        assert_eq!(set(&one, &[]), ["SET DEFAULT ROLE NONE FOR `u`@`%`"]);
+        // Nothing is chosen for memberships that were not touched.
+        assert!(set(&member(&["a"], &[]), &["a"]).is_empty());
     }
 
     #[test]
