@@ -280,6 +280,13 @@ impl PgDialect {
                 .iter()
                 .map(|i| self.create_index(&t.table, i, false)),
         );
+        // Attached last, as pg_dump does: the parent's keys and indexes take the ones here.
+        if let (Some(parent), Some(bound)) = (
+            option(&t.options, "partition_of"),
+            option(&t.options, "partition_bound"),
+        ) {
+            out.push(format!("ALTER TABLE {parent} ATTACH PARTITION {q} {bound}"));
+        }
         out.extend(t.triggers.iter().map(|tr| self.create_trigger(tr)));
         if let Some(comment) = &t.comment {
             out.push(format!(

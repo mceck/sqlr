@@ -7458,6 +7458,7 @@ version = "0.1.7"
 dependencies = [
  "async-trait",
  "jiff",
+ "parking_lot",
  "serde",
  "serde_json",
  "tempfile",

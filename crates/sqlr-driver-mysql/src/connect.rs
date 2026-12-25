@@ -1,7 +1,6 @@
 //! Connection setup for the MySQL/MariaDB driver.
 
 use parking_lot::Mutex as StdMutex;
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,7 +10,7 @@ use mysql_async::{ClientIdentity, Conn, Opts, OptsBuilder, SslOpts};
 use sqlr_core::{
     CancelHandle, Connection, ConnectionConfig, Driver, DriverError, DriverManifest, ErrorKind,
     Execution, Introspect, Node, NodeKind, NodePath, ObjectDef, ObjectKind, ObjectRef,
-    RelationalConn, SchemaCatalog, Secrets, ServerInfo, TableInfo, TableRef, Value,
+    OtherDatabases, RelationalConn, SchemaCatalog, Secrets, ServerInfo, TableInfo, TableRef, Value,
 };
 use tokio::sync::Mutex;
 
@@ -254,8 +253,6 @@ pub struct MyConnection {
     query: Arc<Mutex<QueryConn>>,
     pub(crate) query_id: u32,
     pub(crate) killer: Arc<Killer>,
-    /// The server ids of the connections to other databases, as they open.
-    other_ids: StdMutex<Vec<u32>>,
     notices: Notices,
     pub(crate) dialect: MyDialect,
     /// Reused to open connections to the other databases of the same server.
@@ -264,8 +261,9 @@ pub struct MyConnection {
     pub(crate) account: Option<String>,
     database: Option<String>,
     show_all_databases: bool,
-    /// Open connections to other databases, by database name.
-    databases: Mutex<HashMap<String, Arc<MyConnection>>>,
+    databases: OtherDatabases<MyConnection>,
+    /// Held while one of them opens, so two requests share it.
+    opening: Mutex<()>,
 }
 
 impl MyConnection {
@@ -304,7 +302,6 @@ impl MyConnection {
                 conn: Mutex::new(None),
                 id: std::sync::atomic::AtomicU32::new(0),
             }),
-            other_ids: StdMutex::new(Vec::new()),
             notices: Arc::new(StdMutex::new(Vec::new())),
             dialect: MyDialect {
                 database: database.clone(),
@@ -315,22 +312,23 @@ impl MyConnection {
             account,
             database,
             show_all_databases,
-            databases: Mutex::new(HashMap::new()),
+            databases: OtherDatabases::default(),
+            opening: Mutex::new(()),
         })
     }
 
     /// The server ids of this connection's own sessions: explorer, queries, the KILL
     /// side connection once opened, and the connections to other databases.
     pub(crate) fn own_ids(&self) -> Vec<u32> {
-        let others = self.other_ids.lock().clone();
+        let others = self.databases.open();
         [self.meta_id, self.query_id]
             .into_iter()
             .chain(self.killer.id())
-            .chain(others)
+            .chain(others.iter().flat_map(|c| [c.meta_id, c.query_id]))
             .collect()
     }
 
-    /// A connection to another database of the same server, opened on first use.
+    /// A connection to another database of the same server, opened when none is.
     async fn database_connection(&self, database: &str) -> Result<Arc<Self>, DriverError> {
         if self.database.as_deref() == Some(database) {
             return Err(DriverError::new(
@@ -338,16 +336,15 @@ impl MyConnection {
                 "the connection is already attached to that database",
             ));
         }
-        let mut databases = self.databases.lock().await;
-        if let Some(conn) = databases.get(database) {
-            return Ok(conn.clone());
+        let _opening = self.opening.lock().await;
+        if let Some(conn) = self.databases.get(database) {
+            return Ok(conn);
         }
         let opts: Opts = OptsBuilder::from_opts(self.opts.clone())
             .db_name(Some(database))
             .into();
         let conn = Arc::new(Self::open(opts, None, Some(database.to_string()), false).await?);
-        self.other_ids.lock().extend([conn.meta_id, conn.query_id]);
-        databases.insert(database.to_string(), conn.clone());
+        self.databases.insert(database, conn.clone());
         Ok(conn)
     }
 

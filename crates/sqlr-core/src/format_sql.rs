@@ -95,7 +95,16 @@ pub fn try_format_sql(syntax: &SqlSyntax, text: &str, opts: &FormatOptions) -> O
         } else if word == "BETWEEN" {
             between.push(parens.len());
         }
-        let is_bool = opts.break_before_and_or && matches!(word, "AND" | "OR") && !ends_between;
+        // `CREATE OR REPLACE`, `INSERT OR UPDATE ON t`: words of a statement, no condition.
+        let joins_words = word == "OR"
+            && matches!(
+                prev_upper.as_str(),
+                "CREATE" | "INSERT" | "UPDATE" | "DELETE" | "TRUNCATE"
+            );
+        let is_bool = opts.break_before_and_or
+            && matches!(word, "AND" | "OR")
+            && !ends_between
+            && !joins_words;
         let is_comment = token.kind == TokenKind::Comment;
         // A comment on its own line stays there, one after a statement stays after it.
         let own_line = is_comment && gap.contains(['\n', '\r']);

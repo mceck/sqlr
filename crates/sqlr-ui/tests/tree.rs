@@ -1537,6 +1537,29 @@ fn table_context_menu_entries() {
     assert!(h.query_by_label("Open DDL").is_none());
 }
 
+/// "tables" is no name to copy, a function has nothing under it to read again, and one kind
+/// to create needs no submenu.
+#[test]
+fn a_menu_has_only_entries_that_do_something() {
+    let mut source = StubSource::with_views();
+    let public = NodePath::root().child("public");
+    let total = node(&public, "total()", NodeKind::Function, false);
+    source.prod_public.push(total);
+    let mut h = harness(source);
+    open_prod(&mut h);
+    h.run_steps(100);
+    h.get_by_label("views").click_secondary();
+    h.run_steps(2);
+    h.get_by_label("Refresh");
+    assert!(h.query_by_label("Copy name").is_none());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    h.get_by_label("total()").click_secondary();
+    h.run_steps(2);
+    h.get_by_label("Copy name");
+    assert!(h.query_by_label("Refresh").is_none());
+}
+
 #[test]
 fn table_menu_opens_the_editor_first() {
     let mut h = harness(StubSource {
@@ -1552,7 +1575,7 @@ fn table_menu_opens_the_editor_first() {
         "Open data",
         "Open DDL",
         "Import/Export ⏵",
-        "New ⏵",
+        "New index",
         "Generate SQL ⏵",
         "Rename",
         "Truncate…",

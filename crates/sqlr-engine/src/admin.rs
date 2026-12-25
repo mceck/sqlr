@@ -250,7 +250,7 @@ impl Shared {
             .sessions
             .iter()
             .filter(|(k, _)| k.conn == conn_id)
-            .flat_map(|(_, s)| s.conn.iter().chain(s.databases.values()))
+            .flat_map(|(_, s)| s.conn.iter().cloned().chain(s.databases.open()))
             .filter_map(|c| c.relational()?.admin().map(|a| a.session_ids()))
             .flatten()
             .collect()

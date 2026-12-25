@@ -329,6 +329,51 @@ async fn other_database_connections_are_own() {
     assert_eq!(own, ids);
 }
 
+/// The server has a limited number of connections for all its clients: browsing one database
+/// after the other closes those left behind.
+#[tokio::test(flavor = "multi_thread")]
+async fn few_other_database_connections_stay_open() {
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    let env = Env::new("SELECT 1").await;
+    let other = raw(&env.cfg, &env.sec).await;
+    let names: Vec<String> = (0..6).map(|i| format!("few_{i}")).collect();
+    for name in &names {
+        other
+            .batch_execute(&format!("CREATE DATABASE {name}"))
+            .await
+            .unwrap();
+    }
+    let mut cfg = env.cfg.clone();
+    cfg.values
+        .insert("show_all_databases".into(), "true".into());
+    let conn = PostgresDriver::new().connect(&cfg, &env.sec).await.unwrap();
+    for name in &names {
+        conn.browse(&sqlr_core::NodePath(vec![name.clone()]))
+            .await
+            .unwrap();
+    }
+    let open = 2 * sqlr_core::IDLE_DATABASES;
+    let admin = conn.relational().unwrap().admin().unwrap();
+    assert_eq!(admin.session_ids().len(), 2 + open);
+    eventually!(
+        10,
+        "the older connections to close",
+        (admin
+            .sessions()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|s| s.database.as_ref().is_some_and(|d| names.contains(d)))
+            .count()
+            == open)
+            .then_some(())
+    );
+    // One that closed opens again.
+    conn.browse(&sqlr_core::NodePath(vec![names[0].clone()]))
+        .await
+        .unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn cancel_and_terminate_other_session() {
     sqlr_testkit::skip_container_tests!("POSTGRES");

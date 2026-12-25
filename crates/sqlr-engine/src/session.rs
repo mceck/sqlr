@@ -1,10 +1,9 @@
 //! Per-connection session state.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use sqlr_core::{CancelHandle, Connection, DriverError, RowStream, ServerInfo};
+use sqlr_core::{CancelHandle, Connection, DriverError, OtherDatabases, RowStream, ServerInfo};
 use tokio::sync::watch;
 
 use crate::result::QueryId;
@@ -47,6 +46,9 @@ pub(crate) struct SessionIo {
     /// The connection was lost with a transaction open: statements still queued on this
     /// I/O belonged to it and must not run on a new connection.
     lost_transaction: AtomicBool,
+    /// Bounds how many other databases the Catalog is read from at once: each read may
+    /// open a connection.
+    pub database_reads: tokio::sync::Semaphore,
 }
 
 /// How the engine gave a session's connection up.
@@ -76,6 +78,7 @@ impl SessionIo {
             turn: watch::Sender::new(0),
             abandoned: watch::Sender::new(None),
             lost_transaction: AtomicBool::new(false),
+            database_reads: tokio::sync::Semaphore::new(sqlr_core::IDLE_DATABASES),
         })
     }
 
@@ -137,9 +140,6 @@ impl SessionIo {
     }
 }
 
-/// A connection to another database on the same server.
-pub(crate) type DatabaseConn = Arc<dyn Connection>;
-
 /// Which session of a connection: the explorer's (also catalog loads and jobs), an
 /// editor tab's, or an MCP agent session's.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -180,7 +180,7 @@ pub(crate) struct Session {
     pub conn: Option<Arc<dyn Connection>>,
     pub cancel: Option<Arc<dyn CancelHandle>>,
     /// Connections opened on demand to the server's other databases.
-    pub databases: HashMap<String, DatabaseConn>,
+    pub databases: OtherDatabases<dyn Connection>,
     /// The query currently executing or fetching, if any.
     pub active: Option<QueryId>,
     pub io: Arc<SessionIo>,
@@ -203,7 +203,7 @@ impl Session {
             status,
             conn: None,
             cancel: None,
-            databases: HashMap::new(),
+            databases: OtherDatabases::default(),
             active: None,
             io,
             tx,

@@ -3,7 +3,7 @@
 
 use crate::driver::Dialect;
 use crate::error::{DriverError, ErrorKind};
-use crate::schema::{ObjectDef, ObjectKind, TableDef};
+use crate::schema::{ColumnDef, ObjectDef, ObjectKind, TableDef};
 use crate::schema_change::SchemaChange;
 use crate::table::TableRef;
 
@@ -43,11 +43,36 @@ fn unsupported(template: SqlTemplate, kind: ObjectKind) -> DriverError {
     )
 }
 
-/// A relation's name and columns: `(name, columns, writable columns, row key)`.
+/// The longest list written on one line.
+const MAX_LINE: usize = 100;
+
+/// `items` after `open` and before `close`: on one line, or one per line when that is long.
+fn list(open: &str, items: &[String], close: &str) -> String {
+    let line = items.join(", ");
+    if line.chars().count() <= MAX_LINE {
+        let gap = if open.ends_with('(') { "" } else { " " };
+        return format!("{open}{gap}{line}{close}");
+    }
+    let end = if close.is_empty() { "" } else { "\n" };
+    format!("{open}\n    {}{end}{close}", items.join(",\n    "))
+}
+
+/// The database gives the column its number: an identity, or a sequence's next value.
+fn numbered(c: &ColumnDef) -> bool {
+    c.identity.is_some()
+        || c.default
+            .as_deref()
+            .is_some_and(|d| d.trim_start().to_ascii_lowercase().starts_with("nextval("))
+}
+
+/// A relation's name, columns and row key.
 struct Relation<'a> {
     name: &'a TableRef,
     columns: Vec<String>,
+    /// The columns a value can be written to.
     writable: Vec<String>,
+    /// Those an INSERT names: the ones the database numbers are left to it.
+    inserted: Vec<String>,
     key: Option<Vec<String>>,
 }
 
@@ -60,6 +85,12 @@ fn table_relation(t: &TableDef) -> Relation<'_> {
             .iter()
             .filter(|c| c.generated.is_none())
             .filter(|c| c.identity != Some(crate::schema::Identity::Always))
+            .map(|c| c.name.clone())
+            .collect(),
+        inserted: t
+            .columns
+            .iter()
+            .filter(|c| c.generated.is_none() && !numbered(c))
             .map(|c| c.name.clone())
             .collect(),
         key: t.row_key(),
@@ -125,27 +156,23 @@ pub fn generate_sql(
             name: &v.view,
             columns: v.columns.clone(),
             writable: v.columns.clone(),
+            inserted: v.columns.clone(),
             key: None,
         },
         _ => return Err(unsupported(template, def.kind())),
     };
     let name = d.qualified(rel.name);
-    let quoted = |cols: &[String]| {
-        cols.iter()
-            .map(|c| d.quote_ident(c))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
+    let quoted = |cols: &[String]| cols.iter().map(|c| d.quote_ident(c)).collect::<Vec<_>>();
     Ok(match template {
         SqlTemplate::Select => {
             let cols = if rel.columns.is_empty() {
-                "*".to_string()
+                vec!["*".to_string()]
             } else {
                 quoted(&rel.columns)
             };
-            format!("SELECT {cols}\nFROM {name};")
+            format!("{}\nFROM {name};", list("SELECT", &cols, ""))
         }
-        SqlTemplate::Insert if rel.writable.is_empty() => {
+        SqlTemplate::Insert if rel.inserted.is_empty() => {
             let column = match def {
                 ObjectDef::Table(t) => t.columns.iter().find(|c| c.generated.is_none()),
                 _ => None,
@@ -157,11 +184,15 @@ pub fn generate_sql(
             format!("{sql};")
         }
         SqlTemplate::Insert => {
-            let values: Vec<String> = rel.writable.iter().map(|c| value(c)).collect();
+            let values: Vec<String> = rel.inserted.iter().map(|c| value(c)).collect();
             format!(
-                "INSERT INTO {name} ({})\nVALUES ({});",
-                quoted(&rel.writable),
-                values.join(", ")
+                "{}\n{};",
+                list(
+                    &format!("INSERT INTO {name} ("),
+                    &quoted(&rel.inserted),
+                    ")"
+                ),
+                list("VALUES (", &values, ")")
             )
         }
         SqlTemplate::Update => {
@@ -187,8 +218,8 @@ pub fn generate_sql(
                     .collect();
             }
             format!(
-                "UPDATE {name}\nSET {}\nWHERE {};",
-                set.join(", "),
+                "UPDATE {name}\n{}\nWHERE {};",
+                list("SET", &set, ""),
                 key_condition(&rel, d)
             )
         }
@@ -202,7 +233,7 @@ mod tests {
     use super::*;
     use crate::driver::DdlGen;
     use crate::node::Node;
-    use crate::schema::{ColumnDef, ConstraintDef, Identity, ViewDef};
+    use crate::schema::{ConstraintDef, Identity, ViewDef};
 
     struct Ansi;
 
@@ -277,8 +308,8 @@ mod tests {
         );
         assert_eq!(
             sql(SqlTemplate::Insert),
-            "INSERT INTO \"public\".\"users\" (\"id\", \"name\", \"e*/mail\")\n\
-             VALUES (/* id */ NULL, /* name */ NULL, /* e* /mail */ NULL);"
+            "INSERT INTO \"public\".\"users\" (\"name\", \"e*/mail\")\n\
+             VALUES (/* name */ NULL, /* e* /mail */ NULL);"
         );
         assert_eq!(
             sql(SqlTemplate::Update),
@@ -294,6 +325,38 @@ mod tests {
         assert_eq!(
             sql(SqlTemplate::Drop),
             "DROP TABLE IF EXISTS \"public\".\"users\";"
+        );
+    }
+
+    #[test]
+    fn long_lists_take_a_line_per_item() {
+        let mut t = users();
+        t.columns[0].identity = None;
+        t.columns[0].default = Some("nextval('users_id_seq'::regclass)".into());
+        let long = ["a".repeat(60), "b".repeat(60)];
+        t.columns.truncate(1);
+        t.columns.extend(long.iter().map(|name| col(name, true)));
+        let def = ObjectDef::Table(t);
+        let [a, b] = long;
+        let sql = |t| generate_sql(t, &def, &Ansi).unwrap();
+        assert_eq!(
+            sql(SqlTemplate::Select),
+            format!("SELECT\n    \"id\",\n    \"{a}\",\n    \"{b}\"\nFROM \"public\".\"users\";")
+        );
+        // The sequence numbers the row.
+        assert_eq!(
+            sql(SqlTemplate::Insert),
+            format!(
+                "INSERT INTO \"public\".\"users\" (\n    \"{a}\",\n    \"{b}\"\n)\n\
+                 VALUES (\n    /* {a} */ NULL,\n    /* {b} */ NULL\n);"
+            )
+        );
+        assert_eq!(
+            sql(SqlTemplate::Update),
+            format!(
+                "UPDATE \"public\".\"users\"\nSET\n    \"{a}\" = /* {a} */ NULL,\n    \
+                 \"{b}\" = /* {b} */ NULL\nWHERE \"id\" = /* id */ NULL;"
+            )
         );
     }
 

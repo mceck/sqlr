@@ -135,9 +135,13 @@ impl Editing<'_> {
                 },
             );
         });
-        ui.horizontal(|ui| {
-            ui.add_space(9.0 + 2.0 * ui.spacing().item_spacing.x);
-            ui.add(egui::Label::new(RichText::new(def.description).small().weak()).wrap());
+        ui.scope(|ui| {
+            // As tall as its text: one line sits as close to the control as two.
+            ui.spacing_mut().interact_size.y = 0.0;
+            ui.horizontal(|ui| {
+                ui.add_space(9.0 + 2.0 * ui.spacing().item_spacing.x);
+                ui.add(egui::Label::new(RichText::new(def.description).small().weak()).wrap());
+            });
         });
         if def.id.starts_with("formats.") {
             let formats = sqlr_core::DataFormats::from_values(|id| {

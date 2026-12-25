@@ -248,6 +248,47 @@ fn persisted_and_restored() {
     assert!(schema_ready(&engine_b, "s"));
 }
 
+/// A server has room for so many connections, for all its clients: ⌘P on one with many
+/// databases must not take them all.
+#[test]
+fn reading_many_databases_keeps_few_connections() {
+    let names: Vec<String> = (0..30).map(|i| format!("db{i}")).collect();
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let fake = FakeDriver::new(FakeScript {
+        own_database: Some("main".into()),
+        databases: names.clone(),
+        catalog: vec![users("s")],
+        catalog_gate: Some(gate.clone()),
+        ..Default::default()
+    });
+    let engine = connected(fake.clone());
+    for name in &names {
+        engine.load_catalog_in("c", Some(name), CatalogNeed::Schema("s".into()));
+    }
+    let most = 1 + sqlr_core::IDLE_DATABASES;
+    assert!(wait_until(TIMEOUT, || fake.open_connections() == most));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(fake.open_connections(), most, "while the reads wait");
+    gate.add_permits(names.len());
+    let read = |name: &String| {
+        engine
+            .catalog_in("c", Some(name))
+            .is_some_and(|c| matches!(c.schema.get("s"), Some(LoadState::Ready(_))))
+    };
+    assert!(wait_until(TIMEOUT, || names.iter().all(read)));
+    assert!(wait_until(TIMEOUT, || fake.open_connections() <= most));
+
+    // A reconnect does not read them all again: one that is asked for is.
+    let calls = fake.catalog_calls();
+    reconnect(&engine);
+    assert!(names.iter().all(read), "still shown");
+    gate.add_permits(1);
+    engine.load_catalog_in("c", Some(&names[0]), CatalogNeed::Schema("s".into()));
+    assert!(wait_until(TIMEOUT, || fake.catalog_calls() == calls + 1));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(fake.catalog_calls(), calls + 1);
+}
+
 #[test]
 fn loads_catalog_of_another_database() {
     let schema_in = |db: &str, name: &str| Node {

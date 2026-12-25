@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
-use egui::{Align2, Frame, Id, Margin, RichText, ScrollArea};
+use egui::{Frame, Margin, RichText, ScrollArea};
 use sqlr_engine::{OperationState, SessionKey, SessionStatus, TxPhase};
 use sqlr_ui::ToastKind;
 use sqlr_ui::theme::{self, Spacing, icons};
@@ -89,7 +89,6 @@ impl SqlrApp {
         self.poll_diagnostics_store(ctx);
         self.poll_bundle(ctx);
         self.bundle_preview_ui(ctx);
-        self.startup_banner_ui(ctx);
         if self.diagnostics_ui.open {
             if !self.diagnostics_ui.loaded {
                 self.refresh_incidents();
@@ -181,70 +180,50 @@ impl SqlrApp {
         self.diagnostics_ui.store_pending.extend(waiting);
     }
 
-    fn startup_banner_ui(&mut self, ctx: &egui::Context) {
+    /// The startup notice: a strip under the toolbar, so it covers nothing.
+    pub(crate) fn startup_banner_ui(&mut self, ui: &mut egui::Ui) {
         let Some(notice) = self.diagnostics_ui.notice.clone() else {
             return;
         };
+        let ctx = &ui.ctx().clone();
         let palette = theme::palette(ctx);
         let mut open_report = false;
         let mut report_issue = false;
         let mut copy = false;
         let mut dismiss = false;
-        egui::Area::new(Id::new("startup-notice"))
-            .anchor(Align2::CENTER_TOP, [0.0, 10.0])
-            .order(egui::Order::Foreground)
-            .show(ctx, |ui| {
+        egui::Panel::top("startup-notice")
+            .resizable(false)
+            .frame(
                 Frame::new()
                     .fill(palette.bg_raised)
-                    .stroke(egui::Stroke::new(1.0, palette.border))
-                    .corner_radius(egui::CornerRadius::same(Spacing::RADIUS_M))
-                    .inner_margin(Margin::symmetric(Spacing::L as i8, Spacing::M as i8))
-                    .shadow(egui::epaint::Shadow {
-                        offset: [0, 4],
-                        blur: 16,
-                        spread: 0,
-                        color: egui::Color32::from_black_alpha(40),
-                    })
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = Spacing::M;
-                            icons::paint(ui, icons::WARNING, palette.warning);
-                            ui.label(
-                                RichText::new(if notice.is_panic() {
-                                    "sqlr crashed the last time it ran."
-                                } else {
-                                    "The previous session did not close cleanly."
-                                })
-                                .strong(),
-                            );
-                            if ui
-                                .button("Open report")
-                                .on_hover_text("Show the session summary and the recent incidents")
-                                .clicked()
-                            {
-                                open_report = true;
-                            }
-                            if ui
-                                .button("Report on GitHub")
-                                .on_hover_text(
-                                    "Review the full report, then open a prefilled issue",
-                                )
-                                .clicked()
-                            {
-                                report_issue = true;
-                            }
-                            if ui
-                                .button("Copy")
-                                .on_hover_text("Copy the incident report")
-                                .clicked()
-                            {
-                                copy = true;
-                            }
-                            if ui.button("Dismiss").clicked() {
-                                dismiss = true;
-                            }
-                        });
-                    });
+                    .inner_margin(Margin::symmetric(Spacing::L as i8, Spacing::S as i8)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = Spacing::M;
+                    icons::paint(ui, icons::WARNING, palette.warning);
+                    ui.label(
+                        RichText::new(if notice.is_panic() {
+                            "sqlr crashed the last time it ran."
+                        } else {
+                            "The previous session did not close cleanly."
+                        })
+                        .strong(),
+                    );
+                    open_report = ui
+                        .button("Open report")
+                        .on_hover_text("Show the session summary and the recent incidents")
+                        .clicked();
+                    report_issue = ui
+                        .button("Report on GitHub")
+                        .on_hover_text("Review the full report, then open a prefilled issue")
+                        .clicked();
+                    copy = ui
+                        .button("Copy")
+                        .on_hover_text("Copy the incident report")
+                        .clicked();
+                    dismiss = ui.button("Dismiss").clicked();
+                });
             });
         if open_report {
             self.diagnostics_ui.open = true;

@@ -81,8 +81,8 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [x] E12 New ▸ every kind: valid, invalid, name already taken
 - [x] E13 Rename, truncate, drop: confirmed, cancelled, failing because of dependents
 - [x] E14 Drop of a database in use: Terminate session, Retry drop
-- [ ] E15 DDL viewer: open, copy, reload, dropped object
-- [ ] E16 Generate SQL: every template on every kind; it runs as written
+- [x] E15 DDL viewer: open, copy, reload, dropped object
+- [x] E16 Generate SQL: every template on every kind; it runs as written
 
 ### Query editor
 
@@ -332,3 +332,14 @@ Ticked when fixed.
 - [ ] No New sequence on MariaDB, no folder for MySQL events, no functions in completion; a dump replaces a file without asking.
 - [x] Any edit of a connection, even its color, asked for the password again; one typed in the form with "Save password" off was dropped.
 - [x] Drop of a database: PostgreSQL offered a Cascade it does not have; its sessions could only be ended one by one, each with a question; the old error stayed after they were gone; the editor of the dropped database stayed open.
+- [x] DDL tab: its bar did not look like the object editor's; a failure was a line in red with nothing to do about it.
+- [x] The explorer's scroll bar, wider under the pointer, covered the row counts.
+- [x] PostgreSQL: the DDL of a partition described a plain table, and gave its parent's triggers as its own.
+- [x] Formatter: `CREATE OR REPLACE` and `INSERT OR UPDATE` were broken before `OR`.
+- [x] **"Search every table" and ⌘P opened two connections per database of the server and kept them: on a server with a hundred databases every other client was refused ("too many clients already").**
+- [x] ⌘P said "No matches" while the tables were still loading, showed views as tables, and put the caret before a text brought from the explorer.
+- [x] Explorer menus: "Copy name" on `tables`, "Refresh" on a function, a submenu for a single kind.
+- [x] Generate SQL: a wide table's INSERT and UPDATE were one endless line, and INSERT wrote NULL into the id the database numbers.
+- [x] The notice of an unclean shutdown covered the menus, the connection and Run until it was dismissed: it is a strip under the toolbar.
+- [x] A reconnect read the catalogs of every other database again; "too many clients already" did not say what to do.
+- [x] Settings: descriptions at uneven distances from their controls, an eye for Agents, a disabled Apply that looked enabled.

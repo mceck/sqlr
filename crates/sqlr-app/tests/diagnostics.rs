@@ -182,6 +182,12 @@ fn an_unclean_shutdown_uses_the_lighter_wording() {
         diagnostics.incidents()[0].kind,
         IncidentKind::UncleanShutdown
     );
+    // It covers neither the toolbar nor the tabs.
+    let notice = h
+        .get_by_label("The previous session did not close cleanly.")
+        .rect();
+    assert!(notice.top() >= h.get_by_label("Settings").rect().bottom());
+    assert!(notice.bottom() <= h.get_by_label("Connections").rect().top());
 }
 
 #[test]

@@ -44,6 +44,8 @@ pub struct PaletteItem {
     pub fuzzy: bool,
     /// The row's icon; `None` uses the group's.
     pub icon: Option<&'static str>,
+    /// The kind of an object, whose icon the row shows as the explorer does.
+    pub node: Option<sqlr_core::NodeKind>,
     /// The keyboard shortcut, right-aligned in its own column (see
     /// [`crate::keymap::shortcut`]).
     pub shortcut: Option<String>,
@@ -56,6 +58,8 @@ pub struct PaletteState {
     pub query: String,
     /// What the list may lack and why ("Connect to prod…"), shown under it.
     pub note: Option<String>,
+    /// Items are still coming: an empty list is no failed search yet.
+    pub loading: bool,
     /// The highlighted row (an index into the rows, not the items).
     selected: usize,
     /// The rows (item indices) for `(query, revision, item count)`.
@@ -68,10 +72,17 @@ impl PaletteState {
     pub fn open(&mut self, mode: PaletteMode) {
         self.mode = Some(mode);
         self.note = None;
+        self.loading = false;
         self.query.clear();
         self.selected = 0;
         self.ranked = None;
         self.just_opened = true;
+    }
+
+    /// Opens with `query` typed already.
+    pub fn open_with(&mut self, mode: PaletteMode, query: String) {
+        self.open(mode);
+        self.query = query;
     }
 
     pub fn close(&mut self) {
@@ -204,6 +215,15 @@ pub fn palette(
                         ),
                     };
                     let hint = crate::keymap::tooltip(ctx, hint, action);
+                    if just_opened {
+                        // The caret goes after a query that is there already.
+                        let end = egui::text::CCursor::new(state.query.chars().count());
+                        let mut field = egui::text_edit::TextEditState::default();
+                        field
+                            .cursor
+                            .set_char_range(Some(egui::text::CCursorRange::one(end)));
+                        field.store(ctx, query_id);
+                    }
                     let field = crate::text_menu::text_edit(
                         ui,
                         TextEdit::singleline(&mut state.query)
@@ -223,7 +243,8 @@ pub fn palette(
                     ui.separator();
                     if listed.is_empty() {
                         // Nothing typed and nothing listed is no failed search.
-                        if !state.query.trim().is_empty() || state.note.is_none() {
+                        let failed = !state.loading && !state.query.trim().is_empty();
+                        if failed || state.note.is_none() {
                             ui.label(RichText::new("No matches").color(colors.text_muted));
                         }
                         palette_note(ui, state.note.as_deref());
@@ -308,7 +329,10 @@ pub fn palette(
 /// column.
 fn item_row(ui: &mut egui::Ui, item: &PaletteItem, colors: &Palette) {
     ui.add_space(Spacing::XS);
-    let (icon, color) = group_icon(item.group);
+    let (icon, color) = match item.node {
+        Some(kind) => icons::for_node(kind),
+        None => group_icon(item.group),
+    };
     icons::paint(ui, item.icon.unwrap_or(icon), color(colors));
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         // Clear of the overlaid scroll bar.

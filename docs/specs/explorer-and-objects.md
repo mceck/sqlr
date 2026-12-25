@@ -92,8 +92,8 @@ Details per Driver are in [Drivers](drivers.md).
 - **ER diagram** and **Compare with…** on schema and database Nodes, when a relational Driver has object editing or declares `dump`; a document Driver with `dump` (MongoDB) offers Dump and Restore only.
 - **Dump database…** and **Restore database…** on database Nodes, when the Driver declares `dump`. MySQL and MariaDB show each database as a top-level schema Node, which counts as a database Node here.
 - **New query** on a database Node (an Editor tab bound to that database), or **Open key browser** on a Redis database.
-- **Refresh** and **Copy name** (the bare name) on every Node.
-- **New ▸**: the kinds the Driver creates under this Node, on a writable explorer session: under a schema, tables, views, materialized views, sequences, functions and procedures; under a database, schemas; under a table, indexes and triggers; under a folder, the kind it holds (`tables` → table, `functions` → function and procedure, `indexes` → index, …).
+- **Refresh** on a Node that has something under it, and **Copy name** (the bare name) on every Node but the folders of a kind, such as `tables`.
+- **New ▸**, or one entry such as **New table** when there is one kind to create: the kinds the Driver creates under this Node, on a writable explorer session: under a schema, tables, views, materialized views, sequences, functions and procedures; under a database, schemas; under a table, indexes and triggers; under a folder, the kind it holds (`tables` → table, `functions` → function and procedure, `indexes` → index, …).
 - **Generate SQL ▸** and **Copy DDL** (below).
 - **Rename** (F2, inline on the row) when the Driver renames that kind; **Truncate…** on tables; **Refresh materialized view**, which runs its query again (**Refresh** only reads the Node again), and is reported as "Refreshed <name>"; **Drop…** when the Driver drops that kind. These need a writable explorer session.
 
@@ -111,7 +111,7 @@ The Connection menu shows its Agent access level as a checked entry. Who may cha
 
 **Persistence.** Loaded schema lists and schema catalogs of the Connection's own database are written to the local database (`sqlr.db`), one row per Connection for the schema list and one per Connection and schema for each catalog, in the order they were loaded, off the UI thread. Catalogs of other databases stay in memory for the current App session. A write failure is only logged. Rows that no longer parse are skipped on reading.
 
-**Startup from the cache.** At startup the stored catalogs are restored into memory before any write or delete can run, and marked as coming from the cache. Autocomplete uses them at once, before any Connection connects; the Palette lists a Connection's Catalog once it is live. When a Connection's explorer session comes up, every loaded entry is marked stale and every loaded or failed entry is reloaded in the background; the stale data stays visible until the new data lands.
+**Startup from the cache.** At startup the stored catalogs are restored into memory before any write or delete can run, and marked as coming from the cache. Autocomplete uses them at once, before any Connection connects; the Palette lists a Connection's Catalog once it is live. When a Connection's explorer session comes up, every loaded entry is marked stale and every loaded or failed entry of the Connection's own database is reloaded in the background; the stale data stays visible until the new data lands. What was loaded of another database reloads when it is asked for: a server may have hundreds.
 
 **Invalidation.** A Connection's Catalog (in memory and in `sqlr.db`, for all its databases; loads in flight are dropped) is forgotten:
 
@@ -146,7 +146,8 @@ DROP is offered only when the Driver drops that kind; roles have no templates. T
 
 - Values are written `/* <column> */ NULL`, so a template runs as is and shows what goes where.
 - SELECT lists every column (or `*` when none is known) from the qualified, quoted name.
-- INSERT lists the writable columns: generated columns and always-generated identities are left out. With no writable column it inserts default values (`INSERT INTO … DEFAULT VALUES`; Oracle `… VALUES (DEFAULT)` for its first column).
+- A list longer than 100 characters is written with one column per line.
+- INSERT lists the columns to fill in: generated columns, and those the database numbers (an identity, an auto-increment, the next value of a sequence), are left out. With none left it inserts default values (`INSERT INTO … DEFAULT VALUES`; Oracle `… VALUES (DEFAULT)` for its first column).
 - UPDATE sets every writable column outside the row key, and when every column is in the key it assigns a key column to itself so the statement stays valid. UPDATE and DELETE filter on the row key (the primary key, else a unique key); without one the condition is `1 = 0 /* no key: write the condition */`, which matches nothing.
 - CREATE is the object's `CREATE` script from the Dialect's DDL generator.
 - DROP is the Dialect's drop statement with `IF EXISTS` added after `DROP <KIND>`, except for indexes (MySQL has no `IF EXISTS` for them).
@@ -170,7 +171,7 @@ DROP is offered only when the Driver drops that kind; roles have no templates. T
 - **Constraints**: primary key, unique and check constraints. One written without a name counts as the one the server named, when their columns or conditions are the same: after an Apply that stopped halfway, what was added is not dropped and added again.
 - **Foreign keys**: the target table picked from the Catalog (its own schema's tables first; the schemas not loaded yet are listed below them and load when chosen; from a dozen names on, the list has a filter, moved through with the arrows and Enter), then column pairs and `ON DELETE` / `ON UPDATE` actions (no action, restrict, cascade, set null, set default).
 - **Triggers**: timing, events, for each row, condition and body. Shown when the Driver creates triggers; the tree lists them in any case.
-- **Partitions** (PostgreSQL): detach a partition, or attach another table of the schema, picked from the Catalog, with its bounds; the example of the bounds follows the partitioning (range, list or hash).
+- **Partitions** (PostgreSQL): detach a partition, or attach another table of the schema, picked from the Catalog, with its bounds; the example of the bounds follows the partitioning (range, list or hash). A partition's own editor names its table and its bounds under Properties (**Partition of**, **Partition bound**), and lists only its own triggers, not those its table gives it. Its DDL creates the table and then attaches it.
 - **Definition**: a view's query and column names; a routine's arguments, return type, language and body; the form of a sequence, a standalone index or a standalone trigger. The query or the body takes the rest of the page and scrolls when it is longer.
 - **Properties**: owner, comment (when the Driver takes comments) and the options the Driver declares for that kind of object, each with its own control: a switch, a choice or a text, with what it does on hover (a table's engine, a function's volatility). One that can only be set at creation is off on an existing object. An option the definition has and the Driver does not declare is shown as it is. A Driver that declares none takes free name and value pairs; for tables, the table's statistics from the administration support. A table or view with none of these has no Properties sub-tab.
 - **Permissions**: the object's grants per role in a privilege grid with its own Apply and Revert. It appears when the Driver administers grants, once the object exists, and only for objects of the Session's own database.

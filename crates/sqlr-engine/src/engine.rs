@@ -2139,7 +2139,11 @@ impl Shared {
             read_only: tx.read_only,
             tunnel: entry.tunnel.clone(),
         };
-        let session = Session::new(SessionStatus::Connecting, io.clone(), tx);
+        let mut session = Session::new(SessionStatus::Connecting, io.clone(), tx);
+        if key.slot != crate::session::Slot::Meta {
+            // A statement may have left something on it, such as a temporary table.
+            session.databases = sqlr_core::OtherDatabases::keeping(usize::MAX);
+        }
         if let Some(old) = inner.sessions.insert(key.clone(), session) {
             self.retire(old);
         }
@@ -3618,7 +3622,7 @@ impl Shared {
             let Some(base) = session.conn.clone() else {
                 return Err(inner.absence(key));
             };
-            let existing = database.and_then(|db| session.databases.get(db)).cloned();
+            let existing = database.and_then(|db| session.databases.get(db));
             (base, existing, session.tx.read_only)
         };
         let Some(db) = database else {
@@ -3636,7 +3640,7 @@ impl Shared {
         }
         let mut inner = self.inner.lock();
         if let Some(session) = inner.session(key, io) {
-            session.databases.insert(db.to_string(), conn.clone());
+            session.databases.insert(db, conn.clone());
         }
         Ok(conn)
     }

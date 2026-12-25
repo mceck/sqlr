@@ -381,10 +381,11 @@ impl CatalogCache {
     }
 
     /// For a session that just came up: marks every `Ready` entry stale (so `from_cache`
-    /// means "not yet refreshed this session") and returns every entry to reload, with the
-    /// database it belongs to (`None` for the connection's own): the `Ready` and `Failed`
-    /// ones, and any still `Loading` on a session that went away.
-    fn reload_needs(&self, conn_id: &str) -> Vec<(Option<String>, CatalogNeed)> {
+    /// means "not yet refreshed this session") and returns the entries of the connection's
+    /// own database to reload: the `Ready` and `Failed` ones, and any still `Loading` on a
+    /// session that went away. There may be hundreds of other databases: what is `Ready`
+    /// of them reloads when it is asked for, the rest is forgotten.
+    fn reload_needs(&self, conn_id: &str, io: &Arc<SessionIo>) -> Vec<CatalogNeed> {
         let mut st = self.state.lock();
         let keys: Vec<CatalogKey> = st
             .conns
@@ -414,7 +415,20 @@ impl CatalogCache {
                 Arc::make_mut(&mut conn.snapshot).from_cache = from_cache;
                 self.bump();
             }
-            out.extend(needs.into_iter().map(|need| (key.database.clone(), need)));
+            if key.database.is_none() {
+                out.extend(needs);
+                continue;
+            }
+            for need in needs {
+                let loads = conn
+                    .pending
+                    .get(&need)
+                    .is_some_and(|p| Arc::ptr_eq(&p.io, io));
+                if !loads && kind(&conn.snapshot, &need) != Some(Kind::Ready) {
+                    set_bare(Arc::make_mut(&mut conn.snapshot), &need, None);
+                    self.bump();
+                }
+            }
         }
         out
     }
@@ -481,6 +495,11 @@ impl Shared {
         token: u64,
     ) {
         let key = SessionKey::meta(&conn_id);
+        // A server may have hundreds of databases, and has room for so many connections.
+        let _turn = match &database {
+            Some(_) => io.database_reads.acquire().await.ok(),
+            None => None,
+        };
         let cancel = Arc::new(tokio::sync::Notify::new());
         let operation = self.operations.start(
             crate::OperationKind::Browse,
@@ -526,18 +545,15 @@ impl Shared {
         }
     }
 
-    /// Reloads, in the background, every loaded or failed entry (of the connection's own
-    /// database and of the others it has catalogs for) for the session `io` that just came
-    /// up. Loaded data stays visible until the reload lands.
+    /// Reloads, in the background, every loaded or failed entry of the connection's own
+    /// database for the session `io` that just came up. Loaded data stays visible until the
+    /// reload lands.
     pub(crate) fn refresh_catalog(self: &Arc<Self>, conn_id: &str, io: &Arc<SessionIo>) {
-        for (database, need) in self.catalog.reload_needs(conn_id) {
-            if let Some(token) = self
-                .catalog
-                .begin(conn_id, database.as_deref(), &need, io, true)
-            {
+        for need in self.catalog.reload_needs(conn_id, io) {
+            if let Some(token) = self.catalog.begin(conn_id, None, &need, io, true) {
                 tokio::spawn(self.clone().run_catalog_load(
                     conn_id.to_string(),
-                    database,
+                    None,
                     need,
                     io.clone(),
                     token,

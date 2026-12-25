@@ -576,7 +576,7 @@ impl Shared {
                 .filter(|s| s.is_connected())
                 .and_then(|s| {
                     let base = s.conn.clone()?;
-                    let others: Vec<_> = s.databases.values().cloned().collect();
+                    let others = s.databases.open();
                     Some((base, s.tx_conn.clone(), others, s.tx.clone()))
                 })
         };

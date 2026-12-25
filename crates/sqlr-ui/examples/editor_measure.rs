@@ -815,6 +815,7 @@ fn palette_phase() -> PhaseOut {
             group: PaletteGroup::Object,
             fuzzy: true,
             icon: None,
+            node: None,
             shortcut: None,
         })
         .collect();

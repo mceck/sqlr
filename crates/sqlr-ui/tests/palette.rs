@@ -12,6 +12,7 @@ fn item(label: &str, group: PaletteGroup, fuzzy: bool) -> PaletteItem {
         group,
         fuzzy,
         icon: None,
+        node: None,
         shortcut: None,
     }
 }
@@ -68,6 +69,34 @@ fn fuzzy_rank_orders_best_first() {
     assert_eq!(items[ranked[0]].label, "public.order_items");
     assert_eq!(fuzzy_rank("", &items, 50), vec![0, 1, 2]);
     assert_eq!(fuzzy_rank("", &items, 2), vec![0, 1]);
+}
+
+/// "Search every table" of the explorer brings its text along, to be typed on.
+#[test]
+fn a_query_given_at_opening_is_typed_on() {
+    let mut h = harness(objects());
+    h.state_mut()
+        .state
+        .open_with(PaletteMode::Objects, "ord".into());
+    h.run_steps(3);
+    type_text(&mut h, "er_i");
+    assert_eq!(h.state().state.query, "order_i");
+}
+
+#[test]
+fn no_match_is_told_once_everything_is_loaded() {
+    let mut h = harness(objects());
+    h.state_mut()
+        .state
+        .open_with(PaletteMode::Objects, "zzz".into());
+    h.state_mut().state.note = Some("Loading the tables of a…".into());
+    h.state_mut().state.loading = true;
+    h.run_steps(3);
+    h.get_by_label("Loading the tables of a…");
+    assert!(h.query_by_label("No matches").is_none());
+    h.state_mut().state.loading = false;
+    h.run_steps(2);
+    h.get_by_label("No matches");
 }
 
 #[test]

@@ -144,7 +144,7 @@ A segmentation fault, an out-of-memory kill or a power loss therefore appears as
 
 ### Startup notice
 
-The startup notice is a non-blocking banner anchored at the top center of the window. It stays until dismissed while work continues.
+The startup notice is a strip under the toolbar, which covers nothing. It stays until dismissed while work continues.
 
 - When the previous session panicked, it reads "sqlr crashed the last time it ran."
 - Otherwise it reads "The previous session did not close cleanly."

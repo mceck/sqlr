@@ -39,6 +39,15 @@ pub(crate) fn explain(cfg: &ConnectionConfig, mut error: DriverError) -> DriverE
     } else if says(&["timed out", "deadline has elapsed"]) {
         error.kind = ErrorKind::Timeout;
         format!("{address} did not answer in time. Check the host, the firewall or the VPN.")
+    } else if says(&[
+        "too many clients",
+        "too many connections",
+        "remaining connection slots",
+    ]) {
+        format!(
+            "{address} takes no more connections ({}). Close some, or try again in a moment.",
+            error.message.trim_end_matches('.')
+        )
     } else {
         return error;
     };
@@ -69,6 +78,18 @@ mod tests {
 
     fn said(cfg: &ConnectionConfig, message: &str) -> String {
         explain(cfg, DriverError::new(ErrorKind::Connection, message)).message
+    }
+
+    #[test]
+    fn a_full_server_says_what_to_do() {
+        assert_eq!(
+            said(
+                &cfg(&[("host", "db.local"), ("port", "5432")]),
+                "sorry, too many clients already"
+            ),
+            "db.local:5432 takes no more connections (sorry, too many clients already). \
+             Close some, or try again in a moment."
+        );
     }
 
     #[test]

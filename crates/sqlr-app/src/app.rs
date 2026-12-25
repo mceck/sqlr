@@ -621,6 +621,7 @@ impl SqlrApp {
                 }
                 self.toolbar(ui);
             });
+        self.startup_banner_ui(ui);
         egui::Panel::bottom("status_bar")
             .exact_size(Spacing::STATUS)
             .frame(bar(ui.style()))
@@ -1305,7 +1306,9 @@ impl SqlrApp {
             TreeAction::Retry(id) => self.retry_connection(&id),
             TreeAction::SearchTables(text) => {
                 self.open_palette(sqlr_ui::PaletteMode::Objects);
-                self.palette.state.query = text;
+                self.palette
+                    .state
+                    .open_with(sqlr_ui::PaletteMode::Objects, text);
             }
             TreeAction::InstallDriver(driver) => self.request_driver_install(&driver, None),
             TreeAction::NewEditorTab(id) => self.new_editor_tab_on(&id),

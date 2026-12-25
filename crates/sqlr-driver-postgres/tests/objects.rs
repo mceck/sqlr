@@ -574,6 +574,41 @@ async fn pg_partitions_listed() {
 }
 
 #[tokio::test]
+async fn pg_the_ddl_of_a_partition_attaches_it() {
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    let env = Env::new(
+        "CREATE TABLE m (id int NOT NULL, at date NOT NULL, PRIMARY KEY (id, at))
+             PARTITION BY RANGE (at);
+         CREATE INDEX m_at ON m (at);
+         CREATE TABLE m_2024 PARTITION OF m FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
+         CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS 'begin return new; end';
+         CREATE TRIGGER on_all BEFORE INSERT ON m FOR EACH ROW EXECUTE FUNCTION f();
+         CREATE TRIGGER on_one BEFORE INSERT ON m_2024 FOR EACH ROW EXECUTE FUNCTION f();",
+    )
+    .await;
+    let parent = env.table("public", "m").await;
+    assert_eq!(parent.option("partition_of"), None);
+    let before = env.table("public", "m_2024").await;
+    assert_eq!(before.option("partition_of"), Some(r#""public"."m""#));
+    assert_eq!(
+        before.option("partition_bound"),
+        Some("FOR VALUES FROM ('2024-01-01') TO ('2025-01-01')")
+    );
+    // The parent's trigger comes with the partition: it is not the partition's own.
+    let names: Vec<&str> = before.triggers.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["on_one"]);
+
+    let statements = env
+        .generator()
+        .ddl(&[SchemaChange::Create(ObjectDef::Table(before.clone()))])
+        .unwrap();
+    env.raw.batch_execute("DROP TABLE m_2024").await.unwrap();
+    env.run(&statements).await;
+    assert_eq!(env.table("public", "m_2024").await, before);
+    assert_eq!(env.table("public", "m").await, parent);
+}
+
+#[tokio::test]
 async fn pg_identity_and_generated_columns() {
     sqlr_testkit::skip_container_tests!("POSTGRES");
     let env = Env::new(

@@ -1,13 +1,12 @@
 //! Connection setup for the PostgreSQL driver.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use sqlr_core::{
     CancelHandle, Connection, ConnectionConfig, Driver, DriverError, DriverManifest, ErrorKind,
     Execution, Introspect, Node, NodeKind, NodePath, ObjectDef, ObjectKind, ObjectRef,
-    RelationalConn, Secrets, ServerInfo, TableInfo, TableRef, Value,
+    OtherDatabases, RelationalConn, Secrets, ServerInfo, TableInfo, TableRef, Value,
 };
 use tokio::sync::Mutex;
 use tokio_postgres::{AsyncMessage, CancelToken, Client, Config};
@@ -72,14 +71,13 @@ pub struct PgConnection {
     /// The server process ids of the explorer and query clients, when the server told them
     /// (administration marks them as this connection's; connecting does not need them).
     pub(crate) pids: [Option<i32>; 2],
-    /// The process ids of the connections to other databases, as they open.
-    other_pids: parking_lot::Mutex<Vec<i32>>,
     /// Reused to open the other databases of the same server.
     pub(crate) config: Config,
     database: String,
     show_all_databases: bool,
-    /// Open connections to other databases, by database name.
-    databases: Mutex<HashMap<String, Arc<PgConnection>>>,
+    databases: OtherDatabases<PgConnection>,
+    /// Held while one of them opens, so two requests share it.
+    opening: Mutex<()>,
 }
 
 impl PgConnection {
@@ -108,22 +106,23 @@ impl PgConnection {
             tls: tls.clone(),
             dialect: PgDialect,
             pids: [meta_pid, query_pid],
-            other_pids: parking_lot::Mutex::new(Vec::new()),
             config: pg.clone(),
             database,
             show_all_databases,
-            databases: Mutex::new(HashMap::new()),
+            databases: OtherDatabases::default(),
+            opening: Mutex::new(()),
         })
     }
 
     /// The server process ids of this connection's own sessions: its two clients, when
     /// known, and those of its connections to other databases.
     pub(crate) fn own_pids(&self) -> Vec<i32> {
-        let others = self.other_pids.lock().clone();
-        self.pids.iter().flatten().copied().chain(others).collect()
+        let others = self.databases.open();
+        let others = others.iter().flat_map(|c| c.pids.iter().flatten());
+        self.pids.iter().flatten().chain(others).copied().collect()
     }
 
-    /// A connection to another database of the same server, opened on first use.
+    /// A connection to another database of the same server, opened when none is.
     async fn database_connection(&self, database: &str) -> Result<Arc<Self>, DriverError> {
         if database == self.database {
             return Err(DriverError::new(
@@ -131,15 +130,14 @@ impl PgConnection {
                 "the connection is already attached to that database",
             ));
         }
-        let mut databases = self.databases.lock().await;
-        if let Some(conn) = databases.get(database) {
-            return Ok(conn.clone());
+        let _opening = self.opening.lock().await;
+        if let Some(conn) = self.databases.get(database) {
+            return Ok(conn);
         }
         let mut config = self.config.clone();
         config.dbname(database);
         let conn = Arc::new(Self::open(&config, &self.tls, database.to_string(), false).await?);
-        self.other_pids.lock().extend(conn.pids.iter().flatten());
-        databases.insert(database.to_string(), conn.clone());
+        self.databases.insert(database, conn.clone());
         Ok(conn)
     }
 

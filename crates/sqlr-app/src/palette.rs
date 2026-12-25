@@ -298,10 +298,10 @@ impl SqlrApp {
     }
 
     /// Why ⌘P may not list a table the user looks for: its connection is closed, or its
-    /// tables are still coming.
-    fn palette_objects_note(&self) -> Option<String> {
+    /// tables are still coming (`true`).
+    fn palette_objects_note(&self) -> (Option<String>, bool) {
         if self.connections.is_empty() {
-            return Some("There are no connections yet".into());
+            return (Some("There are no connections yet".into()), false);
         }
         let names = |of: &dyn Fn(&str) -> bool| -> Vec<&str> {
             self.connections
@@ -326,11 +326,13 @@ impl SqlrApp {
                 })
         });
         if !loading.is_empty() {
-            return Some(format!("Loading the tables of {}…", list(&loading)));
+            let note = format!("Loading the tables of {}…", list(&loading));
+            return (Some(note), true);
         }
         let closed = names(&|id| !self.is_live(id));
-        (!closed.is_empty())
-            .then(|| format!("Connect to {} to find the tables there too", list(&closed)))
+        let note = (!closed.is_empty())
+            .then(|| format!("Connect to {} to find the tables there too", list(&closed)));
+        (note, false)
     }
 
     pub(crate) fn palette_ui(&mut self, ctx: &egui::Context) {
@@ -350,10 +352,12 @@ impl SqlrApp {
             self.palette.targets = targets;
             self.palette.built = Some(revision);
         }
-        self.palette.state.note = match mode {
+        let (note, loading) = match mode {
             PaletteMode::Objects => self.palette_objects_note(),
-            PaletteMode::Commands => None,
+            PaletteMode::Commands => (None, false),
         };
+        self.palette.state.note = note;
+        self.palette.state.loading = loading;
         let output = palette(ctx, &mut self.palette.state, &self.palette.items, revision);
         match output {
             PaletteOutput::QueryChanged if mode == PaletteMode::Commands => {
@@ -459,6 +463,7 @@ impl SqlrApp {
                 group,
                 fuzzy,
                 icon: None,
+                node: None,
                 shortcut: None,
             });
             targets.push(target);
@@ -731,6 +736,15 @@ impl SqlrApp {
             item.shortcut = shortcut;
         }
         if mode == PaletteMode::Objects {
+            for (item, target) in items.iter_mut().zip(&targets) {
+                if item.group == PaletteGroup::Object {
+                    item.node = match target {
+                        PaletteTarget::Object { kind, .. } => Some(relation_folder(*kind).2),
+                        PaletteTarget::Documents { node, .. } => Some(node.kind),
+                        _ => None,
+                    };
+                }
+            }
             // Recent objects keep their order (most recent first); the rest sort by
             // connection, then name.
             let mut pairs: Vec<_> = items.into_iter().zip(targets).collect();

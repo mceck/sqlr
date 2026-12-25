@@ -196,6 +196,36 @@ pub(crate) async fn table(
     if let Some(space) = rel.get::<_, Option<String>>(3) {
         def.options.push(("tablespace".into(), space));
     }
+    if let Some(of) = client
+        .query_opt(
+            "SELECT n.nspname::text, p.relname::text, pg_get_expr(c.relpartbound, c.oid) \
+             FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid \
+             JOIN pg_class p ON p.oid = i.inhparent \
+             JOIN pg_namespace n ON n.oid = p.relnamespace \
+             WHERE i.inhrelid = $1 AND c.relispartition",
+            &[&oid],
+        )
+        .await
+        .map_err(map_error)?
+    {
+        let parent = PgDialect.qualified(&table_ref(of.get(0), of.get(1)));
+        def.options.push(("partition_of".into(), parent));
+        def.options.push(("partition_bound".into(), of.get(2)));
+        // A trigger of the parent is cloned onto the partition, which cannot change it.
+        // `tgparentid` is there from PostgreSQL 13 on.
+        let cloned: Vec<String> = client
+            .query(
+                "SELECT tgname::text FROM pg_trigger t WHERE tgrelid = $1 \
+                 AND coalesce(to_jsonb(t) ->> 'tgparentid', '0') <> '0'",
+                &[&oid],
+            )
+            .await
+            .map_err(map_error)?
+            .iter()
+            .map(|r| r.get(0))
+            .collect();
+        def.triggers.retain(|t| !cloned.contains(&t.name));
+    }
     def.partitions = client
         .query(
             "SELECT n.nspname::text, c.relname::text, pg_get_expr(c.relpartbound, c.oid) \

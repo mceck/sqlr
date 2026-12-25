@@ -294,7 +294,7 @@ fn apply_failure_keeps_pending() {
 fn create_table_dialog_flow() {
     let (mut h, driver, _dir) = harness(FakeScript::default());
     expand_to_orders(&mut h);
-    context_menu(&mut h, "tables", Some("New"), "Table");
+    context_menu(&mut h, "tables", None, "New table");
     wait_for_label(&mut h, "New table");
     h.run_steps(2);
     h.event(egui::Event::Text("customers".into()));
@@ -361,7 +361,7 @@ fn a_new_database_the_tree_does_not_list_says_why() {
         ..Default::default()
     });
     expand_to_orders(&mut h);
-    context_menu(&mut h, "fake-conn", Some("New"), "Database");
+    context_menu(&mut h, "fake-conn", None, "New database");
     h.event(egui::Event::Text("other".into()));
     h.run_steps(2);
     click_in_modal(&mut h, "Create");

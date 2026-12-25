@@ -96,7 +96,7 @@ fn section_icon(section: &str) -> &'static str {
         "Result grid" => icons::TABLE,
         "Data formats" => icons::COLUMN,
         "Connections" => icons::CONNECTION,
-        "Agents" => icons::VIEW,
+        "Agents" => icons::MCP,
         "Terminal" => icons::TERMINAL,
         "Keymap" => icons::KEYBOARD,
         "Drivers" => icons::DATABASE,

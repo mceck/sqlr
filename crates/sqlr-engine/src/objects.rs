@@ -562,8 +562,7 @@ impl Shared {
             let existing = options
                 .database
                 .as_ref()
-                .and_then(|db| session.databases.get(db))
-                .cloned();
+                .and_then(|db| session.databases.get(db));
             (base, existing)
         };
         let conn = match &options.database {
@@ -572,7 +571,7 @@ impl Shared {
                 None => {
                     let conn = base.connect_database(db).await?;
                     if let Some(s) = self.inner.lock().session(key, io) {
-                        s.databases.insert(db.clone(), conn.clone());
+                        s.databases.insert(db, conn.clone());
                     }
                     conn
                 }

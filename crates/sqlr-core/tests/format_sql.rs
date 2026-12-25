@@ -131,6 +131,15 @@ fn formatter_spacing_and_line_breaks() {
             "SELECT 1\nFROM a\nLEFT OUTER JOIN b ON x\nFULL JOIN c ON y\nCROSS JOIN d",
         ),
         ("delete from t where a=1", "DELETE FROM t\nWHERE a = 1"),
+        // `OR REPLACE` and a trigger's events are no conditions.
+        (
+            "create or REPLACE view v as select 1 where a or b",
+            "CREATE OR REPLACE VIEW v AS\nSELECT 1\nWHERE a\nOR b",
+        ),
+        (
+            "create TRIGGER x BEFORE insert or update or delete on t",
+            "CREATE TRIGGER x BEFORE INSERT OR UPDATE OR DELETE ON t",
+        ),
         (
             "alter table t add foreign key (a) references b on delete set null",
             "ALTER TABLE t ADD FOREIGN KEY (a) REFERENCES b ON DELETE SET NULL",

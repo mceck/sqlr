@@ -1945,21 +1945,15 @@ fn connection_menu(
     } else {
         Vec::new()
     };
-    if !kinds.is_empty() {
-        menu::submenu(ui, Some(icons::ADD), "New", |ui| {
-            for kind in kinds {
-                if menu::item(ui, icons::for_object(kind), kind_label(kind), None).clicked() {
-                    act(
-                        ui,
-                        TreeAction::NewObject {
-                            conn: id(),
-                            node: None,
-                            kind,
-                        },
-                    );
-                }
-            }
-        });
+    if let Some(kind) = new_menu(ui, &kinds) {
+        act(
+            ui,
+            TreeAction::NewObject {
+                conn: id(),
+                node: None,
+                kind,
+            },
+        );
     }
 
     // Edit, duplicate, copy, move.
@@ -2294,14 +2288,16 @@ fn node_row(
                 }
             }
             menu::separator(ui);
-            if menu::item(ui, icons::REFRESH, "Refresh", None).clicked() {
+            if node.has_children && menu::item(ui, icons::REFRESH, "Refresh", None).clicked() {
                 actions.push(TreeAction::Refresh {
                     conn: conn.to_string(),
                     path: node.path.clone(),
                 });
                 ui.close();
             }
-            if menu::item(ui, icons::COPY, "Copy name", None).clicked() {
+            // A folder such as "tables" has no name of its own; a prefix of keys has.
+            let named = redis || node.kind != NodeKind::Folder;
+            if named && menu::item(ui, icons::COPY, "Copy name", None).clicked() {
                 actions.push(TreeAction::CopyName {
                     conn: conn.to_string(),
                     node: node.clone(),
@@ -2494,6 +2490,28 @@ fn rename_field(
     true
 }
 
+/// The kinds that can be created: one entry when there is one, else the "New" submenu.
+/// Returns the chosen kind.
+fn new_menu(ui: &mut egui::Ui, kinds: &[ObjectKind]) -> Option<ObjectKind> {
+    if let [kind] = kinds {
+        let label = format!("New {}", kind_label(*kind).to_lowercase());
+        return icons::menu_item(ui, icons::ADD, &label)
+            .clicked()
+            .then_some(*kind);
+    }
+    let mut chosen = None;
+    if !kinds.is_empty() {
+        icons::menu_button(ui, icons::ADD, "New", |ui| {
+            for kind in kinds {
+                if icons::menu_item(ui, icons::for_object(*kind), kind_label(*kind)).clicked() {
+                    chosen = Some(*kind);
+                }
+            }
+        });
+    }
+    chosen
+}
+
 /// The object entries of a node's context menu, as `menu` allows them.
 fn object_menu(
     ui: &mut egui::Ui,
@@ -2519,22 +2537,16 @@ fn object_menu(
         ui.close();
     };
     let (c, n) = (conn.to_string(), node.clone());
-    if !menu.new.is_empty() {
-        icons::menu_button(ui, icons::ADD, "New", |ui| {
-            for kind in &menu.new {
-                if icons::menu_item(ui, icons::for_object(*kind), kind_label(*kind)).clicked() {
-                    action(
-                        TreeAction::NewObject {
-                            conn: c.clone(),
-                            node: Some(n.clone()),
-                            kind: *kind,
-                        },
-                        actions,
-                        ui,
-                    );
-                }
-            }
-        });
+    if let Some(kind) = new_menu(ui, &menu.new) {
+        action(
+            TreeAction::NewObject {
+                conn: c.clone(),
+                node: Some(n.clone()),
+                kind,
+            },
+            actions,
+            ui,
+        );
     }
     if !menu.generate.is_empty() {
         icons::menu_button(ui, icons::QUERY, "Generate SQL", |ui| {

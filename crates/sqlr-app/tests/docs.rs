@@ -357,7 +357,7 @@ fn create_and_drop_mongo_index() {
     let dir = tempfile::tempdir().unwrap();
     let (mut h, driver) = app(dir.path());
     expand_to_users(&mut h);
-    context_menu(&mut h, "users", Some("New"), "Index");
+    context_menu(&mut h, "users", None, "New index");
     wait_for_label(&mut h, "New index on users");
     h.get_by_role_and_label(Role::TextInput, "Key 1").focus();
     h.run_steps(2);
@@ -406,7 +406,7 @@ fn an_index_that_fails_brings_its_form_back() {
         },
     );
     expand_to_users(&mut h);
-    context_menu(&mut h, "users", Some("New"), "Index");
+    context_menu(&mut h, "users", None, "New index");
     wait_for_label(&mut h, "New index on users");
     h.run_steps(3);
     // The first field has the keyboard already.
@@ -597,7 +597,7 @@ fn documents_visual_audit() {
         h.get_by_label("JSON").click();
         h.run_steps(5);
         visual::capture(&mut h, "documents-json", light);
-        context_menu(&mut h, "users", Some("New"), "Index");
+        context_menu(&mut h, "users", None, "New index");
         wait_for_label(&mut h, "New index on users");
         visual::capture(&mut h, "documents-new-index", light);
     }
