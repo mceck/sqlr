@@ -153,6 +153,8 @@ pub enum JobOutcome {
         read: u64,
         written: u64,
         rejected: Vec<(u64, String)>,
+        /// What else the load did, a sentence each: a counter it moved on.
+        notes: Vec<String>,
     },
     /// The dump or the transfer wrote nothing: a file is already at its target, and replacing
     /// it was not agreed ([`sqlr_core::tools::DumpOptions::replace`],

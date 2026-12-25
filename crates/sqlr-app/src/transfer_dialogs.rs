@@ -20,6 +20,7 @@ use sqlr_ui::{GridState, result_grid};
 
 use crate::app::{SqlrApp, tab_mut};
 use crate::background::{Background, JobDialog, RUN_IN_BACKGROUND, Step};
+use crate::transfer_wizard::with_notes;
 
 /// Rejected rows listed in the import summary.
 const LISTED_REJECTED: usize = 100;
@@ -767,8 +768,15 @@ impl Preview {
     }
 }
 
-/// Rows read, rows written and the rejected rows (line, reason) of a finished import.
-type Summary = (u64, u64, Vec<(u64, String)>);
+/// What a finished import did.
+struct Summary {
+    read: u64,
+    written: u64,
+    /// The rejected rows: line and reason.
+    rejected: Vec<(u64, String)>,
+    /// What else it did, a sentence each.
+    notes: Vec<String>,
+}
 
 /// The columns an import can write to.
 enum Targets {
@@ -938,9 +946,10 @@ impl ImportDialog {
         let name = self.name();
         // Rejected rows are listed, and saved, in the dialog.
         let outcome = match &self.summary {
-            Some((_, written, rejected)) if rejected.is_empty() => {
-                Some(Ok(format!("wrote {}", sqlr_core::counted(written, "row"))))
-            }
+            Some(done) if done.rejected.is_empty() => Some(Ok(with_notes(
+                format!("wrote {}", sqlr_core::counted(done.written, "row")),
+                &done.notes,
+            ))),
             Some(_) => None,
             None if self.stopped => Some(Err(crate::job_failure::JobFailure::Cancelled)),
             None => None,
@@ -1098,14 +1107,23 @@ impl ImportDialog {
         if self.run.is_some() {
             return;
         }
-        if let Some((read, written, rejected)) = &self.summary {
+        if let Some(Summary {
+            read,
+            written,
+            rejected,
+            notes,
+        }) = &self.summary
+        {
             ui.add_space(Spacing::M);
             theme::hairline(ui);
             ui.add_space(Spacing::M);
-            let shown = ui.label(format!(
-                "Read {}, wrote {written}, rejected {}",
-                sqlr_core::counted(read, "row"),
-                rejected.len()
+            let shown = ui.label(with_notes(
+                format!(
+                    "Read {}, wrote {written}, rejected {}",
+                    sqlr_core::counted(read, "row"),
+                    rejected.len()
+                ),
+                notes,
             ));
             if std::mem::take(&mut self.reveal) {
                 shown.scroll_to_me(Some(egui::Align::TOP));
@@ -1156,7 +1174,7 @@ impl ImportDialog {
             }
             return;
         }
-        if let Some((_, _, rejected)) = &self.summary {
+        if let Some(Summary { rejected, .. }) = &self.summary {
             if !rejected.is_empty() && f.secondary("Save rejected rows…", true) {
                 let name = suggested_name(&format!("{}_rejected", self.target.name), "csv");
                 self.save_rejected = Some(FileAsk::save(answer, "Save rejected rows", &name));
@@ -1263,7 +1281,7 @@ impl ImportDialog {
             && let Some(answer) = ask.poll(ctx)
         {
             self.save_rejected = None;
-            if let (Some(path), Some((_, _, rejected))) = (answer, &self.summary) {
+            if let (Some(path), Some(Summary { rejected, .. })) = (answer, &self.summary) {
                 self.saved = None;
                 if let Some(source) = &self.rejected_path {
                     // The engine wrote the complete CSV (line, reason and the source
@@ -1331,7 +1349,15 @@ impl ImportDialog {
                     read,
                     written,
                     rejected,
-                } => self.summary = Some((read, written, rejected)),
+                    notes,
+                } => {
+                    self.summary = Some(Summary {
+                        read,
+                        written,
+                        rejected,
+                        notes,
+                    });
+                }
                 JobOutcome::Failed(e) => self.error = Some(e.message),
                 JobOutcome::Cancelled => {
                     self.stopped = true;

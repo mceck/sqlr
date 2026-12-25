@@ -286,16 +286,22 @@ impl DatagenDialog {
                 self.run = None;
                 self.outcome = Some(match outcome {
                     JobOutcome::Imported {
-                        written, rejected, ..
+                        written,
+                        rejected,
+                        notes,
+                        ..
                     } => {
                         // The rows of the same seed are in the table now: the next ones
                         // must be others.
                         self.seed = self.seed.wrapping_add(1);
                         self.preview = None;
-                        Ok(format!(
-                            "Wrote {}, rejected {}",
-                            sqlr_core::counted(written, "row"),
-                            rejected.len()
+                        Ok(crate::transfer_wizard::with_notes(
+                            format!(
+                                "Wrote {}, rejected {}",
+                                sqlr_core::counted(written, "row"),
+                                rejected.len()
+                            ),
+                            &notes,
                         ))
                     }
                     JobOutcome::Failed(e) => Err(e.into()),

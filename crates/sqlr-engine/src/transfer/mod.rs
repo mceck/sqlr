@@ -934,7 +934,7 @@ impl Shared {
             kind,
             committed,
         };
-        let outcome = load.run(reader, path).await;
+        let mut outcome = load.run(reader, path).await;
         // Constraints come back on whatever happened, cancel included: a cancel aimed at
         // the load must not land on the statements that restore them.
         job.set_cancel(None);
@@ -952,6 +952,24 @@ impl Shared {
             for sql in reset {
                 if let Err(e) = run_sql(conn, sql).await {
                     job.log(format!("Could not restore the session: {}", e.message));
+                }
+            }
+        }
+        let wrote = match &outcome {
+            JobOutcome::Imported { written, .. } => *written > 0,
+            _ => committed.load(Ordering::Relaxed) > 0,
+        };
+        if wrote {
+            let numbered = columns
+                .iter()
+                .filter(|c| info.column(&c.name).is_some_and(|c| c.automatic));
+            for column in numbered {
+                let Some(note) = move_counter(rel, &table, &column.name).await else {
+                    continue;
+                };
+                job.log(note.clone());
+                if let JobOutcome::Imported { notes, .. } = &mut outcome {
+                    notes.push(note);
                 }
             }
         }
@@ -1014,6 +1032,36 @@ impl Shared {
             Ok(None) => JobOutcome::Cancelled,
             Err(e) => JobOutcome::Failed(DriverError::new(ErrorKind::Other, e.to_string())),
         }
+    }
+}
+
+/// Moves the server's own counter of `column` past the numbers the load wrote, so that the
+/// next row does not repeat one. What happened, in a sentence; `None` when there was nothing
+/// to do.
+async fn move_counter(
+    rel: &dyn sqlr_core::RelationalConn,
+    table: &str,
+    column: &str,
+) -> Option<String> {
+    let (sql, params) = rel.dialect().move_counter_sql(table, column)?;
+    let next = async {
+        let Execution::Rows(mut rows) = rel.execute_with(&sql, &params).await? else {
+            return Ok(None);
+        };
+        let chunk = rows.next_chunk(1).await?;
+        rows.close().await?;
+        Ok::<_, DriverError>(
+            chunk
+                .filter(|c| !c.is_empty())
+                .map(|c| Value::from_cell(c.cell(0, 1)).display().to_string()),
+        )
+    };
+    match next.await {
+        Ok(next) => next.map(|next| format!("New rows go on from {next} in \"{column}\"")),
+        Err(e) => Some(format!(
+            "The numbers of new rows in \"{column}\" may repeat the loaded ones: {}",
+            e.message
+        )),
     }
 }
 
@@ -1401,6 +1449,7 @@ impl Load<'_> {
             read,
             written,
             rejected,
+            notes: Vec::new(),
         }
     }
 }

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use sqlr_core::{DdlGen, Dialect, LexState, Node, SqlSyntax, TokenKind, hex_bytes};
+use sqlr_core::{DdlGen, Dialect, LexState, Node, SqlSyntax, TokenKind, Value, hex_bytes};
 
 use crate::syntax::pg_syntax;
 
@@ -57,6 +57,30 @@ impl Dialect for PgDialect {
     /// `GENERATED ALWAYS` identities refuse a value without it.
     fn insert_automatic_clause(&self) -> &'static str {
         " OVERRIDING SYSTEM VALUE"
+    }
+
+    /// Identities and `serial` columns keep their own count: rows that bring their numbers do
+    /// not move it, and the next `INSERT` would repeat one.
+    fn move_counter_sql(&self, table: &str, column: &str) -> Option<(String, Vec<Value>)> {
+        let name = self.quote_ident(column);
+        let sql = format!(
+            "SELECT setval(c.seq, c.edge), c.edge + c.step \
+             FROM (SELECT q.seqrelid::regclass AS seq, q.seqincrement AS step, \
+                 q.seqstart AS start, q.seqmin AS low, q.seqmax AS high, \
+                 CASE WHEN q.seqincrement > 0 THEN t.high ELSE t.low END AS edge \
+                 FROM pg_catalog.pg_sequence q, \
+                     (SELECT max({name})::bigint AS high, min({name})::bigint AS low \
+                      FROM {table}) t \
+                 WHERE q.seqrelid = pg_get_serial_sequence($1, $2)::regclass) c \
+             WHERE c.edge BETWEEN c.low AND c.high \
+               AND CASE WHEN c.step > 0 \
+                   THEN c.edge > coalesce(pg_sequence_last_value(c.seq), c.start - 1) \
+                   ELSE c.edge < coalesce(pg_sequence_last_value(c.seq), c.start + 1) END"
+        );
+        Some((
+            sql,
+            vec![Value::Text(table.into()), Value::Text(column.into())],
+        ))
     }
 
     fn upsert_sql(&self, insert: &str, key: &[String], update: &[String]) -> Option<String> {

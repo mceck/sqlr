@@ -1947,16 +1947,30 @@ impl JobDialog for TransferWizard {
     }
 }
 
+/// A load's summary with what else it did.
+pub(crate) fn with_notes(summary: String, notes: &[String]) -> String {
+    let mut text = summary;
+    for note in notes {
+        text.push_str(". ");
+        text.push_str(note);
+    }
+    text
+}
+
 fn summarize(outcome: JobOutcome) -> Result<String, JobFailure> {
     match outcome {
         JobOutcome::Imported {
             read,
             written,
             rejected,
-        } => Ok(format!(
-            "Read {}, wrote {written}, rejected {}",
-            sqlr_core::counted(read, "row"),
-            rejected.len()
+            notes,
+        } => Ok(with_notes(
+            format!(
+                "Read {}, wrote {written}, rejected {}",
+                sqlr_core::counted(read, "row"),
+                rejected.len()
+            ),
+            &notes,
         )),
         JobOutcome::Exported { rows, path } => Ok(format!(
             "Wrote {} to {}",
@@ -2602,8 +2616,9 @@ mod tests {
                 read: 3,
                 written: 2,
                 rejected: vec![(4, "bad".into())],
+                notes: vec!["New rows go on from 9 in \"id\"".into()],
             }),
-            "Read 3 rows, wrote 2, rejected 1"
+            "Read 3 rows, wrote 2, rejected 1. New rows go on from 9 in \"id\""
         );
         assert_eq!(
             ok(JobOutcome::Exported {

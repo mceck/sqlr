@@ -133,6 +133,7 @@ fn table_to_table_between_connections() {
             read,
             written,
             rejected,
+            ..
         } => {
             assert_eq!((read, written), (3, 3));
             assert!(rejected.is_empty());
@@ -580,6 +581,7 @@ fn rejected_rows_are_written_to_a_file() {
             read,
             written,
             rejected: bad,
+            ..
         } => {
             assert_eq!((read, written), (3, 2));
             assert_eq!(bad.len(), 1);

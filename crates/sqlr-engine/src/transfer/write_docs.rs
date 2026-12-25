@@ -264,6 +264,7 @@ impl Shared {
                     read,
                     written: out.written,
                     rejected: out.rejected,
+                    notes: Vec::new(),
                 }
             }
             Err(e) => {

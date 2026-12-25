@@ -473,6 +473,14 @@ pub trait Dialect: Send + Sync {
         None
     }
 
+    /// For a server that keeps counting where it was when a row brings its own number: the
+    /// query, with its parameters, that moves the counter of `column` past the values in
+    /// `table` (already quoted and qualified). It returns one row with the next number, or
+    /// none when the counter is already past them. `None` when the server does it itself.
+    fn move_counter_sql(&self, _table: &str, _column: &str) -> Option<(String, Vec<Value>)> {
+        None
+    }
+
     /// The statements that explain `sql` (one statement), with `analyze` the server runs it:
     /// a data change is run inside a transaction that is rolled back.
     fn explain_spec(

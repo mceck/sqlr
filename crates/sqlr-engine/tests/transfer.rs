@@ -627,7 +627,8 @@ fn import_round_trips_export() {
             JobOutcome::Imported {
                 read: 12,
                 written: 12,
-                rejected: Vec::new()
+                rejected: Vec::new(),
+                notes: Vec::new(),
             },
             "{ext}"
         );
@@ -672,6 +673,7 @@ fn import_reports_rejected_rows() {
         read,
         written,
         rejected,
+        ..
     } = finished(&engine, job)
     else {
         panic!("expected an import report");

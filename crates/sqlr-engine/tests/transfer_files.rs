@@ -183,6 +183,7 @@ fn file_round_trips_each_format() {
                 read,
                 written,
                 rejected,
+                ..
             } => {
                 assert_eq!((read, written), (7, 7), "{name}: {rejected:?}");
             }

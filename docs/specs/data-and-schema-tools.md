@@ -232,7 +232,7 @@ Document targets with Skip bad rows enabled insert each document once, reporting
 
 #### Summary and cancellation
 
-The transfer ends with a summary of rows read, written and rejected, and the name of the rejected rows file when one was written. A cancel stops at the next batch boundary and reports what was committed. The dialog keeps a running log and a Stop action.
+The transfer ends with a summary of rows read, written and rejected, and the name of the rejected rows file when one was written. It also says when it moved the server's own counter of a column on (see the PostgreSQL Driver). A cancel stops at the next batch boundary and reports what was committed. The dialog keeps a running log and a Stop action.
 
 #### Export preset
 

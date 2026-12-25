@@ -199,6 +199,7 @@ fn mongo_to_pg_flattened() {
             read: 2,
             written: 2,
             rejected,
+            ..
         } => assert!(rejected.is_empty()),
         other => panic!("{other:?}"),
     }
@@ -275,7 +276,8 @@ fn csv_to_mongo_documents() {
         JobOutcome::Imported {
             read: 2,
             written: 2,
-            rejected: Vec::new()
+            rejected: Vec::new(),
+            notes: Vec::new(),
         }
     );
     let q = doc_run(&engine, "m", "db.people.find({}, {_id: 0}).sort({name: 1})");
@@ -742,6 +744,7 @@ fn unmodelled_documents_are_never_transferred() {
             read: 2,
             written: 1,
             rejected,
+            ..
         } => assert!(rejected[0].1.contains("JavaScript code")),
         other => panic!("{other:?}"),
     }
