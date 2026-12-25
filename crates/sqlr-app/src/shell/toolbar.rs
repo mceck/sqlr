@@ -380,7 +380,8 @@ impl SqlrApp {
             spare -= button + gap; // the overflow button
         }
         let menus_extra = measured(ui, menus_id, MENUS_ESTIMATE) - button;
-        let menus_full = !native && spare >= menus_extra;
+        // The menus fold before the transaction controls do.
+        let menus_full = !native && (tx_inline || !session) && spare >= menus_extra;
         if menus_full {
             spare -= menus_extra;
         }

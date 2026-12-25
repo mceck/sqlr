@@ -100,9 +100,10 @@ pub(crate) fn tab_breadcrumb(
                             .filter(|n| matches!(n.kind, NodeKind::Database | NodeKind::Schema))
                             .filter_map(|n| engine.database_for_path(conn, &n.path))
                             .collect();
-                        if let Some(current) = &database {
-                            databases.push(current.clone());
-                        }
+                        // The connection's own has no name among the paths: without it a
+                        // tab could not go back.
+                        databases.extend(engine.session_database(conn));
+                        databases.extend(database.clone());
                         databases.sort();
                         databases.dedup();
                         // The one in use first: it is the one looked for among many.

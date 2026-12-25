@@ -31,7 +31,7 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 
 - [x] W1 Welcome: first start, with recent connections (one, many, a long name), without sidecar drivers, narrow
 - [ ] W2 Toolbar: connection chip (none, selected, connecting, connected, failed), buttons enabled and disabled with their tooltips, narrow window
-- [ ] W3 Breadcrumb: connection, database, schema, object; copying; a tab without a connection
+- [x] W3 Breadcrumb: connection, database, schema, object; copying; a tab without a connection
 - [ ] W4 Status bar: each connection state, rows and time, selection of one and many cells, sum, stopped early, transaction, running export with Cancel
 - [ ] W5 Toasts: success, error, long text, several at once, an action in them, closing
 - [ ] W6 Tabs: open, close, reorder, split, close others, reopen, more tabs than fit, rename, dirty marks
@@ -67,12 +67,12 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 
 ### Explorer and objects
 
-- [ ] E1 Tree: expand, collapse, loading, empty, failed and Retry, long names, counts, thousands of tables
-- [ ] E2 Keyboard: arrows, Home, End, Enter, F2, and who has the keys after a click elsewhere
+- [x] E1 Tree: expand, collapse, loading, empty, failed and Retry, long names, counts, thousands of tables
+- [x] E2 Keyboard: arrows, Home, End, Enter, F2, and who has the keys after a click elsewhere
 - [x] E3 Filter: match, no match, clear, objects not loaded yet
-- [ ] E4 Double-click on every kind of node
-- [ ] E5 Context menu of every kind of node, connected and not, read-only
-- [ ] E6 Show empty folders; refresh of each level; refresh after DDL
+- [x] E4 Double-click on every kind of node
+- [x] E5 Context menu of every kind of node, connected and not, read-only
+- [x] E6 Show empty folders; refresh of each level; refresh after DDL
 - [ ] E7 Table editor, Columns: add, change, rename, delete, reorder, undo, unknown type
 - [x] E8 Table editor: Indexes, Constraints, Foreign keys, Triggers, Partitions
 - [x] E9 Table editor: Data, Properties, Permissions, DDL
@@ -346,3 +346,5 @@ Ticked when fixed.
 - [x] "Operations (1)" appeared in the toolbar and pushed the icons and the connection aside, under the pointer: it is at the end of the status bar's right group, and hides the panel too.
 - [x] Read-only switched on in the settings or in a profile did nothing until the next connect: open sessions, menus and grids kept offering writes. It reaches them at once.
 - [x] The breadcrumb's list of databases hid the one in use among hundreds and had no filter.
+- [x] A tab moved to another database could not go back to the connection's own: its list left it out.
+- [x] At 800 pixels the menus unfolded and cut the connection's name: they fold before the transaction controls.

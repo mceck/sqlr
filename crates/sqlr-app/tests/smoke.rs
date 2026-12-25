@@ -3360,6 +3360,19 @@ fn breadcrumb_switches_the_query_database() {
         driver.executed_on().last(),
         Some(&(Some("other".into()), "select 42".into()))
     );
+    // And back to the connection's own.
+    step_until(&mut h, "the end of the query", |h| {
+        h.query_by_label("Stop")
+            .is_some_and(|n| n.accesskit_node().is_disabled())
+    });
+    h.get_all_by_label("other")
+        .find(|n| n.rect().left() > 270.0)
+        .expect("database breadcrumb")
+        .click();
+    step_until(&mut h, "the own database in the list", |h| {
+        h.get_all_by_label("original")
+            .any(|n| n.rect().left() > 270.0)
+    });
 }
 
 #[test]
