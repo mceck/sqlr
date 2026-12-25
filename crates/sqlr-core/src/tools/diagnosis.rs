@@ -104,6 +104,7 @@ pub fn diagnose_tool_failure(driver: &str, job: ToolJob, log: &[String]) -> Opti
         "postgres" => postgres(&failure, job),
         "mysql" => mysql(&failure, job),
         "mongodb" => mongodb(&failure, job),
+        "sqlite" => sqlite(&failure, job),
         _ => (None, None),
     };
     Some(ToolDiagnosis {
@@ -306,8 +307,18 @@ fn mongodb(f: &Failure<'_>, job: ToolJob) -> (Option<String>, Option<ToolFix>) {
     (None, None)
 }
 
+const SQLITE_ALREADY_THERE: &str = "The database already holds objects of this backup. Restore \
+     into a new database file, or restore a copy of the database file, which replaces everything.";
+
+fn sqlite(f: &Failure<'_>, job: ToolJob) -> (Option<String>, Option<ToolFix>) {
+    if f.lower.ends_with("already exists") && matches!(job, ToolJob::Restore(_)) {
+        return (Some(SQLITE_ALREADY_THERE.into()), None);
+    }
+    (None, None)
+}
+
 /// Whether a log line reports an error: a server error with its SQLSTATE (any language),
-/// a client's `error:` line, or a MySQL error.
+/// a client's `error:` line, a MySQL error, or a line of sqlite3 (`Parse error near line 3`).
 fn is_error_line(line: &str) -> bool {
     let line = line.trim();
     if sqlstate(line).is_some() {
@@ -321,6 +332,13 @@ fn is_error_line(line: &str) -> bool {
         || lower.contains(": fatal:")
         || lower.contains(" error:  ")
         || line.starts_with("ERROR ")
+        || [
+            "error near line ",
+            "parse error near line ",
+            "runtime error near line ",
+        ]
+        .iter()
+        .any(|said| lower.starts_with(said))
         || ["mysqldump: ", "mariadb-dump: "].iter().any(|program| {
             lower.strip_prefix(program).is_some_and(|said| {
                 ["couldn't execute", "got error", "error"]
@@ -698,6 +716,30 @@ mod tests {
         let mut opts = RestoreOptions::default();
         ToolFix::DropCollections.apply(&mut opts);
         assert!(opts.clean);
+    }
+
+    #[test]
+    fn sqlite_failures_show_the_line_that_stopped_the_script() {
+        for line in [
+            "Parse error near line 2 of /tmp/a.sql: near \"selec\": syntax error",
+            "Error near line 3 of /tmp/a.sql: UNIQUE constraint failed: a.id",
+            "Runtime error near line 3: UNIQUE constraint failed: a.id (19)",
+            "Error: near line 3: no such table: nope",
+        ] {
+            let d = restore(
+                "sqlite",
+                ArchiveKind::Sql,
+                &format!("Using /usr/bin/sqlite3\n{line}\n  selec 1;\n  ^--- error here\n"),
+            );
+            assert_eq!(d.message, line);
+            assert_eq!((d.hint, d.fix), (None, None), "{line}");
+        }
+        let d = restore(
+            "sqlite",
+            ArchiveKind::Sql,
+            "Parse error near line 3 of /tmp/a.sql: table src already exists\n  CREATE TABLE src(\n",
+        );
+        assert!(d.hint.unwrap().contains("a new database file"));
     }
 
     #[test]
