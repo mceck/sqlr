@@ -218,17 +218,43 @@ fn a_read_on_a_lost_connection_runs_again() {
 }
 
 /// A driver that connects at each request meets a server that is gone while it runs a
-/// statement: the tab says it as a failed connect does, not in the HTTP client's words.
+/// statement: the tab says it as a failed connect does, not in the HTTP client's words. A
+/// search asks the server only when its first page is fetched.
 #[test]
 fn a_request_to_a_server_that_is_gone_names_the_server() {
+    for text in ["GET x/_search", "POST x/_doc\n{\"a\": 1}"] {
+        let (engine, port, stop) = elastic_that_goes_away();
+        let tab = engine.session("d", Some(1));
+        let run = |text: &str| settled(&engine, engine.run_doc(&tab, None, text.into(), 10));
+        assert!(matches!(run("GET x/_search"), QueryStatus::Ready { .. }));
+        stop();
+        let QueryStatus::Failed(e) = run(text) else {
+            panic!("`{text}` ran without a server");
+        };
+        let plain = format!("Nothing is listening at 127.0.0.1:{port}");
+        assert!(e.message.starts_with(&plain), "`{text}`: {}", e.message);
+        assert_eq!(e.kind, ErrorKind::Connection);
+    }
+    // A drop or a save, as a job.
+    let (engine, port, stop) = elastic_that_goes_away();
+    stop();
+    let outcome = job(&engine, engine.doc_admin(&meta(), None, "DELETE x".into()));
+    let plain = format!("Nothing is listening at 127.0.0.1:{port}");
+    assert!(format!("{outcome:?}").contains(&plain), "{outcome:?}");
+}
+
+/// An engine connected (as `d`) to a server that answers like an empty Elasticsearch, its
+/// port, and what takes it away.
+fn elastic_that_goes_away() -> (Engine, u16, impl FnOnce()) {
     use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let open = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let open = Arc::new(AtomicBool::new(true));
     let serving = open.clone();
     let server = std::thread::spawn(move || {
         while let Ok((mut stream, _)) = listener.accept() {
-            if !serving.load(std::sync::atomic::Ordering::SeqCst) {
+            if !serving.load(Ordering::SeqCst) {
                 return;
             }
             let _ = stream.read(&mut [0; 4096]);
@@ -254,19 +280,12 @@ fn a_request_to_a_server_that_is_gone_names_the_server() {
         engine.session_status("d"),
         Some(SessionStatus::Connected(_))
     )));
-    let tab = engine.session("d", Some(1));
-    let run = |text: &str| settled(&engine, engine.run_doc(&tab, None, text.into(), 10));
-    assert!(matches!(run("GET x/_search"), QueryStatus::Ready { .. }));
-    open.store(false, std::sync::atomic::Ordering::SeqCst);
-    let _ = std::net::TcpStream::connect(("127.0.0.1", port));
-    server.join().unwrap();
-    let plain = format!("Nothing is listening at 127.0.0.1:{port}");
-    for text in ["POST x/_doc\n{\"a\": 1}", "GET x/_search"] {
-        let QueryStatus::Failed(e) = run(text) else {
-            panic!("`{text}` ran without a server");
-        };
-        assert!(e.message.starts_with(&plain), "`{text}`: {}", e.message);
-    }
+    let stop = move || {
+        open.store(false, Ordering::SeqCst);
+        let _ = std::net::TcpStream::connect(("127.0.0.1", port));
+        server.join().unwrap();
+    };
+    (engine, port, stop)
 }
 
 /// The explorer follows what the statements of a tab create.

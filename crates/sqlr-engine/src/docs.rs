@@ -1057,6 +1057,7 @@ impl Shared {
             }
             PageEnd::Stopped => QueryStatus::Cancelled,
             PageEnd::Failed(e) => {
+                let e = self.explain_lost(&key.conn, e);
                 notes.extend(self.on_error(key, io, &e));
                 if e.kind == ErrorKind::Cancelled {
                     QueryStatus::Cancelled
@@ -1257,6 +1258,7 @@ impl Shared {
         match outcome {
             Ok(outcome) => outcome,
             Err(e) => {
+                let e = self.explain_lost(&key.conn, e);
                 self.on_error(key, io, &e);
                 if job.is_cancelled() || e.kind == ErrorKind::Cancelled {
                     JobOutcome::Cancelled
