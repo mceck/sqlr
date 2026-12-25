@@ -29,6 +29,8 @@ pub fn hook(raw: &mut egui::RawInput) {
 #[derive(Default)]
 pub(crate) struct WorkFocus {
     taken_from: Option<egui::Id>,
+    /// Given back in this frame, before the widget is drawn.
+    given_back: Option<egui::Id>,
 }
 
 impl WorkFocus {
@@ -69,6 +71,18 @@ impl WorkFocus {
             && ctx.memory(|m| m.focused()).is_none()
         {
             ctx.memory_mut(|m| m.request_focus(id));
+            self.given_back = Some(id);
+        }
+    }
+
+    /// At the end of a frame. The same click may have taken the widget away (a panel it
+    /// closed): egui keeps a focus asked for in this frame, and the accessibility tree would
+    /// name a widget it does not hold, on which its consumers panic.
+    pub(crate) fn end(&mut self, ctx: &egui::Context) {
+        if let Some(id) = self.given_back.take()
+            && !ctx.viewport(|v| v.this_pass.widgets.contains(id))
+        {
+            ctx.memory_mut(|m| m.surrender_focus(id));
         }
     }
 }

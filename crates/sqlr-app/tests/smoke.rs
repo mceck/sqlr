@@ -5066,10 +5066,45 @@ fn a_menu_command_leaves_the_keyboard_in_the_editor() {
     press(&mut h, Modifiers::NONE, Key::Escape);
     h.run_steps(3);
     type_text(&mut h, "y");
-    h.get_by_label("Toggle history panel").click();
+    h.get_by_label("Toggle value panel").click();
     h.run_steps(3);
     type_text(&mut h, "z");
     assert_eq!(h.state_mut().active_text().unwrap(), "-- select 1xyz");
+}
+
+/// The accessibility tree must not name a focused widget that is gone: its consumers panic,
+/// this harness as well as the platform's. A click that takes away the place the keyboard was
+/// in must not give the keyboard back to it.
+#[test]
+fn a_click_that_closes_the_focused_place_leaves_no_focus_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(&dir);
+    replace_text(&mut h, "select 1");
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    step_until(&mut h, "the run", |h| {
+        h.query_all_by_label("Connected").next().is_some()
+    });
+    h.get_by_label("Toggle history panel").click();
+    step_until(&mut h, "the entry", |h| {
+        h.query_all_by_label("select 1").next().is_some()
+    });
+    press(&mut h, Modifiers::NONE, Key::ArrowDown);
+    h.run_steps(3);
+    h.get_by_label("Toggle history panel").click();
+    h.run_steps(5);
+    assert!(h.query_by_label("Query history").is_none());
+}
+
+#[test]
+fn a_tab_closed_from_the_menu_leaves_no_focus_in_its_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(&dir);
+    replace_text(&mut h, "select 1");
+    h.get_by_label("File").click();
+    h.run_steps(3);
+    h.get_by_label_contains("Close tab").click();
+    h.run_steps(5);
+    assert!(h.state_mut().active_text().is_none());
 }
 
 #[test]

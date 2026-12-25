@@ -701,6 +701,7 @@ impl SqlrApp {
         self.update_ui(ui.ctx());
         self.toasts.show(ui.ctx());
         self.esc_stop(ui.ctx(), esc_stop);
+        self.work_focus.end(ui.ctx());
     }
 
     /// Records the renderer eframe chose, once, for the diagnostics environment.

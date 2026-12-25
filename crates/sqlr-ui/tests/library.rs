@@ -498,6 +498,50 @@ fn an_opened_history_takes_the_typing_in_its_search() {
     assert!(h.ctx.memory(|m| m.focused()).is_none());
 }
 
+/// The accessibility tree must never name a focused widget that is not there: its consumers
+/// panic, the test harness as well as the platform's.
+#[test]
+fn closing_the_history_with_the_keyboard_in_its_list_leaves_no_focus_behind() {
+    struct App {
+        open: bool,
+        state: HistoryPanelState,
+        entries: Vec<HistoryEntry>,
+    }
+    let app = App {
+        open: true,
+        state: HistoryPanelState::default(),
+        entries: vec![
+            entry(1, "select a", HistoryOutcome::Rows(1)),
+            entry(2, "select b", HistoryOutcome::Rows(1)),
+        ],
+    };
+    let mut h = Harness::builder()
+        .with_size(vec2(900.0, 400.0))
+        .with_step_dt(0.01)
+        .build_ui_state(
+            |ui, app: &mut App| {
+                if ui.button("toggle").clicked() {
+                    app.open = !app.open;
+                }
+                if app.open {
+                    history_panel(ui, &mut app.state, &conns(), Some(&app.entries));
+                }
+            },
+            app,
+        );
+    h.run_steps(3);
+    for _ in 0..2 {
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(2);
+    }
+    let list = h.ctx.memory(|m| m.focused());
+    assert!(list.is_some());
+    h.get_by_label("toggle").click();
+    h.run_steps(4);
+    assert!(!h.state().open);
+    assert_eq!(h.ctx.memory(|m| m.focused()), None);
+}
+
 #[test]
 fn history_works_from_the_keyboard() {
     let mut h = history_harness(Some(vec![
