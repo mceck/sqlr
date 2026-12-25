@@ -398,6 +398,11 @@ fn a_transaction_the_server_rolled_back_is_not_shown_as_open() {
             "{said:?}"
         );
         assert_eq!(engine.transaction(&key).unwrap().phase, TxPhase::Idle);
+        let notices = engine.take_notices().join("\n");
+        assert!(
+            notices.contains("rolled back the whole transaction on writer"),
+            "the insert is gone: {notices:?}"
+        );
         assert!(run(&engine, &key, &format!("SELECT id FROM dbo.[{name}]")).is_empty());
     }
     // An error that leaves the transaction open leaves it open here too.

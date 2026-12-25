@@ -3432,6 +3432,7 @@ impl Shared {
             _ => false,
         };
         let mut ended = None;
+        let mut undone_by_server = false;
         let by_server = !undone
             && matches!(&outcome, Err(e) if e.kind != ErrorKind::Connection)
             && self.has_open_tx(key, io)
@@ -3445,6 +3446,7 @@ impl Shared {
                     Ok(_) => s.tx.after_success(&stmt, rules, now_ms()),
                     Err(e) if e.kind == ErrorKind::Connection => None,
                     Err(_) if by_server => {
+                        undone_by_server = before.wrote;
                         s.tx.close(now_ms());
                         Some(RunMessage::new(MessageLevel::Warning, SERVER_ROLLBACK_NOTE))
                     }
@@ -3482,6 +3484,10 @@ impl Shared {
         }
         if let Some(ended) = ended {
             self.writes_ended(key, ended);
+        }
+        // Earlier changes are gone with it: more than a line under Messages.
+        if undone_by_server {
+            self.server_undid_changes(key);
         }
         // Rows are produced as they are read: `fetch_pages` takes their notices.
         if !matches!(outcome, Ok(Execution::Rows(_))) {
@@ -3903,9 +3909,14 @@ impl Shared {
                 .map(|s| s.tx.statement_undone(now_ms()));
         }
         if server_ended_tx(&conn).await {
-            if let Some(s) = self.inner.lock().session(key, io) {
+            let wrote = self.inner.lock().session(key, io).is_some_and(|s| {
+                let wrote = s.tx.wrote;
                 s.tx.close(now_ms());
                 s.tx_conn = None;
+                wrote
+            });
+            if wrote {
+                self.server_undid_changes(key);
             }
             self.writes_ended(key, WritesEnded::Undone);
             return Some(RunMessage::new(MessageLevel::Warning, SERVER_ROLLBACK_NOTE));
@@ -3914,6 +3925,13 @@ impl Shared {
             .lock()
             .session(key, io)
             .and_then(|s| s.tx.fetch_failed(rules, now_ms()))
+    }
+
+    fn server_undid_changes(&self, key: &SessionKey) {
+        self.notice(format!(
+            "{SERVER_ROLLBACK_NOTE} on {}",
+            self.conn_name(&key.conn)
+        ));
     }
 
     fn has_open_tx(&self, key: &SessionKey, io: &Arc<SessionIo>) -> bool {
