@@ -1039,8 +1039,14 @@ impl egui_dock::TabViewer for Viewer<'_> {
             None => p.text_disabled,
         };
         let font = FontId::proportional(13.0);
-        // An object tab shows its kind's icon, its name and its pending changes.
-        let (icon, icon_color, badge) = match tab.object.as_deref_mut() {
+        let admin_icon = |panel: sqlr_ui::AdminPanel| match panel {
+            sqlr_ui::AdminPanel::Users => icons::KEY,
+            sqlr_ui::AdminPanel::Sessions => icons::CONNECTION,
+            sqlr_ui::AdminPanel::Server => icons::SETTINGS,
+        };
+        // Whatever the tab holds, what closing it would drop is counted beside its name.
+        let unapplied = tab.unapplied();
+        let (icon, icon_color) = match tab.object.as_deref_mut() {
             Some(object) => {
                 tab.title = object.title();
                 let kind = object
@@ -1048,41 +1054,30 @@ impl egui_dock::TabViewer for Viewer<'_> {
                     .as_ref()
                     .map_or(object.object.kind, |s| s.kind());
                 let (icon, color) = sqlr_ui::kind_icon(kind);
-                let pending = object.pending();
-                (
-                    icon,
-                    color(&p),
-                    (pending > 0).then(|| format!(" ● {pending}")),
-                )
+                (icon, color(&p))
             }
             None => match tab.admin.as_deref() {
-                Some(admin) => {
-                    let icon = match admin.panel() {
-                        sqlr_ui::AdminPanel::Users => icons::KEY,
-                        sqlr_ui::AdminPanel::Sessions => icons::CONNECTION,
-                        sqlr_ui::AdminPanel::Server => icons::SETTINGS,
-                    };
-                    (icon, icon_color, None)
-                }
+                Some(admin) => (admin_icon(admin.panel()), icon_color),
                 None if tab.restored.is_some() => {
                     // The icon it had, and will have again once opened.
                     match tab.restored.as_deref().map(|r| &r.tab) {
                         Some(crate::closed_tabs::ClosedTab::Object { object, .. }) => {
                             let (icon, color) = sqlr_ui::kind_icon(object.kind);
-                            (icon, color(&p), None)
+                            (icon, color(&p))
+                        }
+                        Some(crate::closed_tabs::ClosedTab::Admin { panel, .. }) => {
+                            (admin_icon(*panel), icon_color)
                         }
                         Some(crate::closed_tabs::ClosedTab::Er { .. }) => {
-                            (icons::SCHEMA, icon_color, None)
+                            (icons::SCHEMA, icon_color)
                         }
-                        Some(crate::closed_tabs::ClosedTab::Ddl { .. }) => {
-                            (icons::SQL, icon_color, None)
-                        }
-                        _ => (icons::DATABASE, icon_color, None),
+                        Some(crate::closed_tabs::ClosedTab::Ddl { .. }) => (icons::SQL, icon_color),
+                        _ => (icons::DATABASE, icon_color),
                     }
                 }
-                None if tab.er.is_some() => (icons::SCHEMA, icon_color, None),
-                None if tab.ddl.is_some() => (icons::SQL, icon_color, None),
-                None => (icons::DATABASE, icon_color, None),
+                None if tab.er.is_some() => (icons::SCHEMA, icon_color),
+                None if tab.ddl.is_some() => (icons::SQL, icon_color),
+                None => (icons::DATABASE, icon_color),
             },
         };
         let mut job = LayoutJob::default();
@@ -1103,7 +1098,8 @@ impl egui_dock::TabViewer for Viewer<'_> {
             Spacing::S + 2.0,
             TextFormat::simple(font.clone(), Color32::PLACEHOLDER),
         );
-        if let Some(badge) = badge {
+        if unapplied > 0 {
+            let badge = format!(" ● {unapplied}");
             job.append(&badge, 0.0, TextFormat::simple(font, p.warning));
         }
         job.into()
@@ -1116,13 +1112,17 @@ impl egui_dock::TabViewer for Viewer<'_> {
         response.context_menu(|ui| {
             tab_context_menu(ui, tab.key, renames, self.leaves, &mut self.commands);
         });
+        let pending = match tab.unapplied() {
+            0 => String::new(),
+            n => format!(", {}", sqlr_core::counted(n, "pending change")),
+        };
         // The dock draws the title as text only: this names the tab for a screen reader.
         response.widget_info(|| {
             egui::WidgetInfo::selected(
                 egui::WidgetType::SelectableLabel,
                 true,
                 active,
-                format!("Tab: {}", tab.title),
+                format!("Tab: {}{pending}", tab.title),
             )
         });
         if active {
@@ -1506,6 +1506,8 @@ fn explain_controls(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>) 
         "Put the caret in a statement to explain".to_string()
     };
     let mut requested: Option<bool> = None;
+    // In a narrow group the icon alone, rather than a button over the panes' names.
+    let named = ui.available_width() >= 136.0;
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let arrow = icons::text(ui, icons::CARET_DOWN, 12.0).color(if enabled {
@@ -1561,10 +1563,14 @@ fn explain_controls(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>) 
             p.text_disabled
         });
         let label = RichText::new("Explain").color(if enabled { p.text } else { p.text_disabled });
-        let primary = egui::Button::new((glyph, label))
+        let content = if named {
+            egui::Button::new((glyph, label)).min_size(egui::vec2(100.0, 28.0))
+        } else {
+            egui::Button::new(glyph).min_size(egui::vec2(32.0, 28.0))
+        };
+        let primary = content
             .fill(p.bg_raised)
             .stroke(egui::Stroke::new(1.0, p.border))
-            .min_size(egui::vec2(100.0, 28.0))
             .corner_radius(egui::CornerRadius {
                 nw: Spacing::RADIUS_S,
                 sw: Spacing::RADIUS_S,
@@ -3502,6 +3508,17 @@ mod tests {
             options.width() >= 30.0,
             "the options menu needs a generous click target"
         );
+        // Beside the value panel in a small window it leaves the panes' names in sight.
+        h.set_size(egui::vec2(820.0, 560.0));
+        h.run_steps(5);
+        h.get_by_label("Toggle value panel").click();
+        h.run_steps(5);
+        assert!(
+            h.get_by_label("Messages").rect().right() <= h.get_by_label("Explain").rect().left()
+        );
+        h.get_by_label("Close value panel").click();
+        h.set_size(egui::vec2(1280.0, 800.0));
+        h.run_steps(5);
         assert!(options.height() >= 28.0);
         h.get_by_label("Explain options").click();
         h.run_steps(2);

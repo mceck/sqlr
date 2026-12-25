@@ -1176,7 +1176,14 @@ impl SqlrApp {
     }
 
     fn value(&mut self, ui: &mut egui::Ui) {
-        theme::section_title(ui, "Value");
+        ui.horizontal(|ui| {
+            theme::section_title(ui, "Value");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icons::icon_button(ui, icons::CLOSE, None, "Close value panel").clicked() {
+                    self.show_value_panel = false;
+                }
+            });
+        });
         theme::hairline(ui);
         ui.add_space(Spacing::S);
         self.value_ui(ui);

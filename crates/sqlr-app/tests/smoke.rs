@@ -1474,8 +1474,11 @@ fn discarding_pending_edits_clears_them() {
     h.run_steps(2);
     press(&mut h, Modifiers::NONE, Key::Enter);
     wait_for_label(&mut h, "1 pending change");
+    // The tab says it too, also while another one is in front.
+    h.get_by_label("Tab: orders, 1 pending change");
     h.get_by_label("Discard").click();
     wait_for_label(&mut h, "No pending changes");
+    h.get_by_label("Tab: orders");
 }
 
 /// Opens the editable `orders` and types `15` over `10` in the grid's inline editor;
@@ -1832,7 +1835,7 @@ fn closing_all_tabs_asks_about_each_edited_one() {
     let dir = tempfile::tempdir().unwrap();
     let (mut h, _driver) = harness_with_script(&dir, orders_table_script());
     let close_all = |h: &mut Harness<'static, SqlrApp>| {
-        h.get_all_by_label("Tab: orders")
+        h.get_all_by_label("Tab: orders, 1 pending change")
             .last()
             .unwrap()
             .click_secondary();
