@@ -164,6 +164,13 @@ fn a_connection_follows_its_driver_when_it_is_removed_and_installed_again() {
         .drivers()
         .get("echo")
         .is_none()));
+    assert!(
+        wait_until(TIMEOUT, || !matches!(
+            engine.session_status("e"),
+            Some(sqlr_engine::SessionStatus::Connected(_))
+        )),
+        "connected without a driver"
+    );
     // The first statement finds the process gone, the next one connects again.
     run_echo(&engine);
     let QueryStatus::Failed(e) = run_echo(&engine) else {

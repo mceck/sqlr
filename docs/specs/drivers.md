@@ -620,7 +620,7 @@ For a selected driver it offers:
 - **Update to <version>**, when the release's version is newer than every installed version. The manager never offers a downgrade.
 - **Install from file…**, for any driver, through a native picker filtered to `.gz` and `.tgz`.
 - **Activate <version>** (roll back or forward between installed versions; instant, since every version stays on disk) and **Remove <version>**.
-- **Remove driver**, which removes every version after a confirmation: "Connections that use it stop working until it is installed again."
+- **Remove driver**, which removes every version after a confirmation: "Connections that use it stop working until it is installed again." Their Sessions fail at once with "The driver of this connection was removed".
 - **Restart driver**, which stops a hung or confused sidecar.
 
 Installs run as jobs with progress ("Installing… N%"), a failure message with Dismiss, and one install per driver at a time. Every action returns at once; the work runs on the engine runtime.

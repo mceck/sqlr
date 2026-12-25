@@ -37,6 +37,8 @@ struct Shared {
     commands: Mutex<Vec<(u32, Vec<Vec<u8>>)>>,
     databases: u32,
     read_only: AtomicBool,
+    /// The server is gone: whatever is asked fails as a lost connection.
+    gone: AtomicBool,
     /// Console commands whose name is this block until `release_blocked`.
     block: Mutex<Option<String>>,
     released: tokio::sync::Notify,
@@ -80,6 +82,7 @@ impl FakeKvDriver {
                     script.databases
                 },
                 read_only: AtomicBool::new(false),
+                gone: AtomicBool::new(false),
                 block: Mutex::new(None),
                 released: tokio::sync::Notify::new(),
             }),
@@ -120,6 +123,11 @@ impl FakeKvDriver {
     pub fn release_blocked(&self) {
         *self.shared.block.lock() = None;
         self.shared.released.notify_waiters();
+    }
+
+    /// Takes the server away, or brings it back.
+    pub fn set_gone(&self, gone: bool) {
+        self.shared.gone.store(gone, Ordering::SeqCst);
     }
 
     /// Whether the connections are in read-only mode.
@@ -235,6 +243,14 @@ impl FakeKvConnection {
         }
     }
 
+    fn check_server(&self) -> Result<(), DriverError> {
+        if self.shared.gone.load(Ordering::SeqCst) {
+            let text = "The server closed the connection";
+            return Err(DriverError::new(ErrorKind::Connection, text));
+        }
+        Ok(())
+    }
+
     fn run(&self, db: u32, args: &[Vec<u8>]) -> RespValue {
         let name = String::from_utf8_lossy(args.first().map_or(&[][..], |a| a)).to_uppercase();
         match name.as_str() {
@@ -282,6 +298,7 @@ impl KeyValueConn for FakeKvConnection {
             .scans
             .lock()
             .push((db, String::from_utf8_lossy(pattern).into_owned(), cursor));
+        self.check_server()?;
         let keys = self.shared.keys.lock();
         let matching: Vec<&(u32, Vec<u8>, KvPage)> = keys
             .iter()
@@ -470,6 +487,7 @@ impl KeyValueConn for FakeKvConnection {
         if self.shared.block.lock().as_deref() == Some(name.as_str()) {
             self.shared.released.notified().await;
         }
+        self.check_server()?;
         Ok(self.run(db, &args))
     }
 

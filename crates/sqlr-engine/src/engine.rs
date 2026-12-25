@@ -1844,7 +1844,7 @@ pub(crate) struct ToolConn {
 /// What `connect` keeps to open (and reopen) the connection's sessions.
 pub(crate) struct ConnEntry {
     driver: Arc<dyn Driver>,
-    cfg: ConnectionConfig,
+    pub(crate) cfg: ConnectionConfig,
     secrets: Secrets,
     profile: ConnectionProfile,
     /// The connection's one SSH tunnel, shared by its sessions.
@@ -1866,7 +1866,7 @@ impl ConnEntry {
 #[derive(Default)]
 pub(crate) struct Inner {
     pub(crate) sessions: HashMap<SessionKey, Session>,
-    conns: HashMap<String, ConnEntry>,
+    pub(crate) conns: HashMap<String, ConnEntry>,
     /// Commit mode and read-only flag the user set per session; they outlive reconnects.
     pub(crate) prefs: HashMap<SessionKey, (CommitMode, bool)>,
     /// The last connect report of each connection's explorer session.
@@ -3173,6 +3173,9 @@ impl Shared {
         {
             Ok(conn) => conn,
             Err(status) => {
+                if let Some(result) = self.result(q) {
+                    drop_rerun_note(&mut result.write().messages);
+                }
                 self.finish(q, status);
                 return;
             }
@@ -4598,14 +4601,30 @@ impl Shared {
                     }
                 }
                 Ok(Err(e)) if e.kind == ErrorKind::Connection => {
-                    self.on_error(&key, &io, &e);
+                    self.ping_failed(&key, &io, &e);
+                }
+                // A driver with a shorter limit of its own says so before this one does.
+                Ok(Err(e)) if e.kind == ErrorKind::Timeout => {
+                    let e = DriverError::new(ErrorKind::Connection, e.message);
+                    self.ping_failed(&key, &io, &e);
                 }
                 Err(_) => {
                     let e = DriverError::new(ErrorKind::Connection, "the server did not answer");
-                    self.on_error(&key, &io, &e);
+                    self.ping_failed(&key, &io, &e);
                 }
                 Ok(Err(_)) => {}
             }
+        }
+    }
+}
+
+impl Shared {
+    /// A ping found the session's connection dead. The explorer session, whose state is the
+    /// connection's, tries once to connect again: it stays failed when the server is gone.
+    fn ping_failed(self: &Arc<Self>, key: &SessionKey, io: &Arc<SessionIo>, e: &DriverError) {
+        self.on_error(key, io, e);
+        if key.slot == Slot::Meta {
+            self.live_or_reopen(&mut self.inner.lock(), key);
         }
     }
 }
@@ -4618,7 +4637,12 @@ const REFRESH_NODES: usize = 50;
 const DEFAULT_CANCEL_GRACE: Duration = Duration::from_secs(5);
 
 /// The Messages line of a read run again after its connection was lost.
-const RERUN_NOTE: &str = "Connection restored";
+pub(crate) const RERUN_NOTE: &str = "Connection restored";
+
+/// Takes the rerun's line back: no new connection could be opened.
+pub(crate) fn drop_rerun_note(messages: &mut Vec<RunMessage>) {
+    messages.retain(|m| m.text != RERUN_NOTE && m.text != QUEUED_RERUN_NOTE);
+}
 
 /// The Messages line of a statement that waited behind one whose connection was given up.
 const QUEUED_RERUN_NOTE: &str =

@@ -546,3 +546,30 @@ fn only_the_last_finished_key_value_jobs_are_kept() {
     // Give the retirement of earlier jobs a moment.
     assert!(wait_until(TIMEOUT, || engine.job(first).is_none()));
 }
+
+/// The request that finds the server gone says so on the Connection too, and the next one
+/// connects again.
+#[test]
+fn a_request_that_finds_the_server_gone_fails_the_connection() {
+    let (engine, fake) = connected(None);
+    let answers = || engine.kv_console("r", 1).output.len();
+    let up = || {
+        matches!(
+            engine.session_status("r"),
+            Some(SessionStatus::Connected(_))
+        )
+    };
+    fake.set_gone(true);
+    engine.kv_command("r", 1, "PING");
+    assert!(wait_until(TIMEOUT, || answers() == 1 && !up()));
+    let status = engine.session_status("r");
+    assert!(
+        matches!(&status, Some(SessionStatus::Failed(e)) if e.message.contains("closed")),
+        "{status:?}"
+    );
+    fake.set_gone(false);
+    engine.kv_command("r", 1, "PING");
+    assert!(wait_until(TIMEOUT, || answers() == 2 && up()));
+    let console = engine.kv_console("r", 1);
+    assert_eq!(console.output[1].1, RespValue::Simple("PONG".into()));
+}

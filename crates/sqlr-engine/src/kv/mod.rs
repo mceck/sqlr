@@ -223,7 +223,7 @@ impl Engine {
         let conn = conn_id.to_string();
         Some(
             self.shared
-                .spawn_kv(JobKind::KvEdit, move |shared, _| async move {
+                .spawn_kv(conn_id, JobKind::KvEdit, move |shared, _| async move {
                     shared.run_delete(conn, db, keys).await
                 }),
         )
@@ -257,7 +257,7 @@ impl Engine {
         let (conn, key) = (conn_id.to_string(), key.to_vec());
         let id = self
             .shared
-            .spawn_kv(JobKind::KvValue, move |shared, _| async move {
+            .spawn_kv(conn_id, JobKind::KvValue, move |shared, _| async move {
                 shared.run_more(conn, db, key, from, generation).await
             });
         self.shared.repaint();
@@ -276,7 +276,7 @@ impl Engine {
         let (conn, key) = (conn_id.to_string(), key.to_vec());
         let id = self
             .shared
-            .spawn_kv(JobKind::KvEdit, move |shared, _| async move {
+            .spawn_kv(conn_id, JobKind::KvEdit, move |shared, _| async move {
                 shared.run_edit(conn, db, key, edit, existed).await
             });
         self.shared.repaint();
@@ -325,7 +325,7 @@ impl Shared {
         self.kv.with(conn_id, |c| c.trim_scans(db));
         let (cursor, generation) = scan?;
         let (conn, pattern) = (conn_id.to_string(), pattern.to_string());
-        let id = self.spawn_kv(JobKind::KvScan, move |shared, _| async move {
+        let id = self.spawn_kv(conn_id, JobKind::KvScan, move |shared, _| async move {
             shared
                 .run_scan(conn, db, pattern, cursor, generation, !more)
                 .await
@@ -360,7 +360,7 @@ impl Shared {
             state.generation
         });
         let (conn, key) = (conn_id.to_string(), key.to_vec());
-        let id = self.spawn_kv(JobKind::KvValue, move |shared, _| async move {
+        let id = self.spawn_kv(conn_id, JobKind::KvValue, move |shared, _| async move {
             shared.load_value(&conn, db, &key, generation).await
         });
         self.repaint();
@@ -371,7 +371,7 @@ impl Shared {
     /// the job ends [`JobOutcome::Done`] (or `Failed`/`Cancelled`) when `work` returns. The
     /// state the UI reads lives in [`KvStates`]; the jobs of the last finished requests are
     /// kept for [`Engine::job`] and the rest are forgotten.
-    pub(crate) fn spawn_kv<F, Fut>(self: &Arc<Self>, kind: JobKind, work: F) -> JobId
+    pub(crate) fn spawn_kv<F, Fut>(self: &Arc<Self>, conn_id: &str, kind: JobKind, work: F) -> JobId
     where
         F: FnOnce(Arc<Shared>, JobControl) -> Fut,
         Fut: std::future::Future<Output = Result<(), DriverError>> + Send + 'static,
@@ -380,8 +380,16 @@ impl Shared {
         let id = job.id;
         let shared = self.clone();
         let task = work(shared.clone(), job);
+        let key = SessionKey::meta(conn_id);
         self.send(Command::job(id, None, async move {
-            let outcome = match task.await {
+            let ended = task.await;
+            // The server went away: the Connection says so, and the next request reconnects.
+            if let Err(e) = &ended
+                && let Some(io) = shared.live_io(&key.conn)
+            {
+                shared.on_error(&key, &io, e);
+            }
+            let outcome = match ended {
                 Ok(()) => JobOutcome::Done,
                 Err(e) if e.kind == ErrorKind::Cancelled => JobOutcome::Cancelled,
                 Err(e) => JobOutcome::Failed(e),

@@ -572,7 +572,7 @@ impl Shared {
                 block,
             }
         });
-        let id = self.spawn_kv(JobKind::KvConsole, move |shared, job| async move {
+        let id = self.spawn_kv(conn_id, JobKind::KvConsole, move |shared, job| async move {
             shared.run_console(run, job).await
         });
         self.repaint();

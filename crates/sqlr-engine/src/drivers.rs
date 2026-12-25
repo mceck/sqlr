@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use parking_lot::Mutex;
+use sqlr_core::{DriverError, ErrorKind};
 use sqlr_registry::{InstalledDriver, ManualInspection, Registry, ReleaseSource};
 use sqlr_sidecar::{SidecarDriver, SidecarSpec};
 
@@ -98,8 +99,8 @@ impl DriverHub {
     }
 
     /// Registers the active version of every installed driver (a bundled driver with the
-    /// same id wins) and forgets the sidecars of drivers that are gone.
-    fn sync_drivers(&self, installed: &[InstalledDriver]) {
+    /// same id wins) and forgets the sidecars of drivers that are gone: their ids.
+    fn sync_drivers(&self, installed: &[InstalledDriver]) -> Vec<String> {
         let mut hub = self.inner.lock();
         let idle = hub.idle;
         let gone: Vec<String> = hub
@@ -108,11 +109,11 @@ impl DriverHub {
             .filter(|id| !installed.iter().any(|d| &d.id == *id))
             .cloned()
             .collect();
-        for id in gone {
-            if let Some(old) = hub.sidecars.remove(&id) {
+        for id in &gone {
+            if let Some(old) = hub.sidecars.remove(id) {
                 old.restart();
             }
-            self.drivers.unregister(&id);
+            self.drivers.unregister(id);
         }
         for driver in installed {
             let Some(exe) = driver.executable() else {
@@ -140,6 +141,7 @@ impl DriverHub {
             self.drivers.register_shared(sidecar);
         }
         hub.installed = installed.to_vec();
+        gone
     }
 }
 
@@ -393,6 +395,35 @@ impl Engine {
 }
 
 /// Records a job's end, re-reads the install directory and registers the drivers it holds.
+impl Shared {
+    /// The sessions of `driver` lost their process: they say so now, not at the next
+    /// statement.
+    fn driver_removed(self: &Arc<Self>, driver: &str) {
+        let lost: Vec<_> = {
+            let inner = self.inner.lock();
+            let of_driver = |conn: &str| {
+                inner
+                    .conns
+                    .get(conn)
+                    .is_some_and(|c| c.cfg.driver == driver)
+            };
+            inner
+                .sessions
+                .iter()
+                .filter(|(key, s)| s.is_connected() && of_driver(&key.conn))
+                .map(|(key, s)| (key.clone(), s.io.clone()))
+                .collect()
+        };
+        let e = DriverError::new(
+            ErrorKind::Connection,
+            "The driver of this connection was removed",
+        );
+        for (key, io) in lost {
+            self.on_error(&key, &io, &e);
+        }
+    }
+}
+
 async fn finish_job(
     shared: &Arc<Shared>,
     registry: &Arc<Registry>,
@@ -401,7 +432,9 @@ async fn finish_job(
 ) {
     let r = registry.clone();
     if let Ok(Ok(installed)) = tokio::task::spawn_blocking(move || r.installed()).await {
-        shared.drivers_hub.sync_drivers(&installed);
+        for gone in shared.drivers_hub.sync_drivers(&installed) {
+            shared.driver_removed(&gone);
+        }
     }
     shared
         .drivers_hub
