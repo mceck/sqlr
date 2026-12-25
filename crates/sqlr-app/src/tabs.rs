@@ -27,6 +27,7 @@ use crate::catalog_source::TabCatalog;
 use crate::confirm::PendingKind;
 use crate::messages::messages_view;
 use crate::objects::ObjectTab;
+use crate::shell::status::running_since;
 
 /// What a tab last ran.
 pub enum TabRun {
@@ -639,6 +640,7 @@ impl QueryTab {
                 }
                 grid.refocus_filter = rerun.typed;
                 grid.sort = rerun.view.order.iter().map(|(c, _, d)| (*c, *d)).collect();
+                grid.server_sort = Some(grid.sort.clone());
                 grid.where_filter = rerun.view.filter.clone();
                 self.server = Some(rerun.view);
             }
@@ -1190,39 +1192,32 @@ impl egui_dock::TabViewer for Viewer<'_> {
             });
         // The results get the larger share by default; the editor can still be dragged
         // taller.
-        let editor_height = theme::editor_split_height(ui.available_height());
-        let editor_max = theme::editor_split_max(ui.available_height());
-        egui::Panel::top(Id::new(("editor_split", tab.key)))
-            .resizable(true)
-            .default_size(editor_height)
-            .max_size(editor_max)
-            .min_size(60.0)
-            .frame(egui::Frame::NONE.fill(self.palette.bg_editor))
-            .show(ui, |ui| {
-                let output = query_editor(ui, &mut tab.editor, &catalog);
-                let rect = ui.max_rect();
-                let p = theme::palette(ui.ctx());
-                ui.painter()
-                    .hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, p.border));
-                ui.painter().hline(
-                    (rect.center().x - 14.0)..=(rect.center().x + 14.0),
-                    rect.bottom() - 2.0,
-                    Stroke::new(2.0, p.text_disabled),
-                );
-                tab.dirty |= output.changed;
-                if let Some(notice) = output.notice {
-                    self.commands
-                        .push(TabCommand::Notify(ToastKind::Info, notice.into()));
+        let split = Id::new(("editor_split", tab.key));
+        theme::editor_split(ui, split, self.palette.bg_editor, |ui| {
+            let output = query_editor(ui, &mut tab.editor, &catalog);
+            let rect = ui.max_rect();
+            let p = theme::palette(ui.ctx());
+            ui.painter()
+                .hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, p.border));
+            ui.painter().hline(
+                (rect.center().x - 14.0)..=(rect.center().x + 14.0),
+                rect.bottom() - 2.0,
+                Stroke::new(2.0, p.text_disabled),
+            );
+            tab.dirty |= output.changed;
+            if let Some(notice) = output.notice {
+                self.commands
+                    .push(TabCommand::Notify(ToastKind::Info, notice.into()));
+            }
+            if output.save_snippet {
+                self.commands.push(TabCommand::SaveSnippet(tab.key));
+            }
+            if let Some(conn) = conn {
+                for need in output.needs {
+                    self.engine.load_catalog_in(conn, database, need);
                 }
-                if output.save_snippet {
-                    self.commands.push(TabCommand::SaveSnippet(tab.key));
-                }
-                if let Some(conn) = conn {
-                    for need in output.needs {
-                        self.engine.load_catalog_in(conn, database, need);
-                    }
-                }
-            });
+            }
+        });
         let mut cx = ViewCx {
             engine: self.engine,
             dialect: dialect.map(|d| &**d),
@@ -1525,6 +1520,8 @@ fn explain_controls(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>) 
     if let (Some(analyze), Some(target), Some(conn)) = (requested, target, conn) {
         let writes = analyze_writes(cx.dialect, &target.sql);
         tab.start_explain(cx.engine, &conn, target.sql, analyze, writes);
+        // The statement explained is the one at the caret: typing goes on there.
+        tab.editor.request_focus();
     }
 }
 
@@ -1659,7 +1656,8 @@ fn plan_pane_content(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>)
             ui.spacing_mut().item_spacing.x = Spacing::S;
             ui.spinner();
             let elapsed = tab.plan.elapsed_ms().unwrap_or_default();
-            ui.label(format!("Explaining… {elapsed} ms"));
+            let since = running_since(std::time::Duration::from_millis(elapsed as u64));
+            ui.label(format!("Explaining…{since}"));
             if icons::button(ui, true, icons::STOP, Some(p.error), "Stop").clicked() {
                 stop = true;
             }
@@ -1865,6 +1863,7 @@ fn result_view(
     statement: usize,
 ) {
     let engine = cx.engine;
+    let since = engine.running_for(q).map(running_since).unwrap_or_default();
     if engine.result(q).is_none() {
         hint(ui, "Result closed");
         return;
@@ -1904,9 +1903,9 @@ fn result_view(
                 hint(
                     ui,
                     &format!(
-                        "{} · {} ms",
+                        "{} · {}",
                         sqlr_engine::outcome_text(&r.sql, n),
-                        r.elapsed.as_millis()
+                        sqlr_core::format_duration(r.elapsed.as_millis() as u64)
                     ),
                 );
             } else if *status == QueryStatus::Running && r.rows.row_count() == 0 {
@@ -1914,7 +1913,7 @@ fn result_view(
                 ui.horizontal(|ui| {
                     ui.add_space(Spacing::M);
                     ui.spinner();
-                    ui.label("Running…");
+                    ui.label(format!("Running…{since}"));
                 });
             } else if *status == QueryStatus::Cancelled && r.rows.row_count() == 0 {
                 hint(ui, "Cancelled before the first row");
@@ -2014,6 +2013,9 @@ fn result_view(
                 let input = GridInput {
                     rows: &r.rows,
                     more_available: more,
+                    incomplete: r.capped
+                        || r.cut_short
+                        || matches!(status, QueryStatus::Running | QueryStatus::Cancelled),
                     dialect: cx.dialect,
                     table,
                 };
@@ -2069,14 +2071,22 @@ fn apply_failure_strip(
 ) {
     let p = theme::palette(ui.ctx());
     let mut dismiss = false;
-    ui.horizontal_wrapped(|ui| {
-        ui.add_space(Spacing::M);
-        icons::paint(ui, icons::FAILED, p.error);
-        ui.label(RichText::new("Nothing was applied").strong().color(p.error));
-        ui.label(&failure.message);
-        for line in [&failure.detail, &failure.hint].into_iter().flatten() {
-            ui.label(RichText::new(line).color(p.text_muted));
-        }
+    // The buttons keep their place at the right, however long the message is.
+    const BUTTONS: f32 = 210.0;
+    ui.horizontal_top(|ui| {
+        let text = (ui.available_width() - BUTTONS).max(120.0);
+        ui.allocate_ui(egui::vec2(text, 0.0), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.set_min_width(text);
+                ui.add_space(Spacing::M);
+                icons::paint(ui, icons::FAILED, p.error);
+                ui.label(RichText::new("Nothing was applied").strong().color(p.error));
+                ui.label(failure.message.as_str());
+                for line in [&failure.detail, &failure.hint].into_iter().flatten() {
+                    ui.label(RichText::new(line).color(p.text_muted));
+                }
+            });
+        });
         if ui
             .button("Refresh")
             .on_hover_text("Read the rows again; asks before dropping your edits")
@@ -3375,6 +3385,25 @@ mod tests {
             "{:?}",
             h.state().toast_texts()
         );
+    }
+
+    #[test]
+    fn explain_leaves_the_keyboard_in_the_editor() {
+        use egui_kittest::kittest::Queryable;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = sqlite_app(dir.path());
+        app.new_tab(
+            Some("plan".into()),
+            Some("db".into()),
+            "SELECT * FROM orders",
+        );
+        let mut h = app_harness(app);
+        h.run_steps(3);
+        let editor = h.ctx.memory(|m| m.focused()).expect("a focused editor");
+        h.get_by_label("Explain").click();
+        h.run_steps(4);
+        assert_eq!(h.ctx.memory(|m| m.focused()), Some(editor));
     }
 
     #[test]

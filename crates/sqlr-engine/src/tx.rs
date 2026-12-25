@@ -84,6 +84,19 @@ impl RunMessage {
             text: text.into(),
         }
     }
+
+    /// What the server said beside the result: a warning when it calls it one.
+    pub(crate) fn from_server(text: String) -> Self {
+        let warning = text
+            .split_at_checked("warning".len())
+            .is_some_and(|(word, _)| word.eq_ignore_ascii_case("warning"));
+        let level = if warning {
+            MessageLevel::Warning
+        } else {
+            MessageLevel::Notice
+        };
+        Self::new(level, text)
+    }
 }
 
 pub(crate) const READ_ONLY: &str = "The session is read-only";
@@ -764,6 +777,15 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_warning_of_the_server_is_one_in_the_messages() {
+        let level = |text: &str| RunMessage::from_server(text.into()).level;
+        assert_eq!(level("WARNING: careful"), MessageLevel::Warning);
+        assert_eq!(level("Warning 1265: Data truncated"), MessageLevel::Warning);
+        assert_eq!(level("NOTICE: hello"), MessageLevel::Notice);
+        assert_eq!(level("è"), MessageLevel::Notice);
+    }
 
     fn class(sql: &str) -> Stmt {
         Stmt::of(&sqlr_core::SqlSyntax::ansi(), sql)

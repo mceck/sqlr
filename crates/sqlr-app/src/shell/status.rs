@@ -26,19 +26,22 @@ pub struct ResultInfo {
     pub affected: Option<u64>,
     pub elapsed: Duration,
     pub cut_short: bool,
+    pub capped: bool,
 }
 
 impl ResultInfo {
     /// Reads the result and releases its lock before returning.
     pub fn read(engine: &Engine, q: QueryId) -> Option<Self> {
+        let running = engine.running_for(q);
         let result = engine.result(q)?;
         let r = result.read();
         Some(Self {
             status: r.status.clone(),
             rows: r.rows.row_count(),
             affected: r.affected,
-            elapsed: r.elapsed,
+            elapsed: running.unwrap_or(r.elapsed),
             cut_short: r.cut_short,
+            capped: r.capped,
         })
     }
 
@@ -48,23 +51,45 @@ impl ResultInfo {
 
     /// The status bar's two segments: what came back, and the time (or the run's state).
     pub fn parts(&self) -> (String, String) {
-        let ms = self.elapsed.as_millis();
+        let took = sqlr_core::format_duration(self.elapsed.as_millis() as u64);
         match (&self.status, self.affected) {
-            (QueryStatus::Failed(_), _) => ("Failed".into(), format!("{ms} ms")),
-            (QueryStatus::Running, _) => (sqlr_core::counted(self.rows, "row"), "running…".into()),
+            (QueryStatus::Failed(_), _) => ("Failed".into(), took),
+            (QueryStatus::Running, _) => {
+                let since = running_since(self.elapsed);
+                (
+                    sqlr_core::counted(self.rows, "row"),
+                    format!("running…{since}"),
+                )
+            }
             (QueryStatus::Cancelled, _) => {
                 (sqlr_core::counted(self.rows, "row"), "cancelled".into())
             }
-            (QueryStatus::Ready { .. }, Some(_)) => ("Done".into(), format!("{ms} ms")),
+            (QueryStatus::Ready { .. }, Some(_)) => ("Done".into(), took),
             (QueryStatus::Ready { more }, None) => {
-                let more = if *more { " (more available)" } else { "" };
+                let more = if *more {
+                    " (more available)"
+                } else if self.capped {
+                    " (row limit reached)"
+                } else {
+                    ""
+                };
                 let cut = if self.cut_short { CUT_SHORT } else { "" };
                 (
                     format!("{}{more}", sqlr_core::counted(self.rows, "row")),
-                    format!("{ms} ms{cut}"),
+                    format!("{took}{cut}"),
                 )
             }
         }
+    }
+}
+
+/// How long something has been running, after " ": nothing in the first second, then whole
+/// seconds, so that the text does not flicker.
+pub(crate) fn running_since(elapsed: Duration) -> String {
+    match elapsed.as_secs() {
+        0 => String::new(),
+        s @ 1..60 => format!(" {s} s"),
+        s => format!(" {} m {:02} s", s / 60, s % 60),
     }
 }
 
@@ -519,6 +544,7 @@ mod tests {
             affected,
             elapsed: Duration::from_millis(42),
             cut_short: false,
+            capped: false,
         }
     }
 
@@ -538,6 +564,11 @@ mod tests {
             info(QueryStatus::Running, 700, None).summary(),
             "700 rows · running…"
         );
+        let long = ResultInfo {
+            elapsed: Duration::from_millis(75_900),
+            ..info(QueryStatus::Running, 700, None)
+        };
+        assert_eq!(long.summary(), "700 rows · running… 1 m 15 s");
         let failed = QueryStatus::Failed(DriverError::new(ErrorKind::Syntax, "x"));
         assert_eq!(info(failed, 0, None).summary(), "Failed · 42 ms");
         assert!(info(ready(true), 1, None).more_available());
@@ -638,6 +669,11 @@ mod tests {
             ..info(QueryStatus::Ready { more: false }, 500, None)
         };
         assert_eq!(cut.summary(), "500 rows · 42 ms · stopped early");
+        let capped = ResultInfo {
+            capped: true,
+            ..info(QueryStatus::Ready { more: false }, 500, None)
+        };
+        assert_eq!(capped.summary(), "500 rows (row limit reached) · 42 ms");
         assert!(!cut.more_available());
     }
 }

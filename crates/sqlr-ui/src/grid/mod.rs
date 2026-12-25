@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use egui::text::{CCursor, CCursorRange, LayoutJob};
-use egui::{Color32, Event, Key, Modifiers, Rect, RichText, Sense, Stroke, TextEdit, pos2, vec2};
+use egui::{Color32, Event, Key, Modifiers, Rect, Sense, Stroke, TextEdit, pos2, vec2};
 use sqlr_core::{
     ActionId, Cell, ColumnKind, ColumnMeta, DataFormats, Dialect, DisplayHint, RowBuffer, Value,
 };
@@ -93,6 +93,8 @@ pub struct GridState {
     paste_dialog: Option<clipboard::PasteRowsDialog>,
     /// `(column, descending)`; applied locally when the result is complete.
     pub sort: Vec<(usize, bool)>,
+    /// The order the rows came in, when the server was asked for one.
+    pub server_sort: Option<Vec<(usize, bool)>>,
     /// The server-side condition typed into the WHERE field.
     pub where_filter: String,
     /// The WHERE field's column completion session.
@@ -174,6 +176,9 @@ pub struct GridInput<'a> {
     pub rows: &'a RowBuffer,
     /// The query may return more rows than are loaded.
     pub more_available: bool,
+    /// Rows are missing that cannot be loaded any more: the result was stopped, or reached
+    /// the row limit. Its order belongs to the server, as when more are available.
+    pub incomplete: bool,
     /// Writes literals ("Filter by this value", SQL `INSERT` copies); ANSI without one.
     pub dialect: Option<&'a dyn Dialect>,
     /// The table SQL `INSERT` copies write into (`"result"` without one).
@@ -910,6 +915,7 @@ pub fn result_grid(
         &GridInput {
             rows,
             more_available,
+            incomplete: false,
             dialect: None,
             table: None,
         },
@@ -955,14 +961,12 @@ pub fn data_grid(ui: &mut egui::Ui, state: &mut GridState, input: &GridInput<'_>
         filter::bar(ui, state, input);
     }
     state.sort_repaint = Some(ui.ctx().clone());
-    state.refresh_view(rows, state.fixed_rows || !input.more_available);
+    let whole = !input.more_available && !input.incomplete;
+    // Rows the server sorted keep its order, which may differ from ours (collations).
+    let sorted = state.server_sort.as_ref() == Some(&state.sort);
+    state.refresh_view(rows, state.fixed_rows || (whole && !sorted));
     state.follow_inserted();
-    if state.is_sorting() {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label("Sorting…");
-        });
-    }
+    let top = ui.cursor().min;
     let view_len = state.view_len();
     let reveal = state
         .reveal
@@ -1160,7 +1164,29 @@ pub fn data_grid(ui: &mut egui::Ui, state: &mut GridState, input: &GridInput<'_>
     output.need_more = input.more_available
         && !adding
         && state.last_visible_rows.end + NEED_MORE_MARGIN >= rows.row_count();
+    if state.is_sorting() {
+        sorting_note(ui, top);
+    }
     output
+}
+
+/// Over the right end of the header: a line of its own would move the rows down and up.
+fn sorting_note(ui: &mut egui::Ui, top: egui::Pos2) {
+    let right = ui.max_rect().right().min(ui.clip_rect().right());
+    let rect = Rect::from_min_max(
+        pos2(right - 110.0, top.y + 6.0),
+        pos2(right - 14.0, top.y + 30.0),
+    );
+    let p = theme::palette(ui.ctx());
+    ui.painter()
+        .rect_filled(rect, Spacing::RADIUS_S as f32, p.bg_toolbar);
+    let mut note = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(vec2(6.0, 0.0)))
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    note.spinner();
+    note.label("Sorting…");
 }
 
 /// Header boundary handles take precedence over sorting and cell selection.
@@ -1669,11 +1695,7 @@ fn cell_editor(
         ed.select_all = !response.has_focus();
     }
     if let Some(error) = &ed.error {
-        let below = Rect::from_min_size(rect.left_bottom(), vec2(rect.width().max(160.0), 20.0));
-        ui.put(
-            below,
-            egui::Label::new(RichText::new(error).color(palette.error)),
-        );
+        error_box(ui, rect, error);
     }
     if !response.lost_focus() {
         return;
@@ -1695,6 +1717,41 @@ fn cell_editor(
         let (row, col) = next_cell((view_row, col), (geo.view_rows, geo.columns()), back);
         state.select(Selection::cell(row, col));
     }
+}
+
+/// Why the text of the cell at `cell` is refused, in a box over the rows below it, or above
+/// when it is the last one in sight.
+fn error_box(ui: &egui::Ui, cell: Rect, error: &str) {
+    let palette = theme::palette(ui.ctx());
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let text = ui
+        .painter()
+        .layout(error.to_string(), font, palette.error, 360.0);
+    let size = text.size() + vec2(2.0 * Spacing::S, 2.0 * Spacing::XS);
+    let seen = ui.clip_rect();
+    let left = cell.left().min(seen.right() - size.x).max(seen.left());
+    let below = cell.bottom() + 2.0;
+    let top = if below + size.y <= seen.bottom() {
+        below
+    } else {
+        cell.top() - 2.0 - size.y
+    };
+    let rect = Rect::from_min_size(pos2(left, top), size);
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        Spacing::RADIUS_S as f32,
+        palette.bg_raised,
+        Stroke::new(1.0, palette.error),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(
+        rect.min + vec2(Spacing::S, Spacing::XS),
+        text,
+        palette.error,
+    );
+    let label = ui.interact(rect, ui.id().with("cell_error"), egui::Sense::hover());
+    label.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, error));
 }
 
 /// The cell Tab goes to from `(row, column)`, or Shift+Tab with `back`: along the row, then
@@ -1921,7 +1978,9 @@ fn copy_format_icon(format: CopyFormat) -> &'static str {
 impl GridState {
     /// Orders the rows: here when they are all loaded, else on the server.
     fn sort_by(&mut self, order: Vec<(usize, bool)>, input: &GridInput<'_>) {
-        if input.more_available && !self.fixed_rows {
+        // Without an order the rows are as the query returns them, not as it last sorted them.
+        let unsorted = order.is_empty() && self.server_sort.as_ref().is_some_and(|s| !s.is_empty());
+        if (input.more_available || input.incomplete || unsorted) && !self.fixed_rows {
             // The loaded rows are only a page: the whole order belongs to the query.
             self.actions.push(GridAction::SortOnServer(order));
         } else {

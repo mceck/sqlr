@@ -406,7 +406,8 @@ fn item_row(
         egui::Sense::click(),
     );
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, &item.label)
+        let label = format!("{}  {}", item.label, item.detail);
+        egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label.trim())
     });
     let visuals = ui.style().interact_selectable(&response, selected);
     if selected || response.hovered() {

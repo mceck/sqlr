@@ -503,6 +503,7 @@ mod tests {
             elapsed: Duration::from_millis(3),
             page_size: 100,
             cut_short: false,
+            capped: false,
             undone: false,
             messages: Vec::new(),
         };
@@ -535,6 +536,7 @@ mod tests {
                 elapsed: Duration::from_millis(1),
                 page_size: 100,
                 cut_short: false,
+                capped: false,
                 undone: false,
                 messages: Vec::new(),
             };

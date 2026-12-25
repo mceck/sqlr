@@ -282,7 +282,10 @@ impl Shared {
                     };
                     s.output.push(OutputLine {
                         statement: i,
-                        text: format!("Statement {k}: {what} · {} ms", end.ms),
+                        text: format!(
+                            "Statement {k}: {what} · {}",
+                            sqlr_core::format_duration(end.ms as u64)
+                        ),
                         error: None,
                     });
                 }

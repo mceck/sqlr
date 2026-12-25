@@ -37,7 +37,7 @@ mod tx;
 pub use admin::{AdminAction, AdminQuery, AdminSnapshot};
 pub use catalog::ConnCatalog;
 pub use compare::SchemaSide;
-pub use docs::{DOC_RESULT_BUDGET, DocResult};
+pub use docs::{DOC_RESULT_BUDGET, DocResult, may_hold_secret};
 pub use drivers::{DriverJobState, ManualState, SidecarState};
 pub use engine::{ConnectionSettings, Engine, Repaint};
 pub use job::{ApplyReport, JobId, JobKind, JobOutcome, JobProgress, JobState, SourceProbe};

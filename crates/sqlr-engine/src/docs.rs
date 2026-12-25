@@ -233,7 +233,7 @@ fn first_line(text: &str) -> String {
 
 /// Statements that may carry a password (`createUser`, `_security/user`, SQL password DDL)
 /// are left out of the history.
-pub(crate) fn may_hold_secret(text: &str) -> bool {
+pub fn may_hold_secret(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     lower.contains("pwd")
         || lower.contains("password")
@@ -873,11 +873,8 @@ impl Shared {
                 let notices = stream.take_notices();
                 if !notices.is_empty() {
                     let mut r = result.write();
-                    r.messages.extend(
-                        notices
-                            .into_iter()
-                            .map(|n| RunMessage::new(MessageLevel::Notice, n)),
-                    );
+                    r.messages
+                        .extend(notices.into_iter().map(RunMessage::from_server));
                 }
             }
             match end {
@@ -1235,7 +1232,7 @@ async fn delete(
 /// The Messages line of a result whose status just left `Running`.
 fn outcome_message(r: &DocResult) -> RunMessage {
     let line = first_line(&r.text);
-    let ms = r.elapsed.as_millis();
+    let took = sqlr_core::format_duration(r.elapsed.as_millis() as u64);
     match &r.status {
         QueryStatus::Failed(e) => {
             RunMessage::new(MessageLevel::Error, format!("{line} · {}", e.message))
@@ -1249,7 +1246,7 @@ fn outcome_message(r: &DocResult) -> RunMessage {
         }
         _ if r.written.is_some() => {
             let what = r.written.as_deref().unwrap_or_default();
-            RunMessage::new(MessageLevel::Info, format!("{line} · {what} · {ms} ms"))
+            RunMessage::new(MessageLevel::Info, format!("{line} · {what} · {took}"))
         }
         status => {
             let more = if *status == (QueryStatus::Ready { more: true }) {
@@ -1261,7 +1258,7 @@ fn outcome_message(r: &DocResult) -> RunMessage {
             let noun = if n == 1 { "document" } else { "documents" };
             RunMessage::new(
                 MessageLevel::Info,
-                format!("{line} · {n} {noun}{more} · {ms} ms"),
+                format!("{line} · {n} {noun}{more} · {took}"),
             )
         }
     }

@@ -431,20 +431,13 @@ pub(crate) fn doc_ui(
     d.locate_errors(editor, cx.engine);
     let p = theme::palette(ui.ctx());
     // The results get the larger share by default, as in a SQL tab.
-    let editor_height = theme::editor_split_height(ui.available_height());
-    let editor_max = theme::editor_split_max(ui.available_height());
-    egui::Panel::top(egui::Id::new(("editor_split", tab)))
-        .resizable(true)
-        .default_size(editor_height)
-        .max_size(editor_max)
-        .min_size(60.0)
-        .frame(egui::Frame::NONE.fill(p.bg_editor))
-        .show(ui, |ui| {
-            let output = sqlr_ui::query_editor(ui, editor, &sqlr_ui::NoCatalog);
-            if output.save_snippet {
-                cx.commands.push(TabCommand::SaveSnippet(tab));
-            }
-        });
+    let split = egui::Id::new(("editor_split", tab));
+    theme::editor_split(ui, split, p.bg_editor, |ui| {
+        let output = sqlr_ui::query_editor(ui, editor, &sqlr_ui::NoCatalog);
+        if output.save_snippet {
+            cx.commands.push(TabCommand::SaveSnippet(tab));
+        }
+    });
     if let Some((line, column)) = doc_results_ui(ui, d, cx) {
         crate::tabs::go_to(editor, line, column);
     }
@@ -708,7 +701,8 @@ fn result_ui(
                     }
                 }
                 ui.label(
-                    RichText::new(format!("{} ms", r.elapsed.as_millis())).color(p.text_muted),
+                    RichText::new(sqlr_core::format_duration(r.elapsed.as_millis() as u64))
+                        .color(p.text_muted),
                 );
                 if r.cut_short {
                     ui.label(RichText::new("Stopped early").color(p.text_muted))
@@ -979,7 +973,8 @@ fn rows_ui(
                     }
                 }
                 ui.label(
-                    RichText::new(format!("{} ms", r.elapsed.as_millis())).color(p.text_muted),
+                    RichText::new(sqlr_core::format_duration(r.elapsed.as_millis() as u64))
+                        .color(p.text_muted),
                 );
             });
         });
@@ -991,6 +986,7 @@ fn rows_ui(
         &GridInput {
             rows: &r.rows,
             more_available: more,
+            incomplete: false,
             dialect: None,
             table: None,
         },

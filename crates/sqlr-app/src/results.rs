@@ -561,6 +561,7 @@ impl SqlrApp {
         if let Some(mut old) = old {
             let grid = t.grids.entry(new).or_default();
             grid.continue_from(&mut old, true);
+            grid.server_sort = sort.clone().or(old.server_sort.take());
             grid.sort = sort.unwrap_or(old.sort);
             grid.where_filter = old.where_filter;
         }

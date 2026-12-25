@@ -1217,6 +1217,13 @@ impl Engine {
         self.shared.result(q)
     }
 
+    /// How long the query has been running; `None` when it is not.
+    pub fn running_for(&self, q: QueryId) -> Option<Duration> {
+        let running = self.result(q)?.read().status == QueryStatus::Running;
+        let inner = self.shared.inner.lock();
+        running.then(|| inner.results.get(&q).map(|e| e.started.elapsed()))?
+    }
+
     /// A snapshot of the connection's own catalog; cheap to take every frame.
     pub fn catalog(&self, conn_id: &str) -> Option<Arc<ConnCatalog>> {
         self.catalog_in(conn_id, None)
@@ -2241,6 +2248,7 @@ impl Shared {
             elapsed: Duration::ZERO,
             page_size: page_size.max(1),
             cut_short: false,
+            capped: false,
             undone: false,
             messages: Vec::new(),
         };
@@ -2379,6 +2387,7 @@ impl Shared {
                 elapsed: Duration::ZERO,
                 page_size: page_size.max(1),
                 cut_short: false,
+                capped: false,
                 undone: false,
                 messages: Vec::new(),
             };
@@ -3844,6 +3853,9 @@ impl Shared {
                 }
             };
             let running = status == QueryStatus::Running;
+            if truncated && let Some(result) = self.result(q) {
+                result.write().capped = true;
+            }
             if !running {
                 notes.extend(self.notices_of(q).await);
             }
@@ -3861,7 +3873,7 @@ impl Shared {
                     q,
                     RunMessage::new(
                         MessageLevel::Warning,
-                        format!("Result truncated at the row cap ({cap} rows)"),
+                        format!("Stopped at the row limit of {cap}: there are more rows"),
                     ),
                 );
             }
@@ -4253,9 +4265,7 @@ impl Shared {
             return Vec::new();
         };
         let notices = rel.take_notices().await.into_iter();
-        notices
-            .map(|n| RunMessage::new(MessageLevel::Notice, n))
-            .collect()
+        notices.map(RunMessage::from_server).collect()
     }
 
     /// Like [`Shared::finish`]; the first time the status leaves `Running` the outcome
@@ -4515,7 +4525,7 @@ fn outcome_message(r: &QueryResult) -> RunMessage {
         Some((cut, _)) => format!("{}…", &line[..cut]),
         None => line.to_string(),
     };
-    let ms = r.elapsed.as_millis();
+    let took = sqlr_core::format_duration(r.elapsed.as_millis() as u64);
     match (&r.status, r.affected) {
         (QueryStatus::Failed(e), _) => {
             RunMessage::new(MessageLevel::Error, format!("{line} · {}", e.message))
@@ -4526,7 +4536,7 @@ fn outcome_message(r: &QueryResult) -> RunMessage {
         (_, Some(n)) => RunMessage::new(
             MessageLevel::Info,
             format!(
-                "{line} · {} · {ms} ms",
+                "{line} · {} · {took}",
                 crate::result::outcome_text(&r.sql, n)
             ),
         ),
@@ -4539,7 +4549,7 @@ fn outcome_message(r: &QueryResult) -> RunMessage {
             RunMessage::new(
                 MessageLevel::Info,
                 format!(
-                    "{line} · {}{more} · {ms} ms",
+                    "{line} · {}{more} · {took}",
                     sqlr_core::counted(r.rows.row_count(), "row")
                 ),
             )
@@ -4631,6 +4641,5 @@ async fn close_if_owned(slot: &mut StreamSlot, q: QueryId) -> Vec<String> {
 
 /// What the server said, as messages of a run.
 fn notices(said: Vec<String>) -> impl Iterator<Item = RunMessage> {
-    said.into_iter()
-        .map(|text| RunMessage::new(MessageLevel::Notice, text))
+    said.into_iter().map(RunMessage::from_server)
 }

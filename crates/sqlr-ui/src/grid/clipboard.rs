@@ -701,6 +701,7 @@ mod tests {
         let input = GridInput {
             rows: &rows,
             more_available: false,
+            incomplete: false,
             dialect: None,
             table: None,
         };
@@ -735,6 +736,7 @@ mod tests {
         let input = GridInput {
             rows: &rows,
             more_available: false,
+            incomplete: false,
             dialect: None,
             table: None,
         };
@@ -777,6 +779,7 @@ mod tests {
         let input = GridInput {
             rows: &rows,
             more_available: false,
+            incomplete: false,
             dialect: None,
             table: None,
         };

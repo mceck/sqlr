@@ -40,6 +40,7 @@ struct App {
     state: GridState,
     rows: RowBuffer,
     more: bool,
+    incomplete: bool,
     need_more: bool,
     actions: Vec<GridAction>,
 }
@@ -51,6 +52,7 @@ fn harness_with(rows: RowBuffer, more: bool, edits: Option<EditBuffer>) -> Harne
         state,
         rows,
         more,
+        incomplete: false,
         need_more: false,
         actions: Vec::new(),
     };
@@ -62,6 +64,7 @@ fn harness_with(rows: RowBuffer, more: bool, edits: Option<EditBuffer>) -> Harne
                 let input = GridInput {
                     rows: &app.rows,
                     more_available: app.more,
+                    incomplete: app.incomplete,
                     dialect: None,
                     table: Some("orders"),
                 };
@@ -371,6 +374,39 @@ fn header_click_sorts_complete_result() {
 }
 
 #[test]
+fn a_result_that_misses_rows_is_sorted_on_the_server() {
+    let mut h = harness(sequential(5));
+    h.state_mut().incomplete = true;
+    click(&mut h, "id");
+    assert!(h.state().state.sort.is_empty());
+    assert_eq!(
+        h.state().actions,
+        [GridAction::SortOnServer(vec![(0, false)])]
+    );
+}
+
+#[test]
+fn rows_the_server_sorted_keep_its_order() {
+    // The server's order may not be ours: its rows are left alone, here descending ones.
+    let mut h = harness(sequential(5));
+    h.state_mut().state.sort = vec![(0, true)];
+    h.run_steps(2);
+    let first = h.get_by_label("name 4").rect().top();
+    assert!(first < h.get_by_label("name 0").rect().top());
+    h.state_mut().state.server_sort = Some(vec![(0, true)]);
+    h.run_steps(2);
+    assert!(h.get_by_label("name 0").rect().top() < h.get_by_label("name 4").rect().top());
+    // Another column is sorted here, and no order at all is the query's own.
+    click(&mut h, "name");
+    assert_eq!(h.state().state.sort, vec![(1, false)]);
+    h.state_mut().state.sort = vec![(1, true)];
+    h.run_steps(100);
+    h.state_mut().actions.clear();
+    click(&mut h, "name");
+    assert_eq!(h.state().actions, [GridAction::SortOnServer(Vec::new())]);
+}
+
+#[test]
 fn partial_result_header_click_sorts_on_server() {
     let mut h = harness_with(buffer(&[Some(3), None, Some(1), Some(2)]), true, None);
     click(&mut h, "id");
@@ -618,6 +654,38 @@ fn invalid_number_keeps_the_editor_open() {
     h.get_by_label("Not an integer");
     press(&mut h, Modifiers::NONE, Key::Escape);
     assert!(h.query_by_label("Not an integer").is_none());
+}
+
+/// The box with the reason is never cut by the edge of the grid, and leaves the cell in sight.
+#[test]
+fn the_reason_of_an_invalid_value_is_beside_its_cell_and_in_sight() {
+    let mut h = harness_with(sequential(100), false, Some(editable()));
+    h.run_steps(2);
+    let last = (0..100)
+        .rev()
+        .find(|n| {
+            h.query_by_label(&format!("name {n}"))
+                .is_some_and(|node| node.rect().bottom() < 590.0)
+        })
+        .expect("a row in sight");
+    for (row, below) in [(3, true), (last, false)] {
+        let cell = h.get_by_label(&format!("name {row}")).rect();
+        double_click(&mut h, &row.to_string());
+        h.event(Event::Text("abc".into()));
+        h.run_steps(2);
+        press(&mut h, Modifiers::NONE, Key::Enter);
+        let reason = h.get_by_label("Not an integer").rect();
+        assert!(
+            reason.bottom() <= 600.0 && reason.left() >= 0.0,
+            "{reason:?}"
+        );
+        if below {
+            assert!(reason.top() >= cell.bottom(), "{reason:?} {cell:?}");
+        } else {
+            assert!(reason.bottom() <= cell.top(), "{reason:?} {cell:?}");
+        }
+        press(&mut h, Modifiers::NONE, Key::Escape);
+    }
 }
 
 #[test]

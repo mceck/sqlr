@@ -15,6 +15,8 @@ pub mod config;
 mod counted;
 pub use counted::counted;
 pub use other_databases::{IDLE_DATABASES, OtherDatabases};
+mod duration;
+pub use duration::format_duration;
 pub mod datagen;
 pub mod doc;
 pub mod doc_admin;

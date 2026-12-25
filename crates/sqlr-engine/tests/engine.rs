@@ -655,6 +655,7 @@ fn fetch_all_stops_at_row_cap() {
         "the fetch stops at the cap, not the stream's end"
     );
     assert_eq!(fake.closed_streams(), 1, "the rest of the stream is closed");
+    assert!(engine.result(q).unwrap().read().capped);
     let messages: Vec<String> = engine
         .result(q)
         .unwrap()
@@ -666,7 +667,7 @@ fn fetch_all_stops_at_row_cap() {
     assert!(
         messages
             .iter()
-            .any(|m| m == "Result truncated at the row cap (1000 rows)"),
+            .any(|m| m == "Stopped at the row limit of 1000: there are more rows"),
         "{messages:?}"
     );
 }

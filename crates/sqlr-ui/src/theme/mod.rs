@@ -194,6 +194,39 @@ pub fn editor_split_max(available: f32) -> f32 {
     (available - 190.0).max(60.0)
 }
 
+/// The editor above its results, with a separator to drag. It takes its default height until
+/// the user drags it, and a small window takes room from it only while it is small.
+pub fn editor_split<R>(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    fill: egui::Color32,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    const MIN: f32 = 60.0;
+    let available = ui.available_height();
+    let dragged_id = id.with("dragged");
+    let dragged: Option<f32> = ui.data(|d| d.get_temp(dragged_id));
+    let height = dragged
+        .unwrap_or_else(|| editor_split_height(available))
+        .min(editor_split_max(available))
+        .max(MIN);
+    let outer_rect =
+        egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), height));
+    ui.data_mut(|d| d.insert_persisted(id, egui::PanelState { outer_rect }));
+    let split = egui::Panel::top(id)
+        .resizable(true)
+        .default_size(height)
+        .max_size(editor_split_max(available))
+        .min_size(MIN)
+        .frame(egui::Frame::NONE.fill(fill))
+        .show(ui, add_contents);
+    let shown = split.response.rect.height();
+    if (shown - height).abs() > 1.0 {
+        ui.data_mut(|d| d.insert_temp(dragged_id, shown));
+    }
+    split.inner
+}
+
 /// A muted, smaller line: hints, descriptions, empty states.
 pub fn hint(ui: &mut egui::Ui, text: &str) {
     let muted = palette(ui.ctx()).text_muted;

@@ -111,6 +111,7 @@ pub fn doc_table(
         &GridInput {
             rows: &state.rows,
             more_available: more,
+            incomplete: false,
             dialect: None,
             table: None,
         },
