@@ -53,9 +53,9 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [x] C4 Save; Save and connect; Save password off
 - [x] C5 Changing driver in the form keeps what is common; drafts of several connections; Discard changes
 - [x] C6 Edit a connected connection; rename; color; profile; agent access
-- [ ] C7 Duplicate, delete (with tabs open), copy URL
+- [x] C7 Duplicate, delete (with tabs open), copy URL
 - [x] C8 Folders: create, nest, rename, delete with content, drag connection and folder, move from the menu
-- [ ] C9 Failed connection: refused port, unknown host, wrong database, wrong password then the right one, timeout, cancelled; Retry, Edit, Details, Copy error
+- [x] C9 Failed connection: refused port, unknown host, wrong database, wrong password then the right one, timeout, cancelled; Retry, Edit, Details, Copy error
 - [x] C10 Lost connection while idle, while running and with an open transaction; the server comes back
 - [x] C11 SSH: password, key, agent, jump host, unknown and changed host key, wrong login
 - [x] C12 TLS: each mode, missing file, untrusted certificate
@@ -133,13 +133,13 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 ### Tools
 
 - [x] T1 Import: CSV, TSV, JSON, JSON Lines, XLSX, Parquet; wrong file, empty file, mapping, new table, upsert, rejected rows
-- [ ] T2 Transfer: between every pair of families once; same connection; query source; new table; presets
+- [x] T2 Transfer: between every pair of families once; same connection; query source; new table (presets do not exist: see the open points)
 - [x] T3 Transfer and import: progress, cancel, run in background, failure in the middle
 - [ ] T4 Generate data: each generator, foreign keys, unique columns, preview
 - [x] T5 Compare schemas: equal, different, filters, migration script, different drivers refused
 - [x] T6 ER diagram: none, one, many tables, drag, relayout, export, refresh, failure
-- [ ] T7 Dump: each format, options, tool missing, wrong executable, cancelled, file exists
-- [ ] T8 Restore: each format, objects that exist, hints and retries, cancelled
+- [x] T7 Dump: each format, options, tool missing, wrong executable, cancelled, file exists
+- [x] T8 Restore: each format, objects that exist, hints and retries, cancelled
 - [x] T9 Operations: running, finished, failed, cancel, details, empty
 - [ ] T10 Users and roles: list, new, edit, privileges, drop, no rights
 - [x] T11 Sessions and locks: refresh, pause, filter, cancel query, terminate, a blocking tree
@@ -448,3 +448,4 @@ Ticked when fixed.
 - [x] A cell that cannot be edited said nothing when it was double-clicked; a menu opened with the mouse did not take the arrow keys.
 - [x] Oracle: `VARCHAR2(40 CHAR)` was shown as `VARCHAR2(40)`.
 - [x] A failed SQLite restore did not show the line that stopped it; a stopped restore, load or data generation did not say what it left behind.
+- [x] MySQL: a mistyped user was answered with an unknown authentication plugin. A JDBC driver jar that is not there was reported as a missing class. Deleting a connection did not say which staged edits go with it.
