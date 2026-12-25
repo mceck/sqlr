@@ -1178,6 +1178,22 @@ mod tests {
     }
 
     #[test]
+    fn the_reconnect_button_keeps_manual_commit() {
+        let fake = FakeDriver::new(FakeScript::default());
+        let (mut app, _dir) = app_with_fake(fake);
+        app.connect("c1");
+        wait("the connect", || app.is_live("c1"));
+        let key = app.engine.session("c1", None);
+        app.engine.set_commit_mode(&key, CommitMode::Manual);
+        app.reconnect("c1");
+        wait("the reconnect", || app.is_live("c1"));
+        assert_eq!(
+            app.engine.transaction(&key).unwrap().mode,
+            CommitMode::Manual
+        );
+    }
+
+    #[test]
     fn a_redis_tab_connects_its_connection_once() {
         let fake = FakeDriver::new(FakeScript::default());
         let (mut app, _dir) = app_with_fake(fake);

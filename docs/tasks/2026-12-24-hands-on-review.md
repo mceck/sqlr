@@ -56,7 +56,7 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [ ] C7 Duplicate, delete (with tabs open), copy URL
 - [ ] C8 Folders: create, nest, rename, delete with content, drag connection and folder, move from the menu
 - [ ] C9 Failed connection: refused port, unknown host, wrong database, wrong password then the right one, timeout, cancelled; Retry, Edit, Details, Copy error
-- [ ] C10 Lost connection while idle, while running and with an open transaction; the server comes back
+- [x] C10 Lost connection while idle, while running and with an open transaction; the server comes back
 - [ ] C11 SSH: password, key, agent, jump host, unknown and changed host key, wrong login
 - [ ] C12 TLS: each mode, missing file, untrusted certificate
 - [ ] C13 Demo database: first time, again, reset
@@ -387,3 +387,4 @@ Ticked when fixed.
 - [x] Settings: Enter in a number or in the search saved and closed the window; the mark of a changed value was a hollow square; a busy MCP port was told twice.
 - [x] Results: numbers of a column without a type (SQLite `count(*)`) stood on the left.
 - [x] Agent requests: one that expired while the person was away left no trace; a notice now stays until it is dismissed.
+- [x] Reconnect after a lost server put a tab in Manual commit back to Auto-commit, and dropped its read-only switch, without a word.

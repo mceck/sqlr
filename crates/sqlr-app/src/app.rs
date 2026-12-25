@@ -2006,7 +2006,7 @@ impl SqlrApp {
     /// and new secrets take effect. Returns `false` when the connection asks for its
     /// secrets first; it reconnects when the user answers.
     pub(crate) fn reconnect(&mut self, id: &str) -> bool {
-        self.engine.disconnect(id);
+        self.engine.disconnect_to_reconnect(id);
         self.connect(id)
     }
 

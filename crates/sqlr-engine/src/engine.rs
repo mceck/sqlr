@@ -463,11 +463,12 @@ impl Engine {
                         .conns
                         .get(&cfg.id)
                         .is_none_or(|c| c.cfg != cfg || c.secrets != secrets);
-                    let new_profile = inner
-                        .conns
-                        .get(&cfg.id)
-                        .is_none_or(|c| c.profile != profile);
-                    if changed || new_profile {
+                    let same = match (inner.reopening.remove(&cfg.id), inner.conns.get(&cfg.id)) {
+                        (_, Some(c)) => !changed && c.profile == profile,
+                        (Some(old), None) => old.0 == cfg && old.1 == profile,
+                        (None, None) => false,
+                    };
+                    if !same {
                         // Session settings the user picked follow the new config or profile.
                         inner.prefs.retain(|k, _| k.conn != cfg.id);
                     }
@@ -520,6 +521,17 @@ impl Engine {
     /// Closes every session of the connection (the explorer's ends `Disconnected`), forgets
     /// what `connect` kept, and clears its explorer cache.
     pub fn disconnect(&self, conn_id: &str) {
+        self.close_sessions(conn_id, false);
+    }
+
+    /// Like [`Engine::disconnect`], for a connect that follows: the commit mode and the
+    /// read-only switch the user chose per session are kept, unless that connect comes with
+    /// another configuration or profile.
+    pub fn disconnect_to_reconnect(&self, conn_id: &str) {
+        self.close_sessions(conn_id, true);
+    }
+
+    fn close_sessions(&self, conn_id: &str, reconnecting: bool) {
         self.shared.kv.forget(conn_id);
         self.shared.end_docs(conn_id);
         {
@@ -542,9 +554,15 @@ impl Engine {
                 }
             }
             inner.sessions.insert(key, disconnected);
-            inner.conns.remove(conn_id);
-            // The next connect starts from the profile again.
-            inner.prefs.retain(|k, _| k.conn != conn_id);
+            let entry = inner.conns.remove(conn_id);
+            if !reconnecting {
+                // The next connect starts from the profile again.
+                inner.prefs.retain(|k, _| k.conn != conn_id);
+                inner.reopening.remove(conn_id);
+            } else if let Some(entry) = entry {
+                let opened_with = (entry.cfg, entry.profile);
+                inner.reopening.insert(conn_id.to_string(), opened_with);
+            }
             inner.explorer.remove(conn_id);
             inner.tables.retain(|(conn, _), _| conn != conn_id);
         }
@@ -1797,6 +1815,8 @@ pub(crate) struct Inner {
     pub(crate) prefs: HashMap<SessionKey, (CommitMode, bool)>,
     /// The last connect report of each connection's explorer session.
     reports: HashMap<String, ConnectReport>,
+    /// What a connection closed only to connect again was opened with, while it is closed.
+    reopening: HashMap<String, (ConnectionConfig, ConnectionProfile)>,
     pub(crate) explorer: HashMap<String, HashMap<NodePath, LoadState<Vec<Node>>>>,
     /// Table descriptions by connection id and table.
     pub(crate) tables: HashMap<(String, TableRef), LoadState<TableInfo>>,

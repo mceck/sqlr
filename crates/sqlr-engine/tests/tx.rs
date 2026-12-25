@@ -294,6 +294,50 @@ fn read_only_survives_a_connect_that_fails_while_switching() {
     )));
 }
 
+/// A person in manual commit who reconnects after the server went away must not find
+/// themselves in auto-commit.
+#[test]
+fn a_reconnect_keeps_the_commit_mode_and_read_only_of_a_session() {
+    let (engine, _fake, manual) = setup(writes(), dev());
+    let read_only = engine.session("c", Some(2));
+    ok(&engine, &manual, "select 1");
+    ok(&engine, &read_only, "select 1");
+    let chosen = |engine: &Engine| {
+        let mode = engine.transaction(&manual).map(|t| t.mode);
+        let on = engine.transaction(&read_only).map(|t| t.read_only);
+        (mode, on)
+    };
+    engine.set_commit_mode(&manual, CommitMode::Manual);
+    engine.set_read_only(&read_only, true);
+    let kept = (Some(CommitMode::Manual), Some(true));
+    assert!(wait_until(TIMEOUT, || chosen(&engine) == kept));
+
+    let connect = |profile| engine.connect(config("c", "fake"), Secrets::default(), profile);
+    engine.disconnect_to_reconnect("c");
+    assert_eq!(
+        engine.session_status("c"),
+        Some(SessionStatus::Disconnected)
+    );
+    connect(dev());
+    ok(&engine, &manual, "select 1");
+    ok(&engine, &read_only, "select 1");
+    assert_eq!(chosen(&engine), kept);
+
+    // Another profile decides again.
+    engine.disconnect_to_reconnect("c");
+    connect(profile(CommitMode::Smart));
+    ok(&engine, &manual, "select 1");
+    ok(&engine, &read_only, "select 1");
+    assert_eq!(chosen(&engine), (Some(CommitMode::Smart), Some(false)));
+
+    // So does the profile after a disconnect.
+    engine.set_commit_mode(&manual, CommitMode::Manual);
+    engine.disconnect("c");
+    connect(profile(CommitMode::Smart));
+    ok(&engine, &manual, "select 1");
+    assert_eq!(chosen(&engine).0, Some(CommitMode::Smart));
+}
+
 #[test]
 fn session_keys_follow_the_setting() {
     let (engine, _, key) = setup(FakeScript::default(), dev());
