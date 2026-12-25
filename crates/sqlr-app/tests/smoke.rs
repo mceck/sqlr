@@ -941,6 +941,28 @@ fn snippet_save_and_insert() {
 }
 
 #[test]
+fn a_global_snippet_opens_on_the_connection_a_new_tab_would_take() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(&dir);
+    let before = h.state().tab_conns();
+    assert!(before[0].is_some());
+    replace_text(&mut h, "select 42");
+    press(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
+    h.run_steps(3);
+    type_text(&mut h, "mine");
+    h.get_by_label("Save").click();
+    h.run_steps(2);
+    h.get_by_label("Snippets").click();
+    wait_for_label(&mut h, "mine");
+    h.get_by_label("mine").click_secondary();
+    h.run_steps(3);
+    h.get_by_label("Open in new tab").click();
+    h.run_steps(5);
+    let after = h.state().tab_conns();
+    assert_eq!(after, [before[0].clone(), before[0].clone()]);
+}
+
+#[test]
 fn a_snippet_with_a_password_is_refused_with_its_text_at_hand() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = harness(&dir);

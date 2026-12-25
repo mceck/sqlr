@@ -179,11 +179,11 @@ impl SqlrApp {
             match action {
                 SnippetAction::Insert(sql) => self.insert_into_active(&sql),
                 SnippetAction::OpenInNewTab(s) => {
-                    let conn = s
-                        .conn_id
-                        .as_deref()
-                        .and_then(|id| self.connection(id))
-                        .map(|c| c.id.clone());
+                    let conn = match &s.conn_id {
+                        Some(id) => self.connection(id).map(|c| c.id.clone()),
+                        // A global one runs where a new tab would.
+                        None => self.default_tab_connection(),
+                    };
                     self.open_text(Some(s.name), conn, &s.sql);
                 }
                 SnippetAction::Edit(draft) => self.library.draft = Some(draft),
