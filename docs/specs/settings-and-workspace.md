@@ -59,7 +59,7 @@ The toolbar starts with the sqlr logo and the classic menus (File, Edit, View, Q
 
 Next is the connection chip, at least 96 pixels wide and up to 340 for a long name, tinted with the Connection's color. It shows the Connection of the active tab, or without a tab the one selected in the Explorer, with its state, and opens a menu to switch Connection, connect, edit, reconnect or disconnect.
 
-The run controls are Run, Run script and Stop. Run and Run script are grayed out on a tab without an editor (an object, a DDL, a Redis tab). Stop is shown while something runs and is also reachable with Escape. Transaction controls (commit, rollback, commit mode) sit next to them while a transaction is open, or under a More tools menu when space is short.
+The run controls are Run, Run script and Stop. Run and Run script are grayed out on a tab without an editor (an object, a DDL, a Redis tab). The tooltip of a control that is off says why ("No transaction is open"), as the entry of a menu does. Stop is shown while something runs and is also reachable with Escape. Transaction controls (commit, rollback, commit mode) sit next to them while a transaction is open, or under a More tools menu when space is short.
 
 The Explorer panel can be hidden and shown again, from the View menu, the Palette or with `⌘B`, to give a small window to the editor; it is shown at every start, and going to a Connection (from the breadcrumb, after saving one, or when an Agent shows an object) brings it back.
 

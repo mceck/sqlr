@@ -299,16 +299,17 @@ impl SqlrApp {
     fn session_controls(&mut self, ui: &mut egui::Ui, running: bool, tx_inline: bool, tx_id: Id) {
         let palette = theme::palette(ui.ctx());
         icons::toolbar_divider(ui);
-        // An object, a DDL or a Redis tab has no editor: nothing for Run to run.
-        let runs = self
-            .active_tab()
-            .is_some_and(|t| t.doc.is_some() || t.is_sql_editor());
+        // An object, a DDL or a Redis tab has no editor: nothing for Run to run. A button
+        // that is off says why, as its menu entry does.
+        let now = self.availability();
+        let runs = now.editor;
+        let why = |command| now.blocked(&command);
         let run = icons::toolbar_button(ui, runs, icons::RUN, Some(palette.success), false, "Run");
         let run = theme::tooltip_for(
             run,
             "Run statement",
             ActionId::RunStatement,
-            Some("The statement at the caret, or the selection"),
+            why(AppCommand::Run).or(Some("The statement at the caret, or the selection")),
         );
         if run.clicked() {
             self.run_active();
@@ -318,14 +319,15 @@ impl SqlrApp {
             script,
             "Run script",
             ActionId::RunScript,
-            Some("Every statement in the editor, one after another"),
+            why(AppCommand::RunScript).or(Some("Every statement in the editor, one after another")),
         );
         if script.clicked() {
             self.run_script_active();
         }
         let stop =
             icons::toolbar_button(ui, running, icons::STOP, Some(palette.error), false, "Stop");
-        let stop = theme::tooltip_for(stop, "Stop the running query", ActionId::Stop, None);
+        let idle = why(AppCommand::Stop).filter(|_| !running);
+        let stop = theme::tooltip_for(stop, "Stop the running query", ActionId::Stop, idle);
         if stop.clicked() {
             self.stop_active();
         }
@@ -626,6 +628,11 @@ mod tests {
         h.get_by_label_contains("Let AI assistants on this computer query");
         hover(&mut h, "Run script");
         h.get_by_label("F6");
+        // A button that is off says why.
+        hover(&mut h, "Stop");
+        h.get_by_label("Nothing is running");
+        hover(&mut h, "Rollback to savepoint");
+        h.get_by_label("No transaction is open");
     }
 
     #[test]

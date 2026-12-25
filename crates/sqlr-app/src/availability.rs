@@ -1,7 +1,7 @@
 //! What a menu command could act on right now. One rule for the menus, the palette and the
 //! shortcuts: a command with nothing to act on says why instead of doing nothing.
 use sqlr_core::ActionId;
-use sqlr_engine::TxPhase;
+use sqlr_engine::{QueryStatus, TxPhase};
 
 use crate::{
     app::{SqlrApp, tab_mut},
@@ -31,7 +31,7 @@ pub(crate) struct Availability {
 const NO_TAB: &str = "No tab is open";
 const NO_EDITOR: &str = "Open a query tab first";
 const NOT_SQL: &str = "This tab does not run SQL";
-const NO_TRANSACTION: &str = "No transaction is open";
+pub(crate) const NO_TRANSACTION: &str = "No transaction is open";
 const NO_CONNECTIONS: &str = "Add a connection first";
 
 impl Availability {
@@ -93,8 +93,18 @@ impl SqlrApp {
             tab: true,
             editor: sql || tab.doc.is_some(),
             sql,
-            running: tab.is_running(engine) || tab.doc.is_some(),
-            result: tab.shown_query(engine).is_some(),
+            running: tab.is_running(engine),
+            // A failed statement and one that returned no rows have nothing to export.
+            result: tab
+                .shown_query(engine)
+                .and_then(|q| engine.result(q))
+                .is_some_and(|r| {
+                    let r = r.read();
+                    let empty = r.rows.row_count() == 0;
+                    r.affected.is_none()
+                        && !matches!(r.status, QueryStatus::Failed(_))
+                        && !(empty && r.status == QueryStatus::Cancelled)
+                }),
             cell: tab
                 .shown_query(engine)
                 .and_then(|q| tab.grids.get(&q))

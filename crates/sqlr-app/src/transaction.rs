@@ -13,6 +13,7 @@ use sqlr_ui::theme::{self, icons};
 use sqlr_ui::{ToastKind, format_when};
 
 use crate::app::{SqlrApp, tab_mut};
+use crate::availability::NO_TRANSACTION;
 
 /// How often the UI wakes while a transaction is open, to notice an idle timeout.
 const IDLE_CHECK: Duration = Duration::from_secs(15);
@@ -244,7 +245,11 @@ impl SqlrApp {
             toggled,
             "Read-only session",
             None,
-            Some("Refuse statements that modify data"),
+            Some(if connected {
+                "Refuse statements that modify data"
+            } else {
+                "Connect to change it"
+            }),
         )
         .clicked();
         if !transactions {
@@ -254,6 +259,9 @@ impl SqlrApp {
             return;
         }
         let open = phase != TxPhase::Idle;
+        // A button that is off says why.
+        let or_why =
+            |ok: bool, help: &'static str, why: &'static str| Some(if ok { help } else { why });
         let commit = icons::toolbar_button(
             ui,
             open,
@@ -266,7 +274,11 @@ impl SqlrApp {
             commit,
             "Commit",
             sqlr_core::ActionId::Commit,
-            Some("Make the open transaction's changes permanent"),
+            or_why(
+                open,
+                "Make the open transaction's changes permanent",
+                NO_TRANSACTION,
+            ),
         )
         .clicked();
         let rollback = icons::toolbar_button(ui, open, icons::ROLLBACK, None, false, "Rollback");
@@ -274,7 +286,11 @@ impl SqlrApp {
             rollback,
             "Rollback",
             sqlr_core::ActionId::Rollback,
-            Some("Discard the open transaction's changes"),
+            or_why(
+                open,
+                "Discard the open transaction's changes",
+                NO_TRANSACTION,
+            ),
         )
         .clicked();
         let savepoints = tx
@@ -301,7 +317,15 @@ impl SqlrApp {
                 button,
                 "Savepoint",
                 None,
-                Some("Mark a point in the transaction to roll back to"),
+                or_why(
+                    can_savepoint,
+                    "Mark a point in the transaction to roll back to",
+                    if open {
+                        "The transaction cannot take a savepoint now"
+                    } else {
+                        NO_TRANSACTION
+                    },
+                ),
             )
             .clicked();
             let can_rollback_to = open && !savepoints.is_empty();
@@ -328,7 +352,15 @@ impl SqlrApp {
                 menu,
                 "Roll back to a savepoint",
                 None,
-                Some("Undo the changes made after a savepoint, keeping the transaction open"),
+                or_why(
+                    can_rollback_to,
+                    "Undo the changes made after a savepoint, keeping the transaction open",
+                    if open {
+                        "The transaction has no savepoint"
+                    } else {
+                        NO_TRANSACTION
+                    },
+                ),
             );
         }
         let Some(key) = key else {
