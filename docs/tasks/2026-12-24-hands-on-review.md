@@ -164,26 +164,26 @@ The same tour on each server. A cell is `✓` when tried and right, `✓*` when 
 
 | | SQLite | PostgreSQL | MySQL | MariaDB | SQL Server | Oracle | ClickHouse | DuckDB | MongoDB | Redis | Elastic |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| Form, URL, test, connect | ✓ | | | | | | | | ✓ | ✓ | ✓* |
-| Wrong password, server gone, retry | ✓ | | | | | | | | ✓* | ✓* | ✓* |
-| Tree: every folder and node | ✓ | | | | | | | | ✓ | ✓ | ✓ |
-| Menus of every node | ✓ | | | | | | | | ✓ | ✓ | ✓ |
-| Open data, paging, sort, filter | ✓* | | | | | | | | ✓* | ✓ | ✓* |
-| Every data type shown | ✓ | | | | | | | | open | ✓* | open |
-| Edit, add, delete, apply | ✓ | | | | | | | | ✓ | ✓ | ✓* |
-| Error message and position | ✓ | | | | | | | | ✓ | ✓* | ✓ |
-| Script, notices, rows affected | ✓ | | | | | | | | ✓ | – | ✓* |
-| Stop a running statement | ✓ | | | | | | | | ✓ | ✓* | ✓* |
-| Transactions, savepoints | ✓ | | | | | | | | – | – | – |
-| Read-only | ✓ | | | | | | | | ✓ | ✓ | ✓* |
-| Completion and highlighting | ✓ | | | | | | | | ✓ | ✓* | ✓ |
-| Explain, Explain Analyze | ✓ | | | | | | | | – | – | – |
-| Object editors, create, drop | open | | | | | | | | ✓ | ✓* | ✓* |
-| DDL viewer, Generate SQL | ✓ | | | | | | | | – | – | – |
-| Import, export, transfer | ✓ | | | | | | | | ✓* | ✓ | ✓* |
-| Dump, restore | ✓* | | | | | | | | ✓* | – | – |
-| Compare, ER diagram | ✓ | | | | | | | | – | – | – |
-| Administration panels | ✓ | | | | | | | | – | – | – |
+| Form, URL, test, connect | ✓ | | | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓* |
+| Wrong password, server gone, retry | ✓ | | | | ✓* | ✓* | ✓* | ✓ | ✓* | ✓* | ✓* |
+| Tree: every folder and node | ✓ | | | | ✓* | open | ✓* | ✓ | ✓ | ✓ | ✓ |
+| Menus of every node | ✓ | | | | ✓* | ✓* | ✓* | ✓ | ✓ | ✓ | ✓ |
+| Open data, paging, sort, filter | ✓* | | | | ✓* | ✓* | ✓* | open | ✓* | ✓ | ✓* |
+| Every data type shown | ✓ | | | | open | open | ✓ | ✓ | open | ✓* | open |
+| Edit, add, delete, apply | ✓ | | | | ✓* | ✓* | – | ✓ | ✓ | ✓ | ✓* |
+| Error message and position | ✓ | | | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓* | ✓ |
+| Script, notices, rows affected | ✓ | | | | ✓* | ✓* | ✓* | ✓ | ✓ | – | ✓* |
+| Stop a running statement | ✓ | | | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓* | ✓* |
+| Transactions, savepoints | ✓ | | | | ✓* | ✓* | – | open | – | – | – |
+| Read-only | ✓ | | | | ✓* | ✓* | ✓* | ✓ | ✓ | ✓ | ✓* |
+| Completion and highlighting | ✓ | | | | ✓* | ✓* | ✓* | ✓ | ✓ | ✓* | ✓ |
+| Explain, Explain Analyze | ✓ | | | | ✓* | open | – | – | – | – | – |
+| Object editors, create, drop | open | | | | open | ✓* | – | – | ✓ | ✓* | ✓* |
+| DDL viewer, Generate SQL | ✓ | | | | ✓* | open | ✓* | – | – | – | – |
+| Import, export, transfer | ✓ | | | | ✓* | ✓* | ✓* | ✓ | ✓* | ✓ | ✓* |
+| Dump, restore | ✓* | | | | – | – | – | – | ✓* | – | – |
+| Compare, ER diagram | ✓ | | | | ✓* | ✓* | – | – | – | – | – |
+| Administration panels | ✓ | | | | – | – | – | – | – | – | – |
 
 #### Only in one driver
 
@@ -193,12 +193,12 @@ The same tour on each server. A cell is `✓` when tried and right, `✓*` when 
 - [ ] MariaDB: roles without a host, sequences, its JSON, its plan
 - [ ] SQL Server: `GO` batches, `PRINT` messages, `IDENTITY`, schemas, `money`, `datetimeoffset`, `uniqueidentifier`, `xml`, stop that ends the session, showplan, several results of one statement
 - [ ] Oracle: `/` and PL/SQL blocks, `DBMS_OUTPUT`, no server cancel, upper-case names, `NUMBER`, `CLOB`, `TIMESTAMP WITH TIME ZONE`, empty string as NULL, service and SID, text plan
-- [ ] ClickHouse: no transactions, read-only grid and its reason, arrays, tuples, maps, `Nullable`, `LowCardinality`, wide integers, engines, `SETTINGS`, written rows
-- [ ] DuckDB: driver not installed, install, in-memory, file, read-only file, nested types, reading a CSV and a Parquet file, transactions
+- [x] ClickHouse: no transactions, read-only grid and its reason, arrays, tuples, maps, `Nullable`, `LowCardinality`, wide integers, engines, `SETTINGS`, written rows
+- [x] DuckDB: driver not installed, install, in-memory, file, read-only file, nested types, reading a CSV and a Parquet file, transactions
 - [ ] MongoDB: install, `find`, chains, `aggregate`, counts, writes, `runCommand`, unsupported syntax and its position, table, tree and JSON views, edit, insert and delete a document, wrong JSON, indexes, views, system collections, dump and restore, server with login
 - [x] Redis: databases, prefixes, each value type, edit, add and remove elements, TTL, rename, new key, delete several, more than 10,000 keys, console, read-only, server with login
 - [ ] Elasticsearch: indices, aliases, data streams, search with paging, aggregations, bulk, ES|QL and SQL, versions 7 and 8, login, three views, edit and delete, wrong request and its error
-- [ ] Snowflake, SAP HANA, Db2, H2 and generic JDBC: form, required fields, URL and the failure of a connection; there is no server to test against
+- [x] Snowflake, SAP HANA, Db2, H2 and generic JDBC: form, required fields, URL and the failure of a connection; there is no server to test against
 
 ## Findings
 
@@ -328,7 +328,8 @@ Ticked when fixed.
 - [ ] Elasticsearch: saving does not check whether the document changed meanwhile; numbers above signed 64 bits show as text; the tree does not refresh after a script creates an index.
 - [ ] MongoDB, Redis: "Connected" while the server is gone, until something is run.
 - [ ] Redis: a New key draft is lost when the name is taken; Escape drops the focus of the console.
-- [ ] The Delete key does nothing on selected rows; on a document tab Explain, Format SQL, Commit and Rollback look enabled; a restored active tab is not scrolled into view.
+- [x] The Delete key did nothing on selected rows; a restored active tab was not scrolled into view.
+- [ ] On a document tab Explain, Format SQL, Commit and Rollback look enabled.
 - [ ] No New sequence on MariaDB, no folder for MySQL events, no functions in completion; a dump replaces a file without asking.
 - [x] Any edit of a connection, even its color, asked for the password again; one typed in the form with "Save password" off was dropped.
 - [x] Drop of a database: PostgreSQL offered a Cascade it does not have; its sessions could only be ended one by one, each with a question; the old error stayed after they were gone; the editor of the dropped database stayed open.
@@ -349,3 +350,11 @@ Ticked when fixed.
 - [x] A tab moved to another database could not go back to the connection's own: its list left it out.
 - [x] At 800 pixels the menus unfolded and cut the connection's name: they fold before the transaction controls.
 - [x] Settings at a UI scale of 2: the last sections could not be reached, the list ran out of the dialog, and choices stood in a column.
+- [x] **SQL Server: after some errors the server ends the whole transaction, and the app still showed it open: the next writes were committed at once.** MySQL and MariaDB after a deadlock are to be checked.
+- [x] DuckDB: results could not be edited, JSON and Parquet were missing, errors had no place, savepoints were offered.
+- [x] A URL whose driver was missing was lost; Db2 and H2 had no field for the jar; Snowflake said "HTTPS request failed" for everything; a connection kept the old driver after a new install.
+- [x] ClickHouse: numbers inside JSON, arrays and maps were strings. Oracle: the table editor and the DDL took up to 13 seconds.
+- [ ] SQL Server: hierarchyid, geography and geometry show as hex; large `money` is rounded; triggers have no form.
+- [ ] Oracle: no packages, synonyms or row counts in the tree; named time zones show in UTC; collections, objects and cursors are placeholders.
+- [ ] DuckDB: a syntax error marks a manual transaction as failed; no object editors, DDL or Compare (the sidecar protocol does not carry them).
+- [x] Dialogs: a white strip between the header or the footer and its line.

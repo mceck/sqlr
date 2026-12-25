@@ -331,8 +331,14 @@ fn header_ui(ui: &mut Ui, dialog: &Dialog<'_>, danger: bool) -> bool {
                 });
             });
         });
+    touch(ui);
     hairline(ui);
     close
+}
+
+/// Takes the space between two rows back, so that a band's fill meets the line beside it.
+fn touch(ui: &mut Ui) {
+    ui.add_space(-ui.spacing().item_spacing.y);
 }
 
 /// The inside of a dialog: its body, then its footer.
@@ -403,7 +409,7 @@ impl DialogUi<'_> {
     /// Panels that reach the edges touch the lines above and below them.
     fn meet_hairline(&mut self) {
         if self.body_margin == Margin::ZERO {
-            self.ui.add_space(-self.ui.spacing().item_spacing.y);
+            touch(self.ui);
         }
     }
 
@@ -412,6 +418,7 @@ impl DialogUi<'_> {
         let p = palette(self.ui.ctx());
         self.meet_hairline();
         hairline(self.ui);
+        touch(self.ui);
         let keyboard = self.keyboard;
         let first_frame = self.first_frame;
         let (inner, closed) = egui::Frame::new()
