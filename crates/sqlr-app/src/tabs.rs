@@ -291,6 +291,9 @@ pub struct QueryTab {
     pub(crate) er: Option<Box<crate::schema_tools::ErDialog>>,
     /// Set while a tab of the last session waits for its connection to open.
     pub(crate) restored: Option<Box<crate::open_tabs::RestoredTab>>,
+    /// Its text was written for a connection that was deleted since: a run asks for one
+    /// instead of taking the explorer's, which may be another database altogether.
+    pub(crate) lost_connection: bool,
 }
 
 impl QueryTab {
@@ -331,6 +334,7 @@ impl QueryTab {
             ddl: None,
             er: None,
             restored: None,
+            lost_connection: false,
         }
     }
 
@@ -2607,7 +2611,13 @@ impl SqlrApp {
     /// The tab's connection, or `None` (and a notice) when it has none.
     fn runnable_conn(&mut self, key: u64) -> Option<String> {
         let mut conn = self.tab(key)?.conn.clone();
-        if conn.is_none() {
+        if conn.is_none() && self.tab(key)?.lost_connection {
+            self.notify_as(
+                ToastKind::Info,
+                "The connection of this tab was deleted: choose another one",
+            );
+            self.choose_connection = true;
+        } else if conn.is_none() {
             // A blank tab runs on the connection a new tab would have taken.
             conn = self.default_tab_connection();
             match &conn {

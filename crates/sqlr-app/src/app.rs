@@ -1881,7 +1881,10 @@ impl SqlrApp {
                 listing,
             } => {
                 match result {
-                    Ok(()) => self.engine.forget_recent(&id),
+                    Ok(()) => {
+                        self.engine.forget_recent(&id);
+                        self.release_tabs_of(&id);
+                    }
                     Err(e) => {
                         tracing::warn!(conn = %id, error = %e, "deleting the connection failed");
                         self.notify(format!("Could not delete {name}: {e}"));
@@ -2222,6 +2225,7 @@ impl SqlrApp {
         let Some(tab) = tab_mut(&mut self.dock, key) else {
             return;
         };
+        tab.lost_connection &= conn.is_none();
         tab.conn = conn;
         if let Some(db) = tab.database.take()
             && let Some(base) = tab.title.strip_suffix(&format!(" ({db})"))
@@ -2229,6 +2233,27 @@ impl SqlrApp {
             tab.title = base.to_string();
         }
         tab.editor.set_syntax(syntax);
+    }
+
+    /// The tabs of a connection just deleted, as the next start would leave them: a query
+    /// keeps its text without a connection, and a tab waiting to connect to it goes away.
+    fn release_tabs_of(&mut self, conn: &str) {
+        let tabs: Vec<(u64, bool, bool)> = self
+            .dock
+            .iter_all_tabs()
+            .filter(|(_, t)| t.conn.as_deref() == Some(conn))
+            .map(|(_, t)| (t.key, t.is_sql_editor(), t.restored.is_some()))
+            .collect();
+        for (key, query, waiting) in tabs {
+            if query {
+                self.set_tab_conn(key, None);
+                if let Some(tab) = self.tab(key) {
+                    tab.lost_connection = true;
+                }
+            } else if waiting {
+                self.close_tab_now(key);
+            }
+        }
     }
 
     /// The focused leaf's active tab, else the first tab.

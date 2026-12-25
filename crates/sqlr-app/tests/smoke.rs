@@ -2077,6 +2077,10 @@ fn a_restored_tab_of_a_deleted_connection_keeps_its_sql() {
     assert_eq!(h.state().tab_conns(), [None]);
     let (_, _, text, _) = h.state_mut().active_tab_for_tests().unwrap();
     assert_eq!(text, "select 1");
+    // Another connection is there, but the text was not written for it.
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    h.run_steps(5);
+    assert_eq!(h.state().tab_conns(), [None]);
 }
 
 #[test]
@@ -2235,6 +2239,32 @@ fn reopening_a_tab_of_a_deleted_connection_says_so() {
         h.state().toast_texts().iter().any(|t| t == message)
     });
     assert_eq!(h.state().tab_titles(), ["Query 1"]);
+}
+
+/// The text was written for the deleted connection: it must not run on the one selected in
+/// the explorer.
+#[test]
+fn a_query_whose_connection_was_deleted_asks_for_another_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = harness_with_driver(&dir);
+    open_orders(&mut h);
+    replace_text(&mut h, "delete from orders");
+    context_menu(&mut h, "fake-conn", "Delete");
+    wait_for_label(&mut h, "Delete connection");
+    h.run_steps(3);
+    h.get_all_by_label("Delete").last().unwrap().click();
+    step_until(&mut h, "the tab to lose its connection", |h| {
+        h.state().tab_conns().iter().all(Option::is_none)
+    });
+    let (_, _, text, _) = h.state_mut().active_tab_for_tests().unwrap();
+    assert_eq!(text, "delete from orders");
+    let ran = driver.executed().len();
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    let message = "The connection of this tab was deleted: choose another one";
+    step_until(&mut h, "the toast", |h| {
+        h.state().toast_texts().iter().any(|t| t == message)
+    });
+    assert_eq!(driver.executed().len(), ran);
 }
 
 #[test]

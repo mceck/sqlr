@@ -240,11 +240,15 @@ impl SqlrApp {
                 text,
             } => {
                 let key = self.new_tab(Some(title), conn.filter(|_| !gone), &text);
-                self.tab(key)?.database = database.filter(|_| !gone);
+                let tab = self.tab(key)?;
+                tab.database = database.filter(|_| !gone);
+                tab.lost_connection = tab.conn.is_none();
                 Some(key)
             }
             ClosedTab::Doc { title, text, .. } if gone => {
-                Some(self.new_tab(Some(title), None, &text))
+                let key = self.new_tab(Some(title), None, &text);
+                self.tab(key)?.lost_connection = true;
+                Some(key)
             }
             ClosedTab::Doc {
                 title,

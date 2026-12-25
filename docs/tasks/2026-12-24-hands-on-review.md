@@ -36,7 +36,7 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [x] W5 Toasts: success, error, long text, several at once, an action in them, closing
 - [x] W6 Tabs: open, close, reorder, split, close others, reopen, more tabs than fit, rename, dirty marks
 - [x] W7 Closing with pending work: edits, open transaction, running query, running job, several at once
-- [ ] W8 Session restore: every kind of tab, split layout, a tab whose connection was deleted
+- [x] W8 Session restore: every kind of tab, split layout, a tab whose connection was deleted
 - [x] W9 Command palette: search, no match, disabled commands, shortcuts shown, connections
 - [x] W10 Go to a table: recent objects, closed connection, loading, no match, long names, views
 - [ ] W11 Native menu bar: every entry, enabled state, agreement with the in-window menus
