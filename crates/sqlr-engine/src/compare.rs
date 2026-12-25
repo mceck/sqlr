@@ -10,6 +10,7 @@ use sqlr_core::{
 
 use crate::engine::{Command, Engine, Shared, not_connected};
 use crate::job::{JobControl, JobId, JobKind, JobOutcome};
+use crate::session::SessionKey;
 
 /// One side of a compare: a connection, a database on it (`None`: its own) and a schema.
 pub type SchemaSide = (String, Option<String>, String);
@@ -118,14 +119,24 @@ impl Engine {
 }
 
 impl Shared {
-    async fn snapshot(&self, side: &SchemaSide) -> Result<SchemaSnapshot, DriverError> {
+    /// Reads the schema `side` on its connection's explorer session. A connection the server
+    /// closed is marked lost, so the next read opens it again.
+    async fn snapshot(self: &Arc<Self>, side: &SchemaSide) -> Result<SchemaSnapshot, DriverError> {
         let (conn, database, schema) = side;
-        let connection = self.meta_connected(conn).await?;
+        let key = SessionKey::meta(conn);
+        let io = self
+            .live_io_or_reopen(conn)
+            .ok_or_else(|| self.absence(&key))?;
+        let connection = self.connected(&key, &io).await?;
         let introspect = connection
             .relational()
             .and_then(|rel| rel.introspect())
             .ok_or_else(|| unsupported("this connection cannot be compared"))?;
-        introspect.load_schema(database.as_deref(), schema).await
+        let read = introspect.load_schema(database.as_deref(), schema).await;
+        if let Err(e) = &read {
+            self.on_error(&key, &io, e);
+        }
+        read
     }
 
     async fn run_compare(self: Arc<Self>, job: JobControl, source: SchemaSide, target: SchemaSide) {
@@ -139,7 +150,7 @@ impl Shared {
     }
 
     async fn compare_sides(
-        &self,
+        self: &Arc<Self>,
         source: &SchemaSide,
         target: &SchemaSide,
     ) -> Result<Vec<ObjectDiff>, DriverError> {

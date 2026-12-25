@@ -534,3 +534,24 @@ fn database_node_refresh_invalidates() {
     assert!(catalog(&engine).schema.is_empty());
     assert!(engine.catalog_revision() > revision);
 }
+
+#[test]
+fn a_schema_read_that_loses_the_connection_leaves_it_ready_to_reopen() {
+    let engine = connected(FakeDriver::new(FakeScript {
+        catalog_error: Some(DriverError::new(ErrorKind::Connection, "server closed")),
+        editing: Some(sqlr_core::ObjectEditing::default()),
+        ..script()
+    }));
+    let job = engine.er_model("c", None, "s".into(), None);
+    assert!(wait_until(TIMEOUT, || engine
+        .job(job)
+        .is_some_and(|j| j.outcome.is_some())));
+    assert!(
+        wait_until(TIMEOUT, || matches!(
+            engine.session_status("c"),
+            Some(SessionStatus::Failed(e)) if e.kind == ErrorKind::Connection
+        )),
+        "session: {:?}",
+        engine.session_status("c")
+    );
+}

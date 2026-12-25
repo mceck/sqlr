@@ -219,7 +219,7 @@ pub struct FakeScript {
     /// `catalog(schema)` returns the entry with that schema name; any other schema fails
     /// with `ErrorKind::Other` "no such schema".
     pub catalog: Vec<SchemaCatalog>,
-    /// Returned by `catalog` instead of the entries above.
+    /// Returned by `catalog` instead of the entries above, and by `load_schema`.
     pub catalog_error: Option<DriverError>,
     /// The dialect's `default_schemas()`.
     pub default_schemas: Vec<String>,
@@ -1531,6 +1531,16 @@ impl Introspect for FakeConnection {
 
     async fn list_roles(&self) -> Result<Vec<String>, DriverError> {
         Ok(Vec::new())
+    }
+
+    async fn load_schema(
+        &self,
+        _database: Option<&str>,
+        _schema: &str,
+    ) -> Result<sqlr_core::SchemaSnapshot, DriverError> {
+        Err(self.shared.script.catalog_error.clone().unwrap_or_else(|| {
+            DriverError::new(ErrorKind::Unsupported, "the fake reads no whole schema")
+        }))
     }
 }
 
