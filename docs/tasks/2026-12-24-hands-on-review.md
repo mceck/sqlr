@@ -41,8 +41,8 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [x] W10 Go to a table: recent objects, closed connection, loading, no match, long names, views
 - [ ] W11 Native menu bar: every entry, enabled state, agreement with the in-window menus
 - [x] W12 Side panels: explorer, value, history hidden and shown, resized, remembered
-- [ ] W13 UI scale 0.75, 1.5 and 2; smallest window
-- [ ] W14 Light theme and System theme on every main surface; accent color
+- [x] W13 UI scale 0.75, 1.5 and 2; smallest window
+- [x] W14 Light theme and System theme on every main surface; accent color
 - [x] W15 Command line: version, help, a wrong argument, an option without its value (it opens no file and no URL: that is not a feature)
 
 ### Connections
@@ -86,49 +86,49 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 
 ### Query editor
 
-- [ ] Q1 Typing, selection, word moves, long lines, large file, paste of a large text
-- [ ] Q2 Undo and redo by groups; undo of cursors
-- [ ] Q3 Pairs, auto-indent, indent and outdent, line commands, comment
-- [ ] Q4 Format: statement, script, selection, invalid SQL, each formatting setting
-- [ ] Q5 Find and replace: case, whole word, no match, replace one and all, wrap
-- [ ] Q6 Multiple cursors: click, above and below, line ends, next and all occurrences
-- [ ] Q7 Completion: keyword, table, alias member, schema, quoted names, loading, no connection, Tab, Enter, Esc
-- [ ] Q8 Run target and statement tint: caret, selection, blank line, comment, `;` in a string, function body
+- [x] Q1 Typing, selection, word moves, long lines, large file, paste of a large text
+- [x] Q2 Undo and redo by groups; undo of cursors
+- [x] Q3 Pairs, auto-indent, indent and outdent, line commands, comment
+- [x] Q4 Format: statement, script, selection, invalid SQL, each formatting setting
+- [x] Q5 Find and replace: case, whole word, no match, replace one and all, wrap
+- [x] Q6 Multiple cursors: click, above and below, line ends, next and all occurrences
+- [x] Q7 Completion: keyword, table, alias member, schema, quoted names, loading, no connection, Tab, Enter, Esc
+- [x] Q8 Run target and statement tint: caret, selection, blank line, comment, `;` in a string, function body
 - [ ] Q9 Parameters (`:name`): asked, remembered, cancelled, NULL, in a script
-- [ ] Q10 Error underline: position, long statement, gone after an edit
+- [x] Q10 Error underline: position, long statement, gone after an edit
 - [x] Q11 Soft wrap, line numbers, font size
-- [ ] Q12 History: search, filter, reopen, insert, copy, save as snippet, clear, empty; statements with secrets left out
-- [ ] Q13 Snippets: new, edit, delete, folder, scope, search, insert, open in new tab, empty
+- [x] Q12 History: search, filter, reopen, insert, copy, save as snippet, clear, empty; statements with secrets left out
+- [x] Q13 Snippets: new, edit, delete, folder, scope, search, insert, open in new tab, empty
 
 ### Execution
 
-- [ ] X1 Run statement, selection, script; no connection; connection still connecting
-- [ ] X2 Stop: before the first row, while fetching, a script; a server that does not answer
-- [ ] X3 Script: stops at an error, goes on, output, several results, many results
+- [x] X1 Run statement, selection, script; no connection; connection still connecting
+- [x] X2 Stop: before the first row, while fetching, a script; a server that does not answer
+- [x] X3 Script: stops at an error, goes on, output, several results, many results
 - [x] X4 Messages and notices; rows affected; warnings
-- [ ] X5 Commit modes Auto, Manual, Smart: switch, switch with an open transaction
+- [x] X5 Commit modes Auto, Manual, Smart: switch, switch with an open transaction
 - [x] X6 Commit, Rollback, Savepoint, Rollback to; a failed transaction
-- [ ] X7 Read-only: switch, refused write, results not editable
-- [ ] X8 Confirm writes and destructive statements: confirmed, cancelled; Production profile
+- [x] X7 Read-only: switch, refused write, results not editable
+- [x] X8 Confirm writes and destructive statements: confirmed, cancelled; Production profile
 - [x] X9 Idle transaction timeout and its warning
-- [ ] X10 Per-tab session and shared session; database of the tab
-- [ ] X11 Explain and Explain Analyze: plan, warnings, hot path, raw text, error, a statement that cannot be explained
+- [x] X10 Per-tab session and shared session; database of the tab
+- [x] X11 Explain and Explain Analyze: plan, warnings, hot path, raw text, error, a statement that cannot be explained
 
 ### Results
 
 - [x] R1 Grid: no rows, one row, many columns, very long and multi-line values, NULL, empty text
-- [ ] R2 Paging, Load all rows, row limit, memory limit, custom fetch size
-- [ ] R3 Sort: local and on the server, by keyboard; no order
-- [ ] R4 Filter: valid, invalid, no match, completion, clear, with a sort, from a cell
-- [ ] R5 Selection: cell, range, row, column, several areas, all, by keyboard
-- [ ] R6 Copy, and Copy as every format; large copy; cancelled
+- [x] R2 Paging, Load all rows, row limit, memory limit, custom fetch size
+- [x] R3 Sort: local and on the server, by keyboard; no order
+- [x] R4 Filter: valid, invalid, no match, completion, clear, with a sort, from a cell
+- [x] R5 Selection: cell, range, row, column, several areas, all, by keyboard
+- [x] R6 Copy, and Copy as every format; large copy; cancelled
 - [x] R7 Column resize, fit, order kept after a new run
-- [ ] R8 Inline edit of every type; NULL, default, invalid value, multi-line, long text
-- [ ] R9 Add, duplicate and delete rows; paste cells; paste as new rows
-- [ ] R10 Undo, redo, revert cells, discard; preview; apply; failing apply; row changed elsewhere
-- [ ] R11 Read-only results and the reason given in each case
-- [ ] R12 Value panel: text, JSON, XML, binary, image, array, geometry; edit; wrap; large value
-- [ ] R13 Export: each format and option, file exists, all rows, cancelled, folder not writable
+- [x] R8 Inline edit of every type; NULL, default, invalid value, multi-line, long text
+- [x] R9 Add, duplicate and delete rows; paste cells; paste as new rows
+- [x] R10 Undo, redo, revert cells, discard; preview; apply; failing apply; row changed elsewhere
+- [x] R11 Read-only results and the reason given in each case
+- [x] R12 Value panel: text, JSON, XML, binary, image, array, geometry; edit; wrap; large value
+- [x] R13 Export: each format and option, file exists, all rows, cancelled, folder not writable
 
 ### Tools
 
@@ -148,8 +148,8 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 ### Settings, help, agents
 
 - [ ] S1 Each section: every control, its description, limits, wrong value, reset
-- [ ] S2 Search; levels (global, profile, connection) and where a value comes from
-- [ ] S3 Data formats: presets, custom, wrong pattern, example
+- [x] S2 Search; levels (global, profile, connection) and where a value comes from
+- [x] S3 Data formats: presets, custom, wrong pattern, example
 - [ ] S4 Keymap: search, record, conflict, reset; Shortcuts window
 - [ ] S5 About, updates (none, failure without network)
 - [ ] S6 Driver Manager: installed, available, install, update, remove, failure, archive from disk with review
@@ -340,12 +340,13 @@ Ticked when fixed.
 - [ ] MySQL, MariaDB: only the first result set of a procedure is shown (Messages says how many more there were); no choice between stored and virtual for a generated column; global privileges are not listed (the page says so).
 - [ ] PostgreSQL: no folder for types. Two profiles of one database count as two databases in a comparison.
 - [ ] Files: dates and decimals go to Parquet as text; an empty text comes back as NULL from CSV and XLSX.
-- [ ] SQLite: renaming a column, changing its type and adding a column in one Apply fails on a table with a partial index, view or trigger that names the column (rolled back; the rename alone works).
-- [ ] SQLite: a rebuild that also deletes a column does not name it in the question.
-- [ ] MongoDB: collections cannot be created or renamed from the menus; UUIDs show as base64; the Tree view has no keyboard; a failed Fetch more replaces the documents already loaded; after the driver process dies each tab fails once.
-- [ ] Elasticsearch: saving does not check whether the document changed meanwhile; numbers above signed 64 bits show as text; the tree does not refresh after a script creates an index.
-- [ ] MongoDB, Redis: "Connected" while the server is gone, until something is run.
-- [ ] Redis: a New key draft is lost when the name is taken; Escape drops the focus of the console.
+- [x] SQLite: renaming a column, changing its type and adding a column in one Apply failed on a table with a partial index, view or trigger that names the column.
+- [x] SQLite: a rebuild that also deletes a column did not name it in the question.
+- [x] MongoDB: collections could not be created or renamed from the menus; UUIDs showed as base64; the Tree view had no keyboard; a failed Fetch more replaced the documents already loaded; after the driver process died each tab failed once.
+- [ ] MongoDB: a save does not check whether the document changed meanwhile; UUIDs of the old subtype 3 stay base64; a tab open on a renamed collection keeps its text; with the server away a run takes about 30 seconds to say so.
+- [x] Elasticsearch: saving did not check whether the document changed meanwhile and dropped a changed `_id` without a word; numbers above signed 64 bits showed as text; the tree did not refresh after a script created an index.
+- [x] MongoDB, Redis: "Connected" while the server is gone, until something is run.
+- [x] Redis: a New key draft was lost when the name is taken; Escape dropped the focus of the console.
 - [x] The Delete key did nothing on selected rows; a restored active tab was not scrolled into view.
 - [ ] On a document tab Explain, Format SQL, Commit and Rollback look enabled.
 - [x] No New sequence on MariaDB, no folder for MySQL events, no functions in completion; a dump replaces a file without asking.
