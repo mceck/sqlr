@@ -123,9 +123,7 @@ impl VaultSecretStore {
                     key
                 }
                 None if bytes.is_some() => {
-                    return Err(StoreError::Secret(
-                        "The credential vault key is missing".into(),
-                    ));
+                    return Err(StoreError::Secret("its key is missing".into()));
                 }
                 None => {
                     let mut key = Zeroizing::new([0; 32]);
@@ -258,11 +256,11 @@ impl McpTokenStore for VaultMcpTokenStore {
 }
 
 fn invalid_key() -> StoreError {
-    StoreError::Secret("The credential vault key is invalid".into())
+    StoreError::Secret("its key is invalid".into())
 }
 
 fn invalid_vault() -> StoreError {
-    StoreError::Secret("The credential vault is invalid or cannot be decrypted".into())
+    StoreError::Secret("it is damaged, or was written with another key".into())
 }
 
 fn random(bytes: &mut [u8]) -> Result<(), StoreError> {

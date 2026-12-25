@@ -422,14 +422,64 @@ fn delete_with_failing_secret_store_keeps_config() {
     assert_eq!(repo.list().unwrap(), vec![c]);
 }
 
+/// A vault that cannot be opened: every access fails.
+struct LockedStore;
+
+impl SecretStore for LockedStore {
+    fn get(&self, _: &str, _: &str) -> Result<Option<String>, StoreError> {
+        Err(StoreError::Secret("Denied.".into()))
+    }
+    fn set(&self, _: &str, _: &str, _: &str) -> Result<(), StoreError> {
+        Err(StoreError::Secret("Denied.".into()))
+    }
+    fn delete(&self, _: &str, _: &str) -> Result<(), StoreError> {
+        Err(StoreError::Secret("Denied.".into()))
+    }
+}
+
+/// A save is whole or not at all: a connection is never left without the password that was
+/// typed with it.
 #[test]
-fn save_with_failing_secret_store_keeps_config() {
+fn save_with_failing_secret_store_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let repo = ConnectionRepo::open(dir.path(), Box::new(DenyingStore)).unwrap();
-    let c = cfg("1", "A", None);
-    let err = repo.save(&c, &secrets("pw")).unwrap_err();
+    let locked = ConnectionRepo::open(dir.path(), Box::new(DenyingStore)).unwrap();
+    let err = locked
+        .save(&cfg("1", "A", None), &secrets("pw"))
+        .unwrap_err();
     assert!(matches!(err, StoreError::Secret(_)));
-    assert_eq!(repo.list().unwrap(), vec![c]);
+    assert!(locked.list().unwrap().is_empty());
+
+    let c = cfg("1", "A", None);
+    repo(dir.path()).save(&c, &secrets("pw")).unwrap();
+    let renamed = cfg("1", "B", None);
+    let locked = ConnectionRepo::open(dir.path(), Box::new(LockedStore)).unwrap();
+    locked.save(&renamed, &secrets("new")).unwrap_err();
+    let mut forgets = c.clone();
+    forgets.save_secrets = false;
+    let err = locked.save(&forgets, &secrets("")).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "the credential vault cannot be opened (Denied)"
+    );
+    assert_eq!(locked.list().unwrap(), vec![c]);
+}
+
+/// Without a password to keep, the vault (and the keychain behind it) is not needed.
+#[test]
+fn a_connection_that_saves_no_secret_needs_no_vault() {
+    let dir = tempfile::tempdir().unwrap();
+    let locked = ConnectionRepo::open(dir.path(), Box::new(LockedStore)).unwrap();
+    locked
+        .save(&cfg("1", "no password", None), &secrets(""))
+        .unwrap();
+    let mut asks = cfg("2", "asks", None);
+    asks.save_secrets = false;
+    locked.save(&asks, &secrets("typed")).unwrap();
+    asks.name = "asks each time".into();
+    locked.save(&asks, &secrets("typed")).unwrap();
+    locked.delete("2", &manifest()).unwrap();
+    let names: Vec<_> = locked.list().unwrap().into_iter().map(|c| c.name).collect();
+    assert_eq!(names, ["no password"]);
 }
 
 #[test]

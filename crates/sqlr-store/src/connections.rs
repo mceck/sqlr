@@ -134,28 +134,41 @@ impl ConnectionRepo {
         Ok(folder_names(&self.read()?))
     }
 
-    /// Upserts by id. Writes the TOML first, then each secret; an empty value deletes it.
-    /// With `cfg.save_secrets` off, every secret named in `secrets` is deleted instead.
+    /// Upserts by id. Each secret goes first, then the TOML, so a vault that cannot be
+    /// opened saves nothing; an empty value deletes the secret. With `cfg.save_secrets` off,
+    /// every secret named in `secrets` is deleted instead. The vault is not touched for a
+    /// connection that neither has nor gets a secret.
     /// `cfg.values` must not contain secret fields.
     pub fn save(&self, cfg: &ConnectionConfig, secrets: &Secrets) -> Result<(), StoreError> {
         let mut cfg = cfg.clone();
         cfg.group = normalize_group(cfg.group.as_deref());
         let mut file = self.read()?;
         materialize_folders(&mut file);
-        match file.connection.iter_mut().find(|c| c.id == cfg.id) {
+        let slot = file.connection.iter_mut().find(|c| c.id == cfg.id);
+        let had_secrets = slot.as_ref().is_some_and(|c| c.save_secrets);
+        let is_new = slot.is_none();
+        match slot {
             Some(slot) => *slot = cfg.clone(),
             None => file.connection.push(cfg.clone()),
         }
         materialize_folders(&mut file);
-        self.write(file)?;
+        // The secrets go first: with the vault closed nothing is saved, and the user can try
+        // again. The vault is left alone when there is nothing to keep or to forget in it.
         for (field, value) in &secrets.0 {
-            if value.is_empty() || !cfg.save_secrets {
-                self.secrets.delete(&cfg.id, field)?;
-            } else {
+            if cfg.save_secrets && !value.is_empty() {
                 self.secrets.set(&cfg.id, field, value)?;
+            } else if had_secrets {
+                self.secrets.delete(&cfg.id, field)?;
             }
         }
-        Ok(())
+        let written = self.write(file);
+        if written.is_err() && is_new && cfg.save_secrets {
+            // Nothing would ever use them. Best effort: the failed write is what to report.
+            for (field, _) in secrets.0.iter().filter(|(_, value)| !value.is_empty()) {
+                let _ = self.secrets.delete(&cfg.id, field);
+            }
+        }
+        written
     }
 
     /// Adds an empty folder at the end. Paths are `/`-separated, trimmed and unique; missing
@@ -382,10 +395,16 @@ impl ConnectionRepo {
         // Remove the credentials first: if the vault is locked or fails, the config still
         // exists and the user can retry. Writing the config first would make the deletion
         // irreversible while leaving the secrets unreachable under a now-unknown id.
-        for f in manifest.fields.iter().filter(|f| f.secret) {
-            self.secrets.delete(id, &f.key)?;
-        }
         let mut file = self.read()?;
+        let keeps_secrets = file.connection.iter().any(|c| c.id == id && c.save_secrets);
+        for f in manifest.fields.iter().filter(|f| f.secret) {
+            match self.secrets.delete(id, &f.key) {
+                Err(e) if keeps_secrets => return Err(e),
+                // It saves none: a closed vault is no reason to keep the connection.
+                Err(_) => break,
+                Ok(()) => {}
+            }
+        }
         file.connection.retain(|c| c.id != id);
         materialize_folders(&mut file);
         self.write(file)

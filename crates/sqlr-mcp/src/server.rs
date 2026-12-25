@@ -527,7 +527,10 @@ mod rotate_error_tests {
     #[test]
     fn rotate_errors_show_the_underlying_message() {
         let store = TokenError::from(sqlr_store::StoreError::Secret("locked".into()));
-        assert_eq!(store.to_string(), "keychain: locked");
+        assert_eq!(
+            store.to_string(),
+            "the credential vault cannot be opened (locked)"
+        );
         let random = TokenError::Generate(ToolError::internal("no OS randomness available: x"));
         assert_eq!(random.to_string(), "no OS randomness available: x");
     }

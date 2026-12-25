@@ -44,7 +44,8 @@ pub enum StoreError {
     Io(#[from] std::io::Error),
     #[error("config file: {0}")]
     Parse(String),
-    #[error("keychain: {0}")]
+    /// The OS keychain or the vault behind it said no.
+    #[error("the credential vault cannot be opened ({})", .0.trim_end_matches('.'))]
     Secret(String),
     #[error("database: {0}")]
     Db(String),

@@ -55,8 +55,14 @@ impl Shared {
         let mut secrets = given.clone();
         match read {
             Ok(Ok(found)) => secrets.0.extend(found),
-            Ok(Err(e)) => self.notice(format!("Could not read secrets for {}: {e}", cfg.name)),
-            Err(e) => self.notice(format!("Could not read secrets for {}: {e}", cfg.name)),
+            Ok(Err(e)) => self.notice(format!(
+                "Could not read the saved secrets of {}: {e}",
+                cfg.name
+            )),
+            Err(e) => self.notice(format!(
+                "Could not read the saved secrets of {}: {e}",
+                cfg.name
+            )),
         }
         self.cache_secrets(cfg, &given, &secrets);
         secrets

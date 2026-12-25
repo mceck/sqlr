@@ -15,9 +15,41 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2};
 use egui_kittest::{Harness, kittest::NodeT};
 use sqlr_app::{AppDeps, SqlrApp};
 use sqlr_engine::{DriverRegistry, Engine};
-use sqlr_store::{ConnectionRepo, MemoryMcpTokenStore, MemorySecretStore, Settings};
+use sqlr_store::{
+    ConnectionRepo, MemoryMcpTokenStore, MemorySecretStore, SecretStore, Settings, StoreError,
+};
 
 type App = Harness<'static, SqlrApp>;
+
+/// Secrets in memory, refused while the file `keychain-locked` is in the profile: the
+/// states of a keychain that does not answer, without touching the real one.
+struct LockableStore {
+    memory: MemorySecretStore,
+    lock: PathBuf,
+}
+
+impl LockableStore {
+    fn open(&self) -> Result<&MemorySecretStore, StoreError> {
+        if self.lock.exists() {
+            return Err(StoreError::Secret(
+                "User interaction is not allowed.".into(),
+            ));
+        }
+        Ok(&self.memory)
+    }
+}
+
+impl SecretStore for LockableStore {
+    fn get(&self, conn: &str, field: &str) -> Result<Option<String>, StoreError> {
+        self.open()?.get(conn, field)
+    }
+    fn set(&self, conn: &str, field: &str, value: &str) -> Result<(), StoreError> {
+        self.open()?.set(conn, field, value)
+    }
+    fn delete(&self, conn: &str, field: &str) -> Result<(), StoreError> {
+        self.open()?.delete(conn, field)
+    }
+}
 
 fn app(dir: &Path) -> SqlrApp {
     let mut drivers = DriverRegistry::default();
@@ -34,7 +66,11 @@ fn app(dir: &Path) -> SqlrApp {
     let engine = Engine::with_db(drivers, Arc::new(|| {}), db);
     engine.configure_drivers(dir, 5);
     engine.set_known_hosts(dir.join("known_hosts"));
-    let repo = ConnectionRepo::open(dir, Box::new(MemorySecretStore::default())).expect("repo");
+    let secrets = LockableStore {
+        memory: MemorySecretStore::default(),
+        lock: dir.join("keychain-locked"),
+    };
+    let repo = ConnectionRepo::open(dir, Box::new(secrets)).expect("repo");
     engine.set_secret_store(repo.secret_store());
     let diagnostics = Arc::new(sqlr_app::diagnostics::Diagnostics::open(Some(dir)));
     SqlrApp::new(

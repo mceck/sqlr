@@ -455,10 +455,12 @@ impl ConnDialog {
     /// keychain cannot be read, saving keeps whatever the keychain holds.
     pub fn open_edit(cfg: &ConnectionConfig, manifest: &DriverManifest) -> Self {
         let mut dialog = Self::edit(cfg, &Secrets::default(), manifest);
-        dialog.outbox.push(StoreOp::SecretsFor {
-            cfg: cfg.clone(),
-            manifest: manifest.clone(),
-        });
+        if cfg.save_secrets {
+            dialog.outbox.push(StoreOp::SecretsFor {
+                cfg: cfg.clone(),
+                manifest: manifest.clone(),
+            });
+        }
         dialog
     }
 
@@ -491,20 +493,33 @@ impl ConnDialog {
             Err(e) => {
                 tracing::warn!(conn = %id, error = %e, "reading secrets failed");
                 *error = Some(format!(
-                    "Could not read the saved secrets ({e}). They are kept unless you enter new ones."
+                    "Could not read the saved secrets: {e}. They are kept unless you enter new ones."
                 ));
             }
         }
     }
 
     /// The store answered this dialog's save: `Err` keeps the dialog open with the error.
-    pub(crate) fn save_failed(&mut self, id: &str, e: &str) {
+    /// `listed` is whether the connection is among the saved ones all the same.
+    pub(crate) fn save_failed(&mut self, id: &str, e: &StoreWorkerError, listed: bool) {
         self.saving = false;
         self.saving_id = None;
         tracing::warn!(conn = %id, error = %e, "saving the connection failed");
-        self.error = Some(format!("Could not save: {e}"));
-        // Review Focus 5: the config may be saved even though the secret was not.
-        self.editing = Some(id.to_string());
+        let mut message = format!("Could not save: {e}");
+        if matches!(
+            e,
+            StoreWorkerError::Store(sqlr_store::StoreError::Secret(_))
+        ) {
+            message.push_str(if self.form.save_secrets && !listed {
+                ". Unlock the keychain and save again, or turn \"Save password\" off."
+            } else {
+                ". Unlock the keychain and save again."
+            });
+        }
+        self.error = Some(message);
+        if listed {
+            self.editing = Some(id.to_string());
+        }
     }
 
     /// Whether this dialog is waiting for the store's answer about connection `id`.
@@ -626,10 +641,12 @@ impl ConnDialog {
             let fresh = match target {
                 Some((cfg, manifest)) => {
                     // Its secrets are asked for under its own id (a draft until they come).
-                    self.outbox.push(StoreOp::SecretsFor {
-                        cfg: cfg.clone(),
-                        manifest: (*manifest).clone(),
-                    });
+                    if cfg.save_secrets {
+                        self.outbox.push(StoreOp::SecretsFor {
+                            cfg: cfg.clone(),
+                            manifest: (*manifest).clone(),
+                        });
+                    }
                     ConnDialog::edit(cfg, &Secrets::default(), manifest)
                 }
                 None => match fallback {
@@ -1218,10 +1235,11 @@ impl ConnDialog {
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let (cfg, mut secrets) = self.form.to_config(id, manifest);
         // A stored secret the user emptied must be deleted, not kept. Secrets that were never
-        // read (keychain error, or not read yet) are left untouched.
-        for key in &self.stored_secrets {
-            if manifest.fields.iter().any(|f| f.secret && &f.key == key) {
-                secrets.0.entry(key.clone()).or_default();
+        // read (keychain error, or not read yet) are left untouched, unless the connection
+        // keeps none from now on.
+        for field in manifest.fields.iter().filter(|f| f.secret) {
+            if !cfg.save_secrets || self.stored_secrets.contains(&field.key) {
+                secrets.0.entry(field.key.clone()).or_default();
             }
         }
         self.saving = true;
@@ -1699,9 +1717,10 @@ impl SqlrApp {
                 }
                 // Only the dialog that saved this connection keeps its error; a reply about
                 // another connection (an agent's save, say) must not touch its identity.
+                let listed = self.connection(id).is_some();
                 match &mut self.conn_dialog {
                     Some(dialog) if dialog.is_saving_id(id) => {
-                        dialog.save_failed(id, &e.to_string());
+                        dialog.save_failed(id, &e, listed);
                     }
                     _ => self.notify(format!("Could not save the connection: {e}")),
                 }
@@ -1983,7 +2002,7 @@ mod tests {
                 StoreReply::Secrets { id, result } => dialog.secrets_arrived(&id, result),
                 StoreReply::Saved {
                     id, result: Err(e), ..
-                } => dialog.save_failed(&id, &e.to_string()),
+                } => dialog.save_failed(&id, &e, repo.list().unwrap().iter().any(|c| c.id == id)),
                 StoreReply::Saved { result: Ok(()), .. } => dialog.saving = false,
                 _ => {}
             }
@@ -2025,6 +2044,21 @@ mod tests {
             "the stored password must be left alone: {:?}",
             keychain.writes.lock()
         );
+
+        // Asked to keep none, the unread password goes too.
+        let mut dialog = ConnDialog::open_edit(&cfg, &manifest);
+        pump(&mut dialog, &repo);
+        dialog.form.save_secrets = false;
+        dialog.save(&manifest);
+        pump(&mut dialog, &repo);
+        assert!(
+            keychain
+                .writes
+                .lock()
+                .contains(&"delete c1/password".to_string())
+        );
+        let dialog = ConnDialog::open_edit(&repo.list().unwrap()[0], &manifest);
+        assert!(dialog.outbox.is_empty(), "no secret to read");
     }
 
     #[test]
