@@ -1,6 +1,8 @@
 //! Production safeguards (§7.9): before a run, each statement is classified and the
 //! connection profile decides whether to ask first.
 
+use std::fmt::Write as _;
+
 use egui::{Id, RichText};
 use sqlr_core::{CommitMode, ConnectionProfile, SqlSyntax, StatementClass};
 use sqlr_ui::RunRequest;
@@ -102,9 +104,21 @@ pub(crate) fn transaction_confirmation(
 
 /// The question for the changes of a table's editor. The editor never drops its table: one
 /// that `ALTER TABLE` cannot change (SQLite) is rebuilt, and dropping the old one is a step.
-pub(crate) fn with_rebuild(mut prompt: String) -> String {
-    if prompt.contains("DROP TABLE") {
-        prompt.push_str(" The table is rebuilt: a new one takes its rows, then its place.");
+/// No statement names the columns that are left out (`deleted`), so the question does.
+pub(crate) fn with_rebuild(mut prompt: String, deleted: &[String]) -> String {
+    if !prompt.contains("DROP TABLE") {
+        return prompt;
+    }
+    prompt.push_str(" The table is rebuilt: a new one takes its rows, then its place.");
+    match deleted {
+        [] => {}
+        [one] => {
+            let _ = write!(prompt, " Column {one} is deleted with its values.");
+        }
+        several => {
+            let names = several.join(", ");
+            let _ = write!(prompt, " Columns {names} are deleted with their values.");
+        }
     }
     prompt
 }
@@ -389,11 +403,17 @@ mod tests {
     fn a_table_rebuild_is_said() {
         let drop = "This will DROP TABLE on db (production profile).".to_string();
         assert_eq!(
-            with_rebuild(drop.clone()),
+            with_rebuild(drop.clone(), &[]),
             format!("{drop} The table is rebuilt: a new one takes its rows, then its place.")
         );
+        let told = |names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            with_rebuild(drop.clone(), &names)
+        };
+        assert!(told(&["note"]).ends_with(" Column note is deleted with its values."));
+        assert!(told(&["a", "b"]).ends_with(" Columns a, b are deleted with their values."));
         let other = "This will DROP COLUMN on db (production profile).".to_string();
-        assert_eq!(with_rebuild(other.clone()), other);
+        assert_eq!(with_rebuild(other.clone(), &["note".into()]), other);
     }
 
     #[test]

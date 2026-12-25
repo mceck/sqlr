@@ -438,6 +438,23 @@ impl ObjectTab {
         Ok(result?)
     }
 
+    /// The columns of the table that the pending changes delete.
+    pub fn deleted_columns(&self) -> Vec<String> {
+        let state = self.state.as_ref();
+        let Some((Some(ObjectDef::Table(before)), ObjectDef::Table(after))) =
+            state.map(|s| (&s.before, &s.after))
+        else {
+            return Vec::new();
+        };
+        sqlr_core::pair_columns(before, after)
+            .into_iter()
+            .filter_map(|pair| match pair {
+                (Some(b), None) => Some(b.name.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// How this tab's applies run: the driver's transactional DDL, the object's database,
     /// and the explorer paths to reload.
     pub fn apply_options(&self) -> ApplyOptions {

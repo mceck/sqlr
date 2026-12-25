@@ -924,6 +924,73 @@ DELETE FROM t WHERE id > 2",
     );
 }
 
+/// A renamed column is named by a partial index, a check, a generated column, a trigger, a
+/// view and another table's foreign key: all follow it, whatever else the rebuild changes.
+#[tokio::test]
+async fn a_rebuild_carries_a_column_rename_everywhere() {
+    let env = Env::new(
+        "CREATE TABLE t (id INTEGER PRIMARY KEY, status TEXT UNIQUE, n TEXT, \
+           up TEXT GENERATED ALWAYS AS (upper(status)) VIRTUAL, CHECK (status <> 'status'));
+CREATE INDEX t_open ON t (n) WHERE status = 'open';
+CREATE TABLE child (s TEXT REFERENCES t (status));
+CREATE TABLE log (msg TEXT);
+CREATE VIEW v AS SELECT id, status FROM t;
+CREATE TRIGGER t_ai AFTER INSERT ON t BEGIN INSERT INTO log VALUES (new.status); END;
+INSERT INTO t (id, status, n) VALUES (1, 'open', '5');
+INSERT INTO child VALUES ('open')",
+    )
+    .await;
+    let before = env.table("t").await;
+    let mut after = before.clone();
+    // As the table editor does it: the lists of columns follow, the expressions do not.
+    let names = [("status", "state")].into_iter().collect();
+    for c in &mut after.constraints {
+        *c = sqlr_core::renamed_constraint(c, &names);
+    }
+    after.columns[1].name = "state".into();
+    after.columns[2].type_name = "INTEGER".into();
+    after.columns.push(ColumnDef {
+        name: "added".into(),
+        type_name: "TEXT".into(),
+        nullable: true,
+        ..after.columns[0].clone()
+    });
+    env.alter(&before, &after).await;
+    let loaded = env.table("t").await;
+    let names: Vec<_> = loaded.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["id", "state", "n", "up", "added"]);
+    let predicate = loaded.indexes[0].predicate.clone().unwrap();
+    assert!(predicate.contains("state"), "{predicate}");
+    env.run(&["INSERT INTO t (id, state, n) VALUES (2, 'shut', 6)".to_string()])
+        .await;
+    let text = |t: &str| Value::Text(t.into());
+    assert_eq!(
+        env.query("SELECT v.state, up, msg FROM v JOIN t USING (id) LEFT JOIN log ON msg = v.state ORDER BY id")
+            .await,
+        [
+            vec![text("open"), text("OPEN"), text("open")],
+            vec![text("shut"), text("SHUT"), text("shut")]
+        ]
+    );
+    assert!(env.query("PRAGMA foreign_key_check").await.is_empty());
+
+    // An expression edited in the same change can use the new name.
+    let before = env.table("t").await;
+    let mut after = before.clone();
+    after.columns[1].name = "phase".into();
+    after.columns[2].type_name = "TEXT".into();
+    for c in &mut after.constraints {
+        *c = sqlr_core::renamed_constraint(c, &[("state", "phase")].into_iter().collect());
+        if let ConstraintDef::Check { expression, .. } = c {
+            *expression = "phase <> 'phase'".into();
+        }
+    }
+    after.indexes[0].predicate = Some("phase = 'shut'".into());
+    env.alter(&before, &after).await;
+    let predicate = env.table("t").await.indexes[0].predicate.clone().unwrap();
+    assert!(predicate.contains("phase"), "{predicate}");
+}
+
 /// A rebuild combined with a table rename, on awkward names: views and other tables'
 /// triggers follow the new name.
 #[tokio::test]

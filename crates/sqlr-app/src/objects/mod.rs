@@ -626,7 +626,10 @@ impl SqlrApp {
         match confirmation(&profile, &cfg.name, &syntax, &sql) {
             Some((prompt, lines)) => {
                 let prompt = match then {
-                    AfterApply::Tab(_) => with_rebuild(prompt),
+                    AfterApply::Tab(key) => {
+                        let tab = tab_mut(&mut self.dock, key).and_then(|t| t.object.as_deref());
+                        with_rebuild(prompt, &tab.map_or(Vec::new(), |t| t.deleted_columns()))
+                    }
                     _ => prompt,
                 };
                 self.objects.confirm = Some(ConfirmDdl {

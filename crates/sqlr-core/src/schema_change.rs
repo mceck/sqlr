@@ -279,7 +279,7 @@ fn same_constraint(old: &ConstraintDef, new: &ConstraintDef) -> bool {
 }
 
 /// `c` with its own-table column names renamed.
-fn renamed_constraint(c: &ConstraintDef, renames: &HashMap<&str, &str>) -> ConstraintDef {
+pub fn renamed_constraint(c: &ConstraintDef, renames: &HashMap<&str, &str>) -> ConstraintDef {
     let mut c = c.clone();
     match &mut c {
         ConstraintDef::PrimaryKey { columns, .. }
@@ -290,7 +290,8 @@ fn renamed_constraint(c: &ConstraintDef, renames: &HashMap<&str, &str>) -> Const
     c
 }
 
-fn renamed_index(i: &IndexDef, renames: &HashMap<&str, &str>) -> IndexDef {
+/// `i` with the names of its columns renamed.
+pub fn renamed_index(i: &IndexDef, renames: &HashMap<&str, &str>) -> IndexDef {
     let mut i = i.clone();
     for c in &mut i.columns {
         // A key part that is SQL is not a column name, even when both read the same.

@@ -11,7 +11,7 @@
 //! 2. drop the views and other tables' triggers that name the table
 //!    ([`TableDef::dependents`]);
 //! 3. create the new table under a temporary name and copy the rows, column by column
-//!    (renamed columns from their old name); an `AUTOINCREMENT` table also takes the old
+//!    (under their old names); an `AUTOINCREMENT` table also takes the old
 //!    table's `sqlite_sequence` high-water mark, so ids of deleted rows are never reused;
 //! 4. drop the old table, which drops its indexes and triggers, and give the new table the
 //!    old name;
@@ -21,6 +21,9 @@
 //!    again a scratch table is created, renamed and dropped: `ALTER TABLE … RENAME`
 //!    resolves every trigger and view of the schema and fails on a column or table that no
 //!    longer exists;
+//!    Renamed columns keep their old name until here: `RENAME COLUMN` then carries the new
+//!    one into the indexes, triggers, views and foreign keys that name it. A trigger the
+//!    change itself adds or edits comes after;
 //! 6. a guard runs `foreign_key_check` on the table and the tables referencing it;
 //! 7. rename the table when its name changes: SQLite carries the rename into views,
 //!    triggers and foreign keys.
@@ -28,8 +31,11 @@
 //! [`Placement::Alone`]: sqlr_core::Placement::Alone
 //! [`Placement::Cleanup`]: sqlr_core::Placement::Cleanup
 
+use std::collections::HashMap;
+
 use sqlr_core::{
-    Dialect, DriverError, Identity, ObjectKind, TableDef, TableRef, TriggerDef, pair_columns,
+    ConstraintDef, Dialect, DriverError, Identity, LexState, ObjectKind, TableDef, TableRef,
+    TokenKind, TriggerDef, pair_columns, renamed_constraint, renamed_index,
 };
 
 use crate::dialect::SqliteDialect;
@@ -52,6 +58,67 @@ fn guard(d: &SqliteDialect, message: &str, count: &str) -> Vec<String> {
     ]
 }
 
+/// `text`, an expression over the table's own columns, with their names mapped.
+fn renamed_text(d: &SqliteDialect, text: &str, names: &HashMap<&str, &str>) -> String {
+    let mut tokens = Vec::new();
+    d.syntax().lex(text, LexState::Normal, &mut tokens);
+    let mut out = String::new();
+    let mut end = 0;
+    for token in &tokens {
+        let word = &text[token.start..token.end];
+        let name = match token.kind {
+            TokenKind::QuotedIdent => word
+                .get(1..word.len().saturating_sub(1))
+                .unwrap_or_default()
+                .replace("\"\"", "\""),
+            TokenKind::Ident | TokenKind::Keyword | TokenKind::Function => word.to_string(),
+            _ => continue,
+        };
+        // A function can have the name of a column.
+        let called = text[token.end..].trim_start().starts_with('(');
+        let new = names
+            .iter()
+            .find(|(from, _)| from.eq_ignore_ascii_case(&name))
+            .filter(|_| !called);
+        if let Some((_, to)) = new {
+            out.push_str(&text[end..token.start]);
+            out.push_str(&d.quote_ident(to));
+            end = token.end;
+        }
+    }
+    out.push_str(&text[end..]);
+    out
+}
+
+/// `table` with its own columns' names mapped, in every definition and expression.
+fn with_names(d: &SqliteDialect, table: &TableDef, names: &HashMap<&str, &str>) -> TableDef {
+    let mut table = table.clone();
+    let text = |text: &mut String| *text = renamed_text(d, text, names);
+    for column in &mut table.columns {
+        if let Some(name) = names.get(column.name.as_str()) {
+            column.name = (*name).to_string();
+        }
+        column.generated.iter_mut().for_each(text);
+    }
+    for constraint in &mut table.constraints {
+        *constraint = renamed_constraint(constraint, names);
+        match constraint {
+            ConstraintDef::Check { expression, .. } => text(expression),
+            ConstraintDef::Raw { definition, .. } => text(definition),
+            _ => {}
+        }
+    }
+    for index in &mut table.indexes {
+        *index = renamed_index(index, names);
+        for column in index.columns.iter_mut().filter(|c| c.is_expression()) {
+            text(&mut column.expr);
+        }
+        index.predicate.iter_mut().for_each(text);
+        index.definition.iter_mut().for_each(text);
+    }
+    table
+}
+
 pub(crate) fn rebuild(
     d: &SqliteDialect,
     before: &TableDef,
@@ -63,6 +130,15 @@ pub(crate) fn rebuild(
         schema: Some(schema.clone()),
         name: name.to_string(),
     };
+    let renames: Vec<(&str, &str)> = pair_columns(before, after)
+        .into_iter()
+        .filter_map(|pair| match pair {
+            (Some(b), Some(a)) if a.name != b.name => Some((b.name.as_str(), a.name.as_str())),
+            _ => None,
+        })
+        .collect();
+    let old_names = renames.iter().map(|(old, new)| (*new, *old)).collect();
+    let after = &with_names(d, after, &old_names);
     // The table is rebuilt under its current name; a new name comes last.
     let current = in_schema(&before.table.name);
     let temporary = in_schema(&format!("sqlr_new_{}", before.table.name));
@@ -138,11 +214,18 @@ pub(crate) fn rebuild(
     for index in &after.indexes {
         out.push(d.create_index(&current, index)?);
     }
-    for trigger in &after.triggers {
-        out.push(d.create_trigger(&TriggerDef {
+    let trigger_statement = |trigger: &TriggerDef| {
+        d.create_trigger(&TriggerDef {
             table: current.clone(),
             ..trigger.clone()
-        })?);
+        })
+    };
+    let (kept, new): (Vec<_>, Vec<_>) = after
+        .triggers
+        .iter()
+        .partition(|t| before.triggers.contains(t));
+    for trigger in kept {
+        out.push(trigger_statement(trigger)?);
     }
     for dependent in &before.dependents {
         out.push(dependent.sql.clone());
@@ -164,6 +247,17 @@ pub(crate) fn rebuild(
             "a view naming the table no longer works",
             &format!("SELECT {}", views.join(" + ")),
         ));
+    }
+    for (old, new) in &renames {
+        out.push(format!(
+            "ALTER TABLE {} RENAME COLUMN {} TO {}",
+            d.qualified(&current),
+            d.quote_ident(old),
+            d.quote_ident(new)
+        ));
+    }
+    for trigger in new {
+        out.push(trigger_statement(trigger)?);
     }
     let recreated_triggers = !after.triggers.is_empty()
         || before
