@@ -1293,6 +1293,28 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_without_a_connection_offers_the_choice_where_it_says_so() {
+        use egui_kittest::kittest::Queryable;
+
+        let fake = FakeDriver::new(FakeScript::default());
+        let (mut app, _dir) = app_with_fake(fake);
+        let mut other = app.connections[0].clone();
+        other.id = "c2".into();
+        other.name = "second".into();
+        app.connections.push(other);
+        app.new_tab(None, None, "select 1");
+        let mut h = egui_kittest::Harness::builder()
+            .with_size((1280.0, 800.0))
+            .build_ui_state(|ui, app: &mut SqlrApp| app.ui(ui), app);
+        h.run_steps(3);
+        // The connection chip in the toolbar says it too.
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "No connection")
+            .click();
+        h.run_steps(5);
+        h.get_by_label("New connection…");
+    }
+
+    #[test]
     fn a_new_tab_takes_the_connection_of_the_one_in_front() {
         let fake = FakeDriver::new(FakeScript::default());
         let (mut app, _dir) = app_with_fake(fake);

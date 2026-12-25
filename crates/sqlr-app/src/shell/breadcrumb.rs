@@ -151,7 +151,7 @@ pub(crate) fn tab_breadcrumb(
                 }
             });
     });
-    if clicked == Some(0) && conn.is_some() {
+    if clicked == Some(0) {
         action = Some(TabCommand::RevealConnection(tab.key));
     }
     action
@@ -159,9 +159,11 @@ pub(crate) fn tab_breadcrumb(
 
 impl SqlrApp {
     /// The connection or database segment of tab `key`'s breadcrumb was clicked: the
-    /// explorer shows and selects the tab's connection.
+    /// explorer shows and selects the tab's connection; without one, the toolbar's list of
+    /// connections opens.
     pub(crate) fn reveal_tab_connection(&mut self, key: u64) {
         let Some(conn) = self.tab(key).and_then(|t| t.conn.clone()) else {
+            self.choose_connection = true;
             return;
         };
         self.show_connections();

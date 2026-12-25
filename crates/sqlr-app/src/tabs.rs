@@ -1105,8 +1105,8 @@ impl egui_dock::TabViewer for Viewer<'_> {
         Id::new(("query_tab", tab.key))
     }
 
-    /// A database icon in the connection's color, or else its profile's, then the title (underlined in the accent on the active tab; the tab's text
-    /// color applies to it).
+    /// A database icon in the connection's color, or else its profile's, then the title
+    /// (underlined in the accent on the active tab; the tab's text color applies to it).
     fn title(&mut self, tab: &mut QueryTab) -> WidgetText {
         let p = self.palette;
         let conn = tab
@@ -1167,9 +1167,9 @@ impl egui_dock::TabViewer for Viewer<'_> {
                 format!("Tab: {}{pending}", tab.title),
             )
         });
+        let rect = response.rect;
         // The color of the profile, on tabs whose icon has one of its own too.
         if let Some([r, g, b]) = tab.conn.as_ref().and_then(|id| self.tints.get(id)) {
-            let rect = response.rect;
             let stripe = egui::Rect::from_center_size(
                 egui::pos2(rect.left() + 4.0, rect.center().y),
                 egui::vec2(3.0, 14.0),
@@ -1181,7 +1181,6 @@ impl egui_dock::TabViewer for Viewer<'_> {
                 .rect_filled(stripe, 1.5, Color32::from_rgb(*r, *g, *b));
         }
         if active {
-            let rect = response.rect;
             self.title_rects.insert(tab.key, rect);
             // With the work area split, only one of the tabs in front takes the commands.
             let color = if self.focused == Some(tab.key) {
@@ -1508,56 +1507,93 @@ fn alters_tables(engine: &Engine, connections: &[ConnectionConfig], conn: Option
         .is_some_and(|e| e.alter.contains(&sqlr_core::ObjectKind::Table))
 }
 
+/// What the strip keeps at its right for the Explain button, and for the progress of a
+/// script.
+const EXPLAIN_WIDTH: f32 = 148.0;
+/// The Explain button without its name.
+const EXPLAIN_ICON_WIDTH: f32 = 64.0 + Spacing::S;
+/// The least the results of a run scroll in.
+const RESULTS_WIDTH: f32 = 100.0;
+const PROGRESS_WIDTH: f32 = 130.0;
+
 /// The strip of panes above a run: `labels` as selectable tabs (returns the one clicked).
-/// A label is `(text, selected, enabled)`. The labels scroll sideways when they do not leave
-/// `extra`, at the right, its `room`: a script has one for each result.
+/// A label is `(text, selected, enabled)`. The first `scrolling` of them, the results,
+/// scroll sideways when they do not fit beside the others and `extra`, which takes `progress`
+/// besides the Explain button; in a group too narrow for the others, all of them scroll.
 fn pane_strip(
     ui: &mut egui::Ui,
     labels: &[(String, bool, bool)],
-    room: f32,
+    scrolling: usize,
+    progress: f32,
     extra: impl FnOnce(&mut egui::Ui),
 ) -> Option<usize> {
     let mut picked = None;
+    // The tab brought into view last: only another one is, so the wheel can leave it.
+    let seen_id = ui.id().with("pane_strip_selected");
+    let seen: Option<usize> = ui.data(|d| d.get_temp(seen_id));
+    let selected = labels.iter().position(|(_, selected, _)| *selected);
+    let mut tab = |ui: &mut egui::Ui, i: usize| {
+        let (label, on, enabled) = &labels[i];
+        let response = ui
+            .add_enabled_ui(*enabled, |ui| ui.selectable_label(*on, label))
+            .inner;
+        if response.clicked() {
+            picked = Some(i);
+        }
+        response
+    };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = Spacing::S;
-        let shown = labels.iter().position(|(_, selected, _)| *selected);
-        // The wheel scrolls it too, though it only goes sideways.
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let around = 2.0 * ui.spacing().button_padding.x + Spacing::S;
+        let rest: f32 = labels[scrolling..]
+            .iter()
+            .map(|(label, ..)| {
+                let text = ui.painter().layout_no_wrap(
+                    label.clone(),
+                    font.clone(),
+                    egui::Color32::PLACEHOLDER,
+                );
+                text.size().x + around
+            })
+            .sum();
+        let free = ui.available_width() - progress;
+        // Explain gives its name up before the results lose their place.
+        let (scrolling, room) = if free - rest - EXPLAIN_WIDTH >= RESULTS_WIDTH {
+            (scrolling, free - rest - EXPLAIN_WIDTH)
+        } else if free - rest - EXPLAIN_ICON_WIDTH >= RESULTS_WIDTH {
+            (scrolling, free - rest - EXPLAIN_ICON_WIDTH)
+        } else {
+            (labels.len(), (free - EXPLAIN_ICON_WIDTH).max(40.0))
+        };
+        // The wheel scrolls them too, though they only go sideways.
         let wheel = std::mem::replace(&mut ui.style_mut().always_scroll_the_only_direction, true);
         egui::ScrollArea::horizontal()
-            .id_salt("panes")
+            .id_salt("results")
             // It would underline the names; a cut one says that there is more.
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .max_width((ui.available_width() - room).max(40.0))
+            .max_width(room)
             .show(ui, |ui| {
-                ui.style_mut().always_scroll_the_only_direction = wheel;
-                // Followed when it changes, so the wheel can still look at the others.
-                let last = ui.id().with("shown");
-                let moved = ui.data_mut(|d| {
-                    let seen = d.get_temp_mut_or_default::<Option<usize>>(last);
-                    std::mem::replace(seen, shown) != shown
-                });
-                for (i, (label, selected, enabled)) in labels.iter().enumerate() {
-                    let response = ui
-                        .add_enabled_ui(*enabled, |ui| ui.selectable_label(*selected, label))
-                        .inner;
-                    if *selected && moved {
+                for i in 0..scrolling {
+                    let response = tab(ui, i);
+                    if response.gained_focus() || (selected == Some(i) && seen != selected) {
                         response.scroll_to_me(None);
-                    }
-                    if response.clicked() {
-                        picked = Some(i);
                     }
                 }
             });
         ui.style_mut().always_scroll_the_only_direction = wheel;
+        for i in scrolling..labels.len() {
+            tab(ui, i);
+        }
         extra(ui);
     });
+    if seen != selected
+        && let Some(selected) = selected
+    {
+        ui.data_mut(|d| d.insert_temp(seen_id, selected));
+    }
     picked
 }
-
-/// What the Explain split button takes at least, with its gap.
-const EXPLAIN_ROOM: f32 = 64.0 + Spacing::S;
-/// What the statement a script is at takes beside it.
-const PROGRESS_ROOM: f32 = 120.0;
 
 /// Why the database cannot run `sql` to measure its plan; `None` when it can, or when it
 /// has no plan of it at all.
@@ -1707,6 +1743,7 @@ fn single_view(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>, q: Op
         .collect();
     let mut panes = vec![SinglePane::Result];
     panes.extend((1..results.len()).map(SinglePane::Later));
+    let of_results = panes.len();
     panes.push(SinglePane::Messages);
     if has_plan {
         panes.push(SinglePane::Plan);
@@ -1734,7 +1771,7 @@ fn single_view(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>, q: Op
             (label, tab.pane == *pane && run, run)
         })
         .collect();
-    let picked = pane_strip(ui, &labels, EXPLAIN_ROOM, |ui| {
+    let picked = pane_strip(ui, &labels, of_results, 0.0, |ui| {
         explain_controls(ui, tab, cx)
     });
     if let Some(pane) = picked.map(|i| panes[i])
@@ -1972,8 +2009,8 @@ fn script_view(
             (label, *p == shown, true)
         })
         .collect();
-    let room = EXPLAIN_ROOM + running.map_or(0.0, |_| PROGRESS_ROOM);
-    let picked = pane_strip(ui, &labels, room, |ui| {
+    let progress = running.map_or(0.0, |_| PROGRESS_WIDTH);
+    let picked = pane_strip(ui, &labels, results.len(), progress, |ui| {
         if let Some(n) = running {
             ui.spinner();
             ui.label(RichText::new(format!("statement {}", n + 1)).color(muted));
@@ -3664,6 +3701,85 @@ mod tests {
                 assert!(h.get_by_label("Explain options").rect().right() <= width);
             }
         }
+    }
+
+    /// The interface fonts have every character the window shows; one they lack is drawn as
+    /// a box. (egui cannot tell for the monospace font, which holds the box itself.)
+    #[test]
+    fn a_tab_on_production_shows_no_missing_glyph() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = sqlite_app(dir.path());
+        app.connections[0].profile = Some(sqlr_core::ConnectionProfile::PRODUCTION.into());
+        app.new_tab(Some("live".into()), Some("db".into()), "SELECT 1");
+        let mut h = app_harness(app);
+        h.run_steps(3);
+        let mut drawn = Vec::new();
+        for clipped in &h.output().shapes {
+            let egui::Shape::Text(text) = &clipped.shape else {
+                continue;
+            };
+            let job = &text.galley.job;
+            for section in &job.sections {
+                let range = section.byte_range.start.0..section.byte_range.end.0;
+                let part = &job.text[range];
+                if section.format.font_id.family == egui::FontFamily::Monospace {
+                    continue;
+                }
+                drawn.push((section.format.font_id.clone(), part.to_string()));
+            }
+        }
+        assert!(drawn.iter().any(|(_, text)| text == "live"));
+        for (font, text) in drawn {
+            for c in text.chars().filter(|c| !c.is_whitespace()) {
+                let known = h.ctx.fonts_mut(|f| f.has_glyph(&font, c));
+                assert!(known, "{c:?} of {text:?} in {font:?}");
+            }
+        }
+    }
+
+    /// A script with many results: their tabs scroll, and nothing is pushed out of the
+    /// window.
+    #[test]
+    fn many_results_leave_the_rest_of_the_pane_in_place() {
+        use egui_kittest::kittest::Queryable;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = sqlite_app(dir.path());
+        let script: Vec<String> = (1..=40).map(|i| format!("select {i} as n{i};")).collect();
+        let key = app.new_tab(Some("many".into()), Some("db".into()), &script.join("\n"));
+        let mut h = app_harness(app);
+        h.state_mut().run_script_tab(key);
+        step_until(&mut h, "the last result", |h| {
+            h.query_by_label("Result 40").is_some()
+        });
+        h.run_steps(5);
+        let window = h.ctx.content_rect();
+        for label in ["Result 1", "Output", "Messages", "Explain", "Export…"] {
+            let rect = h.get_by_label(label).rect();
+            assert!(window.contains_rect(rect), "{label} at {rect}");
+        }
+        // The results behind the edge come with the wheel.
+        assert!(!window.contains_rect(h.get_by_label("Result 40").rect()));
+        h.hover_at(h.get_by_label("Result 3").rect().center());
+        h.run_steps(2);
+        for _ in 0..40 {
+            h.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -200.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            });
+            h.run_steps(2);
+        }
+        h.run_steps(20);
+        let last = h.get_by_label("Result 40").rect();
+        assert!(
+            last.right() < h.get_by_label("Output").rect().left(),
+            "{last}"
+        );
+        h.get_by_label("Result 40").click();
+        h.run_steps(5);
+        h.get_by_label("n40");
     }
 
     #[test]
