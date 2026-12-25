@@ -1,3 +1,4 @@
+use egui::accesskit::Role;
 use egui::{Event, OutputCommand, TextEdit, WidgetInfo, WidgetType, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -139,4 +140,33 @@ fn a_read_only_field_offers_copy_only() {
             "{item} should be disabled"
         );
     }
+}
+
+/// A hint disappears with the first letter typed, but not for who cannot see the field: it
+/// stays its name, unless a label names it.
+#[test]
+fn a_filled_field_keeps_the_name_its_hint_gave() {
+    let mut h = Harness::builder()
+        .with_size(vec2(400.0, 200.0))
+        .with_step_dt(0.01)
+        .build_ui(|ui| {
+            for text in ["", "orders"] {
+                let mut text = text.to_string();
+                text_edit(
+                    ui,
+                    TextEdit::singleline(&mut text).hint_text("Filter objects"),
+                );
+            }
+            let label = ui.label("Port").id;
+            let mut port = "5432".to_string();
+            text_edit(ui, TextEdit::singleline(&mut port).hint_text("default")).labelled_by(label);
+        });
+    h.run_steps(3);
+    let named = |label| h.get_all_by_role_and_label(Role::TextInput, label).count();
+    assert_eq!(named("Filter objects"), 2);
+    assert_eq!(named("Port"), 1);
+    assert!(
+        h.query_by_role_and_label(Role::TextInput, "default")
+            .is_none()
+    );
 }

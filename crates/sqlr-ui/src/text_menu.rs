@@ -24,6 +24,41 @@ pub enum TextMenuMode {
     Secret,
 }
 
+/// Names each field by its hint, once nothing else named it: its own label or `labelled_by`.
+/// Whether something did is known at the end of the pass, and egui forgets the hint as soon
+/// as the field holds text.
+#[derive(Default)]
+struct HintNames(Vec<Id>);
+
+impl HintNames {
+    fn add(response: &Response) {
+        let ctx = &response.ctx;
+        if ctx.with_plugin(|_: &mut Self| ()).is_none() {
+            ctx.add_plugin(Self::default());
+        }
+        ctx.with_plugin(|names: &mut Self| names.0.push(response.id));
+    }
+}
+
+impl egui::Plugin for HintNames {
+    fn debug_name(&self) -> &'static str {
+        "hint names"
+    }
+
+    fn on_end_pass(&mut self, ui: &mut Ui) {
+        for id in self.0.drain(..) {
+            ui.ctx().accesskit_node_builder(id, |node| {
+                if node.label().is_none()
+                    && node.labelled_by().is_empty()
+                    && let Some(hint) = node.placeholder().map(str::to_owned)
+                {
+                    node.set_label(hint);
+                }
+            });
+        }
+    }
+}
+
 /// Adds a text field with the classic text context menu to `ui`.
 pub fn text_edit(ui: &mut Ui, edit: TextEdit<'_>) -> Response {
     let response = ui.add(edit);
@@ -73,6 +108,7 @@ pub fn text_edit_menu(response: &Response, mode: TextMenuMode) {
 /// [`text_edit_menu`], with `extra` entries appended after the classic ones.
 pub fn text_edit_menu_with(response: &Response, mode: TextMenuMode, extra: impl FnOnce(&mut Ui)) {
     preserve_selection(response);
+    HintNames::add(response);
     let enabled = response.enabled();
     let writable = enabled && mode != TextMenuMode::ReadOnly;
     let copy = enabled && mode != TextMenuMode::Secret;
