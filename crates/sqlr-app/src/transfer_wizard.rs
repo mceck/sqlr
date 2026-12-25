@@ -352,12 +352,25 @@ impl TransferWizard {
     }
 
     /// The target moved to another place: a table that exists is one of the old place, while
-    /// the name of a new one stays wanted.
+    /// the name of a new one stays wanted. The name of the source is wished for again.
     fn forget_table(&mut self) {
         if self.target_kind != TargetKind::New {
             self.t_table.clear();
         }
+        self.wish_table();
         self.upsert_text.clear();
+    }
+
+    /// Fills an empty target name: the same as the source's, or a copy's beside it.
+    fn wish_table(&mut self) {
+        if !self.t_table.trim().is_empty() || self.source_kind != SourceKind::Table {
+            return;
+        }
+        if self.s_conn != self.t_conn {
+            self.t_table = self.s_table.clone();
+        } else if self.target_kind == TargetKind::New && !self.s_table.is_empty() {
+            self.t_table = copy_name(&self.s_table);
+        }
     }
 
     /// Whether the rows would be written into the table they are read from.
@@ -679,8 +692,8 @@ impl TransferWizard {
                         &table_ref(&self.t_database, &self.t_schema, &self.t_table),
                     ) {
                         Some(sqlr_engine::LoadState::Ready(_)) => None,
-                        Some(sqlr_engine::LoadState::Failed(e)) => {
-                            Some(format!("Target table is unavailable: {}", e.message))
+                        Some(sqlr_engine::LoadState::Failed(_)) => {
+                            Some("Choose a table that exists, or New table".into())
                         }
                         _ => Some("Checking the target table…".into()),
                     }
@@ -1331,6 +1344,7 @@ impl TransferWizard {
                     .selectable_value(&mut self.target_kind, kind, label)
                     .changed()
                 {
+                    self.wish_table();
                     self.mapping.clear();
                     self.described = None;
                 }
@@ -1424,7 +1438,7 @@ impl TransferWizard {
                         Some(sqlr_engine::LoadState::Failed(e)) => {
                             ui.colored_label(
                                 theme::palette(ui.ctx()).error,
-                                format!("Target table not found or unavailable: {}", e.message),
+                                format!("Target table: {}", e.message),
                             );
                         }
                         _ => {
@@ -2015,9 +2029,20 @@ mod tests {
         wizard.target_kind = TargetKind::New;
         wizard.forget_table();
         assert_eq!(wizard.t_table, "orders");
+        wizard.t_table = "orders_2026".into();
+        wizard.forget_table();
+        assert_eq!(wizard.t_table, "orders_2026");
+        // A table that existed in the old place: back to the name of the source.
         wizard.target_kind = TargetKind::Existing;
         wizard.forget_table();
+        assert_eq!(wizard.t_table, "orders");
+        // Beside its source it is another table, or a copy.
+        wizard.t_conn = "a".into();
+        wizard.forget_table();
         assert_eq!(wizard.t_table, "");
+        wizard.target_kind = TargetKind::New;
+        wizard.wish_table();
+        assert_eq!(wizard.t_table, copy_name("orders"));
     }
 
     #[test]
