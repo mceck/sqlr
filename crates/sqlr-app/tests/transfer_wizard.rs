@@ -359,6 +359,14 @@ fn transfer_runs_without_task_persistence() {
     assert!(h.query_by_label("Tasks").is_none());
 }
 
+/// Connects `name` and folds it again, so that its nodes are not in the way.
+fn connect(h: &mut Harness<'static, SqlrApp>, name: &str) {
+    h.get_by_label(&format!("Expand {name}")).click();
+    wait_for_label(h, "Collapse main");
+    h.get_by_label(&format!("Collapse {name}")).click();
+    h.run_steps(3);
+}
+
 #[test]
 fn compare_wizard_opens_script_tab() {
     let dir = tempfile::tempdir().unwrap();
@@ -368,6 +376,7 @@ fn compare_wizard_opens_script_tab() {
         .execute_batch("CREATE TABLE only_in_a (id INTEGER PRIMARY KEY);")
         .unwrap();
     let mut h = harness(dir.path());
+    connect(&mut h, "db-b");
     h.get_by_label("Expand db-a").click();
     wait_for_label(&mut h, "Collapse main");
     context_menu(&mut h, "main", "Compare with…");
@@ -395,6 +404,7 @@ fn compare_wizard_opens_script_tab() {
 fn compare_from_the_menu_starts_from_the_selected_schema() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = harness(dir.path());
+    connect(&mut h, "db-a");
     h.get_by_label("Expand db-b").click();
     wait_for_label(&mut h, "Collapse main");
     h.get_by_label("main").click();

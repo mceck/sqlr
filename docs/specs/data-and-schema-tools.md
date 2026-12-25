@@ -279,13 +279,14 @@ A preview of 20 rows shows the result before anything is written; value-from-tab
 
 ### Schema compare
 
-Compare takes a source and a target Schema side: a Connection, an optional database and a schema. Where a database is a schema (MySQL, MariaDB) each side has one Database field instead of the two. A schema that does not exist fails the comparison; only one that exists and holds nothing counts as empty. The two sides must be Connections of the same Driver. The dialog proposes another Connection of the same Driver as the target, a connected one first, or the source's own Connection with its schema left to fill in. It offers Swap, and enables Compare once both sides are complete, are of the same Driver and are not the same schema.
+Compare takes a source and a target Schema side: a Connection, an optional database and a schema. Where a database is a schema (MySQL, MariaDB) each side has one Database field instead of the two. A schema that does not exist fails the comparison; only one that exists and holds nothing counts as empty. The two sides must be Connections of the same Driver. The dialog proposes another connected Connection of the same Driver as the target, or else the source's own Connection with its schema left to fill in: one that is down would ask for its password at once. It offers Swap, and enables Compare once both sides are complete, are of the same Driver and are not the same schema.
 
 A compare reads both schemas into snapshots and computes the Diff without writing to either database. The result shows:
 
 - Which schema changes to be like which, in the place of the form, with Change… to go back to it.
 - Counts of the objects to create, change and drop, which are also the filters of the tree.
 - What was not compared: Oracle and SQL Server give only tables and views, so the result says that sequences, routines and triggers are left out.
+- The partitions left out: between two schemas of one database, those that live in a third schema are not compared, because a table can be a partition of one parent only. Between two databases they are compared, and the script attaches the table of the same name, which must be there. The script's first line names them too.
 - A tree of differences grouped by object kind, each with a checkbox; unchecking an object leaves it out of the migration script.
 - A side-by-side definition diff for the selected object, with the target on the left and the source on the right; a line longer than its half goes on below.
 

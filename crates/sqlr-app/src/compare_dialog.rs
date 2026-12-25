@@ -28,16 +28,6 @@ pub(crate) enum CompareEvent {
     },
 }
 
-/// `conns` with the connected ones first: a connection that is down asks for its password as
-/// soon as the dialog opens.
-fn connected_first(
-    mut conns: Vec<ConnChoice>,
-    connected: impl Fn(&str) -> bool,
-) -> Vec<ConnChoice> {
-    conns.sort_by_key(|c| !connected(&c.id));
-    conns
-}
-
 pub(crate) struct CompareDialog {
     s_conn: String,
     s_database: String,
@@ -52,15 +42,20 @@ pub(crate) struct CompareDialog {
     selected: Option<usize>,
     /// The result covers tables and views only.
     tables_only: bool,
+    /// Partitions in a third schema, which the result says nothing about.
+    left_out: Vec<String>,
 }
 
 impl CompareDialog {
-    /// A dialog with the source schema filled in (the explorer's "Compare with…").
+    /// A dialog with the source schema filled in (the explorer's "Compare with…"). The target
+    /// proposed is another connection that is `connected`: one that is down would ask for its
+    /// password as soon as the dialog opens.
     pub fn new(
         conns: &[ConnChoice],
         conn: Option<&str>,
         database: Option<String>,
         schema: Option<String>,
+        connected: impl Fn(&str) -> bool,
     ) -> Self {
         let known = conn.filter(|id| conns.iter().any(|c| c.id == *id));
         let (database, schema) = match known {
@@ -75,7 +70,7 @@ impl CompareDialog {
         let driver = conns.iter().find(|c| c.id == first).map(|c| &c.driver);
         let other = conns
             .iter()
-            .find(|c| c.id != first && Some(&c.driver) == driver)
+            .find(|c| c.id != first && Some(&c.driver) == driver && connected(&c.id))
             .map_or(first.clone(), |c| c.id.clone());
         let target = schema.clone().filter(|_| other != first);
         Self {
@@ -92,6 +87,7 @@ impl CompareDialog {
             excluded: HashSet::new(),
             selected: None,
             tables_only: false,
+            left_out: Vec::new(),
         }
     }
 
@@ -126,7 +122,8 @@ impl CompareDialog {
         engine.forget_job(id);
         self.job = None;
         match outcome {
-            JobOutcome::Compared(diffs) => {
+            JobOutcome::Compared { diffs, left_out } => {
+                self.left_out = left_out;
                 self.excluded.clear();
                 self.selected = (!diffs.is_empty()).then_some(0);
                 self.diffs = Some(diffs);
@@ -380,7 +377,12 @@ impl CompareDialog {
     fn script_header(&self, conns: &[ConnChoice]) -> String {
         let source = Self::side_name(conns, &self.s_conn, &self.s_database, &self.s_schema);
         let target = Self::side_name(conns, &self.t_conn, &self.t_database, &self.t_schema);
-        format!("-- Migration of {target} to match {source}").replace(['\n', '\r'], " ")
+        let mut header = format!("-- Migration of {target} to match {source}");
+        if let Some(note) = self.left_out_note() {
+            header.push_str(". ");
+            header.push_str(&note);
+        }
+        header.replace(['\n', '\r'], " ")
     }
 
     /// The tab of the script: in the target's database, the one the script changes.
@@ -416,6 +418,21 @@ impl CompareDialog {
             .join(" · ")
     }
 
+    fn left_out_note(&self) -> Option<String> {
+        const NAMED: usize = 5;
+        let names = &self.left_out;
+        if names.is_empty() {
+            return None;
+        }
+        let mut listed = names[..names.len().min(NAMED)].join(", ");
+        if names.len() > NAMED {
+            listed.push_str(&format!(" and {} more", names.len() - NAMED));
+        }
+        Some(format!(
+            "Partitions in another schema are not compared: {listed}"
+        ))
+    }
+
     /// What the result says nothing about.
     fn not_compared(&self, ui: &mut egui::Ui) {
         if self.tables_only {
@@ -423,6 +440,9 @@ impl CompareDialog {
                 ui,
                 "Sequences, functions, procedures and triggers are not compared for this database.",
             );
+        }
+        if let Some(note) = self.left_out_note() {
+            theme::hint(ui, &note);
         }
     }
 
@@ -537,13 +557,15 @@ impl SqlrApp {
             );
             return;
         }
-        let conns = connected_first(conns, |id| {
+        let connected = |id: &str| {
             matches!(
                 self.engine.session_status(id),
                 Some(SessionStatus::Connected(_))
             )
-        });
-        self.compare_dialog = Some(CompareDialog::new(&conns, conn, database, schema));
+        };
+        self.compare_dialog = Some(CompareDialog::new(
+            &conns, conn, database, schema, connected,
+        ));
     }
 
     /// The compare dialog; connects what it needs.
@@ -596,7 +618,7 @@ mod tests {
     #[test]
     fn the_target_is_another_connection_of_the_same_database() {
         let conns = conns(&[("a", "sqlite"), ("b", "postgres"), ("c", "sqlite")]);
-        let dialog = CompareDialog::new(&conns, Some("a"), None, Some("main".into()));
+        let dialog = CompareDialog::new(&conns, Some("a"), None, Some("main".into()), |_| true);
         assert_eq!(
             (dialog.t_conn.as_str(), dialog.t_schema.as_str()),
             ("c", "main")
@@ -607,9 +629,30 @@ mod tests {
     #[test]
     fn the_target_proposed_is_a_connected_one_when_there_is_one() {
         let conns = conns(&[("a", "sqlite"), ("down", "sqlite"), ("up", "sqlite")]);
-        let conns = connected_first(conns, |id| id != "down");
-        let dialog = CompareDialog::new(&conns, Some("a"), None, Some("main".into()));
+        let main = || Some("main".to_string());
+        let dialog = CompareDialog::new(&conns, Some("a"), None, main(), |id| id != "down");
         assert_eq!(dialog.t_conn, "up");
+        // With no other one connected, another schema of the source's own.
+        let dialog = CompareDialog::new(&conns, Some("a"), None, main(), |id| id == "a");
+        assert_eq!(dialog.needed_connections(), ["a"]);
+        assert_eq!(dialog.t_schema, "");
+    }
+
+    #[test]
+    fn a_result_names_the_partitions_it_left_out() {
+        use egui_kittest::kittest::Queryable;
+        let conns = conns(&[("a", "postgres")]);
+        let mut dialog = CompareDialog::new(&conns, Some("a"), None, Some("shop".into()), |_| true);
+        dialog.diffs = Some(Vec::new());
+        dialog.left_out = vec!["archive.s2020".into()];
+        assert!(
+            dialog
+                .script_header(&conns)
+                .ends_with("Partitions in another schema are not compared: archive.s2020")
+        );
+        let mut harness = egui_kittest::Harness::new_ui(|ui| dialog.results(ui, &conns));
+        harness.run();
+        harness.get_by_label_contains("not compared: archive.s2020");
     }
 
     #[test]
@@ -618,7 +661,7 @@ mod tests {
         let engine = Engine::new(sqlr_engine::DriverRegistry::default(), Arc::new(|| {}));
         for (driver, databases, schemas) in [("mysql", 2, 0), ("postgres", 2, 2)] {
             let conns = conns(&[("a", driver)]);
-            let mut dialog = CompareDialog::new(&conns, Some("a"), None, None);
+            let mut dialog = CompareDialog::new(&conns, Some("a"), None, None, |_| true);
             let mut h = egui_kittest::Harness::new_ui(|ui| dialog.header(ui, &engine, &conns));
             h.run_steps(2);
             assert_eq!(h.query_all_by_label("Database").count(), databases);
@@ -629,7 +672,7 @@ mod tests {
     #[test]
     fn the_script_opens_in_the_targets_database() {
         let conns = conns(&[("a", "postgres")]);
-        let mut dialog = CompareDialog::new(&conns, Some("a"), None, Some("shop".into()));
+        let mut dialog = CompareDialog::new(&conns, Some("a"), None, Some("shop".into()), |_| true);
         dialog.t_schema = "shop".into();
         dialog.t_database = "copy".into();
         assert_eq!(
@@ -658,7 +701,7 @@ mod tests {
     fn a_result_says_what_was_not_compared() {
         use egui_kittest::kittest::Queryable;
         let conns = conns(&[("a", "oracle")]);
-        let mut dialog = CompareDialog::new(&conns, Some("a"), None, Some("SHOP".into()));
+        let mut dialog = CompareDialog::new(&conns, Some("a"), None, Some("SHOP".into()), |_| true);
         dialog.diffs = Some(Vec::new());
         dialog.tables_only = true;
         let mut harness = egui_kittest::Harness::new_ui(|ui| dialog.results(ui, &conns));
@@ -670,7 +713,7 @@ mod tests {
     #[test]
     fn a_schema_is_not_compared_with_itself_or_across_databases() {
         let conns = conns(&[("a", "sqlite"), ("b", "postgres")]);
-        let mut dialog = CompareDialog::new(&conns, Some("a"), None, Some("main".into()));
+        let mut dialog = CompareDialog::new(&conns, Some("a"), None, Some("main".into()), |_| true);
         // The only SQLite connection: another of its schemas, still to be named.
         assert_eq!(
             (dialog.t_conn.as_str(), dialog.t_schema.as_str()),

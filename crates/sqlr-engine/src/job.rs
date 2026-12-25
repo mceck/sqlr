@@ -178,7 +178,12 @@ pub enum JobOutcome {
     /// A statement's plan (`Engine::explain`).
     Plan(sqlr_core::PlanTree),
     /// The differences of a schema compare, by object (`Engine::compare_schemas`).
-    Compared(Vec<sqlr_core::ObjectDiff>),
+    Compared {
+        diffs: Vec<sqlr_core::ObjectDiff>,
+        /// The partitions left out: two schemas of one database were compared, and these
+        /// live in a third one.
+        left_out: Vec<String>,
+    },
     /// A transfer source's columns and first rows (`Engine::probe_source`).
     Probed(SourceProbe),
     /// An object definition, loaded.

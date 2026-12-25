@@ -5,7 +5,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use sqlr_core::{
-    DriverError, ErrorKind, ObjectDiff, ObjectRef, SchemaSnapshot, compare, migration_script,
+    DriverError, ErrorKind, ObjectDiff, ObjectRef, SchemaSnapshot, compare,
+    leave_out_foreign_partitions, migration_script,
 };
 
 use crate::engine::{Command, Engine, Shared, not_connected};
@@ -142,7 +143,7 @@ impl Shared {
     async fn run_compare(self: Arc<Self>, job: JobControl, source: SchemaSide, target: SchemaSide) {
         let outcome = self.compare_sides(&source, &target).await;
         let outcome = match outcome {
-            Ok(diffs) => JobOutcome::Compared(diffs),
+            Ok((diffs, left_out)) => JobOutcome::Compared { diffs, left_out },
             Err(e) => JobOutcome::Failed(e),
         };
         self.jobs.finish(job.id, outcome);
@@ -153,7 +154,7 @@ impl Shared {
         self: &Arc<Self>,
         source: &SchemaSide,
         target: &SchemaSide,
-    ) -> Result<Vec<ObjectDiff>, DriverError> {
+    ) -> Result<(Vec<ObjectDiff>, Vec<String>), DriverError> {
         let (a, b) = (
             self.driver_of_conn(&source.0),
             self.driver_of_conn(&target.0),
@@ -167,14 +168,22 @@ impl Shared {
             }
             _ => return Err(not_connected()),
         }
-        let from = self.snapshot(source).await?;
-        let to = self.snapshot(target).await?;
+        let mut from = self.snapshot(source).await?;
+        let mut to = self.snapshot(target).await?;
         let connection = self.meta_connected(&target.0).await?;
+        let own = connection.database_name();
+        let one_database =
+            source.0 == target.0 && source.1.as_deref().or(own) == target.1.as_deref().or(own);
+        let mut left_out = Vec::new();
+        if one_database {
+            left_out = leave_out_foreign_partitions(&mut from);
+            left_out.append(&mut leave_out_foreign_partitions(&mut to));
+        }
         let generator = connection
             .relational()
             .and_then(|rel| rel.dialect().ddl_gen())
             .ok_or_else(|| unsupported("this connection cannot write DDL"))?;
-        Ok(compare(&from, &to, generator))
+        Ok((compare(&from, &to, generator), left_out))
     }
 
     fn driver_of_conn(&self, conn: &str) -> Option<String> {

@@ -607,6 +607,26 @@ fn forget_generated_names(table: &mut TableDef, have: &[ConstraintDef], generato
     }
 }
 
+/// Takes out of the tables of `snapshot` the partitions that live in another schema, and
+/// returns their names. Two schemas of one database cannot both have them: a table is a
+/// partition of one parent only.
+pub fn leave_out_foreign_partitions(snapshot: &mut SchemaSnapshot) -> Vec<String> {
+    let mut out = Vec::new();
+    for object in &mut snapshot.objects {
+        let ObjectDef::Table(t) = object else {
+            continue;
+        };
+        t.partitions.retain(|p| match &p.table.schema {
+            Some(schema) if *schema != snapshot.schema => {
+                out.push(format!("{schema}.{}", p.table.name));
+                false
+            }
+            _ => true,
+        });
+    }
+    out
+}
+
 /// The differences that turn `target` into `source` (both of one engine), by object. A
 /// source object is renamed into the target's schema, so the schemas' names do not matter.
 /// Objects are matched by name: a renamed object is a drop and a create. Differences of
@@ -1544,6 +1564,22 @@ mod tests {
             "constraints go before tables:\n{dropped}"
         );
         assert_eq!(dropped.matches("DROP TABLE").count(), 3);
+    }
+
+    #[test]
+    fn a_partition_in_another_schema_is_left_out_and_named() {
+        let partition = |schema: &str, name: &str| crate::schema::PartitionDef {
+            table: t(schema, name),
+            bound: "DEFAULT".into(),
+        };
+        let mut parent = table("shop", "sales", &[("id", "int")]);
+        parent.partitions = vec![partition("shop", "s2025"), partition("archive", "s2020")];
+        let mut source = snapshot("shop", vec![ObjectDef::Table(parent)]);
+        assert_eq!(leave_out_foreign_partitions(&mut source), ["archive.s2020"]);
+        let ObjectDef::Table(parent) = &source.objects[0] else {
+            panic!("a table");
+        };
+        assert_eq!(parent.partitions, [partition("shop", "s2025")]);
     }
 
     #[test]

@@ -229,3 +229,60 @@ fn a_transfer_writes_the_ids_of_an_always_identity() {
     assert_eq!(added, [row(-26, "lower")]);
     rt.block_on(async move { drop(container) });
 }
+
+/// A partition that lives in a third schema belongs to the source's table alone: the script
+/// does not attach it to the target's, and the schemas then compare the same.
+#[test]
+fn a_compare_leaves_out_the_partitions_of_another_schema() {
+    use sqlr_engine::JobOutcome;
+    sqlr_testkit::skip_container_tests!("POSTGRES");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (container, cfg, sec) = rt.block_on(support::pg());
+    let conn = cfg.id.clone();
+    let engine = connected(cfg, sec);
+    let run = |sql: &str| {
+        let q = engine.execute_in(&SessionKey::meta(&conn), None, sql.into(), 100);
+        assert!(wait(&|| engine
+            .result(q)
+            .is_some_and(|r| r.read().status != QueryStatus::Running)));
+        let status = engine.result(q).unwrap().read().status.clone();
+        assert!(
+            matches!(status, QueryStatus::Ready { .. }),
+            "{sql}: {status:?}"
+        );
+    };
+    for sql in [
+        "CREATE SCHEMA cmp_a",
+        "CREATE SCHEMA cmp_b",
+        "CREATE SCHEMA cmp_c",
+        "CREATE TABLE cmp_a.sales (id int, day date) PARTITION BY RANGE (day)",
+        "CREATE TABLE cmp_a.s2025 PARTITION OF cmp_a.sales \
+         FOR VALUES FROM ('2025-01-01') TO ('2026-01-01')",
+        "CREATE TABLE cmp_c.s2027 PARTITION OF cmp_a.sales \
+         FOR VALUES FROM ('2027-01-01') TO ('2028-01-01')",
+    ] {
+        run(sql);
+    }
+    let compared = || {
+        let side = |schema: &str| (conn.clone(), None, schema.to_string());
+        let job = engine.compare_schemas(side("cmp_a"), side("cmp_b"));
+        assert!(wait(&|| engine
+            .job(job)
+            .is_some_and(|j| j.outcome.is_some())));
+        match engine.job(job).unwrap().outcome {
+            Some(JobOutcome::Compared { diffs, left_out }) => (diffs, left_out),
+            other => panic!("{other:?}"),
+        }
+    };
+    let (diffs, left_out) = compared();
+    assert_eq!(left_out, ["cmp_c.s2027"]);
+    let script = engine
+        .migration_script(&conn, &diffs, &Default::default(), "")
+        .unwrap();
+    assert!(!script.contains("s2027"), "{script}");
+    for sql in script.split(";\n").map(str::trim).filter(|s| !s.is_empty()) {
+        run(sql);
+    }
+    assert_eq!(compared().0, Vec::new(), "after:\n{script}");
+    rt.block_on(async move { drop(container) });
+}

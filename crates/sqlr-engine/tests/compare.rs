@@ -75,7 +75,7 @@ fn compare_schemas_reports_differences_and_scripts_them() {
     run(&engine, "b", "CREATE TABLE legacy (id INTEGER PRIMARY KEY)");
 
     let job = engine.compare_schemas(schema("a"), schema("b"));
-    let JobOutcome::Compared(diffs) = finished(&engine, job) else {
+    let JobOutcome::Compared { diffs, .. } = finished(&engine, job) else {
         panic!("a compare outcome expected");
     };
     let got: Vec<(String, DiffKind)> = diffs

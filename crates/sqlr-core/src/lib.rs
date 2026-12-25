@@ -69,7 +69,10 @@ pub use changeset::*;
 pub use chunk::*;
 pub use classify::*;
 pub use clipboard::*;
-pub use compare::{DiffKind, ObjectDiff, SchemaSnapshot, compare, migration_script, normalize};
+pub use compare::{
+    DiffKind, ObjectDiff, SchemaSnapshot, compare, leave_out_foreign_partitions, migration_script,
+    normalize,
+};
 pub use config::*;
 pub use datagen::{
     ColumnGen, DataGenSpec, DatagenError, Generator, RowGenerator, default_generator,
