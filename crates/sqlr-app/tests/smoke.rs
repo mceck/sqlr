@@ -1988,13 +1988,25 @@ fn quitting_asks_before_dropping_pending_changes() {
     let (mut h, _driver) = harness_with_script(&dir, orders_table_script());
     type_total(&mut h, true);
     assert!(!close_window(&mut h));
-    wait_for_label(&mut h, "Quit and discard 1 pending change?");
+    wait_for_label(&mut h, "Quit and discard 1 pending change of orders?");
     answer(&mut h, "Cancel");
     h.get_by_label("1 pending change");
     assert!(!close_window(&mut h));
-    wait_for_label(&mut h, "Quit and discard 1 pending change?");
+    wait_for_label(&mut h, "Quit and discard 1 pending change of orders?");
     answer(&mut h, "Quit");
     assert!(close_window(&mut h));
+}
+
+#[test]
+fn quitting_names_the_tab_whose_query_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = blocking_harness(&dir);
+    start_blocking_run(&mut h);
+    let title = h.state_mut().active_tab_for_tests().unwrap().1;
+    assert!(!close_window(&mut h));
+    wait_for_label(&mut h, &format!("Quit and stop: the query of {title}?"));
+    answer(&mut h, "Cancel");
+    assert!(!is_disabled(&h, "Stop"), "it still runs");
 }
 
 #[test]

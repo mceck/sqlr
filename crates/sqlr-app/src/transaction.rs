@@ -431,17 +431,19 @@ impl SqlrApp {
             if tx.phase == TxPhase::Idle {
                 continue;
             }
-            // A failed or clean transaction ends with a rollback and no question.
-            if tx.needs_decision() {
-                decide = true;
-            } else {
-                self.engine.rollback(&key);
-            }
+            decide |= tx.needs_decision();
             all.push(key);
         }
         if all.is_empty() {
             self.finish_end(target);
             return;
+        }
+        if !decide {
+            // Failed and clean transactions end with a rollback and no question. Beside
+            // one to decide they wait for the answer: Cancel leaves what runs in them.
+            for key in &all {
+                self.engine.rollback(key);
+            }
         }
         let force_at =
             (!decide && target.force_on_timeout()).then(|| Instant::now() + FORCE_DISCONNECT);
@@ -662,7 +664,10 @@ impl SqlrApp {
             .dock
             .iter_all_tabs_mut()
             .find_map(|(_, t)| (t.unapplied() > 0).then_some(t.key));
-        if holder.is_some() || !self.running_jobs().is_empty() {
+        if holder.is_some()
+            || !self.running_jobs().is_empty()
+            || !self.running_query_tabs().is_empty()
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             // The question is about the whole app; the key only names a tab for the others.
             self.objects.discard = Some((holder.unwrap_or(0), crate::objects::Discard::Quit));
@@ -777,10 +782,8 @@ impl SqlrApp {
                 .is_some_and(|t| t.needs_decision())
         });
         if !asked {
-            // Every transaction ended on its own while the prompt was due.
-            if let Some(pending) = self.ending.take() {
-                self.finish_end(pending.target);
-            }
+            // Those to decide ended on their own while the prompt was due.
+            self.answer_end(false);
             return;
         }
         let names: Vec<String> = pending
@@ -877,21 +880,14 @@ impl SqlrApp {
         let Some(pending) = &mut self.ending else {
             return;
         };
-        let sessions: Vec<SessionKey> = pending
-            .sessions
-            .iter()
-            .filter(|k| {
-                self.engine
-                    .transaction(k)
-                    .is_some_and(|t| t.needs_decision())
-            })
-            .cloned()
-            .collect();
         let force = pending.target.force_on_timeout();
-        for k in &sessions {
-            if commit {
+        for k in &pending.sessions {
+            let Some(tx) = self.engine.transaction(k) else {
+                continue;
+            };
+            if tx.needs_decision() && commit {
                 self.engine.commit(k);
-            } else {
+            } else if tx.phase != TxPhase::Idle {
                 self.engine.rollback(k);
             }
         }
@@ -1170,6 +1166,40 @@ mod tests {
             app.quit_now,
             "the queued quit runs after the pending prompt"
         );
+    }
+
+    #[test]
+    fn a_clean_transaction_beside_one_to_decide_waits_for_the_answer() {
+        let (mut app, _dir) = app_with_fake(FakeDriver::new(FakeScript::default()));
+        app.connect("c1");
+        wait("the connect", || app.is_live("c1"));
+        let run = |app: &SqlrApp, key: &SessionKey, sql: &str| {
+            let q = app.engine.execute_in(key, None, sql.into(), 100);
+            wait(sql, || {
+                app.engine
+                    .result(q)
+                    .is_some_and(|r| r.read().status != QueryStatus::Running)
+            });
+        };
+        let [clean, written] = [101, 102].map(|tab| SessionKey {
+            conn: "c1".into(),
+            slot: Slot::Tab(tab),
+        });
+        run(&app, &clean, "begin");
+        run(&app, &written, "begin");
+        run(&app, &written, "update orders set total = 1");
+        let open = |app: &SqlrApp, key: &SessionKey| {
+            app.engine
+                .transaction(key)
+                .is_some_and(|t| t.phase != TxPhase::Idle)
+        };
+        app.ask_end(EndTarget::Quit, vec![clean.clone(), written.clone()]);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(open(&app, &clean), "nothing ends before the answer");
+        app.answer_end(true);
+        wait("both to end", || {
+            !open(&app, &clean) && !open(&app, &written)
+        });
     }
 
     #[test]

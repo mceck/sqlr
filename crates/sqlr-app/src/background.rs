@@ -103,6 +103,15 @@ impl SqlrApp {
             .find_map(|d| d.background().hidden.then(|| d.running_job()).flatten())
     }
 
+    /// The tabs whose query quitting would stop.
+    pub(crate) fn running_query_tabs(&self) -> Vec<String> {
+        self.dock
+            .iter_all_tabs()
+            .filter(|(_, tab)| tab.is_running(&self.engine))
+            .map(|(_, tab)| tab.title.clone())
+            .collect()
+    }
+
     /// What quitting would stop: the jobs of the dialogs, hidden or not, and the exports.
     pub(crate) fn running_jobs(&mut self) -> Vec<String> {
         let mut names: Vec<String> = self

@@ -163,6 +163,15 @@ fn changes(n: usize) -> String {
     format!("{n} pending {}", if n == 1 { "change" } else { "changes" })
 }
 
+/// The first three of `titles`, and how many more there are.
+fn names(titles: &[String]) -> String {
+    const SHOWN: usize = 3;
+    match titles.len().checked_sub(SHOWN) {
+        Some(more) if more > 0 => format!("{} and {more} more", titles[..SHOWN].join(", ")),
+        _ => titles.join(", "),
+    }
+}
+
 /// `path` without its last segment.
 fn parent(path: &NodePath) -> NodePath {
     let s = path.segments();
@@ -953,18 +962,35 @@ impl SqlrApp {
                 });
             }
             Discard::Quit => {
-                let pending: usize = self
-                    .dock
-                    .iter_all_tabs_mut()
-                    .map(|(_, t)| t.unapplied())
-                    .sum();
-                let jobs = self.running_jobs().join(", ");
+                let mut pending = 0;
+                let mut holders = Vec::new();
+                for (_, tab) in self.dock.iter_all_tabs_mut() {
+                    let n = tab.unapplied();
+                    if n > 0 {
+                        pending += n;
+                        holders.push(tab.title.clone());
+                    }
+                }
+                let queries = self.running_query_tabs();
+                let mut stops = self.running_jobs();
+                if !queries.is_empty() {
+                    let noun = if queries.len() == 1 {
+                        "query"
+                    } else {
+                        "queries"
+                    };
+                    stops.insert(0, format!("the {noun} of {}", names(&queries)));
+                }
                 let mut what = Vec::new();
                 if pending > 0 {
-                    what.push(format!("discard {}", changes(pending)));
+                    what.push(format!(
+                        "discard {} of {}",
+                        changes(pending),
+                        names(&holders)
+                    ));
                 }
-                if !jobs.is_empty() {
-                    what.push(format!("stop: {jobs}"));
+                if !stops.is_empty() {
+                    what.push(format!("stop: {}", stops.join(", ")));
                 }
                 return (!what.is_empty()).then(|| {
                     (

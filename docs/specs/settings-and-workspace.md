@@ -292,7 +292,7 @@ Results, pending edits and transactions belong to the closed tab and end with it
 - The first window owns the file. A second window opened meanwhile neither restores tabs nor saves its own.
 - A file that cannot be read is renamed to `open-tabs.unreadable.json`, and a Toast says where it is. A tab this version does not know is skipped alone.
 
-**Quitting** asks "Quit and discard 2 pending changes?" when any tab holds edits that are not applied, and names the exports and Jobs it would stop. Open transactions are asked about next.
+**Quitting** asks "Quit and discard 2 pending changes of orders, Query 3?" when any tab holds edits that are not applied, and names the running queries (by their tabs), exports and Jobs it would stop. Open transactions are asked about next.
 
 ### Themes and fonts
 
