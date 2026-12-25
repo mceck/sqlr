@@ -557,6 +557,9 @@ pub(crate) enum TxOp {
     SetReadOnly(bool),
 }
 
+/// Under the error of the statement that found the connection gone.
+pub(crate) const LOST_TRANSACTION_HINT: &str = "The open transaction was lost with the connection.";
+
 /// Said when the server ended the transaction by itself after an error.
 pub(crate) const SERVER_ROLLBACK_NOTE: &str =
     "The statement failed and the server rolled back the whole transaction";

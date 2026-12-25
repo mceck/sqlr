@@ -759,6 +759,10 @@ fn killed_session_clears_transaction() {
         panic!("expected a failure")
     };
     assert_eq!(e.kind, ErrorKind::Connection);
+    assert_eq!(
+        e.hint.as_deref(),
+        Some("The open transaction was lost with the connection.")
+    );
     let tx = engine.transaction(&key).unwrap();
     assert_eq!((tx.phase, tx.statements), (TxPhase::Idle, 0));
     let messages = engine.result(q).unwrap().read().messages.clone();

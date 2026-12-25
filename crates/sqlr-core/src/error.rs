@@ -53,6 +53,25 @@ impl DriverError {
         }
     }
 
+    /// The server went away in the middle of the work. Libraries word this in their own
+    /// terms, some with a link to their documentation.
+    pub fn server_closed() -> Self {
+        Self::new(ErrorKind::Connection, "The server closed the connection")
+    }
+
+    /// Whether an I/O error means that the other side closed the connection.
+    pub fn is_server_closed(kind: std::io::ErrorKind) -> bool {
+        use std::io::ErrorKind as Io;
+        matches!(
+            kind,
+            Io::UnexpectedEof
+                | Io::ConnectionReset
+                | Io::ConnectionAborted
+                | Io::BrokenPipe
+                | Io::NotConnected
+        )
+    }
+
     /// Sets the position of the error in the query.
     pub fn with_position(mut self, pos: usize) -> Self {
         self.position = Some(pos);

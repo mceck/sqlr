@@ -15,10 +15,10 @@ pub(crate) fn map_error(e: Error) -> DriverError {
         Error::Driver(MyDriverError::NoClientSslFlagFromServer) => {
             DriverError::new(ErrorKind::Connection, NO_TLS)
         }
-        Error::Driver(MyDriverError::ConnectionClosed) => DriverError::new(
-            ErrorKind::Connection,
-            "the connection to the server is closed",
-        ),
+        Error::Driver(MyDriverError::ConnectionClosed) => DriverError::server_closed(),
+        Error::Io(IoError::Io(io)) if DriverError::is_server_closed(io.kind()) => {
+            DriverError::server_closed()
+        }
         Error::Io(IoError::Tls(tls)) => {
             DriverError::new(ErrorKind::Connection, format!("TLS error: {}", chain(&tls)))
         }
@@ -188,6 +188,28 @@ mod tests {
             assert_eq!(server(code, "HY000"), ErrorKind::Connection, "{code}");
         }
         assert_eq!(server(1062, "23000"), ErrorKind::Other);
+    }
+
+    #[test]
+    fn a_server_that_goes_away_is_said_plainly() {
+        use std::io::{Error as Io, ErrorKind as Kind};
+        let eof = "peer closed connection without sending TLS close_notify: https://docs.rs";
+        for e in [
+            Error::Io(IoError::Io(Io::new(Kind::UnexpectedEof, eof))),
+            Error::Io(IoError::Io(Io::from(Kind::ConnectionReset))),
+            Error::Driver(MyDriverError::ConnectionClosed),
+        ] {
+            assert_eq!(map_error(e), DriverError::server_closed());
+        }
+        // The words of a refused connection are read by the engine.
+        let refused = map_error(Error::Io(IoError::Io(Io::new(
+            Kind::ConnectionRefused,
+            "Connection refused (os error 61)",
+        ))));
+        assert!(
+            refused.message.contains("Connection refused"),
+            "{refused:?}"
+        );
     }
 
     #[test]

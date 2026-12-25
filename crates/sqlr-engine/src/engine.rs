@@ -32,9 +32,9 @@ use crate::ssh::{self, ConnectReport, SshContext, TunnelSlot};
 use crate::store::{ProfilesState, SharedSecretStore};
 use crate::transfer::{ExportSource, ImportOptions, TransferRun, Work};
 use crate::tx::{
-    CLEAN_ROLLBACK_NOTE, FAILED_COMMIT_NOTE, MessageLevel, OUTSIDE_NOTE, OUTSIDE_REFUSED,
-    READ_ONLY, RunMessage, SERVER_ROLLBACK_NOTE, STMT_SAVEPOINT, Stmt, TxOp, TxPhase, TxRules,
-    TxState, WritesEnded, roll_back, run_sql, server_ended_tx,
+    CLEAN_ROLLBACK_NOTE, FAILED_COMMIT_NOTE, LOST_TRANSACTION_HINT, MessageLevel, OUTSIDE_NOTE,
+    OUTSIDE_REFUSED, READ_ONLY, RunMessage, SERVER_ROLLBACK_NOTE, STMT_SAVEPOINT, Stmt, TxOp,
+    TxPhase, TxRules, TxState, WritesEnded, roll_back, run_sql, server_ended_tx,
 };
 
 pub type Repaint = Arc<dyn Fn() + Send + Sync>;
@@ -3554,8 +3554,13 @@ impl Shared {
                 *slot = Some((q, stream));
                 self.fetch_pages(q, slot, key, io, false, notes).await;
             }
-            Err(e) => {
-                notes.extend(self.on_error(key, io, &e));
+            Err(mut e) => {
+                let lost = self.on_error(key, io, &e);
+                // The error card is what the user reads: the note is under Messages.
+                if lost.is_some() && e.hint.is_none() {
+                    e = e.with_hint(LOST_TRANSACTION_HINT);
+                }
+                notes.extend(lost);
                 let status = self.failure_status(q, e);
                 self.finish_with(q, status, notes);
             }

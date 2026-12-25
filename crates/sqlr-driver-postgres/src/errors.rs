@@ -32,17 +32,24 @@ pub(crate) fn map_error(e: tokio_postgres::Error) -> DriverError {
 
     let mut message = e.to_string();
     let mut is_io = false;
+    let mut closed = e.is_closed();
     let mut source = e.source();
     while let Some(s) = source {
         message.push_str(": ");
         message.push_str(&s.to_string());
-        is_io |= s.is::<std::io::Error>();
+        if let Some(io) = s.downcast_ref::<std::io::Error>() {
+            is_io = true;
+            closed |= DriverError::is_server_closed(io.kind());
+        }
         source = s.source();
     }
     if message.ends_with(PASSWORD_MISSING) {
         return DriverError::new(ErrorKind::Auth, "the server asks for a password");
     }
-    let kind = if e.is_closed() || is_io {
+    if closed {
+        return DriverError::server_closed();
+    }
+    let kind = if is_io {
         ErrorKind::Connection
     } else {
         ErrorKind::Other
