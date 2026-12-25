@@ -326,6 +326,13 @@ pub fn same_connection(a: &ConnectionConfig, b: &ConnectionConfig) -> bool {
             p => p,
         }
     }
+    // The form writes the kind that an empty one means.
+    fn service_type(c: &ConnectionConfig) -> &str {
+        match value(c, "service_type") {
+            "" => "service",
+            kind => kind,
+        }
+    }
     // The form writes the switch and the port of a tunnel that is off too.
     fn ssh(c: &ConnectionConfig) -> Option<[&str; 3]> {
         (value(c, "ssh_enabled") == "true").then(|| {
@@ -341,12 +348,12 @@ pub fn same_connection(a: &ConnectionConfig, b: &ConnectionConfig) -> bool {
         && ssh(a) == ssh(b)
         && port(a) == port(b)
         && value(a, "host").eq_ignore_ascii_case(value(b, "host"))
+        && service_type(a) == service_type(b)
         && [
             "database",
             "path",
             "user",
             "service",
-            "service_type",
             "service_name",
             "sid",
             "instance",

@@ -180,6 +180,19 @@ pub fn decode(format: ClientFormat, bytes: &[u8]) -> Result<ImportBatch, ImportE
 fn settle(batch: &mut ImportBatch) {
     for c in &mut batch.connections {
         c.id.clear();
+        // Clients keep a host and a port even for a file, and Oracle's service as a database.
+        if opens_file(&c.driver) {
+            for key in ["host", "port", "user", "database"] {
+                c.values.remove(key);
+            }
+        } else if c.driver == "oracle"
+            && let Some(database) = c.values.remove("database")
+        {
+            let known = ["service", "sid"];
+            if !known.iter().any(|key| c.values.contains_key(*key)) {
+                put(c, "service", database);
+            }
+        }
         if c.name.trim().is_empty() {
             c.name = name_by_target(c);
         }
@@ -377,12 +390,6 @@ fn dbeaver(v: &Value) -> Result<ImportBatch, ImportError> {
             && let Some(path) = c.values.remove("database")
         {
             put(&mut c, "path", path);
-        }
-        if d == "oracle"
-            && !c.values.contains_key("service")
-            && let Some(service) = c.values.remove("database")
-        {
-            put(&mut c, "service", service);
         }
         fields(
             &mut c,

@@ -751,3 +751,53 @@ fn an_empty_file_says_so() {
         assert_eq!(error.to_string(), "There is nothing in it: it is empty.");
     }
 }
+
+#[test]
+fn an_exported_connection_comes_back_as_the_same_one() {
+    let mut file = pg();
+    file.driver = "sqlite".into();
+    file.values = [("path".into(), "/data/shop.db".into())].into();
+    let mut oracle = pg();
+    oracle.driver = "oracle".into();
+    oracle.values = [
+        ("host", "ora"),
+        ("port", "1521"),
+        ("service", "FREEPDB1"),
+        ("service_type", "service"),
+        ("user", "system"),
+    ]
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .into();
+    for (format, connection) in [
+        (ClientFormat::Dbeaver, &file),
+        (ClientFormat::Tabularis, &file),
+        (ClientFormat::Datagrip, &file),
+        (ClientFormat::Dbeaver, &oracle),
+    ] {
+        let doc = encode(format, std::slice::from_ref(connection)).unwrap();
+        let back = decode(format, doc.contents.as_bytes())
+            .unwrap()
+            .connections
+            .remove(0);
+        assert!(
+            sqlr_store::client_migration::same_connection(connection, &back),
+            "{format:?} {:?}",
+            back.values
+        );
+        for key in ["host", "port", "database"] {
+            if connection.driver == "sqlite" || key == "database" {
+                assert!(!back.values.contains_key(key), "{format:?} {key}");
+            }
+        }
+    }
+    // DBeaver writes the service in the database field, and again in the URL.
+    let batch = decode(
+        ClientFormat::Dbeaver,
+        br#"{"connections":{"o":{"provider":"oracle","driver":"oracle_thin","name":"O","configuration":{
+          "host":"ora","port":"1521","database":"XE","url":"jdbc:oracle:thin:@//ora:1521/XE"}}}}"#,
+    )
+    .unwrap();
+    let values = &batch.connections[0].values;
+    assert_eq!(values["service"], "XE");
+    assert!(!values.contains_key("database"), "{values:?}");
+}

@@ -622,7 +622,7 @@ impl MigrationDialog {
                             ui.add_space(Spacing::S);
                             ui.label(
                                 RichText::new(if self.importing {
-                                    "Passwords are not read from other clients: sqlr asks for them when it connects."
+                                    "No password is imported: sqlr asks for it when it connects."
                                 } else {
                                     "The file holds no passwords: enter them again after importing it."
                                 })
