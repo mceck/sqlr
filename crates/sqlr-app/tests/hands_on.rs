@@ -193,15 +193,17 @@ fn click(
     h.step();
     for _ in 0..times {
         for pressed in [true, false] {
-            h.event_modifiers(
+            // Not `event`, which draws one more frame and drops what this one copies.
+            h.input_mut().events.extend([
+                Event::ModifiersChanged(modifiers),
                 Event::PointerButton {
                     pos: at,
                     button,
                     pressed,
                     modifiers,
                 },
-                modifiers,
-            );
+                Event::ModifiersChanged(Modifiers::NONE),
+            ]);
             step(h, copied);
         }
     }
