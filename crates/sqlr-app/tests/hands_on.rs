@@ -249,6 +249,8 @@ fn run(h: &mut App, line: &str, shots: &Path, out: &mut String) {
                 h.event(Event::PointerMoved(from.lerp(to, i as f32 / 12.0)));
                 h.step();
             }
+            // A hand rests before it lets go; the dock holds its last target meanwhile.
+            frames(h, 700, out);
             h.drop_at(to);
         }
         "type" => h.event(Event::Text(rest.replace("\\n", "\n"))),

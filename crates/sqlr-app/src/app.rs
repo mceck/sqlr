@@ -1211,8 +1211,9 @@ impl SqlrApp {
             let Some(key) = leaf.tabs.get(leaf.active.0).map(|t| t.key) else {
                 continue;
             };
-            let Some(title) = titles.get(&key) else {
-                // Not drawn yet: next frame.
+            let drawn = leaf.rect.is_finite();
+            let Some(title) = titles.get(&key).filter(|_| drawn) else {
+                // The tab, or the group it has just moved to, is not drawn yet: next frame.
                 continue;
             };
             let room = egui::vec2(leaf.rect.width(), title.width());
@@ -1293,6 +1294,9 @@ impl SqlrApp {
         };
         let dropped = ui.input(|i| i.pointer.any_released());
         let before = dropped.then(|| self.tab_surfaces());
+        // Drawn first: the dock then lays its empty drop area over it.
+        let bring_back =
+            self.dock.main_surface().is_empty() && crate::tab_layout::all_detached_ui(ui);
         DockArea::new(&mut self.dock)
             .style(theme::dock_style(ui.ctx()))
             .show_add_buttons(true)
@@ -1306,6 +1310,9 @@ impl SqlrApp {
         let commands = std::mem::take(&mut viewer.commands);
         if let Some(before) = before {
             self.focus_dropped_tab(&before);
+        }
+        if bring_back {
+            self.attach_all_tabs();
         }
         self.reveal_active_tabs(ui.ctx(), &titles);
         // Grids outside the tabs (previews, dialogs) use the global formats.

@@ -265,8 +265,11 @@ impl SqlrApp {
         let Ok(leaf) = self.dock.leaf(path.node_path()) else {
             return;
         };
-        // Over the group it leaves, a little inside so it reads as a window of its own.
-        let rect = leaf.rect.translate(egui::vec2(24.0, 24.0));
+        // Over the group it leaves, a little inside so it reads as a window of its own, and
+        // clear of the tab bars of the windows already there.
+        let windows = self.dock.iter_surfaces().filter(|s| !s.is_empty()).count();
+        let step = 24.0 * (1 + windows.saturating_sub(1) % 5) as f32;
+        let rect = leaf.rect.translate(egui::vec2(step, step));
         self.dock.detach_tab(path, rect);
         self.focus_tab(key);
     }
@@ -294,6 +297,18 @@ impl SqlrApp {
         self.focus_tab(key);
     }
 
+    /// Moves every tab of a window of its own back, in their order.
+    pub(crate) fn attach_all_tabs(&mut self) {
+        let front = self.active_key();
+        let keys: Vec<u64> = self.dock.iter_all_tabs().map(|(_, t)| t.key).collect();
+        for key in keys {
+            self.attach_tab(key);
+        }
+        if let Some(key) = front {
+            self.focus_tab(key);
+        }
+    }
+
     /// The surface of each tab, to tell which one a drop moved.
     pub(crate) fn tab_surfaces(&self) -> Vec<(u64, egui_dock::SurfaceIndex)> {
         let tabs = self.dock.iter_all_tabs();
@@ -311,6 +326,23 @@ impl SqlrApp {
             self.focus_tab(*key);
         }
     }
+}
+
+/// What the main window shows while every tab is in a window of its own; `true` when they
+/// should come back.
+pub(crate) fn all_detached_ui(ui: &mut egui::Ui) -> bool {
+    let rect = ui.available_rect_before_wrap();
+    let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    ui.painter()
+        .rect_filled(rect, 0.0, theme::palette(ui.ctx()).bg_editor);
+    // At the bottom: the windows open over the top of the area they left.
+    ui.add_space((rect.height() - 130.0).max(0.0));
+    sqlr_ui::empty_state(
+        ui,
+        "Every tab is in a window of its own",
+        "Drop one here to bring it back.",
+        Some("Bring all back"),
+    )
 }
 
 #[cfg(test)]
@@ -407,6 +439,36 @@ mod tests {
         app.detach_tab(second);
         assert_eq!(app.dock.iter_leaves().count(), 2);
         assert_eq!(app.active_key(), Some(second));
+    }
+
+    #[test]
+    fn with_every_tab_in_its_own_window_the_main_one_brings_them_back() {
+        let (mut app, _dir) = bare_app();
+        app.new_tab(Some("One".into()), None, "select 1");
+        let one = app.active_key().unwrap();
+        app.new_tab(Some("Two".into()), None, "select 2");
+        let two = app.active_key().unwrap();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size((1200.0, 800.0))
+            .build_ui_state(|ui, app: &mut SqlrApp| app.ui(ui), app);
+        h.run_steps(3);
+        h.state_mut().detach_tab(one);
+        h.run_steps(3);
+        assert!(h.query_by_label("Bring all back").is_none());
+        h.state_mut().detach_tab(two);
+        h.run_steps(5);
+        let at = |h: &egui_kittest::Harness<'_, SqlrApp>, tab: &str| {
+            h.get_by_label(&format!("Tab: {tab}")).rect().min
+        };
+        assert!(
+            at(&h, "Two").y >= at(&h, "One").y + 20.0,
+            "the second window leaves the first one's tab in sight"
+        );
+        h.get_by_label("Every tab is in a window of its own");
+        h.get_by_label("Bring all back").click();
+        h.run_steps(5);
+        assert!(h.state().tab_surfaces().iter().all(|(_, s)| s.is_main()));
+        assert!(h.query_by_label("Bring all back").is_none());
     }
 
     #[test]
