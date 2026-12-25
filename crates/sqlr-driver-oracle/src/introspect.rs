@@ -5,12 +5,13 @@ use std::collections::HashMap;
 
 use oracle_rs::{Connection, Row};
 use sqlr_core::{
-    ColumnDef, ConstraintDef, DatabaseDef, DriverError, ErrorKind, FkAction, Identity, IndexColumn,
-    IndexDef, ObjectDef, ObjectKind, ObjectRef, RoutineDef, SchemaDef, SchemaSnapshot, SequenceDef,
-    TableDef, TableRef, TriggerDef, ViewDef,
+    ColumnDef, ConstraintDef, DatabaseDef, Dialect, DriverError, ErrorKind, FkAction, Identity,
+    IndexColumn, IndexDef, ObjectDef, ObjectKind, ObjectRef, RoutineDef, SchemaDef, SchemaSnapshot,
+    SequenceDef, TableDef, TableRef, TriggerDef, ViewDef,
 };
 
 use crate::browse::{int, query, type_name};
+use crate::dialect::OracleDialect;
 
 const OBJECTS_SQL: &str = "\
 SELECT o.object_name, o.object_type, v.text_vc \
@@ -295,7 +296,8 @@ pub(crate) async fn load_schema(
 }
 
 /// The statement that defines a routine or a trigger, as its author wrote it (the
-/// dictionary leaves out `CREATE OR REPLACE`). `None` when there is no such object.
+/// dictionary leaves out `CREATE OR REPLACE`), with its schema: without it the statement
+/// would make a copy in the user's own. `None` when there is no such object.
 async fn source(
     conn: &Connection,
     kind: ObjectKind,
@@ -312,7 +314,87 @@ async fn source(
         return Ok(None);
     }
     let source: String = result.rows.iter().map(|r| text(r, 0)).collect();
-    Ok(Some(format!("CREATE OR REPLACE {}", source.trim())))
+    let source = qualified(source.trim(), schema);
+    Ok(Some(format!("CREATE OR REPLACE {source}")))
+}
+
+/// `source` with `schema` before the name it defines, and before the table of a trigger,
+/// where its author left it out.
+fn qualified(source: &str, schema: &str) -> String {
+    let mut places = Vec::new();
+    let mut words = Words {
+        text: source,
+        at: 0,
+    };
+    let mut kind = words.next();
+    while kind.is_some_and(|(_, w)| w.to_uppercase().ends_with("EDITIONABLE")) {
+        kind = words.next();
+    }
+    let bare = |words: &Words<'_>| !words.text[words.at..].trim_start().starts_with('.');
+    if let Some((at, _)) = words.next()
+        && bare(&words)
+    {
+        places.push(at);
+    }
+    if kind.is_some_and(|(_, w)| w.eq_ignore_ascii_case("TRIGGER")) {
+        while let Some((_, word)) = words.next() {
+            match word.to_uppercase().as_str() {
+                "ON" => {
+                    if let Some((at, table)) = words.next()
+                        && !["DATABASE", "SCHEMA", "PLUGGABLE", "NESTED"]
+                            .contains(&table.to_uppercase().as_str())
+                        && bare(&words)
+                    {
+                        places.push(at);
+                    }
+                    break;
+                }
+                "BEGIN" | "DECLARE" | "WHEN" => break,
+                _ => {}
+            }
+        }
+    }
+    let prefix = format!("{}.", OracleDialect::default().quote_ident(schema));
+    let mut out = source.to_string();
+    for at in places.into_iter().rev() {
+        out.insert_str(at, &prefix);
+    }
+    out
+}
+
+/// The identifiers and keywords of a source with where they start, comments left out.
+struct Words<'a> {
+    text: &'a str,
+    at: usize,
+}
+
+impl<'a> Iterator for Words<'a> {
+    type Item = (usize, &'a str);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let rest = &self.text[self.at..];
+            let first = rest.chars().next()?;
+            let name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '#');
+            let end = |found: Option<usize>, more: usize| found.map_or(rest.len(), |i| i + more);
+            let (len, word) = if rest.starts_with("--") {
+                (end(rest.find('\n'), 1), false)
+            } else if rest.starts_with("/*") {
+                (end(rest.find("*/"), 2), false)
+            } else if first == '"' {
+                (end(rest[1..].find('"'), 2), true)
+            } else if name(first) {
+                (end(rest.find(|c| !name(c)), 0), true)
+            } else {
+                (first.len_utf8(), false)
+            };
+            let start = self.at;
+            self.at += len;
+            if word {
+                return Some((start, &self.text[start..self.at]));
+            }
+        }
+    }
 }
 
 async fn sequence(
@@ -448,4 +530,38 @@ pub(crate) async fn roles(conn: &Connection) -> Result<Vec<String>, DriverError>
     )
     .await?;
     Ok(result.rows.iter().map(|r| text(r, 0)).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::qualified;
+
+    #[test]
+    fn a_source_names_its_schema_once() {
+        for (source, wanted) in [
+            (
+                "FUNCTION tax(n NUMBER) RETURN NUMBER IS",
+                "FUNCTION \"HR\".tax(n NUMBER) RETURN NUMBER IS",
+            ),
+            (
+                "editionable procedure -- a.b\n \"Odd name\" IS",
+                "editionable procedure -- a.b\n \"HR\".\"Odd name\" IS",
+            ),
+            ("PROCEDURE hr . p IS", "PROCEDURE hr . p IS"),
+            (
+                "TRIGGER t BEFORE UPDATE OF a, b /* ON x */ ON emp FOR EACH ROW",
+                "TRIGGER \"HR\".t BEFORE UPDATE OF a, b /* ON x */ ON \"HR\".emp FOR EACH ROW",
+            ),
+            (
+                "TRIGGER hr.t AFTER INSERT ON other.emp",
+                "TRIGGER hr.t AFTER INSERT ON other.emp",
+            ),
+            (
+                "TRIGGER t AFTER LOGON ON DATABASE",
+                "TRIGGER \"HR\".t AFTER LOGON ON DATABASE",
+            ),
+        ] {
+            assert_eq!(qualified(source, "HR"), wanted);
+        }
+    }
 }

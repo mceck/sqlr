@@ -73,10 +73,34 @@ impl Shared {
         sql: String,
         analyze: bool,
     ) {
-        let _slot = take_turn(&self, &io, ticket).await;
-        let outcome = self
-            .explain_on(&key, &io, database.as_deref(), &sql, analyze)
-            .await;
+        let (mut io, mut ticket) = (io, ticket);
+        let mut again = true;
+        let outcome = loop {
+            let outcome = {
+                let _slot = take_turn(&self, &io, ticket).await;
+                self.explain_on(&key, &io, database.as_deref(), &sql, analyze)
+                    .await
+            };
+            let Err(e) = &outcome else {
+                break outcome;
+            };
+            // The connection it waited for is gone (an unanswered Stop closed it, or this
+            // statement found it closed): a plan changes nothing, so it is asked for once
+            // more, on a new one. Not inside a transaction the connection took with it.
+            let kept = self.on_error(&key, &io, e).is_none() && !io.lost_transaction();
+            if !(std::mem::take(&mut again) && kept && self.io_retired(&key, &io)) {
+                break outcome;
+            }
+            let new = {
+                let mut inner = self.inner.lock();
+                self.live_or_reopen(&mut inner, &key)
+            };
+            let Some(new) = new else {
+                break outcome;
+            };
+            ticket = new.issue_ticket();
+            io = new;
+        };
         let outcome = match outcome {
             Ok(plan) => JobOutcome::Plan(plan),
             Err(e) => JobOutcome::Failed(e),

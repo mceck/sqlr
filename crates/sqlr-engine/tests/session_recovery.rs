@@ -152,6 +152,26 @@ fn a_statement_queued_behind_a_stuck_one_cancels_at_once() {
     assert_eq!(fake.executed(), ["select hang"]);
 }
 
+/// The plan asked for while a stopped statement still holds the connection comes from the
+/// connection that replaces it.
+#[test]
+fn an_explain_behind_a_stuck_statement_gets_a_new_connection() {
+    let (engine, fake, key) = hanging(dev());
+    let stuck = start_hanging(&engine, &fake, &key);
+    engine.cancel(stuck);
+    let job = engine.explain(&key, "select 1".into(), false);
+    assert!(wait_until(TIMEOUT, || engine
+        .job(job)
+        .is_some_and(|j| j.outcome.is_some())));
+    let outcome = engine.job(job).unwrap().outcome.unwrap();
+    // The fake has no plans: what matters is who says so.
+    assert!(
+        matches!(&outcome, JobOutcome::Failed(e) if e.kind != ErrorKind::Connection),
+        "{outcome:?}"
+    );
+    assert_eq!(status(&engine, stuck), QueryStatus::Cancelled);
+}
+
 #[test]
 fn a_statement_queued_inside_a_lost_transaction_is_not_moved() {
     let (engine, fake, key) = hanging(ConnectionProfile {

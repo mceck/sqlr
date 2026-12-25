@@ -2964,6 +2964,16 @@ impl Shared {
         conn.ok_or_else(|| inner.absence(key))
     }
 
+    /// Whether the session no longer uses `io`, because an earlier statement found its
+    /// connection lost. A connection that could not be opened is not tried again.
+    pub(crate) fn io_retired(&self, key: &SessionKey, io: &Arc<SessionIo>) -> bool {
+        match self.inner.lock().sessions.get(key) {
+            Some(s) if s.is_live() => !Arc::ptr_eq(&s.io, io),
+            Some(s) => matches!(s.status, SessionStatus::Failed(_)) && !s.connect_failed,
+            None => false,
+        }
+    }
+
     /// The connection of the connection's explorer session, which reconnects first when it
     /// lost the one it had.
     pub(crate) async fn meta_connected(

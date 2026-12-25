@@ -262,6 +262,7 @@ Every Bundled driver is registered at startup. Installed Sidecar drivers are reg
 - Tree from the `ALL_*` dictionary views: schema → `tables`, `views`, `sequences`, `functions`, `procedures`, `triggers`; tables have `columns`, `indexes`, `triggers`. A materialized view is among the tables and says so; the sequence of an identity column is not listed. Only the connection's own pluggable database is browsed.
 - A whole schema is read for Schema compare in five queries.
 - A routine that does not compile is listed with its status (`INVALID`).
+- The source of a routine or trigger names its schema (`CREATE OR REPLACE PROCEDURE "HR"."RAISE"`), so running it from another user's session changes the same object.
 - Object editing: create, drop and rename tables, views and indexes; alter tables and views; drop functions, procedures, triggers and sequences, which are read as DDL and have no form; DDL is not transactional; no comments; no column reordering.
 
 #### Snowflake
