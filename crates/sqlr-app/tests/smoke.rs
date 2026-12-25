@@ -4669,7 +4669,7 @@ fn a_connection_without_its_driver_can_be_deleted_and_offers_the_install_to_edit
             h.query_by_label("Install from file…").is_none()
         });
     }
-    context_menu(&mut h, "ghost-conn", "Delete");
+    context_menu(&mut h, "ghost-conn", "Delete…");
     wait_for_label(&mut h, "Delete connection");
     h.run_steps(3);
     h.get_all_by_label("Delete").last().unwrap().click();
