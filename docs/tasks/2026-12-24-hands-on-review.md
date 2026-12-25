@@ -343,3 +343,4 @@ Ticked when fixed.
 - [x] The notice of an unclean shutdown covered the menus, the connection and Run until it was dismissed: it is a strip under the toolbar.
 - [x] A reconnect read the catalogs of every other database again; "too many clients already" did not say what to do.
 - [x] Settings: descriptions at uneven distances from their controls, an eye for Agents, a disabled Apply that looked enabled.
+- [x] "Operations (1)" appeared in the toolbar and pushed the icons and the connection aside, under the pointer: it is at the end of the status bar's right group, and hides the panel too.

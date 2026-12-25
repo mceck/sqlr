@@ -343,19 +343,6 @@ impl SqlrApp {
     }
 
     pub(crate) fn toolbar(&mut self, ui: &mut egui::Ui) {
-        let operation_count = self
-            .engine
-            .operations()
-            .iter()
-            .filter(|o| {
-                matches!(
-                    o.state,
-                    sqlr_engine::OperationState::Running | sqlr_engine::OperationState::Cancelling
-                )
-                // The app's own reads count once they are slow enough to wonder about.
-                && (!o.kind.is_glance() || o.elapsed > std::time::Duration::from_secs(1))
-            })
-            .count();
         let active = self.active_key();
         let running = active
             .and_then(|key| tab_mut(&mut self.dock, key))
@@ -367,8 +354,7 @@ impl SqlrApp {
         // The space the left part may use: the right part (five buttons and a divider) is
         // fixed. Then the groups are budgeted by priority: the chip at its narrowest, the
         // transaction controls, the full menus, and what is left widens the chip.
-        let right_width =
-            5.0 * button + 6.0 * Spacing::XS + 1.0 + if operation_count > 0 { 140.0 } else { 0.0 };
+        let right_width = 5.0 * button + 6.0 * Spacing::XS + 1.0;
         let gap = Spacing::S;
         // macOS: the toolbar is the title bar, so the traffic lights take its left edge.
         let inset = title_bar_inset(ui.ctx());
@@ -494,16 +480,6 @@ impl SqlrApp {
             // The workspace toggles sit on the far right.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = Spacing::XS;
-                if operation_count > 0 {
-                    if ui
-                        .button(format!("Operations ({operation_count})"))
-                        .clicked()
-                    {
-                        self.show_operations = true;
-                    }
-                    ui.spinner();
-                }
-
                 let settings =
                     icons::toolbar_button(ui, true, icons::SETTINGS, None, false, "Settings");
                 if theme::tooltip_for(settings, "Settings", ActionId::Settings, None).clicked() {

@@ -1019,7 +1019,21 @@ impl SqlrApp {
                 (head.line + 1, head.col + 1)
             });
         let job = self.job_line();
+        let operations = self
+            .engine
+            .operations()
+            .iter()
+            .filter(|o| {
+                matches!(
+                    o.state,
+                    sqlr_engine::OperationState::Running | sqlr_engine::OperationState::Cancelling
+                )
+                // The app's own reads count once they are slow enough to wonder about.
+                && (!o.kind.is_glance() || o.elapsed > std::time::Duration::from_secs(1))
+            })
+            .count();
         let view = StatusView {
+            operations,
             conn,
             transaction,
             caret,
@@ -1088,6 +1102,9 @@ impl SqlrApp {
             }
             Some(StatusAction::OpenCommands) => {
                 self.open_palette(sqlr_ui::PaletteMode::Commands);
+            }
+            Some(StatusAction::ToggleOperations) => {
+                self.show_operations = !self.show_operations;
             }
             Some(StatusAction::ToggleTerminal) => self.terminal.toggle(),
             None => {}

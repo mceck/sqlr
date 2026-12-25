@@ -105,6 +105,8 @@ pub struct StatusView<'a> {
     pub storage_warning: Option<&'a str>,
     /// A running export or copy: its progress line.
     pub job: Option<&'a str>,
+    /// How many operations are running.
+    pub operations: usize,
     /// The MCP server's state, including when it is disabled.
     pub mcp: Option<McpView>,
     /// Whether the terminal panel is open.
@@ -137,6 +139,8 @@ pub enum StatusAction {
     /// Open the command palette.
     OpenCommands,
     ToggleTerminal,
+    /// Show or hide the Operations panel.
+    ToggleOperations,
 }
 
 #[derive(Default)]
@@ -151,6 +155,9 @@ const SEGMENT_MAX: f32 = 260.0;
 /// Room for the page size's combo, and for "Load all rows" or "Run again" after it.
 const FETCH_WIDTH: f32 = 140.0;
 const AGAIN_WIDTH: f32 = 105.0;
+
+/// Room for "Operations (12)" and its spinner.
+const OPERATIONS_WIDTH: f32 = 130.0;
 
 /// Room for a control of about `width` points: a control that does not fit is left out
 /// rather than drawn past the bar's right group.
@@ -424,7 +431,10 @@ pub fn status_bar(
         }
         // The editor's segments, only while an editor is in front and where the left group
         // does not need their room.
-        let left = ui.data(|d| d.get_temp::<f32>(left_id)).unwrap_or(0.0);
+        let mut left = ui.data(|d| d.get_temp::<f32>(left_id)).unwrap_or(0.0);
+        if view.operations > 0 {
+            left += OPERATIONS_WIDTH;
+        }
         if let Some((line, col)) = view.caret {
             if fits(ui, left + 190.0) {
                 ui.separator();
@@ -434,6 +444,19 @@ pub fn status_bar(
                 ui.separator();
                 status_segment(ui, &format!("Ln {line}, Col {col}"), None);
             }
+        }
+        // At the end of the group: it comes and goes, and must not move the others.
+        if view.operations > 0 {
+            ui.separator();
+            let label = RichText::new(format!("Operations ({})", view.operations)).small();
+            if ui
+                .add(Button::new(label).frame(false))
+                .on_hover_text("Show or hide what is running")
+                .clicked()
+            {
+                action = Some(StatusAction::ToggleOperations);
+            }
+            ui.add(egui::Spinner::new().size(12.0));
         }
         if let Some(reason) = view.storage_warning {
             ui.separator();

@@ -4407,10 +4407,17 @@ fn cancel_hung_connect_from_operations() {
     );
     // Without a tab on it, connecting is the only operation.
     press(&mut h, Modifiers::COMMAND, Key::W);
+    h.run_steps(2);
+    let places = |h: &Harness<'_, SqlrApp>| {
+        ["Settings", "Command palette", "Terminal"].map(|l| h.get_by_label(l).rect())
+    };
+    let before = places(&h);
     h.state_mut().connect_for_tests("c1");
     step_until(&mut h, "activity chip", |h| {
         h.query_by_label_contains("Operations (1)").is_some()
     });
+    // It appears where nothing has to move for it.
+    assert_eq!(places(&h), before);
     h.get_by_label_contains("Operations (1)").click();
     h.run_steps(2);
     h.get_by_label("Cancel").click();
