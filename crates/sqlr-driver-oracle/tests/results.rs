@@ -5,7 +5,7 @@ mod support;
 
 use std::sync::Arc;
 
-use sqlr_core::{ColumnKind, Connection, DriverError, ErrorKind, Execution, Value};
+use sqlr_core::{ColumnKind, Connection, DriverError, ErrorKind, Execution, NodePath, Value};
 use sqlr_testkit::unique_name;
 
 async fn run(conn: &Arc<dyn Connection>, sql: &str) {
@@ -257,6 +257,23 @@ async fn statements_do_not_use_up_the_cursors_of_the_session() {
         rows.close().await.unwrap();
         let e = failure(&conn, &format!("SELECT {i} FROM sqlr_nope")).await;
         assert!(e.message.starts_with("ORA-00942"), "{i}: {e:?}");
+    }
+}
+
+/// The lists of the Explorer are read page by page, each with a cursor of its own.
+#[tokio::test]
+async fn long_lists_do_not_use_up_the_cursors_of_the_session() {
+    sqlr_testkit::skip_container_tests!();
+    let conn = support::connect().await;
+    let functions = NodePath(vec!["MDSYS".into(), "functions".into()]);
+    let mut pages = 0;
+    // The server allows 300 open cursors.
+    while pages < 350 {
+        let listed = conn.browse(&functions).await.unwrap_or_else(|e| {
+            panic!("after {pages} pages: {e:?}");
+        });
+        assert!(listed.len() > 100);
+        pages += listed.len() / 100;
     }
 }
 

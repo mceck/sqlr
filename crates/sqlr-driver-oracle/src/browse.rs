@@ -53,14 +53,14 @@ pub(crate) async fn query(
         .map(|v| OracleValue::String((*v).to_string()))
         .collect();
     let sql = sql.trim().trim_end_matches(';');
-    let mut result = conn.query(sql, &values).await.map_err(map_error)?;
+    let mut result = page(conn, sql, &values).await?;
     let mut rows = std::mem::take(&mut result.rows);
     let mut fetched = rows.len();
     while fetched > 0 && fetched % PAGE_ROWS == 0 {
         let page_sql = format!("{sql} OFFSET {fetched} ROWS FETCH NEXT {PAGE_ROWS} ROWS ONLY");
-        let page = conn.query(&page_sql, &values).await.map_err(map_error)?;
-        let count = page.rows.len();
-        rows.extend(page.rows);
+        let next = page(conn, &page_sql, &values).await?;
+        let count = next.rows.len();
+        rows.extend(next.rows);
         fetched += count;
         if count < PAGE_ROWS {
             break;
@@ -69,6 +69,20 @@ pub(crate) async fn query(
     result.rows = rows;
     result.has_more_rows = false;
     result.cursor_id = 0;
+    Ok(result)
+}
+
+/// The first rows of `sql`. Nobody reads on from its cursor, and the server closes it by
+/// itself only after the last row: left open, 300 pages are all a session can read.
+async fn page(
+    conn: &Connection,
+    sql: &str,
+    values: &[OracleValue],
+) -> Result<QueryResult, DriverError> {
+    let result = conn.query(sql, values).await.map_err(map_error)?;
+    if result.has_more_rows {
+        conn.close_cursor_id(result.cursor_id).await;
+    }
     Ok(result)
 }
 
