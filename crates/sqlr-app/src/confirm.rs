@@ -152,9 +152,9 @@ pub(crate) fn confirmation_for(
         let n = writes.len();
         if n > 0 {
             let prompt = if n == 1 {
-                format!("Run 1 statement that modifies data on {conn_name}?")
+                format!("Run 1 statement that may modify data on {conn_name}?")
             } else {
-                format!("Run {n} statements that modify data on {conn_name}?")
+                format!("Run {n} statements that may modify data on {conn_name}?")
             };
             return Some((prompt, lines(&writes)));
         }
@@ -429,7 +429,7 @@ mod tests {
             ],
         )
         .unwrap();
-        assert_eq!(prompt, "Run 2 statements that modify data on db?");
+        assert_eq!(prompt, "Run 2 statements that may modify data on db?");
         assert_eq!(listed.len(), 2);
         assert!(confirmation(&production(), "db", &syntax, &["select 1"]).is_none());
     }

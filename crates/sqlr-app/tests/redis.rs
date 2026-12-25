@@ -233,7 +233,7 @@ fn production_confirms_a_console_write() {
     run_line(&mut h, "SET k v");
     wait_for_label(
         &mut h,
-        "Run 1 statement that modifies data on redis-conn db0?",
+        "Run 1 statement that may modify data on redis-conn db0?",
     );
     assert!(
         driver.commands().is_empty(),
@@ -272,7 +272,7 @@ fn production_asks_before_a_console_line_shows_no_secret() {
     run_line(&mut h, "AUTH hunter2");
     wait_for_label(
         &mut h,
-        "Run 1 statement that modifies data on redis-conn db0?",
+        "Run 1 statement that may modify data on redis-conn db0?",
     );
     // The confirmation lists the line without its password.
     h.get_by_label("AUTH ***");
@@ -292,7 +292,7 @@ fn production_confirms_a_value_edit_and_a_key_delete() {
     h.get_by_label("Remove id").click();
     wait_for_label(
         &mut h,
-        "Run 1 statement that modifies data on redis-conn db0?",
+        "Run 1 statement that may modify data on redis-conn db0?",
     );
     h.get_by_label("HDEL session id");
     h.get_by_label("Cancel").click();
@@ -305,7 +305,7 @@ fn production_confirms_a_value_edit_and_a_key_delete() {
     // The widget's own dialog asked about deleting; the profile asks as for any write.
     wait_for_label(
         &mut h,
-        "Run 1 statement that modifies data on redis-conn db0?",
+        "Run 1 statement that may modify data on redis-conn db0?",
     );
     h.get_by_label("DEL session");
     h.get_all_by_label("Run").last().unwrap().click();
@@ -387,7 +387,7 @@ fn a_console_runs_on_its_own_tabs_database_and_the_prompt_names_it() {
     run_line(&mut h, "SET k v");
     wait_for_label(
         &mut h,
-        "Run 1 statement that modifies data on redis-conn db3?",
+        "Run 1 statement that may modify data on redis-conn db3?",
     );
     h.get_all_by_label("Run").last().unwrap().click();
     step_until(&mut h, "the command", |_| driver.commands().len() == 1);

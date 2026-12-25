@@ -1369,7 +1369,7 @@ fn production_confirms_writes_and_runs_on_confirm() {
     open_orders(&mut h);
     replace_text(&mut h, "update t set a = 1 where id = 2");
     press(&mut h, Modifiers::COMMAND, Key::Enter);
-    wait_for_label(&mut h, "Run 1 statement that modifies data on fake-conn?");
+    wait_for_label(&mut h, "Run 1 statement that may modify data on fake-conn?");
     // The dialog's "Run" comes after the toolbar's.
     h.get_all_by_label("Run").last().unwrap().click();
     step_until(&mut h, "the update to run", |_| {
