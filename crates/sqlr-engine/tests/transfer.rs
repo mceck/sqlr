@@ -214,6 +214,35 @@ fn export_loaded_rows_writes_the_buffer() {
 }
 
 #[test]
+fn an_export_that_cannot_be_written_names_the_chosen_file() {
+    let (engine, _fake) = fake_engine(FakeScript {
+        rows: 10,
+        ..Default::default()
+    });
+    let q = engine.execute("c", "SELECT * FROM t".into(), 500);
+    assert!(wait_until(TIMEOUT, || engine.result(q).is_some_and(
+        |r| matches!(r.read().status, QueryStatus::Ready { .. })
+    )));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("missing").join("out.csv");
+    let job = engine.export(
+        ExportSource::Loaded(q),
+        TextFormat::Csv(CsvOptions::default()),
+        path.clone(),
+    );
+    let JobOutcome::Failed(error) = finished(&engine, job) else {
+        panic!("the export went through");
+    };
+    assert_eq!(
+        error.message,
+        format!(
+            "Could not write {}: No such file or directory",
+            path.display()
+        )
+    );
+}
+
+#[test]
 fn export_cancel_leaves_no_partial_file() {
     let (engine, _fake) = fake_engine(FakeScript {
         rows: 10,

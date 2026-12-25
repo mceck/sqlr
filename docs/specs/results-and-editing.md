@@ -46,7 +46,7 @@ Below the editor is a pane strip and the pane itself. A single statement's run h
 - ⌘-click adds a separate cell, row or column rectangle, and ⌘-click on an already selected cell removes it from the selection by subtracting its area from the selected rectangles, which can split one rectangle into up to four. The primary rectangle is the one the keyboard moves.
 - Selections are kept in view coordinates: loading another page keeps them over the same positions, a sort resets the extra rectangles and leaves the primary rectangle where it is, and a selection shrinks when the view shrinks.
 - In a grid that can be edited, Tab goes to the next cell and on to the next row, Shift+Tab goes back, also from the inline editor, whose value is kept.
-- The status bar summarises the selection: one cell shows its row, its column and, for text and bytes, its length in bytes; more cells show their count and, up to 10,000 cells, the sum of their numeric values. Where the bar is short of room, the encoding and the caret position give way before the selection and the page size.
+- The status bar summarises the selection: one cell shows its row, its column and, for text and bytes, its length in bytes; more cells show their count and, up to 10,000 cells, the sum of their numeric values. Integers and decimals add up exactly; a float among them makes the sum a float. Where the bar is short of room, the encoding and the caret position give way before the selection and the page size.
 
 ### Keyboard navigation
 

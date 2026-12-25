@@ -2326,6 +2326,8 @@ fn error_panel(
     action
 }
 
+const NOTHING_TO_RUN: &str = "Nothing to run: write a statement first";
+
 impl SqlrApp {
     /// Opens `sql` in a new tab on `conn` (and `database`) and runs it.
     pub(crate) fn open_and_run(
@@ -2378,6 +2380,7 @@ impl SqlrApp {
             .filter_map(trimmed)
             .collect();
         if targets.is_empty() {
+            self.notify_as(ToastKind::Info, NOTHING_TO_RUN);
             return;
         }
         if self.ask_discard_on_run(key, true) {
@@ -2465,6 +2468,7 @@ impl SqlrApp {
             .and_then(|t| t.editor.run_target())
             .and_then(trimmed)
         else {
+            self.notify_as(ToastKind::Info, NOTHING_TO_RUN);
             return;
         };
         if self.ask_discard_on_run(key, false) {
@@ -3404,6 +3408,30 @@ mod tests {
         h.get_by_label("Explain").click();
         h.run_steps(4);
         assert_eq!(h.ctx.memory(|m| m.focused()), Some(editor));
+    }
+
+    #[test]
+    fn running_an_empty_editor_says_there_is_nothing_to_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = sqlite_app(dir.path());
+        for text in ["", "  \n-- only a comment\n"] {
+            app.new_tab(Some("empty".into()), Some("db".into()), text);
+            app.run_active();
+            assert_eq!(
+                app.toast_texts().last().unwrap(),
+                NOTHING_TO_RUN,
+                "{text:?}"
+            );
+            let shown = app.toast_texts().len();
+            app.run_script_active();
+            assert_eq!(
+                app.toast_texts().last().unwrap(),
+                NOTHING_TO_RUN,
+                "{text:?}"
+            );
+            // The same notice is not stacked.
+            assert_eq!(app.toast_texts().len(), shown);
+        }
     }
 
     #[test]

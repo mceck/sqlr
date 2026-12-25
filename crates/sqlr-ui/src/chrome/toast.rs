@@ -44,11 +44,23 @@ pub struct Toasts {
 }
 
 impl Toasts {
+    /// Adds a toast. A notice or an error already there starts its time again instead of
+    /// standing twice; each success is an event of its own.
     pub fn push(&mut self, kind: ToastKind, text: impl Into<String>) {
+        let text = text.into();
+        if kind != ToastKind::Success
+            && let Some(same) = self
+                .items
+                .iter_mut()
+                .find(|t| t.kind == kind && t.text == text)
+        {
+            same.born = None;
+            return;
+        }
         self.next_id += 1;
         self.items.push_back(Toast {
             kind,
-            text: text.into(),
+            text,
             born: None,
             id: self.next_id,
         });

@@ -242,7 +242,7 @@ Export is offered from a result's status bar, from a table or view in the Explor
 
 A sample of the first rows shows exactly what the file will contain, and the suggested file name combines the source name and the current time. When the source is a result that holds only some rows, the dialog offers the loaded rows alone or a rerun of the whole statement; a rerun is refused for a statement that is not a read. The file is written to a hidden partial name and renamed on success, as a dump is.
 
-Workbook exports keep integers outside the exact double range (absolute value greater than 2^53) as text. A text cell over 32,767 characters fails the export with its row and column. Workbook date imports account for Excel's fictitious leap day before March 1900. Workbook and Parquet exports publish their partial file only after a final cancellation check; cancellation before the first batch also removes the partial file.
+Workbook exports keep integers outside the exact double range (absolute value greater than 2^53) as text. A text cell over 32,767 characters fails the export with its row and column. Workbook date imports account for Excel's fictitious leap day before March 1900. Workbook and Parquet exports publish their partial file only after a final cancellation check; cancellation before the first batch also removes the partial file. An export that cannot be written names the file the user chose, not the partial one: "Could not write `path`: `reason`".
 
 #### Import preset
 

@@ -14,6 +14,7 @@ mod operations;
 mod selection;
 mod sort;
 mod sort_worker;
+mod sum;
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -348,41 +349,31 @@ impl GridState {
         if count > 10_000 {
             return Some(text);
         }
-        let mut integer_sum = 0_i128;
-        let mut float_sum = 0.0_f64;
-        let mut numeric = false;
-        let mut floating = false;
+        let mut sum = sum::Sum::default();
         for selection in self.all_selections() {
             for vr in selection.rows() {
                 let Some(src) = self.view.as_ref().and_then(|(_, view)| view.get(vr)) else {
                     continue;
                 };
                 for col in selection.cols() {
+                    let decimal = rows
+                        .columns()
+                        .get(col)
+                        .is_some_and(|c| c.hint == DisplayHint::Decimal);
                     match self
                         .edits
                         .as_ref()
                         .map_or_else(|| rows.cell(src, col), |e| e.cell(rows, src, col))
                     {
-                        Some(Cell::Int(n)) => {
-                            integer_sum += i128::from(n);
-                            numeric = true;
-                        }
-                        Some(Cell::Float(n)) if n.is_finite() => {
-                            float_sum += n;
-                            numeric = true;
-                            floating = true;
-                        }
+                        Some(Cell::Int(n)) => sum.int(n),
+                        Some(Cell::Float(n)) => sum.float(n),
+                        Some(Cell::Text(n)) if decimal => sum.decimal(n),
                         _ => {}
                     }
                 }
             }
         }
-        if numeric {
-            let sum = if floating {
-                (integer_sum as f64 + float_sum).to_string()
-            } else {
-                integer_sum.to_string()
-            };
+        if let Some(sum) = sum.text() {
             text.push_str(&format!(" · Sum {sum}"));
         }
         Some(text)

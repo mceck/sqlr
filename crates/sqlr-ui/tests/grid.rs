@@ -432,6 +432,37 @@ fn read_only_context_menu_offers_copy_without_disabled_edit_actions() {
     assert!(h.query_by_label("Delete row").is_none());
 }
 
+/// Drivers hand decimals over as text: the sum has them too, to the last digit.
+#[test]
+fn the_sum_of_a_selection_has_its_decimals() {
+    let cols: Arc<[ColumnMeta]> = Arc::from(vec![
+        ColumnMeta::new("qty", "int4", ColumnKind::Int, DisplayHint::Number),
+        ColumnMeta::new("price", "numeric", ColumnKind::Text, DisplayHint::Decimal),
+        ColumnMeta::new("zip", "text", ColumnKind::Text, DisplayHint::Plain),
+    ]);
+    let mut b = ChunkBuilder::new(cols.clone());
+    for (qty, price) in [(1, "0.10"), (2, "0.20")] {
+        b.push_row(&[Cell::Int(qty), Cell::Text(price), Cell::Text("20100")])
+            .unwrap();
+    }
+    let mut rows = RowBuffer::new(cols);
+    rows.push_chunk(b.finish());
+    let mut h = harness(0, false);
+    h.state_mut().rows = rows;
+    h.run_steps(2);
+    let pos = h.get_by_label("0.10").rect().center();
+    click(&mut h, pos);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run_steps(2);
+    assert_eq!(
+        h.state()
+            .state
+            .selection_summary(&h.state().rows)
+            .as_deref(),
+        Some("6 cells · Sum 3.30")
+    );
+}
+
 #[test]
 fn selection_summary_uses_view_order_and_sums_numeric_cells() {
     let mut h = harness(3, false);

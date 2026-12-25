@@ -141,8 +141,15 @@ pub(crate) enum Work {
     },
 }
 
-fn io_error(path: &Path, e: &std::io::Error) -> DriverError {
-    DriverError::new(ErrorKind::Other, format!("{}: {e}", path.display()))
+/// `path` is the file the user chose, never the partial one behind it.
+fn write_error(path: &Path, e: &std::io::Error) -> DriverError {
+    let reason = e.to_string();
+    // "No such file or directory (os error 2)": the number tells nobody anything.
+    let reason = reason.split(" (os error").next().unwrap_or(&reason);
+    DriverError::new(
+        ErrorKind::Other,
+        format!("Could not write {}: {reason}", path.display()),
+    )
 }
 
 /// The hidden file an export writes before it is complete.
@@ -168,7 +175,7 @@ impl OutFile {
         let partial = partial_path(&target);
         let file = tokio::fs::File::create(&partial)
             .await
-            .map_err(|e| io_error(&partial, &e))?;
+            .map_err(|e| write_error(&target, &e))?;
         Ok(Self {
             file,
             partial,
@@ -186,7 +193,7 @@ impl OutFile {
         self.file
             .write_all(self.pending.as_bytes())
             .await
-            .map_err(|e| io_error(&self.partial, &e))?;
+            .map_err(|e| write_error(&self.target, &e))?;
         self.bytes += self.pending.len() as u64;
         self.pending.clear();
         Ok(())
@@ -197,11 +204,11 @@ impl OutFile {
         self.file
             .flush()
             .await
-            .map_err(|e| io_error(&self.partial, &e))?;
+            .map_err(|e| write_error(&self.target, &e))?;
         drop(self.file);
         tokio::fs::rename(&self.partial, &self.target)
             .await
-            .map_err(|e| io_error(&self.target, &e))?;
+            .map_err(|e| write_error(&self.target, &e))?;
         Ok(self.target)
     }
 

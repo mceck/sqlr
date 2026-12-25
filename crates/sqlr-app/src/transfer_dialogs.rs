@@ -235,8 +235,19 @@ fn sample_box(ui: &mut egui::Ui, text: &str) {
         .inner_margin(egui::Margin::same(8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.add(egui::Label::new(RichText::new(text).monospace()).wrap());
+            let galley = sample_galley(ui, text);
+            ui.label(galley);
         });
+}
+
+fn sample_galley(ui: &egui::Ui, text: &str) -> Arc<egui::Galley> {
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let color = theme::palette(ui.ctx()).text;
+    let mut job =
+        egui::text::LayoutJob::simple(text.to_string(), font, color, ui.available_width());
+    // Broken at a space, a long value would leave its indent alone on a line.
+    job.wrap.break_anywhere = true;
+    ui.fonts_mut(|f| f.layout_job(job))
 }
 
 /// `name` reduced to letters, digits, `_` and `-`.
@@ -1683,6 +1694,22 @@ mod tests {
             ImportDialog::for_collection("m", target, false).run_prompt(),
             None
         );
+    }
+
+    /// A long value after an indent goes on in the same line, as in the file.
+    #[test]
+    fn the_preview_adds_no_empty_lines() {
+        let mut blank = None;
+        let mut h = egui_kittest::Harness::new_ui(|ui| {
+            ui.set_width(200.0);
+            let galley = sample_galley(ui, &format!("[\n  {{\"a\":\"{}\"}}\n]\n", "x".repeat(90)));
+            let lines: Vec<String> = galley.rows.iter().map(|r| r.text()).collect();
+            let last = lines.len() - 1;
+            blank = Some(lines[..last].iter().any(|l| l.trim().is_empty()));
+        });
+        h.run_steps(1);
+        drop(h);
+        assert_eq!(blank, Some(false));
     }
 
     #[test]
