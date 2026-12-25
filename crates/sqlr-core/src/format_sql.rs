@@ -1,5 +1,6 @@
 //! Conservative token formatter: only keyword case and inter-token whitespace change.
-use crate::{LexState, SqlSyntax, Token, TokenKind};
+use crate::batch::batch_line_at;
+use crate::{LexState, SqlSyntax, Token, TokenKind, delimiter_command};
 /// How the case of keywords changes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Case {
@@ -26,13 +27,14 @@ pub struct FormatOptions {
     pub keyword_case: Case,
     /// Indentation unit for continuation lines.
     pub indent: Indent,
-    /// Column past which a comma starts a new line.
+    /// The columns a line may have before it is broken at a comma.
     pub max_line: usize,
     /// Puts commas at the start of a line instead of the end.
     pub comma_first: bool,
     /// Starts a new line before `AND` and `OR`.
     pub break_before_and_or: bool,
-    /// Whether statements are separated by an empty line.
+    /// Whether an empty line follows the `;` of a statement. Statements that only an empty
+    /// line separates keep it: it is what ends the first one.
     pub blank_line_between_statements: bool,
 }
 impl Default for FormatOptions {
@@ -60,6 +62,94 @@ pub fn try_format_sql(syntax: &SqlSyntax, text: &str, opts: &FormatOptions) -> O
     if end.state != LexState::Normal {
         return None;
     }
+    let mut out = String::with_capacity(text.len() + text.len() / 8);
+    let mut from = 0;
+    // The delimiter a `DELIMITER` line set: what it ends is a program, left as it is.
+    let mut delimiter = ";";
+    let chunk = |range: std::ops::Range<usize>, delimiter: &str, out: &mut String| {
+        let chunk = text[range].trim();
+        if !chunk.is_empty() {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            if delimiter == ";" {
+                out.push_str(&format_statements(syntax, chunk, opts));
+            } else {
+                out.push_str(chunk);
+            }
+        }
+    };
+    for token in &tokens {
+        if token.start < from {
+            continue;
+        }
+        let Some(end) = command_line_at(syntax, text, token.start) else {
+            continue;
+        };
+        chunk(from..token.start, delimiter, &mut out);
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        let line = &text[token.start..end];
+        out.push_str(line);
+        delimiter = delimiter_command(line).unwrap_or(delimiter);
+        from = end;
+    }
+    chunk(from..text.len(), delimiter, &mut out);
+    Some(out)
+}
+
+/// The end of the line that starts at `at`, when the line is no SQL but ends or delimits
+/// statements: `GO`, `/`, `DELIMITER //`.
+fn command_line_at(syntax: &SqlSyntax, text: &str, at: usize) -> Option<usize> {
+    if let Some(end) = syntax
+        .batch_line
+        .and_then(|kind| batch_line_at(kind, text, at))
+    {
+        return Some(end);
+    }
+    let before = text[..at].trim_end_matches([' ', '\t']);
+    let line = text[at..].lines().next().unwrap_or_default().trim_end();
+    ((before.is_empty() || before.ends_with('\n')) && delimiter_command(line).is_some())
+        .then_some(at + line.len())
+}
+
+/// The characters from the token at `from` to the end of its item of a list: to the next
+/// comma outside parentheses, included, or to where the line breaks anyway. Counts no
+/// further than `limit`.
+fn item_len(text: &str, tokens: &[Token], from: usize, limit: usize) -> usize {
+    let mut len = 0;
+    let mut depth = 0usize;
+    for (i, token) in tokens.iter().enumerate().skip(from) {
+        let raw = &text[token.start..token.end];
+        let word = if token.kind == TokenKind::Keyword {
+            raw.to_ascii_uppercase()
+        } else {
+            String::new()
+        };
+        if depth == 0 && starts_clause(&word, "") {
+            break;
+        }
+        let spaced = i > from && text[..token.start].ends_with(char::is_whitespace);
+        len += usize::from(spaced) + raw.chars().count();
+        match raw {
+            "(" => depth += 1,
+            ")" if depth == 0 => break,
+            ")" => depth -= 1,
+            "," | ";" if depth == 0 => break,
+            _ => {}
+        }
+        if len > limit || starts_clause(&word, "") {
+            break;
+        }
+    }
+    len
+}
+
+/// Formats statements without a command line among them.
+fn format_statements(syntax: &SqlSyntax, text: &str, opts: &FormatOptions) -> String {
+    let mut tokens = Vec::new();
+    syntax.lex(text, LexState::Normal, &mut tokens);
     let mut out = String::with_capacity(text.len() + text.len() / 8);
     // One entry per open parenthesis: whether a query is inside it.
     let mut parens: Vec<bool> = Vec::new();
@@ -112,8 +202,18 @@ pub fn try_format_sql(syntax: &SqlSyntax, text: &str, opts: &FormatOptions) -> O
             previous.is_some_and(|(k, s)| k == TokenKind::Comment && !s.starts_with("/*"));
         let prev_comment = previous.is_some_and(|(k, _)| k == TokenKind::Comment);
         let starts_statement = after_semi && (!is_comment || own_line);
-        let comma_break = (prev == "," && !opts.comma_first || raw == "," && opts.comma_first)
-            && line_len >= opts.max_line;
+        let item = match (opts.comma_first, prev, raw) {
+            (false, ",", _) => Some(index),
+            (true, _, ",") => Some(index + 1),
+            _ => None,
+        };
+        let comma_break = item.is_some_and(|item| {
+            let before = line_len + if opts.comma_first { 2 } else { 1 };
+            before + item_len(text, &tokens, item, opts.max_line) > opts.max_line
+        });
+        // Without a `;` it is the empty line that ends the statement before.
+        let ends_at_blank =
+            parens.is_empty() && !after_semi && previous.is_some() && gap.matches('\n').count() > 1;
         // Adjacent string literals concatenate only when a newline separates them, even
         // with a block comment in between.
         let previous_string = tokens[..index]
@@ -130,11 +230,12 @@ pub fn try_format_sql(syntax: &SqlSyntax, text: &str, opts: &FormatOptions) -> O
                 || prev_comment && gap.contains(['\n', '\r'])
                 || own_line
                 || starts_statement
+                || ends_at_blank
                 || comma_break
                 || string_newline);
         if newline {
             out.push('\n');
-            if starts_statement && opts.blank_line_between_statements {
+            if ends_at_blank || starts_statement && opts.blank_line_between_statements {
                 out.push('\n');
             }
             let depth = parens.len().min(50);
@@ -143,7 +244,11 @@ pub fn try_format_sql(syntax: &SqlSyntax, text: &str, opts: &FormatOptions) -> O
                 Indent::Tabs => "\t".repeat(depth),
             };
             out.push_str(&indent);
-            line_len = indent.len();
+            line_len = match opts.indent {
+                // As wide as the editor draws it.
+                Indent::Tabs => 4 * depth,
+                Indent::Spaces(_) => indent.len(),
+            };
         } else if index > 0 {
             let spaced_operator = |kind: TokenKind, value: &str| {
                 kind == TokenKind::Operator
@@ -189,7 +294,10 @@ pub fn try_format_sql(syntax: &SqlSyntax, text: &str, opts: &FormatOptions) -> O
             _ => raw.to_string(),
         };
         out.push_str(&value);
-        line_len += value.len();
+        line_len = match value.rfind('\n') {
+            Some(at) => value[at + 1..].chars().count(),
+            None => line_len + value.chars().count(),
+        };
         if raw == "(" {
             let next = tokens[index + 1..]
                 .iter()
@@ -212,7 +320,7 @@ pub fn try_format_sql(syntax: &SqlSyntax, text: &str, opts: &FormatOptions) -> O
         }
         previous = Some((token.kind, raw));
     }
-    Some(out)
+    out
 }
 
 /// Whether the keyword `word`, after the keyword `prev`, starts a line of a query.

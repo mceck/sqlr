@@ -239,3 +239,92 @@ fn an_unfinished_text_is_not_formatted() {
     );
     assert!(try_format_sql(&s, "select 1", &FormatOptions::default()).is_some());
 }
+
+/// An empty line ends a statement as a `;` does: without it two statements would be sent as
+/// one.
+#[test]
+fn formatting_keeps_the_statements_apart() {
+    for blank_line_between_statements in [true, false] {
+        let options = FormatOptions {
+            blank_line_between_statements,
+            ..FormatOptions::default()
+        };
+        let apart = if blank_line_between_statements {
+            "SELECT 1;\n\nSELECT 2"
+        } else {
+            "SELECT 1;\nSELECT 2"
+        };
+        for (sql, expected) in [
+            ("select 1;\n\n\nselect 2", apart),
+            ("select 1\n\n\nselect 2", "SELECT 1\n\nSELECT 2"),
+            (
+                "select 1\n\n-- two\nupdate t set a=1",
+                "SELECT 1\n\n-- two\nUPDATE t\nSET a = 1",
+            ),
+            // In parentheses it ends nothing.
+            ("select f(1,\n\n2)", "SELECT f(1, 2)"),
+        ] {
+            let f = format_sql(&SqlSyntax::ansi(), sql, &options);
+            assert_eq!(f, expected);
+            assert_eq!(
+                format_sql(&SqlSyntax::ansi(), &f, &options),
+                f,
+                "idempotent"
+            );
+        }
+    }
+}
+
+#[test]
+fn lines_that_are_no_sql_stay_lines() {
+    let options = FormatOptions::default();
+    let mut syntax = (*SqlSyntax::ansi()).clone();
+    syntax.batch_line = Some(sqlr_core::BatchLine::Go);
+    assert_eq!(
+        format_sql(&syntax, "select 1\ngo 2\nselect go from t\nGO", &options),
+        "SELECT 1\ngo 2\nSELECT go\nFROM t\nGO"
+    );
+    syntax.batch_line = Some(sqlr_core::BatchLine::Slash);
+    assert_eq!(
+        format_sql(&syntax, "begin p; end;\n/\nselect 1/2 from t", &options),
+        "begin p;\n\nEND;\n/\nSELECT 1 / 2\nFROM t"
+    );
+    let program = "create procedure p() begin select 1; end //";
+    assert_eq!(
+        format_sql(
+            &SqlSyntax::ansi(),
+            &format!("select 1;\nDELIMITER //\n{program}\ndelimiter ;\nselect 2"),
+            &options
+        ),
+        format!("SELECT 1;\nDELIMITER //\n{program}\ndelimiter ;\nSELECT 2")
+    );
+}
+
+#[test]
+fn no_line_grows_past_the_limit_at_a_comma() {
+    let sql = "select first_name, last_name, created_at, coalesce(city, 'x', 'y') as c, d from t";
+    for (comma_first, expected) in [
+        (
+            false,
+            "SELECT first_name, last_name,\ncreated_at,\ncoalesce(city, 'x', 'y') AS c,\nd\nFROM t",
+        ),
+        (
+            true,
+            "SELECT first_name, last_name\n, created_at\n, coalesce(city, 'x', 'y') AS c\n, d\nFROM t",
+        ),
+    ] {
+        let options = FormatOptions {
+            max_line: 31,
+            comma_first,
+            ..FormatOptions::default()
+        };
+        let f = format_sql(&SqlSyntax::ansi(), sql, &options);
+        assert_eq!(f, expected);
+        assert!(f.lines().all(|l| l.len() <= 31), "{f}");
+        assert_eq!(
+            format_sql(&SqlSyntax::ansi(), &f, &options),
+            f,
+            "idempotent"
+        );
+    }
+}
