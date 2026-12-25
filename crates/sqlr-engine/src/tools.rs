@@ -183,13 +183,11 @@ impl Shared {
             Ok(command) => command,
             Err(e) => return JobOutcome::Failed(config_error(e.to_string())),
         };
-        let shown = command.display().replace(
-            &partial.display().to_string(),
-            &target.display().to_string(),
-        );
+        let names = (partial.display().to_string(), target.display().to_string());
+        let shown = command.display().replace(&names.0, &names.1);
         job.log(format!("$ {shown}"));
         job.log(format!("Writing {}", target.display()));
-        let executed = self.run_command(job, &command).await;
+        let executed = self.run_command(job, &command, Some(&names)).await;
         match executed {
             Ok(()) => {
                 if !partial.exists() {
@@ -292,7 +290,7 @@ impl Shared {
         {
             job.log(format!("$ {}", prepare.display()));
             job.log(format!("Recreating {}", endpoint.conn.database));
-            if let Err(end) = self.run_command(job, &prepare).await {
+            if let Err(end) = self.run_command(job, &prepare, None).await {
                 return self.ended(job, &endpoint.driver, kind, end);
             }
         }
@@ -304,7 +302,7 @@ impl Shared {
         }
         job.log(format!("$ {}", command.display()));
         job.log(format!("Restoring from {}", input.path.display()));
-        match self.run_command(job, &command).await {
+        match self.run_command(job, &command, None).await {
             Ok(()) => {
                 job.log("Restore complete");
                 JobOutcome::Restored {
@@ -483,8 +481,18 @@ impl Shared {
     }
 
     /// Runs an external command, streaming its output into the job's log and killing it
-    /// when the job is cancelled.
-    async fn run_command(&self, job: &JobControl, command: &ToolCommand) -> Result<(), ToolEnd> {
+    /// when the job is cancelled. `names` is a path of the command and the one the log shows
+    /// instead (a partial file and its target).
+    async fn run_command(
+        &self,
+        job: &JobControl,
+        command: &ToolCommand,
+        names: Option<&(String, String)>,
+    ) -> Result<(), ToolEnd> {
+        let said = |text: String| match names {
+            Some((from, to)) => text.replace(from, to),
+            None => text,
+        };
         let (program, version) = resolve_tool(&command.program).await?;
         job.log(match &version {
             Some(version) => format!("Using {} ({version})", program.display()),
@@ -603,7 +611,7 @@ impl Shared {
                     };
                     while let Some(line) = rx.recv().await {
                         lines += u64::from(counts(&line.text));
-                        job.log(line.text);
+                        job.log(said(line.text));
                     }
                     if let Some(task) = stdout_task.take()
                         && let Ok(Err(e)) = task.await
@@ -628,7 +636,7 @@ impl Shared {
                 }
                 Some(line) = rx.recv() => {
                     lines += u64::from(counts(&line.text));
-                    job.log(line.text);
+                    job.log(said(line.text));
                     job.progress(JobProgress { rows: lines, bytes: measured(&bytes) });
                     self.repaint();
                 }

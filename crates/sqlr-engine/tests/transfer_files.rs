@@ -414,3 +414,43 @@ fn saving_the_rejected_rows_copies_the_engine_file() {
         "the saved file is the complete engine file"
     );
 }
+
+/// A file that cannot be written is named as the user chose it, not as the hidden one that is
+/// written first.
+#[test]
+fn a_file_that_cannot_be_written_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(&dir.path().join("db.sqlite"));
+    let folder = dir.path().join("missing");
+    for target in [
+        Endpoint::File {
+            path: folder.join("out.csv"),
+            format: TextFormat::Csv(CsvOptions::default()),
+        },
+        Endpoint::Workbook {
+            path: folder.join("out.xlsx"),
+            sheet: None,
+            header: true,
+        },
+        Endpoint::Parquet {
+            path: folder.join("out.parquet"),
+        },
+    ] {
+        let path = target.file().unwrap().to_path_buf();
+        let job = engine.transfer(TransferSpec {
+            source: Endpoint::Query {
+                conn: "db".into(),
+                database: None,
+                sql: "SELECT 1 AS a".into(),
+            },
+            target,
+            mapping: Vec::new(),
+            options: TransferOptions::default(),
+        });
+        let JobOutcome::Failed(e) = finished(&engine, job) else {
+            panic!("{} cannot be written", path.display());
+        };
+        let start = format!("{}: ", path.display());
+        assert!(e.message.starts_with(&start), "{}", e.message);
+    }
+}

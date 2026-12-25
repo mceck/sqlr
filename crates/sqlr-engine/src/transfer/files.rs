@@ -153,9 +153,21 @@ pub(super) async fn records_to_parquet(
     let kinds = parquet_kinds(&columns);
     let sink = match parquet::ParquetWriter::create(&partial, names, kinds) {
         Ok(writer) => Box::new(ParquetSink(writer)) as Box<dyn RowSink>,
-        Err(e) => return JobOutcome::Failed(failed(e.to_string())),
+        Err(e) => return JobOutcome::Failed(unwritten(&path, &partial, &e)),
     };
     sink_rows(job, reader, sink, partial, path).await
+}
+
+/// Why the file at `path` could not be written, without the partial file the user never
+/// chose.
+fn unwritten(path: &Path, partial: &Path, e: &TransferFileError) -> DriverError {
+    let path = path.display().to_string();
+    let why = e.to_string().replace(&partial.display().to_string(), &path);
+    failed(if why.contains(&path) {
+        why
+    } else {
+        format!("{path}: {why}")
+    })
 }
 
 fn parquet_kinds(columns: &[ColumnMeta]) -> Vec<parquet::Kind> {
@@ -224,9 +236,13 @@ async fn sink_rows(
         remove(&partial);
         return JobOutcome::Cancelled;
     }
-    if let Some(e) = failure.or(wrote.err()) {
+    if let Some(e) = failure {
         remove(&partial);
         return JobOutcome::Failed(failed(e.to_string()));
+    }
+    if let Err(e) = wrote {
+        remove(&partial);
+        return JobOutcome::Failed(unwritten(&path, &partial, &e));
     }
     if let Err(e) = tokio::fs::rename(&partial, &path).await {
         remove(&partial);

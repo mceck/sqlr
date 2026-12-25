@@ -1345,8 +1345,9 @@ impl Load<'_> {
                                 ErrorKind::Other,
                                 format!(
                                     "Stopped after {rejected_count} rejected {rows} \
-                                     ({} {line}: {reason}){}",
+                                     ({} {line}: {}){}",
                                     kind.numbers().to_lowercase(),
+                                    reason.trim_end_matches('.'),
                                     kept_note(committed)
                                 ),
                             ));
@@ -1357,8 +1358,9 @@ impl Load<'_> {
                         return JobOutcome::Failed(DriverError::new(
                             ErrorKind::Other,
                             format!(
-                                "{} {line}: {reason}{}",
+                                "{} {line}: {}{}",
                                 kind.numbers(),
+                                reason.trim_end_matches('.'),
                                 kept_note(committed)
                             ),
                         ));

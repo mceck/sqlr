@@ -132,8 +132,12 @@ fn a_cancelled_dump_leaves_no_partial_file() {
 fn a_failing_dump_removes_the_partial_output() {
     let dir = tempfile::tempdir().unwrap();
     let (engine, _) = connected_sqlite(dir.path());
-    let tool = fake_tool(dir.path(), "echo 'boom' >&2; exit 3");
     let out = dir.path().join("app.sql");
+    let partial = dir.path().join(".app.sql.sqlr-partial");
+    let tool = fake_tool(
+        dir.path(),
+        &format!("echo 'boom: {}' >&2; exit 3", partial.display()),
+    );
     let options = DumpOptions {
         executable: tool.display().to_string(),
         ..Default::default()
@@ -143,8 +147,8 @@ fn a_failing_dump_removes_the_partial_output() {
     assert!(matches!(state.outcome, Some(JobOutcome::Failed(_))));
     assert!(!out.exists());
     assert!(
-        state.log.iter().any(|l| l.contains("boom")),
-        "{:?}",
+        state.log.contains(&format!("boom: {}", out.display())),
+        "the file is named as the user chose it: {:?}",
         state.log
     );
 }
