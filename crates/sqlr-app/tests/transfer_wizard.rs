@@ -320,6 +320,49 @@ fn a_transfer_asks_before_it_replaces_a_file() {
     assert!(std::fs::read_to_string(&target).unwrap().starts_with("id"));
 }
 
+/// A typed name says its format as one picked in the dialog does.
+#[test]
+fn a_typed_file_name_chooses_the_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("out.json");
+    let mut h = harness(dir.path());
+    open_wizard(&mut h);
+    wait_for_label(&mut h, "3 columns, first 3 rows");
+    let type_path = |h: &mut Harness<'static, SqlrApp>| {
+        // The first one is the menu.
+        h.get_all_by_role_and_label(Role::Button, "File")
+            .last()
+            .unwrap()
+            .click();
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::TextInput, "File").click();
+        h.run_steps(2);
+        h.event(egui::Event::Text(target.display().to_string()));
+        h.run_steps(3);
+        assert!(
+            h.query_all_by_value("JSON (array of objects)")
+                .next()
+                .is_some()
+        );
+    };
+    h.get_by_label("Next").click();
+    h.run_steps(3);
+    type_path(&mut h);
+    for _ in 0..2 {
+        h.get_by_label("Next").click();
+        h.run_steps(3);
+    }
+    h.get_by_label("Run transfer").click();
+    wait_for_label_containing(&mut h, "Wrote 3 rows");
+    assert!(std::fs::read_to_string(&target).unwrap().starts_with('['));
+    // And as a source.
+    h.get_by_label("Close").click();
+    h.run_steps(3);
+    context_menu_sub(&mut h, "src", "Import/Export", "Transfer data…");
+    wait_for_label(&mut h, "Load preview");
+    type_path(&mut h);
+}
+
 /// A target that does not open is said once, beside its connection.
 #[test]
 fn a_target_that_fails_says_why_once() {

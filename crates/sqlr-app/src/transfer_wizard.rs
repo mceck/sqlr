@@ -114,18 +114,28 @@ impl FileKind {
 
     /// The format a file's extension suggests.
     pub fn of_path(path: &Path) -> Self {
-        let ext = path
-            .extension()
-            .map(|e| e.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
+        Self::named(path).unwrap_or(FileKind::Csv)
+    }
+
+    /// The format a file's extension names, if it is one of these.
+    fn named(path: &Path) -> Option<Self> {
+        let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
         match ext.as_str() {
-            "tsv" => FileKind::Tsv,
-            "json" => FileKind::Json,
-            "jsonl" | "ndjson" => FileKind::JsonLines,
-            "xlsx" => FileKind::Xlsx,
-            "parquet" => FileKind::Parquet,
-            "sql" => FileKind::SqlInsert,
-            _ => FileKind::Csv,
+            "ndjson" => Some(FileKind::JsonLines),
+            _ => Self::TARGETS.into_iter().find(|k| k.extension() == ext),
+        }
+    }
+
+    /// The field of a file's path: a typed name that says one of `kinds` chooses it.
+    fn path_field(ui: &mut egui::Ui, path: &mut String, kind: &mut Self, kinds: &[Self]) {
+        let label = ui.label("File").id;
+        let field = ui
+            .add(TextEdit::singleline(path).desired_width(420.0))
+            .labelled_by(label);
+        if field.changed()
+            && let Some(named) = Self::named(Path::new(path.trim())).filter(|k| kinds.contains(k))
+        {
+            *kind = named;
         }
     }
 }
@@ -1260,9 +1270,8 @@ impl TransferWizard {
             }
             SourceKind::File => {
                 ui.horizontal(|ui| {
-                    let label = ui.label("File").id;
-                    ui.add(TextEdit::singleline(&mut self.s_path).desired_width(420.0))
-                        .labelled_by(label);
+                    let kinds = &FileKind::SOURCES;
+                    FileKind::path_field(ui, &mut self.s_path, &mut self.s_file, kinds);
                     if ui.button("Browse…").clicked() {
                         self.ask = Some((
                             AskFor::Source,
@@ -1522,9 +1531,8 @@ impl TransferWizard {
             }
             TargetKind::File => {
                 ui.horizontal(|ui| {
-                    let label = ui.label("File").id;
-                    ui.add(TextEdit::singleline(&mut self.t_path).desired_width(420.0))
-                        .labelled_by(label);
+                    let kinds = &FileKind::TARGETS;
+                    FileKind::path_field(ui, &mut self.t_path, &mut self.t_file, kinds);
                     if ui.button("Browse…").clicked() {
                         let name = suggested_name("transfer", self.t_file.extension());
                         self.ask = Some((
