@@ -57,6 +57,10 @@ pub fn doc_field_value(v: Option<&DocValue>) -> Value {
         DocValue::Binary { subtype: 4, bytes } if bytes.len() == 16 => {
             Value::Text(uuid_text(bytes))
         }
+        // Which order these bytes had in the UUID depends on the driver that wrote them.
+        DocValue::Binary { subtype: 3, bytes } if bytes.len() == 16 => {
+            Value::Text(format!("{} (old UUID, subtype 3)", crate::doc::hex(bytes)))
+        }
         DocValue::Binary { subtype: 0, bytes } => Value::Bytes(bytes.clone()),
         other => Value::Text(other.to_relaxed_json()),
     }
@@ -214,6 +218,20 @@ mod tests {
         );
         assert_eq!(rows.row_count(), 3);
         assert_eq!(rows.cell(1, 1), Some(Cell::Null), "a missing key is NULL");
+    }
+
+    #[test]
+    fn an_old_uuid_shows_its_bytes_as_they_are() {
+        // Each old driver stored its own byte order: no dashes, so nobody takes it for the
+        // UUID it was made from.
+        let old = |bytes| DocValue::Binary { subtype: 3, bytes };
+        assert_eq!(
+            doc_field_value(Some(&old((0..16).collect()))),
+            Value::Text("000102030405060708090a0b0c0d0e0f (old UUID, subtype 3)".into())
+        );
+        let short = old(vec![1]);
+        let json = Value::Text(short.to_relaxed_json());
+        assert_eq!(doc_field_value(Some(&short)), json);
     }
 
     #[test]

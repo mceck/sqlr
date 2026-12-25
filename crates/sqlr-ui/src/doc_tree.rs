@@ -141,7 +141,7 @@ pub(crate) fn value_line(v: &DocValue) -> String {
                 DocValue::ObjectId(_)
                 | DocValue::DateTime(_)
                 | DocValue::Decimal128(_)
-                | DocValue::Binary { subtype: 4, .. }
+                | DocValue::Binary { subtype: 3 | 4, .. }
                 | DocValue::Int64(_) => match doc_field_value(Some(other)) {
                     Value::Text(t) => t,
                     Value::Int(n) => n.to_string(),
