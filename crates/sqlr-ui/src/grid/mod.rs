@@ -218,6 +218,8 @@ pub enum GridAction {
         row: usize,
         col: usize,
     },
+    /// The cell cannot be edited; the caller shows the reason.
+    EditRefused(String),
     /// A paste was refused; the caller shows the reason.
     PasteFailed(String),
     SetCell {
@@ -1691,10 +1693,21 @@ fn open_editor_with(
     let Some(edits) = &state.edits else {
         return;
     };
-    if !edits.writable(col) || edits.row_state(row) == RowState::Deleted {
+    let meta = &input.rows.columns()[col];
+    let refused = if !edits.writable(col) {
+        Some(format!(
+            "The database fills \"{}\" by itself: it cannot be edited",
+            meta.name
+        ))
+    } else if edits.row_state(row) == RowState::Deleted {
+        Some("The row is marked for deletion: revert it to edit it".to_string())
+    } else {
+        None
+    };
+    if let Some(why) = refused {
+        state.actions.push(GridAction::EditRefused(why));
         return;
     }
-    let meta = &input.rows.columns()[col];
     let value = edits.value(input.rows, row, col).unwrap_or(Value::Null);
     let panel = match &value {
         Value::Text(t) => t.contains(['\n', '\r']) || t.chars().count() > INLINE_EDIT_CHARS,
@@ -2186,8 +2199,14 @@ fn context_menu(ui: &mut egui::Ui, state: &GridState, allow_copy_all: bool) -> O
         let (_, col) = state.selection.cursor;
         let writable = state.edits.as_ref().is_some_and(|e| e.writable(col));
         let not_null = state.edits.as_ref().is_some_and(|e| e.not_null(col));
-        if menu_item(ui, writable, icons::EDIT, "Edit cell") {
+        let edit = MenuItem::new("Edit cell")
+            .icon(icons::EDIT)
+            .enabled(writable)
+            .ui(ui)
+            .on_disabled_hover_text("The database fills this column by itself");
+        if edit.clicked() {
             choice = Some(MenuChoice::Edit);
+            ui.close();
         }
         let set_null = MenuItem::new("Set NULL")
             .icon(icons::NULL)

@@ -630,6 +630,7 @@ impl SqlrApp {
                 self.show_value_panel = true;
             }
             GridAction::OpenValue { .. } => self.show_value_panel = true,
+            GridAction::EditRefused(why) => self.notify_as(ToastKind::Info, why),
             GridAction::PasteFailed(message) => self.notify_as(ToastKind::Error, message),
             GridAction::EditsChanged
             | GridAction::Sort(_)

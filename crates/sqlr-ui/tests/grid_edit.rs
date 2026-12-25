@@ -2148,3 +2148,33 @@ fn find_goes_from_the_cells_to_the_row_filter() {
     assert_eq!(h.state().state.where_filter, "id");
     assert_eq!(h.state().state.edits.as_ref().unwrap().pending(), 0);
 }
+
+/// A cell the server fills, or one of a row marked for deletion, says why nothing opens.
+#[test]
+fn a_cell_that_cannot_be_edited_says_why() {
+    let edits = EditBuffer::new(vec![0], vec![false, true], vec![true, false]);
+    let mut h = harness_with(sequential(3), false, Some(edits));
+    let generated = "The database fills \"id\" by itself: it cannot be edited";
+    let refused = |h: &mut Harness<'static, App>| {
+        let actions = std::mem::take(&mut h.state_mut().actions);
+        let refused = actions.into_iter().filter_map(|a| match a {
+            GridAction::EditRefused(why) => Some(why),
+            _ => None,
+        });
+        refused.collect::<Vec<_>>()
+    };
+    double_click(&mut h, "2");
+    assert_eq!(refused(&mut h), [generated]);
+    h.event(Event::Text("7".into()));
+    h.run_steps(2);
+    assert_eq!(refused(&mut h), [generated]);
+    h.state_mut().state.edits.as_mut().unwrap().delete(1);
+    h.run_steps(2);
+    double_click(&mut h, "name 1");
+    assert_eq!(
+        refused(&mut h),
+        ["The row is marked for deletion: revert it to edit it"]
+    );
+    double_click(&mut h, "name 2");
+    assert!(refused(&mut h).is_empty());
+}
