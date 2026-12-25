@@ -60,14 +60,18 @@ impl ClickHouseStream {
             return Ok(None);
         };
         let _active = guard.activate();
-        let mut line = String::new();
+        let mut line = Vec::new();
         let result = tokio::select! {
             biased;
             _ = guard.query.notify.notified() => Err(cancelled()),
-            read = reader.read_line(&mut line).with_subscriber(tracing::subscriber::NoSubscriber::default()) => {
+            read = reader.read_until(b'\n', &mut line).with_subscriber(tracing::subscriber::NoSubscriber::default()) => {
                 match read {
                     Ok(0) => Ok(None),
-                    Ok(_) => Ok(Some(line)),
+                    // A String column holds any bytes, not only text.
+                    Ok(_) => Ok(Some(match String::from_utf8(line) {
+                        Ok(text) => text,
+                        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+                    })),
                     Err(e) => Err(guard.query.error(&e.into())),
                 }
             }

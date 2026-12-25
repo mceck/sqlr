@@ -689,3 +689,23 @@ async fn numbers_inside_a_value_are_numbers() {
     assert_eq!(text(7), Cell::Float(f64::INFINITY));
     rows.close().await.unwrap();
 }
+
+/// A String holds any bytes: a row with some that are not text must not make the whole table
+/// unreadable.
+#[tokio::test]
+async fn a_string_that_is_not_text_does_not_stop_the_result() {
+    sqlr_testkit::skip_container_tests!("CLICKHOUSE");
+    let conn = connect().await;
+    let Execution::Rows(mut stream) = conn
+        .relational()
+        .unwrap()
+        .execute("SELECT number AS n, if(number = 0, unhex('61FF2262'), 'è') AS s FROM numbers(2)")
+        .await
+        .unwrap()
+    else {
+        panic!("rows")
+    };
+    let chunk = stream.next_chunk(10).await.unwrap().unwrap();
+    assert_eq!(chunk.cell(0, 1), Cell::Text("a\u{fffd}\"b"));
+    assert_eq!(chunk.cell(1, 1), Cell::Text("è"));
+}
