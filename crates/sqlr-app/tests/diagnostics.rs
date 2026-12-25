@@ -275,9 +275,12 @@ fn the_reviewed_bundle_can_become_a_prefilled_github_issue() {
     assert!(draft.title.starts_with("Bug report"));
     assert!(draft.body.contains("### Environment"));
 
+    // The dialog settles its size and place before it is clicked.
+    h.run_steps(5);
     h.get_by_label("Open GitHub issue with this report").click();
-    h.run_steps(2);
-    assert!(!h.state().diagnostics_ui_for_tests().preview_open);
+    step_until(&mut h, "the preview to close", |h| {
+        !h.state().diagnostics_ui_for_tests().preview_open
+    });
     assert!(
         h.state()
             .diagnostics_ui_for_tests()

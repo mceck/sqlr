@@ -72,6 +72,7 @@ fn fake_admin() -> FakeAdmin {
             object: None,
             granted: false,
         }],
+        locks_error: None,
         properties: vec![ServerProperty {
             name: "max_connections".into(),
             value: "100".into(),
