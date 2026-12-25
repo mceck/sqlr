@@ -1486,7 +1486,12 @@ impl SqlrApp {
             let name = self
                 .connection(&id)
                 .map_or_else(|| id.clone(), |c| c.name.clone());
-            let prompt = format!("Delete the connection \"{name}\"?");
+            let prompt = match self.pending_of_connection(&id) {
+                Some(pending) => {
+                    format!("Delete the connection \"{name}\" and discard {pending}?")
+                }
+                None => format!("Delete the connection \"{name}\"?"),
+            };
             let ask = DeleteAsk {
                 title: "Delete connection",
                 action: "Delete",

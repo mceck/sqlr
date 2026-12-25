@@ -1840,6 +1840,23 @@ fn cmd_s_reviews_first_when_the_profile_confirms_writes() {
 }
 
 #[test]
+fn deleting_a_connection_says_which_pending_changes_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_script(&dir, orders_table_script());
+    type_total(&mut h, true);
+    context_menu(&mut h, "fake-conn", "Delete…");
+    wait_for_label(&mut h, "Delete connection");
+    h.get_by_label("Delete the connection \"fake-conn\" and discard 1 pending change of orders?");
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    h.get_by_label("Tab: orders, 1 pending change");
+    h.get_by_label("Discard").click();
+    wait_for_label(&mut h, "No pending changes");
+    context_menu(&mut h, "fake-conn", "Delete…");
+    wait_for_label(&mut h, "Delete the connection \"fake-conn\"?");
+}
+
+#[test]
 fn shortcuts_wait_while_a_modal_dialog_is_open() {
     let dir = tempfile::tempdir().unwrap();
     let (mut h, driver) = harness_with_script(&dir, orders_table_script());

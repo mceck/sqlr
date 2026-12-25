@@ -163,6 +163,24 @@ fn changes(n: usize) -> String {
     format!("{n} pending {}", if n == 1 { "change" } else { "changes" })
 }
 
+impl SqlrApp {
+    /// What the tabs of `conn` hold and have not applied: "2 pending changes of orders".
+    pub(crate) fn pending_of_connection(&mut self, conn: &str) -> Option<String> {
+        let (mut pending, mut holders) = (0, Vec::new());
+        for (_, tab) in self.dock.iter_all_tabs_mut() {
+            if tab.conn.as_deref() != Some(conn) {
+                continue;
+            }
+            let n = tab.unapplied();
+            if n > 0 {
+                pending += n;
+                holders.push(tab.title.clone());
+            }
+        }
+        (pending > 0).then(|| format!("{} of {}", changes(pending), names(&holders)))
+    }
+}
+
 /// The first three of `titles`, and how many more there are.
 fn names(titles: &[String]) -> String {
     const SHOWN: usize = 3;
