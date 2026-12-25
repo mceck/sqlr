@@ -381,6 +381,41 @@ fn users_tab_preview_apply() {
     });
 }
 
+/// Beside the Explorer and the role list little room is left: every action stays on
+/// screen, and the page scrolls down to the privileges.
+#[test]
+fn the_users_tab_fits_a_small_window() {
+    let (mut h, _driver, _dir) = harness(full_admin());
+    open_users(&mut h);
+    edit_reader(&mut h);
+    h.set_size(egui::vec2(640.0, 400.0));
+    h.run_steps(10);
+    for label in [
+        "Preview",
+        "Apply",
+        "Revert",
+        "Drop role…",
+        "1 pending change",
+    ] {
+        let rect = h.get_by_label(label).rect();
+        assert!(rect.right() <= 640.0, "{label}: {rect:?}");
+    }
+    let over = h.get_by_label("Attributes").rect().center();
+    for _ in 0..10 {
+        h.event(egui::Event::PointerMoved(over));
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -200.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(20);
+    }
+    let cell = h.get_by_label("SELECT on s.orders").rect();
+    let status = h.get_by_label("MCP 0").rect();
+    assert!(cell.bottom() < status.top(), "{cell:?} {status:?}");
+}
+
 #[test]
 fn account_privileges_say_global_ones_are_not_shown() {
     let mut admin = full_admin();

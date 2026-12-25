@@ -261,6 +261,7 @@ Every read is an engine Job on the explorer session; every action that changes s
 - Privileges per kind (PostgreSQL): tables and views the table privileges; materialized views `SELECT`; sequences `USAGE`, `SELECT`, `UPDATE`; functions and procedures `EXECUTE`; schemas `USAGE`, `CREATE`; databases `CONNECT`, `CREATE`, `TEMPORARY`. MySQL: database and table privileges, and `EXECUTE`, `ALTER ROUTINE` on routines.
 - Form and grid changes form one pending set, previewed as the Dialect's statements (passwords masked) and applied together. Grants and revokes are grouped by object, grantee and grant option. A revoke is a Destructive statement, so profiles that confirm destructive statements ask. Selecting another role, reloading, or closing the tab with pending edits asks first.
 - **Drop role** always asks ("Drop role <name>?"), and asks a second time when it is the user the Connection logged in as ("You are connected as <name>. Drop it anyway?"). Why the server refused an apply or a drop is written over the form until the next change.
+- In a narrow window the role list gives way first, the actions wrap, and the page scrolls down from the form to the privileges.
 
 **Sessions and locks.**
 

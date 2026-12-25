@@ -467,11 +467,13 @@ impl UsersTab {
         egui::Panel::left(Id::new(("users_roles", key)))
             .resizable(true)
             .default_size(240.0)
+            // The role's page needs the room more than the names do.
+            .max_size((ui.available_width() - 260.0).max(160.0))
             .min_size(160.0)
             .show(ui, |ui| {
                 ui.add_space(Spacing::S);
                 let mut wanted = None;
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if icons::button(
                         ui,
                         self.support.roles,
@@ -531,7 +533,7 @@ impl UsersTab {
             let busy = self.apply.is_some();
             let existing = editor.before.clone();
             let blocked = super::tab_actions_blocked(engine, &self.conn, key, true);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = Spacing::S;
                 if icons::button(ui, pending > 0 && !busy, icons::SEARCH, None, "Preview").clicked()
                 {
@@ -570,71 +572,85 @@ impl UsersTab {
                     n => format!("{n} pending changes"),
                 };
                 let color = if pending > 0 { p.warning } else { p.text_muted };
-                ui.label(RichText::new(text).color(color));
+                ui.add(egui::Label::new(RichText::new(text).color(color)).extend());
                 if busy {
                     ui.spinner();
                 }
             });
-            if let Some((text, error)) = &self.message {
-                let color = if *error { p.error } else { p.success };
-                ui.label(RichText::new(text).color(color));
-            }
-            if self.preview {
-                let syntax = dialect.map_or_else(SqlSyntax::ansi, |d| d.syntax());
-                // How the statements run does not change what they say.
-                match self.changes(engine, false) {
-                    Ok(Some(c)) => {
-                        let shown = c.options.masking.map(|m| m.shown).unwrap_or_default();
-                        sql_view(ui, "role_preview", &script(&shown), &syntax, 160.0);
-                    }
-                    Ok(None) => {
-                        theme::hint(ui, "No pending changes");
-                    }
-                    Err(e) => {
-                        ui.colored_label(p.error, e.to_string());
-                    }
+            // In a low window the form alone fills the page: the privileges are further down.
+            let height = ui.available_height();
+            let page = egui::ScrollArea::vertical().id_salt(("role_page", key));
+            page.show(ui, |ui| {
+                if let Some((text, error)) = &self.message {
+                    let color = if *error { p.error } else { p.success };
+                    ui.label(RichText::new(text).color(color));
                 }
-            }
-            ui.add_space(Spacing::S);
-            let roles = joinable(&self.roles, &self.support);
-            if let Some(editor) = &mut self.editor {
-                ui.add_enabled_ui(!busy, |ui| role_form(ui, editor, &self.support, &roles));
-            }
-            if !self.support.grants {
-                return;
-            }
-            ui.add_space(Spacing::M);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Privileges").strong());
-                let schemas = self.schemas(engine, dialect);
-                let text = self.schema.clone().unwrap_or_else(|| "No schema".into());
-                egui::ComboBox::from_id_salt(("privilege_schema", key))
-                    .selected_text(text)
-                    .show_ui(ui, |ui| {
-                        for s in schemas {
-                            let label = s.clone();
-                            ui.selectable_value(&mut self.schema, Some(s), label);
+                if self.preview {
+                    let syntax = dialect.map_or_else(SqlSyntax::ansi, |d| d.syntax());
+                    // How the statements run does not change what they say.
+                    match self.changes(engine, false) {
+                        Ok(Some(c)) => {
+                            let shown = c.options.masking.map(|m| m.shown).unwrap_or_default();
+                            sql_view(ui, "role_preview", &script(&shown), &syntax, 160.0);
                         }
+                        Ok(None) => {
+                            theme::hint(ui, "No pending changes");
+                        }
+                        Err(e) => {
+                            ui.colored_label(p.error, e.to_string());
+                        }
+                    }
+                }
+                ui.add_space(Spacing::S);
+                let roles = joinable(&self.roles, &self.support);
+                if let Some(editor) = &mut self.editor {
+                    ui.add_enabled_ui(!busy, |ui| role_form(ui, editor, &self.support, &roles));
+                }
+                if !self.support.grants {
+                    return;
+                }
+                ui.add_space(Spacing::M);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Privileges").strong());
+                    let schemas = self.schemas(engine, dialect);
+                    let text = self.schema.clone().unwrap_or_else(|| "No schema".into());
+                    egui::ComboBox::from_id_salt(("privilege_schema", key))
+                        .selected_text(text)
+                        .show_ui(ui, |ui| {
+                            for s in schemas {
+                                let label = s.clone();
+                                ui.selectable_value(&mut self.schema, Some(s), label);
+                            }
+                        });
+                    if self.grants_job.is_some() {
+                        ui.spinner();
+                    }
+                    if self.support.hosts {
+                        // MySQL and MariaDB: the grid has no row for the server-wide level.
+                        let muted = theme::palette(ui.ctx()).text_muted;
+                        let text = "Global privileges (ON *.*) are not listed here";
+                        ui.label(RichText::new(text).small().color(muted))
+                            .on_hover_text(
+                                "Grant or revoke them with GRANT … ON *.* in a query tab",
+                            );
+                    }
+                });
+                let rows = self.privilege_rows(engine);
+                let left = height - (ui.cursor().top() - ui.min_rect().top());
+                let size = egui::vec2(ui.available_width(), left.max(MIN_GRID_HEIGHT));
+                ui.allocate_ui(size, |ui| {
+                    ui.add_enabled_ui(!busy, |ui| {
+                        privilege_grid(ui, &mut self.grid, &rows, &self.support);
                     });
-                if self.grants_job.is_some() {
-                    ui.spinner();
-                }
-                if self.support.hosts {
-                    // MySQL and MariaDB: the grid has no row for the server-wide level.
-                    let muted = theme::palette(ui.ctx()).text_muted;
-                    let text = "Global privileges (ON *.*) are not listed here";
-                    ui.label(RichText::new(text).small().color(muted))
-                        .on_hover_text("Grant or revoke them with GRANT … ON *.* in a query tab");
-                }
-            });
-            let rows = self.privilege_rows(engine);
-            ui.add_enabled_ui(!busy, |ui| {
-                privilege_grid(ui, &mut self.grid, &rows, &self.support);
+                });
             });
         });
         command
     }
 }
+
+/// The least height of the privileges, with their filter and headings.
+const MIN_GRID_HEIGHT: f32 = 220.0;
 
 /// The grantee names a role can be a member of on this server.
 fn joinable(roles: &[RoleDef], support: &AdminSupport) -> Vec<String> {

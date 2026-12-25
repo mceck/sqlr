@@ -339,7 +339,7 @@ fn privilege_cell(
     if state.changed(&r.grantee, &r.object, privilege) {
         ui.painter()
             .rect_filled(rect.shrink(1.0), 2.0, change_tint(p.warning));
-    } else if response.hovered() {
+    } else if response.hovered() || response.has_focus() {
         ui.painter().rect_filled(rect.shrink(1.0), 2.0, p.hover);
     }
     let center = rect.center();

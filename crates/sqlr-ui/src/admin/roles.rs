@@ -124,28 +124,30 @@ pub fn role_form(
             }
             if has(RoleField::Password) && account {
                 label(ui, "Password");
-                ui.horizontal(|ui| {
-                    let hint = if new { "none" } else { "unchanged" };
-                    let field = ui.add_enabled(
-                        !state.after.clear_password,
-                        TextEdit::singleline(&mut state.password)
-                            .password(true)
-                            .desired_width(220.0)
-                            .hint_text(hint),
-                    );
-                    if field.changed() {
-                        state.after.password = (!state.password.is_empty())
-                            .then(|| Password::new(state.password.clone()));
-                    }
-                    if !new
-                        && ui
-                            .checkbox(&mut state.after.clear_password, "Remove the password")
-                            .changed()
-                        && state.after.clear_password
-                    {
-                        state.password.clear();
-                        state.after.password = None;
-                    }
+                ui.vertical(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        let hint = if new { "none" } else { "unchanged" };
+                        let field = ui.add_enabled(
+                            !state.after.clear_password,
+                            TextEdit::singleline(&mut state.password)
+                                .password(true)
+                                .desired_width(220.0)
+                                .hint_text(hint),
+                        );
+                        if field.changed() {
+                            state.after.password = (!state.password.is_empty())
+                                .then(|| Password::new(state.password.clone()));
+                        }
+                        if !new
+                            && ui
+                                .checkbox(&mut state.after.clear_password, "Remove the password")
+                                .changed()
+                            && state.after.clear_password
+                        {
+                            state.password.clear();
+                            state.after.password = None;
+                        }
+                    })
                 });
                 ui.end_row();
             }
@@ -179,10 +181,14 @@ pub fn role_form(
                 .collect();
             if !shown.is_empty() {
                 label(ui, "Attributes");
-                ui.horizontal_wrapped(|ui| {
-                    for (_, text, value) in shown {
-                        ui.checkbox(value, text);
-                    }
+                // The grid centres what is in a row by the height it starts with, which is
+                // one line: the lines that follow would cover the next row.
+                ui.vertical(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (_, text, value) in shown {
+                            ui.checkbox(value, text);
+                        }
+                    });
                 });
                 ui.end_row();
             }

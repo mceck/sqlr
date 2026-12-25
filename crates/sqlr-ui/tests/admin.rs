@@ -420,6 +420,29 @@ fn host_less_mysql_roles_have_no_password_or_limit() {
     h.get_by_label("Login");
 }
 
+/// Beside a wide Explorer the attributes take two lines.
+#[test]
+fn wrapped_attributes_do_not_cover_the_next_field() {
+    let mut support = support();
+    support.role_fields = vec![
+        RoleField::Login,
+        RoleField::Superuser,
+        RoleField::CreateDb,
+        RoleField::CreateRole,
+        RoleField::Inherit,
+        RoleField::Replication,
+        RoleField::ConnectionLimit,
+    ];
+    let mut h = role_form_harness(RoleEditorState::new_role(false), support);
+    h.set_size(vec2(400.0, 600.0));
+    h.run_steps(5);
+    let first = h.get_by_label("Login").rect();
+    let last = h.get_by_label("Replication").rect();
+    assert!(last.top() > first.bottom(), "on two lines at least");
+    let next = h.get_by_label("Connection limit").rect();
+    assert!(last.bottom() <= next.top(), "{last:?} over {next:?}");
+}
+
 #[test]
 fn a_password_can_be_removed_and_predefined_roles_joined() {
     let role = RoleEditorState::new(RoleDef {
