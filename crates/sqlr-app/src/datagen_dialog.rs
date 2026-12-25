@@ -321,7 +321,7 @@ impl DatagenDialog {
                         ))
                     }
                     JobOutcome::Failed(e) => Err(e.into()),
-                    JobOutcome::Cancelled => Err(JobFailure::Cancelled),
+                    JobOutcome::Cancelled => Err(JobFailure::stopped_load(state.kept)),
                     _ => Ok("Done".into()),
                 });
             }

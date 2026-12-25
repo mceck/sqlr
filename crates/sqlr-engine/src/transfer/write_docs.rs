@@ -251,6 +251,8 @@ impl Shared {
         }
         .await;
         job.set_cancel(None);
+        // There is no transaction to undo: what was inserted stays.
+        job.set_kept(out.written);
         if job.is_cancelled() {
             return JobOutcome::Cancelled;
         }

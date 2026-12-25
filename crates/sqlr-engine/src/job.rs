@@ -244,6 +244,9 @@ pub struct JobState {
     pub log: Vec<String>,
     /// What `progress` counts toward, when the job knows (SQLite backup: pages).
     pub total: Option<u64>,
+    /// The rows (or documents) a load has written for good: they stay whatever happens
+    /// next, a cancel included.
+    pub kept: u64,
 }
 
 /// The job log keeps this many lines.
@@ -284,6 +287,13 @@ impl JobControl {
     pub fn set_total(&self, total: u64) {
         if let Some(entry) = self.jobs.map.lock().get_mut(&self.id) {
             entry.state.total = Some(total);
+        }
+    }
+
+    /// Declares how many rows the load has written for good.
+    pub fn set_kept(&self, rows: u64) {
+        if let Some(entry) = self.jobs.map.lock().get_mut(&self.id) {
+            entry.state.kept = rows;
         }
     }
 
@@ -353,6 +363,7 @@ impl Jobs {
                     started_ms: now_ms(),
                     log: Vec::new(),
                     total: None,
+                    kept: 0,
                 },
                 cancelled: cancelled.clone(),
                 cancel: None,

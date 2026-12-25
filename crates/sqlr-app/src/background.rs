@@ -47,8 +47,8 @@ impl Background {
         }
         self.notice = match outcome {
             Some(Ok(text)) => Some((ToastKind::Success, format!("{name}: {text}"))),
-            Some(Err(JobFailure::Cancelled)) => {
-                Some((ToastKind::Info, format!("{name} was stopped")))
+            Some(Err(JobFailure::Cancelled(left))) => {
+                Some((ToastKind::Info, format!("{name} was stopped: {left}")))
             }
             _ => {
                 self.hidden = false;
@@ -158,14 +158,17 @@ mod tests {
             b.take_notice(),
             Some((ToastKind::Success, "Dump of a: Dumped to /x".into()))
         );
-        let stopped = Err(JobFailure::Cancelled);
+        let stopped = Err(JobFailure::Cancelled("no file was written".into()));
         assert_eq!(
             b.step(&ctx, "Dump of a", false, Some(&stopped)),
             Step::Close
         );
         assert_eq!(
             b.take_notice(),
-            Some((ToastKind::Info, "Dump of a was stopped".into()))
+            Some((
+                ToastKind::Info,
+                "Dump of a was stopped: no file was written".into()
+            ))
         );
         let failed = Err(JobFailure::Disappeared);
         assert_eq!(b.step(&ctx, "Dump of a", false, Some(&failed)), Step::Draw);

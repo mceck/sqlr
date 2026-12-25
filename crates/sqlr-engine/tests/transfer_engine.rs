@@ -859,7 +859,9 @@ fn cancel_in_per_batch_mode_keeps_and_reports_committed_batches() {
         ref other => panic!("{other:?}"),
     };
     assert!(kept > 0 && kept % 100 == 0, "whole batches stay: {kept}");
-    let log = engine.job(job).unwrap().log;
+    let state = engine.job(job).unwrap();
+    assert_eq!(state.kept, kept as u64, "the job counts what it leaves");
+    let log = state.log;
     assert!(
         log.iter()
             .any(|l| l.contains(&format!("{kept} rows committed"))),

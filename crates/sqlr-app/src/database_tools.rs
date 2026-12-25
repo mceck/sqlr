@@ -89,6 +89,8 @@ struct ToolDialog {
     total: Option<u64>,
     log: Vec<String>,
     outcome: Option<Result<String, JobFailure>>,
+    /// What stopping the job leaves behind.
+    left: String,
     /// The outcome has just come: bring it into view.
     news: bool,
     background: Background,
@@ -108,6 +110,7 @@ impl ToolDialog {
             total: None,
             log: Vec::new(),
             outcome: None,
+            left: String::new(),
             news: false,
             background: Background::default(),
         }
@@ -135,13 +138,9 @@ impl ToolDialog {
         self.news = true;
         self.outcome = Some(match outcome {
             JobOutcome::Dumped { path } => Ok(format!("Dumped to {}", path.display())),
-            JobOutcome::Restored { path } => {
-                // The archive may have created or replaced objects.
-                engine.refresh(&self.conn, NodePath::root());
-                Ok(format!("Restored from {}", path.display()))
-            }
+            JobOutcome::Restored { path } => Ok(format!("Restored from {}", path.display())),
             JobOutcome::Failed(e) => Err(e.into()),
-            JobOutcome::Cancelled => Err(JobFailure::Cancelled),
+            JobOutcome::Cancelled => Err(JobFailure::Cancelled(self.left.clone())),
             _ => Ok("Done".into()),
         });
     }
@@ -596,6 +595,7 @@ impl DumpDialog {
             path,
         );
         self.state.job = Some(id);
+        self.state.left = "no file was written".into();
         self.state.log.clear();
         self.state.outcome = None;
     }
@@ -947,7 +947,12 @@ impl RestoreDialog {
     }
 
     pub fn show(&mut self, ctx: &egui::Context, engine: &Engine, answer: Option<&PathBuf>) -> bool {
+        let ran = self.state.running();
         self.state.poll(engine);
+        if ran && !self.state.running() {
+            // It may have created or replaced objects, however it ended.
+            engine.refresh(&self.state.conn, NodePath::root());
+        }
         let name = self.name();
         match self.state.background.step(
             ctx,
@@ -1017,6 +1022,21 @@ impl RestoreDialog {
         !response.closed || self.state.background.hide(self.state.job.is_some())
     }
 
+    /// What a restore stopped halfway leaves in the database.
+    fn left_when_stopped(&self) -> String {
+        let kind = self.archive_kind();
+        let once = self.state.kind == DumpKind::Postgres
+            && self.options.single_transaction
+            && (kind == ArchiveKind::Sql || !self.options.create);
+        if once {
+            "nothing was restored".into()
+        } else if kind == ArchiveKind::SqliteDatabase {
+            "the database is as it was".into()
+        } else {
+            format!("what was already restored stays in {}", self.state.database)
+        }
+    }
+
     fn start(&mut self, engine: &Engine) {
         let path = PathBuf::from(self.state.path.trim());
         let id = engine.run_restore(
@@ -1026,6 +1046,7 @@ impl RestoreDialog {
             path,
         );
         self.state.job = Some(id);
+        self.state.left = self.left_when_stopped();
         self.state.log.clear();
         self.state.outcome = None;
     }
@@ -1667,7 +1688,7 @@ mod tests {
                 });
             }
             dialog.state.progress = JobProgress { bytes: 0, rows: 7 };
-            dialog.state.outcome = Some(Err(JobFailure::Cancelled));
+            dialog.state.outcome = Some(Err(JobFailure::Cancelled("no file was written".into())));
             frame(&engine, |ctx| {
                 dialog.show(ctx, &engine, None);
             });
@@ -1716,6 +1737,35 @@ mod tests {
                 },
                 dialog,
             )
+    }
+
+    #[test]
+    fn a_stopped_restore_says_what_stays_in_the_database() {
+        let left = |driver: &str, path: &str, once: bool| {
+            let mut dialog = RestoreDialog::new("c", "conn", "app", driver).unwrap();
+            dialog.state.path = path.into();
+            dialog.options.single_transaction = once;
+            dialog.left_when_stopped()
+        };
+        let stays = "what was already restored stays in app";
+        assert_eq!(left("mysql", "/tmp/a.sql", true), stays);
+        assert_eq!(left("sqlite", "/tmp/a.sql", true), stays);
+        assert_eq!(left("mongodb", "/tmp/a.archive", true), stays);
+        assert_eq!(left("postgres", "/tmp/a.sql", false), stays);
+        assert_eq!(left("postgres", "/tmp/a.sql", true), "nothing was restored");
+        assert_eq!(
+            left("postgres", "/tmp/a.dump", true),
+            "nothing was restored"
+        );
+        assert_eq!(
+            left("sqlite", "/tmp/a.db", true),
+            "the database is as it was"
+        );
+        // An archive that creates its database cannot run in one transaction.
+        let mut dialog = RestoreDialog::new("c", "conn", "app", "postgres").unwrap();
+        dialog.state.path = "/tmp/a.dump".into();
+        dialog.options.create = true;
+        assert_eq!(dialog.left_when_stopped(), stays);
     }
 
     #[test]

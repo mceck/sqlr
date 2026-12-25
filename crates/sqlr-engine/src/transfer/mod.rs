@@ -1429,6 +1429,7 @@ impl Load<'_> {
                     }
                     tally.committed = tally.written;
                     self.committed.store(tally.written, Ordering::Relaxed);
+                    self.job.set_kept(tally.written);
                     tally.in_batch = 0;
                 }
                 if read.is_multiple_of(100) {

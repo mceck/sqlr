@@ -686,7 +686,7 @@ impl TransferWizard {
                         engine.forget_job(id);
                         self.run = None;
                         if self.target_kind == TargetKind::New
-                            && matches!(outcome, JobOutcome::Imported { .. })
+                            && (matches!(outcome, JobOutcome::Imported { .. }) || state.kept > 0)
                         {
                             // The explorer and the pickers show the table just made.
                             engine.refresh(&self.t_conn, sqlr_core::NodePath::root());
@@ -700,7 +700,8 @@ impl TransferWizard {
                         if let JobOutcome::Imported { rejected, .. } = &outcome {
                             self.rejected = rejected.clone();
                         }
-                        self.outcome = Some(summarize(outcome).map_err(WizardError::from));
+                        self.outcome =
+                            Some(summarize(outcome, state.kept).map_err(WizardError::from));
                         self.show_run = true;
                     }
                 }
@@ -836,7 +837,9 @@ impl TransferWizard {
         self.poll(engine);
         let shown = self.outcome.as_ref().map(|o| match o {
             Ok(text) => Ok(text.clone()),
-            Err(WizardError::Job(JobFailure::Cancelled)) => Err(JobFailure::Cancelled),
+            Err(WizardError::Job(JobFailure::Cancelled(left))) => {
+                Err(JobFailure::Cancelled(left.clone()))
+            }
             // Any other failure brings the wizard back with its message and log.
             Err(_) => Err(JobFailure::Disappeared),
         });
@@ -2083,7 +2086,7 @@ pub(crate) fn with_notes(summary: String, notes: &[String]) -> String {
     text
 }
 
-fn summarize(outcome: JobOutcome) -> Result<String, JobFailure> {
+fn summarize(outcome: JobOutcome, kept: u64) -> Result<String, JobFailure> {
     match outcome {
         JobOutcome::Imported {
             read,
@@ -2104,7 +2107,7 @@ fn summarize(outcome: JobOutcome) -> Result<String, JobFailure> {
             path.display()
         )),
         JobOutcome::Failed(e) => Err(e.into()),
-        JobOutcome::Cancelled => Err(JobFailure::Cancelled),
+        JobOutcome::Cancelled => Err(JobFailure::stopped_load(kept)),
         _ => Ok("Done".into()),
     }
 }
@@ -2882,7 +2885,7 @@ mod tests {
 
     #[test]
     fn outcomes_are_summarized() {
-        let ok = |outcome| summarize(outcome).unwrap();
+        let ok = |outcome| summarize(outcome, 0).unwrap();
         assert_eq!(
             ok(JobOutcome::Imported {
                 read: 3,
@@ -2901,17 +2904,19 @@ mod tests {
         );
         assert_eq!(ok(JobOutcome::Done), "Done");
         assert_eq!(
-            summarize(JobOutcome::Failed(DriverError::new(
-                ErrorKind::Other,
-                "boom"
-            )))
+            summarize(
+                JobOutcome::Failed(DriverError::new(ErrorKind::Other, "boom")),
+                0
+            )
             .unwrap_err()
             .to_string(),
             "boom"
         );
         assert_eq!(
-            summarize(JobOutcome::Cancelled).unwrap_err().to_string(),
-            "Cancelled"
+            summarize(JobOutcome::Cancelled, 500)
+                .unwrap_err()
+                .to_string(),
+            "Stopped: 500 rows already written stay"
         );
     }
 

@@ -100,7 +100,7 @@ The options are clean, if exists, create, schema only or data only, no owner, no
 
 A plain script takes its drops from the file itself, so a script dumped without clean fails on the first object the target already holds. Recreate the database covers that case: before the script runs, the client program connects to the `postgres` database, reads the target's owner, drops the target with `FORCE`, which closes every session on it including sqlr's own, and creates it again empty for the same owner. The database name reaches that step as a client variable the client quotes itself, never as text of the script. A failed recreate stops the Job before the script runs. The new database takes the server's default encoding and locale. It needs PostgreSQL 13 or later and the right to drop and create the database.
 
-A restore that replaces a SQLite database file warns that the current contents are replaced, and a clean archive restore or a recreating plain restore asks for confirmation; an option hidden for the chosen file never asks. Cancelling stops the tool but leaves whatever it already wrote to the target database; the summary says so. The Sessions sqlr holds on a recreated database were closed by the server and reconnect on their next statement.
+A restore that replaces a SQLite database file warns that the current contents are replaced, and a clean archive restore or a recreating plain restore asks for confirmation; an option hidden for the chosen file never asks. Cancelling stops the tool but leaves whatever it already wrote to the target database, and the dialog says so: "Stopped: what was already restored stays in shop", or "nothing was restored" when the restore ran in a single transaction. The Explorer is read again after a restore however it ended. The Sessions sqlr holds on a recreated database were closed by the server and reconnect on their next statement.
 
 ### Failures
 
@@ -241,7 +241,7 @@ Document targets with Skip bad rows enabled insert each document once, reporting
 
 #### Summary and cancellation
 
-The transfer ends with a summary of rows read, written and rejected, and the name of the rejected rows file when one was written. It also says when it moved the server's own counter of a column on (see the PostgreSQL Driver). A cancel stops at the next batch boundary and reports what was committed. The dialog keeps a running log and a Stop action.
+The transfer ends with a summary of rows read, written and rejected, and the name of the rejected rows file when one was written. It also says when it moved the server's own counter of a column on (see the PostgreSQL Driver). A cancel stops at the next batch boundary and says what stays: "Stopped: nothing was written", or "Stopped: 500 rows already written stay" when batches were committed one by one or the target has no transactions. The dialog keeps a running log and a Stop action.
 
 #### Export preset
 
@@ -284,7 +284,7 @@ The dialog sets the row count, default 100 and up to 100,000,000, and the seed, 
 
 A unique sequence that starts inside the values already in the table goes on after the highest one (the lowest, for a negative step), so filling a table a second time does not repeat its keys.
 
-A preview of 20 rows shows the result before anything is written; value-from-table generators in the preview use small stand-in values, and the dialog says so. The dialog scrolls to the rows and to the outcome when they come. With every column left to the database there is nothing to preview or insert, and both buttons are disabled. Insert asks for confirmation and writes through the Data transfer engine in batches of 1,000, then reports rows written and rejected. A failure with unique values after 200 attempts stops with an error saying the domain is too small. The generator is deterministic: the same specification and seed produce the same rows. After an insert the seed moves on by one, so that a second insert does not repeat the values of a unique column, and a failure because a value repeats advises to change it. A column whose type takes no words and has no generator of its own (an interval, a point, an array, bytes, a type of the user) starts as left to the database, unless it is required; a required array starts as the empty array. The bounds of a date and of a timestamp are shown and typed as `YYYY-MM-DD` and `YYYY-MM-DD HH:MM:SS`.
+A preview of 20 rows shows the result before anything is written; value-from-table generators in the preview use small stand-in values, and the dialog says so. The dialog scrolls to the rows and to the outcome when they come. With every column left to the database there is nothing to preview or insert, and both buttons are disabled. Insert asks for confirmation and writes through the Data transfer engine in batches of 1,000, then reports rows written and rejected. It is one transaction, so an insert that is stopped says that nothing was written. A failure with unique values after 200 attempts stops with an error saying the domain is too small. The generator is deterministic: the same specification and seed produce the same rows. After an insert the seed moves on by one, so that a second insert does not repeat the values of a unique column, and a failure because a value repeats advises to change it. A column whose type takes no words and has no generator of its own (an interval, a point, an array, bytes, a type of the user) starts as left to the database, unless it is required; a required array starts as the empty array. The bounds of a date and of a timestamp are shown and typed as `YYYY-MM-DD` and `YYYY-MM-DD HH:MM:SS`.
 
 ### Schema compare
 
@@ -389,7 +389,7 @@ stateDiagram-v2
 One rule covers the dump, restore, import, transfer and data generation dialogs. While the Job runs, the footer offers **Stop …** and **Run in background**; ✕ and Escape do the same as Run in background.
 
 - The dialog hides and the Job goes on. The status bar shows it ("Restore of shop…") with its Cancel, and Operations lists it.
-- A Job that succeeds, or is stopped, ends in a Toast with its outcome. After a failure, or an import that rejected rows, the dialog shows itself again with its message, log and actions.
+- A Job that succeeds, or is stopped, ends in a Toast with its outcome; for a stopped one, what it left behind. After a failure, or an import that rejected rows, the dialog shows itself again with its message, log and actions.
 - When the Job ends the dialog scrolls to its outcome, which in a small window is below the options.
 - Opening the same tool while one is hidden shows the running one.
 - Quitting names the running Jobs and asks before stopping them. They are then cancelled like with Cancel, and have up to 2 s to end their tool and remove their partial file.

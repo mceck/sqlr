@@ -20,6 +20,7 @@ use sqlr_ui::{GridState, result_grid};
 
 use crate::app::{SqlrApp, tab_mut};
 use crate::background::{Background, JobDialog, RUN_IN_BACKGROUND, Step};
+use crate::job_failure::JobFailure;
 use crate::transfer_wizard::with_notes;
 
 /// Rejected rows listed in the import summary.
@@ -841,8 +842,8 @@ pub(crate) struct ImportDialog {
     /// The question asked before the import runs, while it waits for the answer.
     confirming: Option<String>,
     run: Option<JobId>,
-    /// The last run was stopped.
-    stopped: bool,
+    /// The last run was stopped, after this many rows were written for good.
+    stopped: Option<u64>,
     summary: Option<Summary>,
     save_rejected: Option<FileAsk>,
     /// The job writing the rejected rows, and what it said once done.
@@ -884,7 +885,7 @@ impl ImportDialog {
             options: ImportOptions::default(),
             confirming: None,
             run: None,
-            stopped: false,
+            stopped: None,
             summary: None,
             save_rejected: None,
             save_job: None,
@@ -981,8 +982,7 @@ impl ImportDialog {
                 &done.notes,
             ))),
             Some(_) => None,
-            None if self.stopped => Some(Err(crate::job_failure::JobFailure::Cancelled)),
-            None => None,
+            None => self.stopped.map(|kept| Err(JobFailure::stopped_load(kept))),
         };
         match self
             .background
@@ -1056,7 +1056,7 @@ impl ImportDialog {
                         }
                         if let Some(e) = &self.error {
                             let palette = theme::palette(ui.ctx());
-                            let color = if self.stopped {
+                            let color = if self.stopped.is_some() {
                                 palette.text_muted
                             } else {
                                 palette.error
@@ -1255,7 +1255,7 @@ impl ImportDialog {
             .map(|(i, t)| (i, t.clone()))
             .collect();
         self.error = None;
-        self.stopped = false;
+        self.stopped = None;
         // With "skip bad rows" on, the engine writes the complete rejected CSV (values
         // included) as it goes; the dialog copies that file when the user saves it.
         let mut options = self.options.clone();
@@ -1369,7 +1369,7 @@ impl ImportDialog {
             self.unmapped = false;
         }
         if let Some(job) = self.run
-            && let Some(outcome) = engine.job(job).and_then(|j| j.outcome)
+            && let Some((outcome, kept)) = engine.job(job).and_then(|j| Some((j.outcome?, j.kept)))
         {
             self.run = None;
             self.reveal = true;
@@ -1390,8 +1390,8 @@ impl ImportDialog {
                 }
                 JobOutcome::Failed(e) => self.error = Some(e.message),
                 JobOutcome::Cancelled => {
-                    self.stopped = true;
-                    self.error = Some("The import was stopped".into());
+                    self.stopped = Some(kept);
+                    self.error = Some(JobFailure::stopped_load(kept).to_string());
                 }
                 _ => {}
             }
