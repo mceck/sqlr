@@ -111,7 +111,7 @@ The object Palette lists two kinds of items, in this order:
 
 Each object shows `schema.name`, or `database.schema.name` for another database, followed by the Connection's name and the object's kind. Opening the Palette, and every change to what it lists while it is open, asks for the pieces it misses: the Explorer root of each live Connection (to learn its databases, asked once like the Explorer does), each database's schema list and the catalog of every schema. A piece that failed stays failed. The list fills in as the pieces arrive. Closed Connections contribute only their recent objects; their cached Catalogs feed autocomplete and are not listed.
 
-The command Palette searches app commands, snippets and history. Each result shows its group heading, Commands, Snippets or History, its icon, its name and its shortcut when it has one. The object Palette shows the Recent and Objects headings while the query is empty and recent objects exist.
+The command Palette searches app commands, open tabs, snippets and history. A tab is listed as `Tab: <title>` with its Connection, and choosing it goes to it: the quick way to one the strip has scrolled out of sight. Each result shows its group heading, Commands, Open tabs, Snippets or History, its icon, its name and its shortcut when it has one. The object Palette shows the Recent and Objects headings while the query is empty and recent objects exist.
 
 Matching is case-insensitive fuzzy matching with accents normalized when the query has none. Equal scores keep the listing order, so recent objects come first. An empty query lists the first 50 items in order. The history search contributes up to 20 matches. The list is capped at 50 rows.
 

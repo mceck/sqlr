@@ -31,6 +31,8 @@ pub enum PaletteGroup {
     Recent,
     Object,
     Command,
+    /// An open tab, to go to.
+    Tab,
     Snippet,
     History,
 }
@@ -294,6 +296,7 @@ pub fn palette(
                                     let title = match item.group {
                                         PaletteGroup::Recent => "Recent",
                                         PaletteGroup::Command => "Commands",
+                                        PaletteGroup::Tab => "Open tabs",
                                         PaletteGroup::Snippet => "Snippets",
                                         PaletteGroup::History => "History",
                                         PaletteGroup::Object => "Objects",
@@ -370,6 +373,7 @@ fn group_icon(group: PaletteGroup) -> (&'static str, fn(&Palette) -> egui::Color
         PaletteGroup::Recent => (icons::HISTORY, |p| p.icon_table),
         PaletteGroup::Object => (icons::TABLE, |p| p.icon_table),
         PaletteGroup::Command => (icons::COMMAND, |p| p.text_muted),
+        PaletteGroup::Tab => (icons::DATABASE, |p| p.text_muted),
         PaletteGroup::Snippet => (icons::SNIPPET, |p| p.icon_function),
         PaletteGroup::History => (icons::HISTORY, |p| p.text_muted),
     }

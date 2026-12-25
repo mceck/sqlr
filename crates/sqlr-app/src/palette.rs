@@ -43,6 +43,8 @@ pub enum PaletteTarget {
         node: Node,
     },
     Command(AppCommand),
+    /// Go to the open tab with this key.
+    Tab(u64),
     /// Insert this SQL into the active editor.
     Snippet(String),
     History(HistoryEntry),
@@ -431,6 +433,9 @@ impl SqlrApp {
             (&cfg.id, &cfg.name, self.is_live(&cfg.id), admin).hash(&mut h);
         }
         if mode == PaletteMode::Commands {
+            for (_, tab) in self.dock.iter_all_tabs() {
+                (tab.key, &tab.title, &tab.conn).hash(&mut h);
+            }
             let snippets = self.engine.snippets();
             (Arc::as_ptr(&snippets) as usize, snippets.len()).hash(&mut h);
             if let Some(view) = self.engine.history(HistoryChannel::Palette)
@@ -706,6 +711,16 @@ impl SqlrApp {
                         PaletteTarget::Command(c),
                     );
                 }
+                for (_, tab) in self.dock.iter_all_tabs() {
+                    let conn = tab.conn.as_deref().and_then(|id| self.connection(id));
+                    push(
+                        format!("Tab: {}", tab.title),
+                        conn.map_or_else(String::new, |c| c.name.clone()),
+                        PaletteGroup::Tab,
+                        true,
+                        PaletteTarget::Tab(tab.key),
+                    );
+                }
                 for s in self.engine.snippets().iter() {
                     push(
                         format!("Snippet: {}", s.name),
@@ -783,6 +798,12 @@ impl SqlrApp {
             } => self.open_relation(&conn, database, schema, name, kind),
             PaletteTarget::Documents { conn, node } => self.open_doc_node(&conn, &node),
             PaletteTarget::Command(c) => self.run_command(c, ctx),
+            PaletteTarget::Tab(key) => {
+                self.focus_tab(key);
+                if let Some(tab) = self.tab(key) {
+                    tab.editor.request_focus();
+                }
+            }
             PaletteTarget::Snippet(sql) => self.insert_into_active(&sql, false),
             PaletteTarget::History(e) => self.open_history_entry(&e),
         }
@@ -1084,6 +1105,20 @@ pub(crate) mod tests {
         );
         assert_eq!(shortcut("Refresh").as_deref(), Some("F5"));
         assert_eq!(shortcut("Reopen closed tab").as_deref(), Some("⇧⌘T"));
+    }
+
+    #[test]
+    fn the_palette_goes_to_an_open_tab_by_its_name() {
+        let (mut app, _dir) = bare_app();
+        app.new_tab(Some("Monthly totals".into()), None, "select 1");
+        app.new_tab(Some("Scratch".into()), None, "select 2");
+        let (items, targets) = app.palette_items(PaletteMode::Commands, None, true);
+        let at = items
+            .iter()
+            .position(|i| i.label == "Tab: Monthly totals")
+            .expect("the tab is listed");
+        app.palette_choose(targets[at].clone(), &egui::Context::default());
+        assert_eq!(app.active_tab().unwrap().title, "Monthly totals");
     }
 
     #[test]
