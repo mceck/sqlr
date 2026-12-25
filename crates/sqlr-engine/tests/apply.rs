@@ -355,6 +355,35 @@ fn apply_refused_on_a_read_only_session() {
 }
 
 #[test]
+fn a_changed_read_only_policy_reaches_the_open_sessions() {
+    let (engine, _fake) = engine_with(FakeScript::default());
+    open_tab_session(&engine);
+    let meta = SessionKey::meta("c");
+    let agent = engine.agent_session("c", "reader");
+    engine.prepare_agent_session(&agent, true);
+    let read_only = |key: &SessionKey| engine.transaction(key).map(|t| t.read_only);
+    engine.set_read_only_policy("c", true);
+    assert!(wait_until(TIMEOUT, || read_only(&meta) == Some(true)
+        && read_only(&tab()) == Some(true)));
+    engine.set_read_only_policy("c", false);
+    assert!(wait_until(TIMEOUT, || read_only(&meta) == Some(false)
+        && read_only(&tab()) == Some(false)));
+    // An agent that may only read stays so.
+    let q = engine.execute_in(&agent, None, "select 1".into(), 10);
+    assert!(wait_until(TIMEOUT, || engine
+        .result(q)
+        .is_some_and(|r| r.read().status != QueryStatus::Running)));
+    assert_eq!(read_only(&agent), Some(true));
+
+    // A switch made by hand is not undone while the policy stays the same.
+    engine.set_read_only(&tab(), true);
+    assert!(wait_until(TIMEOUT, || read_only(&tab()) == Some(true)));
+    engine.set_read_only_policy("c", false);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(read_only(&tab()), Some(true));
+}
+
+#[test]
 fn apply_refused_when_the_table_changed_since_it_was_read() {
     let (engine, fake) = engine_with(FakeScript {
         origin_error: Some(DriverError::new(

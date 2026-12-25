@@ -1,6 +1,6 @@
 //! The engine facade (called from the UI thread) and the runtime tasks behind it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
@@ -1074,6 +1074,35 @@ impl Engine {
             }
         }
         self.shared.repaint();
+    }
+
+    /// Whether the connection's policy (its profile and Safety flags) makes its sessions
+    /// read-only. A change reaches the open ones at once; an agent's can only become
+    /// read-only, since its access may ask for it.
+    pub fn set_read_only_policy(&self, conn_id: &str, on: bool) {
+        let keys: Vec<SessionKey> = {
+            let mut inner = self.shared.inner.lock();
+            let Some(entry) = inner.conns.get_mut(conn_id) else {
+                return;
+            };
+            if entry.profile.read_only == on {
+                return;
+            }
+            entry.profile.read_only = on;
+            let mut keys: Vec<SessionKey> = inner
+                .sessions
+                .keys()
+                .chain(inner.prefs.keys())
+                .filter(|k| k.conn == conn_id && (on || !matches!(k.slot, Slot::Agent(_))))
+                .cloned()
+                .collect();
+            let mut seen = HashSet::new();
+            keys.retain(|k| seen.insert(k.clone()));
+            keys
+        };
+        for key in keys {
+            self.set_read_only(&key, on);
+        }
     }
 
     /// Commits the session's open transaction.

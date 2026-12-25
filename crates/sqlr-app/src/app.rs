@@ -1474,6 +1474,15 @@ impl SqlrApp {
                 crate::prefs::engine_overrides(&self.layered, cfg),
             );
         }
+        self.apply_read_only_policies();
+    }
+
+    /// Read-only sessions follow a change of the settings or of a profile at once.
+    fn apply_read_only_policies(&self) {
+        for cfg in &self.connections {
+            self.engine
+                .set_read_only_policy(&cfg.id, self.profile_for(cfg).read_only);
+        }
     }
 
     /// The value of a setting for a connection (the global one for none).
@@ -1562,6 +1571,7 @@ impl SqlrApp {
         self.profiles_seen = revision;
         if let Some(list) = self.engine.profiles() {
             self.profiles = list.as_ref().clone();
+            self.apply_read_only_policies();
         }
     }
 

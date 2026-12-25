@@ -164,6 +164,7 @@ A Session is read-only when its profile says so, when the `safety.read_only` Saf
 - It also refuses a `BEGIN READ WRITE` or `START TRANSACTION READ WRITE`, which would override the server's read-only default for its transaction.
 - Switching it on a live Session runs in the Session's order; the switch takes effect once the server accepted it, and a refusal becomes a notice with the flag unchanged.
 - Results of a read-only Session are not editable.
+- A change of the policy (the profile or the Safety flag) reaches the open Sessions of its Connections at once, without a reconnect; an Agent's Session can only become read-only this way. A switch made by hand holds until the policy changes.
 
 ### Connection profiles
 
