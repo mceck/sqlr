@@ -210,6 +210,17 @@ fn segment_leaving(ui: &mut egui::Ui, text: &str, color: Option<egui::Color32>, 
     });
 }
 
+/// How wide a segment would like to be.
+fn natural_width(ui: &egui::Ui, text: &str) -> f32 {
+    let text = egui::WidgetText::from(text).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Body,
+    );
+    text.size().x.min(SEGMENT_MAX)
+}
+
 /// The connection, transaction, result, fetch and job segments, in priority order: each
 /// one is shown only while there is room left for it. Returns where the group would end with
 /// its page size control, so the right group can give up its room for it.
@@ -257,6 +268,11 @@ fn left_group(
         }
     }
     let after_name = ui.cursor().left();
+    // What the transaction line lost to the name in this frame is asked for in the next.
+    let mut cut = 0.0;
+    if let Some(tx) = &view.transaction {
+        cut = natural_width(ui, &tx.text);
+    }
     if let Some(tx) = &view.transaction
         && fits(ui, 60.0 + reserve)
     {
@@ -266,7 +282,9 @@ fn left_group(
             palette.warning
         };
         ui.separator();
+        let start = ui.cursor().left();
         squeezed(ui, &tx.text, Some(color));
+        cut = (start + cut - ui.min_rect().right()).max(0.0);
     }
     if let Some(info) = view.info
         && fits(ui, 120.0)
@@ -332,7 +350,7 @@ fn left_group(
             *action = Some(StatusAction::RunAgain);
         }
     }
-    ui.data_mut(|d| d.insert_temp(rest_id, wanted + job_width - after_name));
+    ui.data_mut(|d| d.insert_temp(rest_id, wanted + cut + job_width - after_name));
     if let Some(job) = view.job
         && fits(ui, 140.0)
     {
@@ -671,6 +689,55 @@ mod tests {
             h.get_by_label("Load all rows");
             h.get_by_label("9 cells · Sum 22.5");
         }
+    }
+
+    /// The time a transaction has been open is read in full while there is a name to cut.
+    #[test]
+    fn the_connection_name_gives_way_to_the_transaction() {
+        use egui_kittest::kittest::Queryable;
+        let text = "Transaction: 1 statement · since 09:58";
+        let info = info(QueryStatus::Ready { more: false }, 1, Some(1));
+        let mut state = StatusBarState::default();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size((1264.0, 26.0))
+            .build_ui(|ui| {
+                let view = StatusView {
+                    conn: Some(ConnInfo {
+                        name: "uxtour rinominata".into(),
+                        driver: "PostgreSQL".into(),
+                        status: None,
+                    }),
+                    transaction: Some(TxLine {
+                        text: text.into(),
+                        failed: false,
+                    }),
+                    caret: Some((1, 58)),
+                    info: Some(&info),
+                    operations: 1,
+                    mcp: Some(McpView {
+                        enabled: true,
+                        running: true,
+                        failed: false,
+                        sessions: 0,
+                        detail: String::new(),
+                    }),
+                    ..StatusView::default()
+                };
+                status_bar(ui, &mut state, &view);
+            });
+        h.run_steps(6);
+        let line = h.get_by_label(text).rect().width();
+        let whole = natural_width_of(&h, text);
+        assert!(line >= whole - 1.0, "{line} of {whole}");
+    }
+
+    fn natural_width_of(h: &egui_kittest::Harness<'_>, text: &str) -> f32 {
+        let font = egui::TextStyle::Body.resolve(&h.ctx.global_style());
+        h.ctx.fonts_mut(|f| {
+            f.layout_no_wrap(text.into(), font, egui::Color32::WHITE)
+                .size()
+                .x
+        })
     }
 
     /// What runs can be cancelled from the bar, whatever else there is to say.

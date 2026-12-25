@@ -293,6 +293,22 @@ fn run(h: &mut App, line: &str, shots: &Path, out: &mut String) {
             }
         }
         "wait" => frames(h, rest.parse().unwrap_or(300), out),
+        // The window's close button; the menu's Quit asks the window for the same.
+        "close" => {
+            let root = egui::ViewportId::ROOT;
+            let events = &mut h.input_mut().viewports.entry(root).or_default().events;
+            events.push(egui::ViewportEvent::Close);
+            h.step();
+            let stays = h
+                .output()
+                .viewport_output
+                .values()
+                .any(|v| v.commands.contains(&egui::ViewportCommand::CancelClose));
+            if let Some(info) = h.input_mut().viewports.get_mut(&root) {
+                info.events.clear();
+            }
+            out.push_str(if stays { "stays open\n" } else { "closes\n" });
+        }
         "until" | "gone" => {
             let end = Instant::now() + Duration::from_secs(20);
             while find(h, rest).is_some() != (command == "until") {
