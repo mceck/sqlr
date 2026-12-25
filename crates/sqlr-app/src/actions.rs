@@ -185,6 +185,7 @@ impl AppCommand {
             Self::ImportConnections => i::IMPORT,
             Self::ExportConnections | Self::ExportResult => i::EXPORT,
             Self::Settings => i::SETTINGS,
+            Self::OpenDemo => i::DATABASE,
             Self::DriverManager => i::DRIVERS,
             Self::Quit => i::QUIT,
             Self::About | Self::Diagnostics | Self::ReportProblem => i::WARNING,

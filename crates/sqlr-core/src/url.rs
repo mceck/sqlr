@@ -619,15 +619,20 @@ impl ConnectionUrl {
     /// Writes the URL's parts into the form `values` of `manifest`'s fields: `host`, `port`,
     /// `database`, `user`, `path`, and each parameter whose name matches a field key
     /// (ignoring case, `_` and `-`). A choice takes the option matching the value the same way.
-    /// The scheme sets a `scheme` field, and `rediss` turns TLS on.
-    pub fn apply(&self, manifest: &DriverManifest, values: &mut BTreeMap<String, String>) {
+    /// The scheme sets a `scheme` field, and `rediss` turns TLS on. Returns the names of the
+    /// parameters no field took.
+    pub fn apply(
+        &self,
+        manifest: &DriverManifest,
+        values: &mut BTreeMap<String, String>,
+    ) -> Vec<String> {
         let mut set = |key: &str, value: &str| {
             let Some(field) = manifest
                 .fields
                 .iter()
                 .find(|f| !f.secret && normalized(&f.key) == normalized(key))
             else {
-                return;
+                return false;
             };
             let value = match &field.ty {
                 FieldType::Choice(options) => {
@@ -636,12 +641,13 @@ impl ConnectionUrl {
                         .find(|(v, _)| normalized(v) == normalized(value))
                     {
                         Some((v, _)) => v.clone(),
-                        None => return,
+                        None => return false,
                     }
                 }
                 _ => value.to_string(),
             };
             values.insert(field.key.clone(), value);
+            true
         };
         // The scheme alone may ask for TLS: `rediss://`, or `https://` to Elasticsearch.
         if self.scheme == "rediss" {
@@ -667,14 +673,18 @@ impl ConnectionUrl {
         if let Some(path) = &self.path {
             set("path", path);
         }
+        let mut unused = Vec::new();
         for (key, value) in &self.params {
-            let key = match normalized(key).as_str() {
-                "dbname" => "database".to_string(),
-                "username" => "user".to_string(),
-                _ => key.clone(),
+            let field = match normalized(key).as_str() {
+                "dbname" => "database",
+                "username" => "user",
+                _ => key,
             };
-            set(&key, value);
+            if !set(field, value) {
+                unused.push(key.clone());
+            }
         }
+        unused
     }
 }
 

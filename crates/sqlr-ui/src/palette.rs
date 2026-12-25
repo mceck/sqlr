@@ -121,15 +121,19 @@ pub fn fuzzy_rank(query: &str, items: &[PaletteItem], limit: usize) -> Vec<usize
     );
     let mut matcher = Matcher::new(Config::DEFAULT);
     let mut buf = Vec::new();
-    let mut scored: Vec<(u32, usize)> = fuzzy
+    // Several words are scored one by one, so the whole phrase has to be looked for.
+    let phrase = query.trim().to_lowercase();
+    let several = phrase.contains(char::is_whitespace);
+    let mut scored: Vec<(bool, u32, usize)> = fuzzy
         .filter_map(|(i, item)| {
             let score = pattern.score(Utf32Str::new(&item.label, &mut buf), &mut matcher)?;
-            Some((score, i))
+            let as_typed = several && item.label.to_lowercase().contains(&phrase);
+            Some((as_typed, score, i))
         })
         .collect();
     // Stable: equal scores keep the caller's order.
-    scored.sort_by_key(|a| std::cmp::Reverse(a.0));
-    scored.into_iter().take(limit).map(|(_, i)| i).collect()
+    scored.sort_by_key(|a| std::cmp::Reverse((a.0, a.1)));
+    scored.into_iter().take(limit).map(|(_, _, i)| i).collect()
 }
 
 /// Draws the open palette (nothing while `state.mode` is `None`). `revision` must change

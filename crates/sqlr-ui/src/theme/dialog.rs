@@ -692,6 +692,15 @@ pub fn scroll_body<R>(
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     let p = palette(ui.ctx());
+    // Shown again after a pause: from the top, not from where it was left.
+    let shown = ui.make_persistent_id(("scroll_body_shown", &id));
+    let pass = ui.ctx().cumulative_pass_nr();
+    let before = ui.data_mut(|d| {
+        let before = d.get_temp::<u64>(shown);
+        d.insert_temp(shown, pass);
+        before
+    });
+    let reopened = before.is_none_or(|before| before + 1 < pass);
     let output = ui
         .scope(|ui| {
             // A solid, always-visible bar beside the content (not over it) while it overflows.
@@ -702,8 +711,11 @@ pub fn scroll_body<R>(
             scroll.bar_width = 6.0;
             scroll.bar_inner_margin = Spacing::S;
             scroll.bar_outer_margin = 0.0;
-            egui::ScrollArea::vertical()
-                .id_salt(id)
+            let mut area = egui::ScrollArea::vertical();
+            if reopened {
+                area = area.vertical_scroll_offset(0.0);
+            }
+            area.id_salt(id)
                 .min_scrolled_height(min_height)
                 .max_height(max_height)
                 .auto_shrink([false, true])

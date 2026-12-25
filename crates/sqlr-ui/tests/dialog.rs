@@ -203,6 +203,48 @@ fn a_short_dialog_fits_its_content() {
 
 /// It opens at its final size: one that grows for a few frames moves its buttons from under
 /// a click.
+/// A dialog opened again starts at its first field, wherever it was left.
+#[test]
+fn a_dialog_opens_at_the_top() {
+    struct Open(bool);
+    let mut h = Harness::builder().with_size((520.0, 360.0)).build_ui_state(
+        |ui, open: &mut Open| {
+            theme::apply(ui.ctx(), &Palette::dark(), 13.0);
+            if open.0 {
+                Dialog::new("again", icons::EXPORT, "Export")
+                    .width(460.0)
+                    .show(ui.ctx(), |d| {
+                        d.body(|ui| {
+                            for i in 0..60 {
+                                ui.label(format!("Row {i}"));
+                            }
+                        });
+                        d.footer(|f| {
+                            f.cancel();
+                        });
+                    });
+            }
+        },
+        Open(true),
+    );
+    h.run_steps(4);
+    let top = h.get_by_label("Row 0").rect();
+    h.hover_at(egui::pos2(260.0, 180.0));
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -400.0),
+        modifiers: egui::Modifiers::NONE,
+        phase: egui::TouchPhase::Move,
+    });
+    h.run_steps(30);
+    assert_ne!(h.get_by_label("Row 0").rect(), top, "it scrolled");
+    h.state_mut().0 = false;
+    h.run_steps(3);
+    h.state_mut().0 = true;
+    h.run_steps(4);
+    assert_eq!(h.get_by_label("Row 0").rect(), top);
+}
+
 #[test]
 fn a_dialog_opens_at_its_size() {
     let mut moved = Vec::new();

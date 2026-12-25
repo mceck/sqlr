@@ -506,7 +506,23 @@ impl ConnDialog {
 
     /// The form or a draft of the list differs from what is saved.
     fn has_unsaved_edits(&self) -> bool {
-        self.form.is_changed() || self.others.values().any(|d| d.form.is_changed())
+        !self.unsaved_names().is_empty()
+    }
+
+    /// The names of the connections with unsaved edits, the new one first.
+    fn unsaved_names(&self) -> Vec<String> {
+        let shown = (self.editing.as_deref().unwrap_or_default(), &self.form);
+        let others = self.others.iter().map(|(id, d)| (id.as_str(), &d.form));
+        let mut names: Vec<(bool, String)> = others
+            .chain([shown])
+            .filter(|(_, form)| form.is_changed())
+            .map(|(id, form)| match id {
+                "" => (false, "New connection".to_string()),
+                _ => (true, form.name.clone()),
+            })
+            .collect();
+        names.sort();
+        names.into_iter().map(|(_, name)| name).collect()
     }
 
     /// After a save: shows the next draft with unsaved edits, if there is one.
@@ -848,6 +864,7 @@ impl ConnDialog {
                 .find(|m| m.id == "postgres")
                 .or_else(|| manifests.first());
             self.switch(engine, None, preferred);
+            self.form.focus_first = true;
         } else if let Some(id) = switch_to {
             let target = connections.iter().find(|c| c.id == id).and_then(|cfg| {
                 manifests
@@ -910,11 +927,12 @@ impl ConnDialog {
             "Discard",
         )
         .dismiss("Keep editing");
+        let names = self.unsaved_names().join(", ");
         match crate::confirm::confirm_modal(
             ctx,
             spec,
             |ui| {
-                ui.label("What you entered is not saved.");
+                ui.label(format!("What you entered is not saved: {names}."));
             },
             |_| {},
         ) {
@@ -964,6 +982,8 @@ impl ConnDialog {
             }
             self.form.missing_driver = Some(known.name.to_string());
             self.waiting_url = Some(url);
+        } else {
+            self.form.url_error = Some(format!("No driver reads {scheme}:// URLs"));
         }
     }
 
@@ -1994,6 +2014,21 @@ mod tests {
 
         dialog.switch(&engine, Some((&cfg, &manifest)), Some(&manifest));
         assert_eq!(dialog.form.name, "edited");
+
+        // The question names what would be lost, also when it is not the form on screen.
+        assert_eq!(dialog.unsaved_names(), ["New connection", "edited"]);
+    }
+
+    #[test]
+    fn an_unknown_url_scheme_is_said_to_be_unknown() {
+        let manifest = FakeDriver::new(FakeScript::default()).manifest().clone();
+        let mut dialog = ConnDialog::create(&manifest);
+        dialog.form.enter_url("pippo://host/db".into(), &manifest);
+        dialog.follow_url_scheme("pippo", &manifest, std::slice::from_ref(&manifest));
+        assert_eq!(
+            dialog.form.url_error.as_deref(),
+            Some("No driver reads pippo:// URLs")
+        );
     }
 
     #[test]

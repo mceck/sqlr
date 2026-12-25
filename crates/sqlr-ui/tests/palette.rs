@@ -71,6 +71,21 @@ fn fuzzy_rank_orders_best_first() {
     assert_eq!(fuzzy_rank("", &items, 2), vec![0, 1]);
 }
 
+/// The words as typed come before the same words scattered in a longer name.
+#[test]
+fn a_command_typed_by_its_name_comes_first() {
+    let mut items = objects();
+    for (item, label) in items.iter_mut().zip([
+        "New query tab on the current connection",
+        "New connection…",
+        "Connections",
+    ]) {
+        item.label = label.into();
+    }
+    let ranked = fuzzy_rank("new connection", &items, 50);
+    assert_eq!(items[ranked[0]].label, "New connection…");
+}
+
 /// "Search every table" of the explorer brings its text along, to be typed on.
 #[test]
 fn a_query_given_at_opening_is_typed_on() {

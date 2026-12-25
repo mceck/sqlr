@@ -379,3 +379,6 @@ Ticked when fixed.
 - [x] "Close all tabs" with several edited tabs asked about the last one only and left the others open; with a transaction as well, two questions lay over each other.
 - [x] Settings: Escape dropped unsaved changes without a question; Save stayed enabled with two actions on one shortcut and the notice did not name them; a wrong date pattern was accepted in silence; "-1" decimals; the unsaved-changes note changed side.
 - [x] Terminal: with the history on screen the cursor was drawn over an old line; its settings said twice when they apply.
+- [x] ClickHouse: a connection without TLS read the certificates of the computer first, and failed when they could not be read.
+- [x] Palette: "New connection" offered "New query tab on the current connection" first; the demo database was only on the welcome screen.
+- [x] Connection form: it opened scrolled where it was left; unknown URL parameters vanished in silence; an unknown scheme was said to be for another driver; "Discard changes" did not say which connection; "+" on a new connection did nothing.

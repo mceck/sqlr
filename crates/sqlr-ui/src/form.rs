@@ -88,6 +88,8 @@ pub struct FormState {
     pub url_error: Option<String>,
     /// The password of the entered URL went to the Password field.
     url_password_moved: bool,
+    /// The parameters of the entered URL that no field took.
+    url_unused: Vec<String>,
     /// The database of a URL whose driver is not installed: the URL box offers to.
     pub missing_driver: Option<String>,
     /// A URL of another driver, as entered, for the caller to switch to.
@@ -168,6 +170,7 @@ impl FormState {
             url: String::new(),
             url_error: None,
             url_password_moved: false,
+            url_unused: Vec::new(),
             missing_driver: None,
             other_url: None,
             focus_first: false,
@@ -531,6 +534,7 @@ impl FormState {
     fn apply_url(&mut self, manifest: &DriverManifest, pasted: bool) -> Option<String> {
         self.url_error = None;
         self.url_password_moved = false;
+        self.url_unused.clear();
         self.missing_driver = None;
         self.other_url = None;
         let mut text = self.url.trim().to_string();
@@ -590,7 +594,7 @@ impl FormState {
                     UrlError::PasswordRefused.to_string()
                 });
             }
-            Ok(url) => url.apply(manifest, &mut self.values),
+            Ok(url) => self.url_unused = url.apply(manifest, &mut self.values),
         }
         None
     }
@@ -836,10 +840,23 @@ fn url_box(ui: &mut egui::Ui, state: &mut FormState, manifest: &DriverManifest) 
         note(ui, &mut |ui| {
             ui.colored_label(theme::palette(ui.ctx()).error, error);
         });
-    } else if state.url_password_moved {
-        note(ui, &mut |ui| {
-            theme::hint(ui, "The password moved to the Password field");
-        });
+    } else {
+        if state.url_password_moved {
+            note(ui, &mut |ui| {
+                theme::hint(ui, "The password moved to the Password field");
+            });
+        }
+        if !state.url_unused.is_empty() {
+            let text = format!(
+                "Not used, as this driver has no field for it: {}",
+                state.url_unused.join(", ")
+            );
+            note(ui, &mut |ui| {
+                let muted = theme::palette(ui.ctx()).text_muted;
+                let text = egui::RichText::new(&text).small().color(muted);
+                ui.add(egui::Label::new(text).wrap());
+            });
+        }
     }
     action
 }

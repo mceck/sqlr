@@ -7471,6 +7471,7 @@ version = "0.1.7"
 dependencies = [
  "async-trait",
  "clickhouse",
+ "hyper-util",
  "parking_lot",
  "serde_json",
  "sqlr-core",

@@ -578,6 +578,14 @@ fn form_url_paste_fills_fields() {
     assert_eq!(values["user"], "bob");
     assert_eq!(values["ssl_mode"], "require");
 
+    // A parameter without a field is named: it is not kept.
+    let mut h = rich_harness();
+    paste_url(
+        &mut h,
+        "postgresql://bob@h/shop?sslmode=require&strange=1&odd=2",
+    );
+    h.get_by_label("Not used, as this driver has no field for it: strange, odd");
+
     // The password goes to its own masked field; the rest of the URL is used.
     let mut h = rich_harness();
     h.state_mut().manifest.fields.push(FieldSpec {

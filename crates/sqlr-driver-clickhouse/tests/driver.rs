@@ -467,6 +467,38 @@ async fn an_error_is_told_in_the_servers_words_with_its_place() {
     assert!(error.message.starts_with(start), "{error:?}");
 }
 
+/// Reading the certificates can take long, or fail: a connection without TLS needs none.
+/// The certificates are looked for once per process, so another one tries it.
+#[tokio::test]
+async fn a_connection_without_tls_reads_no_certificates() {
+    const CHILD: &str = "SQLR_TEST_NO_CERTIFICATES";
+    if std::env::var_os(CHILD).is_none() {
+        let tried = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "a_connection_without_tls_reads_no_certificates"])
+            .env(CHILD, "1")
+            .env("SSL_CERT_FILE", "/no/such/certificates.pem")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&tried.stdout);
+        assert!(tried.status.success(), "{said}");
+        return;
+    }
+    let refused = |tls: &'static str| async move {
+        let mut cfg = config();
+        cfg.values.insert("host".into(), "127.0.0.1".into());
+        cfg.values.insert("port".into(), "1".into());
+        cfg.values.insert("tls".into(), tls.into());
+        let connected = ClickHouseDriver::new()
+            .connect(&cfg, &Secrets::default())
+            .await;
+        connected.err().unwrap().message
+    };
+    let error = refused("false").await;
+    assert!(error.contains("refused"), "{error}");
+    let error = refused("true").await;
+    assert!(error.contains("certificates"), "{error}");
+}
+
 #[tokio::test]
 async fn a_refused_connection_says_why() {
     sqlr_testkit::skip_container_tests!("CLICKHOUSE");

@@ -6,6 +6,8 @@ mod error;
 mod stream;
 
 use error::map_error;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::rt::TokioExecutor;
 use parking_lot::Mutex;
 use sqlr_core::*;
 use std::sync::Arc;
@@ -116,14 +118,11 @@ impl Driver for ClickHouseDriver {
         } else {
             host.into()
         };
-        let scheme = if value("tls") == Some("true") {
-            "https"
-        } else {
-            "http"
-        };
+        let tls = value("tls") == Some("true");
+        let scheme = if tls { "https" } else { "http" };
         let database = value("database").unwrap_or("default").to_owned();
         let password = secrets.0.get("password").cloned().unwrap_or_default();
-        let client = new_client()
+        let client = new_client(tls)
             .await?
             .with_url(format!("{scheme}://{host}:{port}"))
             .with_database(&database)
@@ -524,9 +523,18 @@ fn bind_sql(sql: &str, tokens: &[Token], params: &[Value]) -> Result<String, Dri
     Ok(bound)
 }
 
-/// The library's client. Making it reads the certificates of this computer, which can take
-/// a while, and panics when they cannot be read.
-async fn new_client() -> Result<clickhouse::Client, DriverError> {
+/// The library's client. With TLS, making it reads the certificates of this computer, which
+/// can take a while, and panics when they cannot be read.
+async fn new_client(tls: bool) -> Result<clickhouse::Client, DriverError> {
+    if !tls {
+        // As the library makes its own.
+        let mut connector = HttpConnector::new();
+        connector.set_keepalive(Some(Duration::from_secs(60)));
+        let http = hyper_util::client::legacy::Client::builder(TokioExecutor::new())
+            .pool_idle_timeout(Duration::from_secs(2))
+            .build(connector);
+        return Ok(clickhouse::Client::with_http_client(http));
+    }
     let made = tokio::task::spawn_blocking(|| {
         // A failure told to the user, not an incident.
         let _scope = sqlr_core::panic_scope::EngineTaskScope::enter();
