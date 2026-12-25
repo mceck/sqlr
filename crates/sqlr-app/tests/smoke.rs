@@ -5108,6 +5108,45 @@ fn a_tab_closed_from_the_menu_leaves_no_focus_in_its_editor() {
 }
 
 #[test]
+fn running_again_keeps_the_width_given_to_a_column() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = harness(&dir);
+    let header = |h: &Harness<'static, SqlrApp>| {
+        h.query_by_role_and_label(egui::accesskit::Role::ColumnHeader, "n")
+            .map(|n| n.rect())
+    };
+    replace_text(&mut h, "select 1");
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    step_until(&mut h, "the rows", |h| header(h).is_some());
+    h.run_steps(5);
+    let before = header(&h).unwrap();
+    let edge = before.right_center();
+    for (dx, pressed) in [(0.0, Some(true)), (60.0, None), (120.0, Some(false))] {
+        let pos = edge + egui::vec2(dx, 0.0);
+        h.event(egui::Event::PointerMoved(pos));
+        h.step();
+        if let Some(pressed) = pressed {
+            h.event(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+            h.step();
+        }
+    }
+    h.run_steps(3);
+    let wide = header(&h).unwrap().width();
+    assert!(wide > before.width() + 80.0, "{wide} after {before:?}");
+    replace_text(&mut h, "select 2");
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    h.run_steps(5);
+    step_until(&mut h, "the rows again", |h| header(h).is_some());
+    h.run_steps(5);
+    assert_eq!(header(&h).unwrap().width(), wide);
+}
+
+#[test]
 fn inserting_a_past_query_without_a_tab_opens_one() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = harness(&dir);

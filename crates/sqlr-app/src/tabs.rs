@@ -245,6 +245,8 @@ pub struct QueryTab {
     pub run: Option<TabRun>,
     /// Grid state per result of the run.
     pub grids: HashMap<QueryId, GridState>,
+    /// The column widths of the statement's last grid, for the next run's.
+    last_widths: Option<GridState>,
     /// Editing state per result of the run.
     pub edits: HashMap<QueryId, ResultEdit>,
     /// The pane of a single statement's run.
@@ -303,6 +305,7 @@ impl QueryTab {
             editor,
             run: None,
             grids: HashMap::new(),
+            last_widths: None,
             edits: HashMap::new(),
             pane: SinglePane::Result,
             plan: PlanPane::default(),
@@ -460,7 +463,14 @@ impl QueryTab {
         self.filter_error = None;
         match self.run.take() {
             None => {}
-            Some(TabRun::Single { q, .. }) => engine.close_result(q),
+            Some(TabRun::Single { q, .. }) => {
+                if let Some(mut old) = self.grids.remove(&q) {
+                    let mut widths = GridState::default();
+                    widths.continue_from(&mut old, false);
+                    self.last_widths = Some(widths);
+                }
+                engine.close_result(q);
+            }
             Some(TabRun::Script { id, .. }) => engine.close_script(id),
         }
         self.grids.clear();
@@ -563,6 +573,7 @@ impl QueryTab {
         let key = self.session(engine, conn);
         let q = engine.execute_in(&key, self.database.as_deref(), sql, self.page_size);
         self.run = Some(TabRun::Single { q, origin });
+        self.keep_widths(q);
         q
     }
 
@@ -655,7 +666,17 @@ impl QueryTab {
         let key = self.session(engine, conn);
         let q = engine.read_in(&key, self.database.as_deref(), sql, self.page_size);
         self.run = Some(TabRun::Single { q, origin: None });
+        self.keep_widths(q);
         q
+    }
+
+    /// Gives the grid of `q` the widths the previous one was left with; a different column
+    /// set starts with measured ones.
+    fn keep_widths(&mut self, q: QueryId) {
+        if let Some(mut last) = self.last_widths.take() {
+            let grid = self.grids.entry(q).or_default();
+            grid.continue_from(&mut last, false);
+        }
     }
 
     /// Runs `targets` as a script on `conn` in place of the previous run.
