@@ -74,11 +74,17 @@ pub(crate) fn decode(data: &ColumnData<'_>) -> Value {
     }
 }
 
+/// The first amount whose four decimals a float cannot all hold: 2^53 ten-thousandths.
+const MONEY_LIMIT: f64 = 900_719_925_474.099_2;
+
 /// The value of a column of this type. The client delivers `money` as a float: its four
-/// decimals give the exact amount back up to about 900 billion.
+/// decimals give the exact amount back below [`MONEY_LIMIT`]. From there on only the digits
+/// the float holds are shown, since the others would be made up.
 pub(crate) fn decode_column(data: &ColumnData<'_>, meta: &ColumnMeta) -> Value {
     match (decode(data), meta.type_name.as_str()) {
-        (Value::Float(v), "money" | "smallmoney") => Value::Text(format!("{v:.4}")),
+        (Value::Float(v), "money" | "smallmoney") if v.abs() < MONEY_LIMIT => {
+            Value::Text(format!("{v:.4}"))
+        }
         (value, _) => fit(value, meta.kind),
     }
 }
@@ -334,6 +340,15 @@ mod tests {
         let text = |v| decode_column(&ColumnData::F64(Some(v)), &meta);
         assert_eq!(text(1200.5), Value::Text("1200.5000".into()));
         assert_eq!(text(-214_748.364_8), Value::Text("-214748.3648".into()));
+        assert_eq!(
+            text(900_719_925_473.123_4),
+            Value::Text("900719925473.1234".into())
+        );
+        // The server's 922337203685477.5807: no digit the client did not deliver.
+        assert_eq!(
+            text(922_337_203_685_477.6),
+            Value::Text("922337203685477.6".into())
+        );
         assert_eq!(decode_column(&ColumnData::F64(None), &meta), Value::Null);
     }
 
