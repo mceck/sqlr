@@ -9,7 +9,7 @@ license.workspace = true
 sqlr-core = { path = "../sqlr-core" }
 async-trait.workspace = true
 parking_lot.workspace = true
-tokio = { workspace = true, features = ["sync", "net", "io-util"] }
+tokio = { workspace = true, features = ["sync", "net", "io-util", "macros", "time"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "macros", "time"] }
