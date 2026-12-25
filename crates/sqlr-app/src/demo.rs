@@ -561,8 +561,17 @@ impl SqlrApp {
                 if !saved {
                     return Some(setup);
                 }
+                self.reveal_connection(DEMO_ID);
                 self.tree.open_connection(DEMO_ID);
-                self.open_and_run(DEMO_NAME.to_string(), DEMO_ID, None, DEMO_QUERY);
+                let open = self.dock.find_tab_from(|t| {
+                    t.conn.as_deref() == Some(DEMO_ID)
+                        && t.title == DEMO_NAME
+                        && t.editor.text() == DEMO_QUERY
+                });
+                match open {
+                    Some(path) => self.focus_path(path),
+                    None => self.open_and_run(DEMO_NAME.to_string(), DEMO_ID, None, DEMO_QUERY),
+                }
                 None
             }
         }

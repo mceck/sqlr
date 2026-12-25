@@ -189,6 +189,27 @@ fn demo_database_opens_and_queries() {
     assert!((5000..=7000).contains(&items), "{items} items");
     assert_eq!(count(&file, "sqlr_demo_meta"), 1);
 
+    // Asked again, it shows the same tab.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::T);
+    h.run_steps(3);
+    assert_eq!(h.state().tab_titles().len(), 2);
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Key::P,
+    );
+    h.run_steps(5);
+    h.event(egui::Event::Text("open demo".into()));
+    h.run_steps(5);
+    h.key_press(egui::Key::Enter);
+    let query = Some("SELECT * FROM order_summary LIMIT 100;".to_string());
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while h.state_mut().active_text() != query {
+        assert!(std::time::Instant::now() < until, "the demo tab");
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(h.state().tab_titles().len(), 2);
+
     // Opening it again reuses the connection and the file.
     close_all_tabs(&mut h);
     h.get_by_label("Open demo database").click();
