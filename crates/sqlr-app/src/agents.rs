@@ -1364,6 +1364,7 @@ impl SqlrApp {
             task(self);
         }
         let now = Instant::now();
+        let toasts = &mut self.toasts;
         self.pending_approvals.retain_mut(|pending| {
             if pending
                 .reply
@@ -1383,6 +1384,15 @@ impl SqlrApp {
                     "agent approval decided"
                 );
                 pending.answer(Err(ToolError::timeout()));
+                let on = pending.request.connection.as_ref();
+                toasts.push_kept(
+                    ToastKind::Info,
+                    format!(
+                        "Denied, as nobody answered in time: a request of {}{}",
+                        pending.request.client_name,
+                        on.map(|name| format!(" on {name}")).unwrap_or_default()
+                    ),
+                );
                 return false;
             }
             true
@@ -1429,17 +1439,12 @@ impl SqlrApp {
         let Some(pending) = self.pending_approvals.front() else {
             return;
         };
-        let expired = Instant::now() >= pending.deadline;
         let request = pending.request.clone();
         let remaining = pending
             .deadline
             .saturating_duration_since(Instant::now())
             .as_secs();
-        let mut decision: Option<ToolResult<()>> = if expired {
-            Some(Err(ToolError::timeout()))
-        } else {
-            None
-        };
+        let mut decision: Option<ToolResult<()>> = None;
         let p = sqlr_ui::theme::palette(ctx);
         // Enough to tell two sessions of one client apart.
         let session: String = request.session_id.chars().take(8).collect();

@@ -69,7 +69,7 @@ The chip carries the Connection's color and state: connected, connecting, failed
 
 #### Toasts
 
-Toasts appear in the bottom-right corner (over an open dialog, at the top in the middle, where they cover none of its buttons), at most three at a time, 320 pixels wide, with a 3-pixel colored bar on the left, a message and a Dismiss button. Information and success toasts fade out after 4 seconds, errors after 8 seconds, with a 0.6-second fade. An error stays while the pointer is over it. The same notice or error sent again restarts its time instead of standing twice.
+Toasts appear in the bottom-right corner (over an open dialog, at the top in the middle, where they cover none of its buttons), at most three at a time, 320 pixels wide, with a 3-pixel colored bar on the left, a message and a Dismiss button. Information and success toasts fade out after 4 seconds, errors after 8 seconds, with a 0.6-second fade. An error stays while the pointer is over it. The same notice or error sent again restarts its time instead of standing twice. A notice of something that happened while the person was away (an agent request that expired) stays until it is dismissed.
 
 #### Status bar
 

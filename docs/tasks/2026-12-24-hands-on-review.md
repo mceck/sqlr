@@ -155,7 +155,7 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [ ] S6 Driver Manager: installed, available, install, update, remove, failure, archive from disk with review
 - [ ] S7 Diagnostics: list, empty, details, review, copy, save, delete; Report a Problem
 - [ ] S8 Terminal: open, several tabs, colors, copy and paste, resize, exit, wrong shell
-- [ ] S9 Agents: enable, port in use, copy endpoint, rotate token, install and remove for an agent
+- [x] S9 Agents: enable, port in use, copy endpoint, rotate token, install and remove for an agent
 - [ ] S10 Agent requests: approve, refuse, expire, window in the background, several waiting
 
 ### Every driver
@@ -386,3 +386,4 @@ Ticked when fixed.
 - [x] Toasts covered the buttons of an open dialog, or went behind it after a click.
 - [x] Settings: Enter in a number or in the search saved and closed the window; the mark of a changed value was a hollow square; a busy MCP port was told twice.
 - [x] Results: numbers of a column without a type (SQLite `count(*)`) stood on the left.
+- [x] Agent requests: one that expired while the person was away left no trace; a notice now stays until it is dismissed.

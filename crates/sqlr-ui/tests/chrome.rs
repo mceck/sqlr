@@ -210,6 +210,24 @@ fn dismissing_the_last_toast_does_not_panic() {
     assert!(h.state().texts().is_empty());
 }
 
+/// What happened while the person was away is still there when they come back.
+#[test]
+fn a_kept_toast_stays_until_it_is_dismissed() {
+    let mut toasts = Toasts::default();
+    toasts.push_kept(ToastKind::Info, "A request expired");
+    toasts.push_kept(ToastKind::Info, "A request expired");
+    assert_eq!(toasts.texts().len(), 1, "the same notice stands once");
+    let mut h = Harness::builder()
+        .with_size((800.0, 600.0))
+        .with_step_dt(0.5)
+        .build_ui_state(|ui, t: &mut Toasts| t.show(ui.ctx()), toasts);
+    h.run_steps(60);
+    h.get_by_label("A request expired");
+    h.get_by_label("Dismiss").click();
+    h.run_steps(2);
+    assert!(h.state().texts().is_empty());
+}
+
 #[test]
 fn toast_close_button_dismisses_it() {
     let mut toasts = Toasts::default();

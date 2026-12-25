@@ -320,7 +320,7 @@ When the profile requests confirmation for writes or for destructive statements,
 - for a configuration delete, the target summary and consequences, including the number of contained Connections and subfolders for a folder;
 - a countdown to the timeout.
 
-Approvals time out after 60 seconds and return `denied` with reason `timeout`. Denying returns `denied`. A client disconnect, an application quit or a server stop denies the request immediately. The dialog opens with Deny focused, Enter keeps the safe denial, and Escape or the close action denies; allowing takes a deliberate click. Each request is decided on its own.
+Approvals time out after 60 seconds and return `denied` with reason `timeout`; a notice naming the client and the Connection then stays in the window until it is dismissed. Denying returns `denied`. A client disconnect, an application quit or a server stop denies the request immediately. The dialog opens with Deny focused, Enter keeps the safe denial, and Escape or the close action denies; allowing takes a deliberate click. Each request is decided on its own.
 
 A request that arrives while the main window is not focused brings sqlr to the front, restoring a minimized window and, on macOS, an app hidden with ⌘H. The Dock icon bounces, or the taskbar entry asks for attention, as well, because the system may refuse to hand over the focus. On macOS the window still goes above the others when that happens. The signal stops when no request is left. Each request does this once, on arrival, so the person can leave with the request open. For one second after the window comes forward, what is typed is ignored: the keys were meant for another app, and Enter, Space or Escape would deny the request unseen.
 

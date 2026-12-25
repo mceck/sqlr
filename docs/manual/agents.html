@@ -73,7 +73,7 @@ img{max-width:100%}
 <p>When a tool reports <code>secret_required</code>, provide the missing connection credentials through sqlr or your approved configuration workflow, then retry.</p>
 <h2 id="review-an-approval">Review an approval</h2>
 <p>When a profile requires confirmation, an agent&#x27;s request opens an approval showing the client, connection, profile, risk and exact statement. Read the statement before allowing it.</p>
-<p><strong>Deny</strong> is initially focused. Escape denies, and an unanswered approval expires after 60 seconds. Deleting configuration or a snippet also requires approval. An agent receives <code>denied</code> or <code>timeout</code> when the request is refused or expires.</p>
+<p><strong>Deny</strong> is initially focused. Escape denies, and an unanswered approval expires after 60 seconds and leaves a notice until you dismiss it. Deleting configuration or a snippet also requires approval. An agent receives <code>denied</code> or <code>timeout</code> when the request is refused or expires.</p>
 <p>The server supports eight MCP sessions. Idle sessions close after 30 minutes. Result pages default to 200 rows, accept up to 1,000 rows and stay within 256 KiB. A result expires after five minutes without access; rerun it after expiry.</p>
 <h2 id="open-a-terminal">Open a terminal</h2>
 <ol><li>Choose <strong>View → Terminal</strong>, use the toolbar toggle, or press Ctrl+Backtick.</li><li>Use your shell. It starts when the terminal first opens and keeps running while the panel is hidden.</li><li>Use the header actions to <strong>Clear</strong> the display, <strong>Restart</strong> the shell or <strong>Kill</strong> its process group.</li></ol>

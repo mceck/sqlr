@@ -439,6 +439,13 @@ fn the_attention_signal_stops_when_no_request_is_left() {
         [NO_ATTENTION]
     );
     assert_eq!(reply.try_recv().unwrap().unwrap_err().code, "timeout");
+    // Who was away finds out, also much later.
+    let notices = app.toast_texts();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(
+        notices[0].starts_with("Denied, as nobody answered in time: a request of "),
+        "{notices:?}"
+    );
     assert_eq!(background_tick(&mut app, &ctx, false, false), []);
 }
 

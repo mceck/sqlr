@@ -69,7 +69,7 @@ When a tool reports `secret_required`, provide the missing connection credential
 
 When a profile requires confirmation, an agent's request opens an approval showing the client, connection, profile, risk and exact statement. Read the statement before allowing it.
 
-**Deny** is initially focused. Escape denies, and an unanswered approval expires after 60 seconds. Deleting configuration or a snippet also requires approval. An agent receives `denied` or `timeout` when the request is refused or expires.
+**Deny** is initially focused. Escape denies, and an unanswered approval expires after 60 seconds and leaves a notice until you dismiss it. Deleting configuration or a snippet also requires approval. An agent receives `denied` or `timeout` when the request is refused or expires.
 
 The server supports eight MCP sessions. Idle sessions close after 30 minutes. Result pages default to 200 rows, accept up to 1,000 rows and stay within 256 KiB. A result expires after five minutes without access; rerun it after expiry.
 

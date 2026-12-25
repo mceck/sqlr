@@ -33,7 +33,19 @@ struct Toast {
     text: String,
     /// The `input.time` it was first shown at.
     born: Option<f64>,
+    /// It stays until it is dismissed.
+    kept: bool,
     id: u64,
+}
+
+impl Toast {
+    /// Seconds left at `now`, its fade included.
+    fn left(&self, now: f64) -> f64 {
+        if self.kept {
+            return f64::INFINITY;
+        }
+        self.kind.life() - (now - self.born.unwrap_or(now))
+    }
 }
 
 /// The toast queue: [`Toasts::push`] from anywhere, [`Toasts::show`] once per frame.
@@ -47,7 +59,16 @@ impl Toasts {
     /// Adds a toast. A notice or an error already there starts its time again instead of
     /// standing twice; each success is an event of its own.
     pub fn push(&mut self, kind: ToastKind, text: impl Into<String>) {
-        let text = text.into();
+        self.add(kind, text.into(), false);
+    }
+
+    /// Adds a toast that stays until it is dismissed: for what happens while the person is
+    /// away.
+    pub fn push_kept(&mut self, kind: ToastKind, text: impl Into<String>) {
+        self.add(kind, text.into(), true);
+    }
+
+    fn add(&mut self, kind: ToastKind, text: String, kept: bool) {
         if kind != ToastKind::Success
             && let Some(same) = self
                 .items
@@ -55,6 +76,7 @@ impl Toasts {
                 .find(|t| t.kind == kind && t.text == text)
         {
             same.born = None;
+            same.kept |= kept;
             return;
         }
         self.next_id += 1;
@@ -62,6 +84,7 @@ impl Toasts {
             kind,
             text,
             born: None,
+            kept,
             id: self.next_id,
         });
     }
@@ -77,8 +100,7 @@ impl Toasts {
     /// A toast's time starts when it is first shown; a hovered error stays.
     pub fn show(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
-        self.items
-            .retain(|t| t.born.is_none_or(|born| now - born < t.kind.life()));
+        self.items.retain(|t| t.left(now) > 0.0);
         for t in self.items.iter_mut().take(MAX_TOASTS) {
             t.born.get_or_insert(now);
         }
@@ -114,7 +136,7 @@ impl Toasts {
                 ui.spacing_mut().item_spacing.y = Spacing::S;
                 for t in self.items.iter_mut().take(MAX_TOASTS) {
                     let born = t.born.unwrap_or(now);
-                    let left = t.kind.life() - (now - born);
+                    let left = t.left(now);
                     let bar = match t.kind {
                         ToastKind::Info => p.accent,
                         ToastKind::Success => p.success,
@@ -186,7 +208,7 @@ impl Toasts {
             .items
             .iter()
             .take(MAX_TOASTS)
-            .map(|t| t.kind.life() - (now - t.born.unwrap_or(now)) - FADE)
+            .map(|t| t.left(now) - FADE)
             .fold(f64::INFINITY, f64::min);
         // No toast left: nothing to wake up for (infinity is not a Duration).
         if next.is_finite() {
