@@ -146,7 +146,8 @@ fn welcome_import_link_opens_connection_import() {
     close_all_tabs(&mut h);
     h.get_by_label("Import connections…").click();
     h.run_steps(3);
-    h.get_by_label("Import connections");
+    // Not its title, which the button repeats on a computer without other clients.
+    h.get_by_label("Import connections dialog");
     h.get_by_label("Cancel").click();
     h.run_steps(3);
     h.get_by_label("Import connections…");

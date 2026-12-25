@@ -33,4 +33,4 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev pkg-config xvfb mesa-vulkan-drivers
       - name: cargo test --workspace (no containers)
-        run: xvfb-run -a cargo test --workspace
+        run: xvfb-run -a cargo test --workspace --no-fail-fast
