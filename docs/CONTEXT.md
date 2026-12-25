@@ -293,6 +293,11 @@ The cell values kept inside the app next to their copied text, so a paste restor
 _Translations_: Appunti tipizzati
 _Avoid_: clipboard buffer
 
+**Parameter**:
+A `:name` in a statement whose value the user gives when it runs.
+_Translations_: Parametro
+_Avoid_: variable, bind variable, placeholder
+
 **Snippet**:
 A named, saved query, global or scoped to one Connection.
 _Translations_: Snippet

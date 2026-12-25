@@ -745,6 +745,114 @@ fn shift_cmd_enter_runs_script() {
     h.get_by_label("Output");
 }
 
+/// Runs the editor's text and waits for the dialog that asks for its parameters.
+fn run_with_parameters(h: &mut Harness<'static, SqlrApp>, text: &str, title: &str) {
+    replace_text(h, text);
+    press(h, Modifiers::COMMAND, Key::Enter);
+    wait_for_label(h, &format!("{title} dialog"));
+    h.run_steps(3);
+}
+
+#[test]
+fn a_parameter_is_asked_for_and_remembered() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = harness_with_driver(&dir);
+    open_orders(&mut h);
+    let ran = |h: &mut Harness<'static, SqlrApp>, n: usize| {
+        step_until(h, "the statement to run", |_| driver.executed().len() == n);
+        driver.executed().last().cloned().unwrap()
+    };
+    run_with_parameters(
+        &mut h,
+        "select * from t where a = :who and b > :n and c = :WHO",
+        "Parameter values",
+    );
+    assert_eq!(driver.executed().len(), 1, "nothing ran yet");
+    // The first value has the keyboard, Tab goes to the next one, Enter runs.
+    type_text(&mut h, "O'Hara");
+    press(&mut h, Modifiers::NONE, Key::Tab);
+    type_text(&mut h, "10");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(
+        ran(&mut h, 2),
+        "select * from t where a = 'O''Hara' and b > 10 and c = 'O''Hara'"
+    );
+    assert!(h.query_by_label("Parameter values dialog").is_none());
+
+    // The value is there again, selected; Escape runs nothing.
+    run_with_parameters(&mut h, "select :n", "Parameter value");
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    h.run_steps(10);
+    assert!(h.query_by_label("Parameter value dialog").is_none());
+    assert_eq!(driver.executed().len(), 2);
+    run_with_parameters(&mut h, "select :n", "Parameter value");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(ran(&mut h, 3), "select 10");
+
+    // NULL from the keyboard-free way, and the statement as it is.
+    run_with_parameters(&mut h, "select :n", "Parameter value");
+    h.get_by_label("Kind of :n").click();
+    h.run_steps(5);
+    h.get_by_label("NULL").click();
+    h.run_steps(5);
+    // The toolbar has a Run too.
+    h.get_all_by_label("Run").last().unwrap().click();
+    assert_eq!(ran(&mut h, 4), "select NULL");
+    run_with_parameters(&mut h, "select :n", "Parameter value");
+    h.get_by_label("Run as written").click();
+    assert_eq!(ran(&mut h, 5), "select :n");
+}
+
+#[test]
+fn a_script_asks_once_for_all_its_parameters() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, driver) = harness_with_driver(&dir);
+    open_orders(&mut h);
+    let before = driver.executed().len();
+    replace_text(&mut h, "select :a; select 2; select :b, :a;");
+    press(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter);
+    wait_for_label(&mut h, "Parameter values dialog");
+    h.run_steps(3);
+    type_text(&mut h, "1");
+    press(&mut h, Modifiers::NONE, Key::Tab);
+    type_text(&mut h, "x");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    step_until(&mut h, "the script to finish", |h| {
+        h.query_by_label("Result 3").is_some()
+    });
+    assert_eq!(
+        driver.executed()[before..],
+        ["select 1", "select 2", "select 'x', 1"]
+    );
+}
+
+/// The server counts in the statement it got: the mark goes where the user wrote.
+#[test]
+fn an_error_after_a_parameter_is_marked_in_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut error = DriverError::new(ErrorKind::Syntax, "no such column: nope");
+    let sent = "select * from t where a = 'a long value' and nope = 1";
+    error.position = sent.find("nope");
+    let (mut h, _) = harness_with_script(
+        &dir,
+        FakeScript {
+            query_error: Some(error),
+            ..FakeScript::default()
+        },
+    );
+    expand_to_orders(&mut h);
+    h.get_by_label("orders").click();
+    h.run_steps(3);
+    run_with_parameters(
+        &mut h,
+        "select * from t where a = :a and nope = 1",
+        "Parameter value",
+    );
+    type_text(&mut h, "a long value");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    wait_for_label(&mut h, "at line 1, column 34");
+}
+
 /// Another statement starts at its first row, whatever the last result was scrolled to; the
 /// same one run again (F5) keeps its place.
 #[test]

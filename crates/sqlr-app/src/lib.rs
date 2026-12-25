@@ -46,6 +46,7 @@ mod nosql;
 mod objects;
 mod open_tabs;
 mod palette;
+mod parameters;
 mod pending;
 mod prefs;
 mod profiles_dialog;

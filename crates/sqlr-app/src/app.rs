@@ -254,6 +254,7 @@ pub struct SqlrApp {
     pub(crate) graphics_backend: Option<String>,
     /// A run waiting for the profile's confirmation.
     pub(crate) confirm: Option<PendingRun>,
+    pub(crate) parameters: crate::parameters::Parameters,
     /// Open transactions to commit or roll back before something else happens.
     pub(crate) ending: Option<PendingEnd>,
     /// End requests that came while `ending` was being resolved, asked once it is.
@@ -469,6 +470,7 @@ impl SqlrApp {
             diagnostics_ui,
             graphics_backend: None,
             confirm: None,
+            parameters: Default::default(),
             ending: None,
             closing: std::collections::VecDeque::new(),
             queued_ends: std::collections::VecDeque::new(),
@@ -637,6 +639,7 @@ impl SqlrApp {
         self.guard_quit(ui.ctx());
         self.end_prompts(ui.ctx(), failed);
         self.auto_connect_tabs();
+        self.parameters_ui(ui.ctx());
         self.confirm_ui(ui.ctx());
         self.terminal_ask_ui(ui.ctx());
         // Before the editors, so the palette's keys reach it first.
@@ -1383,6 +1386,7 @@ impl SqlrApp {
                 TabCommand::Reconnect(conn) => self.request_reconnect(&conn),
                 TabCommand::EditConnection(conn) => self.open_edit_connection(&conn),
                 TabCommand::Notify(kind, text) => self.notify_as(kind, text),
+                TabCommand::Explain { tab, analyze } => self.explain_tab(tab, analyze),
                 TabCommand::Exported(what, path) => self.notify_exported(&what, &path),
                 TabCommand::OpenTable {
                     conn,

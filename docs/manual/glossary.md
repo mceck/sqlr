@@ -42,6 +42,7 @@ Use this glossary when a label in sqlr or a procedure in the manual is unfamilia
 | Copy format | The text representation of copied cells: for example TSV, JSON or SQL `INSERT` |
 | Typed clipboard | Values sqlr keeps alongside copied text to preserve their types when pasted within the app |
 | History | The searchable record of executed statements and their outcomes |
+| Parameter | A `:name` in a statement; sqlr asks for its value when you run |
 | Snippet | A saved query, available globally or for one connection |
 
 ## Tools and drivers

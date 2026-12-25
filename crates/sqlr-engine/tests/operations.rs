@@ -286,6 +286,15 @@ fn a_failed_query_logs_one_structured_line_subject_to_the_sql_setting() {
     assert!(line.fields.contains_key("elapsed_ms"));
     assert!(!line.fields.contains_key("incident"));
 
+    // A value given for a parameter is not logged, nor inside a sort's statement.
+    engine.hide_values("select bad 'secret'", "select bad :word");
+    query("select * from (select bad 'secret') t");
+    assert!(wait_until(TIMEOUT, || logged().len() == 2));
+    assert_eq!(
+        logged()[1].fields.get("sql").map(String::as_str),
+        Some("select * from (select bad :word) t")
+    );
+
     engine.set_include_sql(false);
     query("select bad again");
     let last = events()

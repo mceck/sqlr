@@ -227,6 +227,7 @@ impl Engine {
             connect_timeout_s: AtomicU64::new(15),
             cancel_grace_ms: AtomicU64::new(DEFAULT_CANCEL_GRACE.as_millis() as u64),
             include_sql: AtomicBool::new(true),
+            hidden_values: Mutex::new(Vec::new()),
             row_cap: AtomicUsize::new(DEFAULT_ROW_CAP),
             result_byte_cap: AtomicUsize::new(DEFAULT_RESULT_BYTES),
             tx_failure: AtomicBool::new(false),
@@ -377,6 +378,18 @@ impl Engine {
     /// diagnostic setting controls this and incident bundles alike.
     pub fn set_include_sql(&self, include: bool) {
         self.shared.include_sql.store(include, Ordering::Relaxed);
+    }
+
+    /// `sent` is `written` with the values of its parameters: failure lines hold `written`.
+    pub fn hide_values(&self, sent: &str, written: &str) {
+        let mut hidden = self.shared.hidden_values.lock();
+        hidden.retain(|(s, _)| s != sent);
+        hidden.push((sent.to_string(), written.to_string()));
+    }
+
+    /// `sql` as it may be logged: without the values of parameters.
+    pub fn without_values(&self, sql: &str) -> String {
+        self.shared.without_values(sql)
     }
 
     pub fn include_sql(&self) -> bool {
@@ -2106,6 +2119,8 @@ pub(crate) struct Shared {
     cancel_grace_ms: AtomicU64,
     /// Failed SQL is recorded in failure lines (the app's privacy setting).
     include_sql: AtomicBool,
+    /// Statements sent with the values of their parameters, and as they were written.
+    hidden_values: Mutex<Vec<(String, String)>>,
     /// Rows a `fetch_all` may keep before it truncates the result.
     row_cap: AtomicUsize,
     result_byte_cap: AtomicUsize,
@@ -2127,6 +2142,15 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    /// See [`Engine::without_values`]. A sort or a filter wraps the statement it was sent as.
+    fn without_values(&self, sql: &str) -> String {
+        let hidden = self.hidden_values.lock();
+        match hidden.iter().rev().find(|(sent, _)| sql.contains(sent)) {
+            Some((sent, written)) => sql.replace(sent, written),
+            None => sql.to_string(),
+        }
+    }
+
     pub(crate) fn diagnostics_include_sql(&self) -> bool {
         self.include_sql.load(Ordering::Relaxed)
     }
@@ -4615,7 +4639,7 @@ impl Shared {
                 let sql = self
                     .include_sql
                     .load(Ordering::Relaxed)
-                    .then(|| crate::log::truncate_sql(&sql).0);
+                    .then(|| crate::log::truncate_sql(&self.without_values(&sql)).0);
                 log_query_settled(
                     crate::log::failure_level(kind),
                     if history.is_some() { "query" } else { "fetch" },

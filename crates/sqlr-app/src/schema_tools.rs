@@ -12,6 +12,7 @@ use sqlr_ui::{ErAction, ErView, er_canvas, er_measure};
 
 use crate::app::{SqlrApp, tab_mut};
 use crate::closed_tabs::ClosedTab;
+use crate::parameters::Asked;
 use crate::tabs::no_analyze;
 use crate::transfer_dialogs::FileAsk;
 
@@ -19,9 +20,12 @@ impl SqlrApp {
     /// ⌥⌘E / ⌥⇧⌘E: the plan of the statement under the caret (or the selection), in the
     /// active tab's Plan pane.
     pub(crate) fn explain_active(&mut self, analyze: bool) {
-        let Some(key) = self.active_key() else {
-            return;
-        };
+        if let Some(key) = self.active_key() {
+            self.explain_tab(key, analyze);
+        }
+    }
+
+    pub(crate) fn explain_tab(&mut self, key: u64, analyze: bool) {
         let (unsupported, conn, target) = match self.tab(key) {
             None => return,
             Some(tab) => (
@@ -52,10 +56,25 @@ impl SqlrApp {
             self.notify_as(ToastKind::Info, &why);
             return;
         }
-        let writes =
-            dialect.is_none_or(|d| d.syntax().classify(&target.sql) != StatementClass::Read);
+        self.run_asked(key, &conn, Asked::Explain { target, analyze });
+    }
+
+    /// Explains `target` on tab `key`, with the values of its parameters written in.
+    pub(crate) fn start_explain(
+        &mut self,
+        key: u64,
+        conn: &str,
+        target: sqlr_ui::RunRequest,
+        analyze: bool,
+    ) {
+        let writes = self
+            .dialects
+            .get(conn)
+            .is_none_or(|d| d.syntax().classify(&target.sql) != StatementClass::Read);
         if let Some(tab) = tab_mut(&mut self.dock, key) {
-            tab.start_explain(&self.engine, &conn, target.sql, analyze, writes);
+            tab.start_explain(&self.engine, conn, target.sql, analyze, writes);
+            // The statement explained is the one at the caret: typing goes on there.
+            tab.editor.request_focus();
         }
     }
 

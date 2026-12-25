@@ -27,6 +27,27 @@ A script runs statements in order on one session. Row-returning statements get s
 
 A session has one open result stream. A later statement can stop an earlier partially fetched result, including during a script. Rerun that statement separately if you need its remaining rows.
 
+## Ask for values with parameters
+
+Write `:name` where a value changes from run to run:
+
+```sql
+SELECT * FROM orders WHERE customer_id = :customer AND created_at >= :since
+```
+
+When you run the statement, sqlr asks for each value. Press Tab to go to the next one and Enter to run. Choose how a value is written:
+
+| Kind | Written as |
+| --- | --- |
+| Text | A quoted string |
+| Number | The number |
+| NULL | `NULL` |
+| SQL | What you typed: `1, 2, 3` for `IN (:ids)`, a date literal, a function |
+
+A script asks once for all its parameters, and Explain asks too. sqlr offers the last value of each name until you close it. The values are not saved, except in the History entry of the statement that ran.
+
+**Run as written** sends the text unchanged, for a colon that is not a parameter. sqlr does not ask in `CREATE` and `ALTER` statements.
+
 ## Complete names and format SQL
 
 Suggestions open while you type; Ctrl+Space requests them manually. After `FROM` or `JOIN`, suggestions include relations. After a recognised alias and dot, they include its columns. Statement scope also helps completion understand aliases and common table expressions.

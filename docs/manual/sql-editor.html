@@ -58,6 +58,13 @@ img{max-width:100%}
 <p>A statement ends at a <code>;</code> or at an empty line. Two queries separated by a blank line therefore run as two statements even without a semicolon; a statement kept on several lines cannot hold an empty line outside parentheses.</p>
 <p>A script runs statements in order on one session. Row-returning statements get separate result tabs; other statements report their affected rows. The output records the outcome of each statement. <strong>Stop a script at its first error</strong>, in <strong>General</strong> preferences, is enabled by default. Stopping prevents subsequent statements from starting; it does not undo statements already committed.</p>
 <p>A session has one open result stream. A later statement can stop an earlier partially fetched result, including during a script. Rerun that statement separately if you need its remaining rows.</p>
+<h2 id="ask-for-values-with-parameters">Ask for values with parameters</h2>
+<p>Write <code>:name</code> where a value changes from run to run:</p>
+<pre><code>SELECT * FROM orders WHERE customer_id = :customer AND created_at &gt;= :since</code></pre>
+<p>When you run the statement, sqlr asks for each value. Press Tab to go to the next one and Enter to run. Choose how a value is written:</p>
+<table><thead><tr><th>Kind</th><th>Written as</th></tr></thead><tbody><tr><td>Text</td><td>A quoted string</td></tr><tr><td>Number</td><td>The number</td></tr><tr><td>NULL</td><td><code>NULL</code></td></tr><tr><td>SQL</td><td>What you typed: <code>1, 2, 3</code> for <code>IN (:ids)</code>, a date literal, a function</td></tr></tbody></table>
+<p>A script asks once for all its parameters, and Explain asks too. sqlr offers the last value of each name until you close it. The values are not saved, except in the History entry of the statement that ran.</p>
+<p><strong>Run as written</strong> sends the text unchanged, for a colon that is not a parameter. sqlr does not ask in <code>CREATE</code> and <code>ALTER</code> statements.</p>
 <h2 id="complete-names-and-format-sql">Complete names and format SQL</h2>
 <p>Suggestions open while you type; Ctrl+Space requests them manually. After <code>FROM</code> or <code>JOIN</code>, suggestions include relations. After a recognised alias and dot, they include its columns. Statement scope also helps completion understand aliases and common table expressions.</p>
 <p>Accept a suggestion with Enter, or Tab when <strong>Insert completion on Tab</strong> is enabled. <strong>Editor</strong> preferences control automatic completion, its delay and keyword case.</p>

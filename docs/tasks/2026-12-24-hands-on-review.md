@@ -94,7 +94,7 @@ Every surface is also looked at for: empty, loading, error, disabled (with its r
 - [x] Q6 Multiple cursors: click, above and below, line ends, next and all occurrences
 - [x] Q7 Completion: keyword, table, alias member, schema, quoted names, loading, no connection, Tab, Enter, Esc
 - [x] Q8 Run target and statement tint: caret, selection, blank line, comment, `;` in a string, function body
-- [ ] Q9 Parameters (`:name`): asked, remembered, cancelled, NULL, in a script
+- [x] Q9 Parameters (`:name`): asked, remembered, cancelled, NULL, in a script
 - [x] Q10 Error underline: position, long statement, gone after an edit
 - [x] Q11 Soft wrap, line numbers, font size
 - [x] Q12 History: search, filter, reopen, insert, copy, save as snippet, clear, empty; statements with secrets left out
@@ -389,7 +389,7 @@ Ticked when fixed.
 - [x] A dump and the import wizard replaced a file without asking.
 - [x] MySQL: events were not in the tree; a transaction undone by a deadlock still showed as open.
 - [x] A load into a GENERATED ALWAYS identity gave the rows new ids.
-- [ ] `:name` parameters (Q9) do not exist and no spec has them: a product decision, not a defect.
+- [x] `:name` parameters (Q9) did not exist: the user wanted them, see [Named parameters](2026-12-25-named-parameters.md).
 - [x] A lost server still shows as connected after a statement failed because of it.
 - [x] SQL INSERT export and copy name generated columns, so the script fails.
 - [x] No keyboard command sorts a column.
@@ -452,5 +452,6 @@ Ticked when fixed.
 - [x] **Oracle: every load of about 300 rows or more failed (ORA-01000) and wrote nothing**; so did a long list in the explorer.
 - [x] **Users and roles: the privilege grid moved while it was edited, so a second click could grant on the wrong table.** After a change refused halfway MySQL and MariaDB ran the applied statements again; the role form lost the keyboard after an error.
 - [x] The explorer kept the old row counts after an import, a transfer or generated data; a double click on "Stop restore" started the restore again.
-- [ ] MySQL, MariaDB: "Member of" grants a role but does not make it active at login. SQL Server has no Users and roles, nor Sessions and locks.
+- [x] MySQL, MariaDB: "Member of" granted a role but did not make it active at login.
+- [ ] SQL Server has no Users and roles, nor Sessions and locks.
 - [ ] A combo box opened with the mouse does not take the arrow keys (egui's own).

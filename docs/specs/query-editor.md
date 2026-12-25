@@ -55,6 +55,15 @@ A new tab is bound to the Connection and database it was opened from: the explor
 
 ⌘↵ runs the statement at the caret or the selection; ⇧⌘↵ runs the script. Both are remappable actions, and the breadcrumb and the empty result pane show the current binding. The editor itself leaves these keys to the app, which applies the Connection profile's confirmations, connects when needed and starts the run; that flow is described in [Query execution](query-execution.md).
 
+### Named parameters
+
+- **What counts.** `:name` in a statement is a Parameter, whatever the SQL Dialect, except in a `CREATE` or `ALTER` (a trigger's `:new.id`) and where the colon belongs to what is before it: `a[1:n]`, `doc:field`, `'key':value`, `x::text`. `?` and `$1` are only highlighted.
+- **The question.** Running a statement or a script, Explain and Explain Analyze first ask for the values of its Parameters in one dialog: each name once, whatever its case, in the order it is met, and once for a whole script. The first value has the keyboard, Tab goes from value to value and then to their kinds, Enter runs, Escape or Cancel runs nothing. **Run as written** sends the text with its colons.
+- **Kinds.** *Text* is a string literal of the Dialect, *Number* is checked, *NULL* takes no value and *SQL* is written as typed (a list for `IN`, a date literal, a function). Until one is chosen the kind is Number for what can only be a number (`12`, `-0.5`, not `007`) and Text for the rest. The primary action is disabled while a value does not fit its kind.
+- **What runs** is the statement with the literals in place of the names. The confirmations of the Connection profile, the transaction rules, sorting, filtering, Refresh, export and History work on that text. An error position is brought back to the text in the editor, and one inside a value to its Parameter.
+- **Memory.** The last value and kind of each name are offered again, in any tab, until the App session ends. They are not written to disk, but History keeps the statement that ran, values included. Failure logs and copied error details hold the statement as written, without the values.
+- An Agent's run of a tab does not ask: the statements run as they are in the editor.
+
 ### Multi-cursor
 
 - ⌥-click adds a caret; ⌥⌘↑ and ⌥⌘↓ add one above or below at the primary caret's column; ⇧⌥I replaces the carets with one at the end of every line the selections touch. Esc closes the completion popup first, then the find bar, then collapses the extra carets, then clears the selection. Clicking elsewhere with no modifier places one caret.
@@ -191,6 +200,7 @@ flowchart LR
 - **History and Snippets in the local database, with an in-memory fallback.** The local database already exists for the Catalog cache and layouts; using it keeps one storage mechanism. When it cannot be opened the session still works and says clearly that nothing will be saved, rather than failing to start.
 - **Snippets are global or Connection-scoped.** A snippet tied to one Connection should not clutter another's list, while shared SQL should be available everywhere; folders keep a growing list navigable.
 - **A tab's Query language follows the tab kind, not the text.** The same tab strip holds SQL, document, Redis and JSON editing, and each has its own lexer and splitting rules; keeping the language on the tab means the editor never guesses from the text.
+- **Parameter values are written in the statement as literals, not bound.** A bound value needs a type, which each server infers its own way, and every feature that wraps or repeats a statement (sort, filter, export, Explain, History) would need to carry the values beside it. A literal works in all of them, and can be a list or an expression.
 
 ## Related specs
 

@@ -27,6 +27,7 @@ use crate::catalog_source::TabCatalog;
 use crate::confirm::PendingKind;
 use crate::messages::messages_view;
 use crate::objects::ObjectTab;
+use crate::parameters::Asked;
 use crate::shell::status::running_since;
 
 /// What a tab last ran.
@@ -99,8 +100,12 @@ impl PlanPane {
     }
 
     /// Whether the statement at the caret differs from the one the plan is about.
-    pub fn stale(&self, current: Option<&str>) -> bool {
-        self.tree.is_some() && current.is_none_or(|sql| sql.trim() != self.tree_sql.trim())
+    pub(crate) fn stale(
+        &self,
+        current: Option<&str>,
+        filled: &crate::parameters::FilledStatements,
+    ) -> bool {
+        self.tree.is_some() && current.is_none_or(|sql| !filled.same(sql, &self.tree_sql))
     }
 
     /// Starts explaining `sql`, keeping the previous plan visible until the new one arrives.
@@ -298,6 +303,8 @@ pub struct QueryTab {
     /// Its text was written for a connection that was deleted since: a run asks for one
     /// instead of taking the explorer's, which may be another database altogether.
     pub(crate) lost_connection: bool,
+    /// The statements sent with values in place of their parameters.
+    pub(crate) filled: crate::parameters::FilledStatements,
 }
 
 /// The color an object kind has in a palette.
@@ -343,6 +350,7 @@ impl QueryTab {
             er: None,
             restored: None,
             lost_connection: false,
+            filled: Default::default(),
         }
     }
 
@@ -458,7 +466,7 @@ impl QueryTab {
             && let Some(error) = &self.plan.error
             && let (Some(position), Some(origin)) = (error.position, self.plan.origin)
         {
-            let at = origin + position;
+            let at = self.filled.place(origin, position);
             let message = error.message.clone();
             self.plan.error_at = Some(self.line_col(at));
             let mut markers = self.editor.markers().to_vec();
@@ -479,7 +487,7 @@ impl QueryTab {
         self.plan.origin = self
             .editor
             .run_target()
-            .filter(|target| target.sql == request.sql)
+            .filter(|target| self.filled.same(&target.sql, &request.sql))
             .map(|target| target.origin);
         let key = self.session(engine, conn);
         self.plan.start(
@@ -518,22 +526,6 @@ impl QueryTab {
             return;
         };
         self.run_explain(engine, conn, request);
-    }
-
-    /// Explains the current target again, with the same Analyze setting as the last plan.
-    pub fn recompute_plan(
-        &mut self,
-        engine: &Engine,
-        conn: &str,
-        dialect: Option<&dyn Dialect>,
-        analyze: bool,
-    ) -> bool {
-        let Some(target) = self.editor.run_target() else {
-            return false;
-        };
-        let writes = analyze_writes(dialect, &target.sql);
-        self.start_explain(engine, conn, target.sql, analyze, writes);
-        true
     }
 
     /// Stops and forgets a plan job when the tab closes.
@@ -819,10 +811,11 @@ impl QueryTab {
                         self.pane = SinglePane::Later(n);
                     }
                     if let Some(pos) = e.position {
-                        let at = self.line_col(origin + pos);
+                        let place = self.filled.place(origin, pos);
+                        let at = self.line_col(place);
                         self.error_at.insert(0, at);
                         new.push(Marker {
-                            at: origin + pos,
+                            at: place,
                             message: e.message.clone(),
                         });
                     }
@@ -844,10 +837,11 @@ impl QueryTab {
                     if let Some(e) = &line.error
                         && let (Some(pos), Some(origin)) = (e.position, origins.get(line.statement))
                     {
-                        let at = self.line_col(origin + pos);
+                        let place = self.filled.place(*origin, pos);
+                        let at = self.line_col(place);
                         self.error_at.insert(line.statement, at);
                         new.push(Marker {
-                            at: origin + pos,
+                            at: place,
                             message: e.message.clone(),
                         });
                     }
@@ -867,7 +861,7 @@ impl QueryTab {
                     if let QueryStatus::Failed(e) = &r.status
                         && let (Some(pos), Some(origin)) = (e.position, origins.get(statement))
                     {
-                        let at = self.line_col(origin + pos);
+                        let at = self.line_col(self.filled.place(*origin, pos));
                         self.error_at.insert(statement, at);
                     }
                 }
@@ -953,6 +947,11 @@ pub(crate) fn line_col(editor: &EditorState, at: usize) -> (usize, usize) {
 
 /// Work the dock area asks for; applied once the dock is drawn (and no result guard is held).
 pub enum TabCommand {
+    /// Explains the statement at the caret of `tab`.
+    Explain {
+        tab: u64,
+        analyze: bool,
+    },
     /// A toast.
     Notify(sqlr_ui::ToastKind, String),
     /// A toast about a file just written: what it holds, and where it is.
@@ -1714,9 +1713,11 @@ fn explain_controls(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>) 
             requested = Some(false);
         }
     });
-    if let (Some(analyze), Some(target), Some(conn)) = (requested, target, conn) {
-        let writes = analyze_writes(cx.dialect, &target.sql);
-        tab.start_explain(cx.engine, &conn, target.sql, analyze, writes);
+    if let Some(analyze) = requested {
+        cx.commands.push(TabCommand::Explain {
+            tab: tab.key,
+            analyze,
+        });
         // The statement explained is the one at the caret: typing goes on there.
         tab.editor.request_focus();
     }
@@ -1906,7 +1907,7 @@ fn plan_pane_content(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>)
         tab.go_to(line, column);
     }
 
-    let stale = tab.plan.stale(current.as_deref());
+    let stale = tab.plan.stale(current.as_deref(), &tab.filled);
     let running = tab.plan.job.is_some() || tab.plan.pending.is_some();
     let sql = tab.plan.sql.clone();
     let analyzed = tab.plan.analyzed;
@@ -1949,10 +1950,11 @@ fn plan_pane_content(ui: &mut egui::Ui, tab: &mut QueryTab, cx: &mut ViewCx<'_>)
         let writes = analyze_writes(cx.dialect, &sql);
         tab.start_explain(engine, conn, sql, analyzed, writes);
     }
-    if (recompute || analyze)
-        && let Some(conn) = &conn
-    {
-        tab.recompute_plan(engine, conn, cx.dialect, analyzed || analyze);
+    if recompute || analyze {
+        cx.commands.push(TabCommand::Explain {
+            tab: tab.key,
+            analyze: analyzed || analyze,
+        });
     }
 }
 
@@ -2122,13 +2124,14 @@ fn result_view(
     match &r.status {
         QueryStatus::Failed(e) => {
             let at = tab.error_at(statement);
+            let text = engine.without_values(&r.sql);
             let failure = Failure {
                 error: e,
                 at,
                 conn: tab.conn.as_deref(),
                 link,
                 database: r.database.as_deref(),
-                text: &r.sql,
+                text: &text,
                 elapsed_ms: r.elapsed.as_millis() as u64,
             };
             if failure_ui(ui, &failure, cx.connections, cx.include_sql, cx.commands)
@@ -2639,11 +2642,7 @@ impl SqlrApp {
         if self.ask_discard_on_run(key, true) {
             return;
         }
-        let kind = PendingKind::Script(targets);
-        match self.needs_confirmation(key, &conn, &kind) {
-            Some(pending) => self.confirm = Some(pending),
-            None => self.start_kind(key, &conn, kind),
-        }
+        self.run_asked(key, &conn, Asked::Run(PendingKind::Script(targets)));
     }
 
     /// Starts a confirmed run of `kind` on tab `key`.
@@ -2727,11 +2726,7 @@ impl SqlrApp {
         if self.ask_discard_on_run(key, false) {
             return;
         }
-        let kind = PendingKind::Single(target);
-        match self.needs_confirmation(key, &conn, &kind) {
-            Some(pending) => self.confirm = Some(pending),
-            None => self.start_kind(key, &conn, kind),
-        }
+        self.run_asked(key, &conn, Asked::Run(PendingKind::Single(target)));
     }
 
     /// The tab's connection, or `None` (and a notice) when it has none.
@@ -3166,12 +3161,12 @@ mod tests {
     #[test]
     fn a_plan_is_stale_when_the_statement_at_the_caret_changes() {
         let mut tab = QueryTab::new(1, "t".into(), None, "SELECT 1", SqlSyntax::ansi(), 500);
-        assert!(!tab.plan.stale(Some("SELECT 1")));
+        assert!(!tab.plan.stale(Some("SELECT 1"), &tab.filled));
         tab.plan.tree = Some(PlanTree::default());
         tab.plan.tree_sql = "SELECT 1".into();
-        assert!(!tab.plan.stale(Some("SELECT 1")));
-        assert!(tab.plan.stale(Some("SELECT 2")));
-        assert!(tab.plan.stale(None));
+        assert!(!tab.plan.stale(Some("SELECT 1"), &tab.filled));
+        assert!(tab.plan.stale(Some("SELECT 2"), &tab.filled));
+        assert!(tab.plan.stale(None, &tab.filled));
     }
 
     fn sqlite_app(dir: &std::path::Path) -> SqlrApp {
@@ -3327,6 +3322,33 @@ mod tests {
         });
         assert!(h.query_by_label("Retry").is_none());
         assert!(h.state_mut().tab(key).unwrap().editor.markers().is_empty());
+    }
+
+    #[test]
+    fn explain_asks_for_the_parameters_and_the_plan_stays_current() {
+        use egui_kittest::kittest::Queryable;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = sqlite_app(dir.path());
+        let sql = "SELECT * FROM orders WHERE id = :id";
+        app.new_tab(Some("plan".into()), Some("db".into()), sql);
+        let mut h = app_harness(app);
+        h.state_mut().explain_active(false);
+        step_until(&mut h, "the question", |h| {
+            h.query_by_label("Parameter value dialog").is_some()
+        });
+        h.run_steps(3);
+        h.event(egui::Event::Text("7".into()));
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        step_until(&mut h, "the plan", |h| {
+            h.query_by_label("Estimated").is_some()
+        });
+        let key = h.state_mut().active_key().unwrap();
+        let tab = h.state_mut().tab(key).unwrap();
+        assert_eq!(tab.plan.tree_sql, "SELECT * FROM orders WHERE id = 7");
+        assert!(!tab.plan.stale(Some(sql), &tab.filled));
+        assert!(tab.plan.stale(Some("SELECT :id"), &tab.filled));
     }
 
     #[test]

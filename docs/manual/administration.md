@@ -13,6 +13,8 @@ Open administration tabs from a connected database's explorer menu. The driver d
 5. Choose **Preview** to inspect the SQL.
 6. Choose **Apply** or press ⌘S to write the changes, or **Revert** to discard them.
 
+On MySQL and MariaDB a role you grant from **Member of** is active as soon as the user logs in. MariaDB allows one such role: if the user already has one it stays, and the others are turned on with `SET ROLE`.
+
 The panel keeps edits pending until Apply. A new password is hidden in SQL previews and diagnostic output. Password fields do not reveal a role's current password.
 
 For MySQL, the privilege grid does not list global grants on `*.*`. Manage those with explicit `GRANT` or `REVOKE` SQL in an editor.
