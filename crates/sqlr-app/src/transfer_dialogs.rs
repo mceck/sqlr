@@ -528,7 +528,8 @@ impl ExportDialog {
         );
         let (columns, rows) = self.sample.as_ref().unwrap_or(&fallback);
         let mut encoder =
-            sqlr_core::Encoder::new(self.text_format(), columns, self.dialect.as_deref());
+            sqlr_core::Encoder::new(self.text_format(), columns, self.dialect.as_deref())
+                .with_spreadsheet_safe();
         let mut text = String::new();
         encoder.header(&mut text);
         for row in rows {
@@ -1903,6 +1904,21 @@ mod tests {
             written(&dialog),
             "INSERT INTO \"sales\".\"orders\" (\"n\") VALUES (1);\n"
         );
+    }
+
+    #[test]
+    fn the_preview_guards_formulas_as_the_file_does() {
+        let columns = vec![ColumnMeta::new(
+            "f",
+            "text",
+            ColumnKind::Text,
+            DisplayHint::Plain,
+        )];
+        let mut dialog = ExportDialog::new("q", None, None, false);
+        dialog.sample = Some((columns, vec![vec![Value::Text("=1+1".into())]]));
+        assert_eq!(dialog.sample_text(), "f\n'=1+1\n");
+        dialog.csv.formula_guard = false;
+        assert_eq!(dialog.sample_text(), "f\n=1+1\n");
     }
 
     #[test]
