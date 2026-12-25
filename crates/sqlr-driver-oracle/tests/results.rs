@@ -342,6 +342,24 @@ async fn dbms_output_is_a_notice() {
     assert_eq!((lines.len(), lines[1999].as_str()), (2000, "line 2000"));
 }
 
+/// The server counts one for each run of a block, which is no row of a table.
+#[tokio::test]
+async fn a_block_counts_no_rows() {
+    sqlr_testkit::skip_container_tests!();
+    let conn = support::connect().await;
+    let db = conn.relational().unwrap();
+    for sql in [
+        "BEGIN NULL; END;",
+        "DECLARE n NUMBER; BEGIN n := 1; END;",
+        "CALL DBMS_OUTPUT.PUT_LINE('x')",
+    ] {
+        let Execution::Affected(count) = db.execute(sql).await.unwrap() else {
+            panic!("{sql}: rows");
+        };
+        assert_eq!(count, 0, "{sql}");
+    }
+}
+
 /// A value read is a value that can be written back: a copy is equal to its source.
 #[tokio::test]
 async fn floats_and_local_timestamps_are_copied_exactly() {

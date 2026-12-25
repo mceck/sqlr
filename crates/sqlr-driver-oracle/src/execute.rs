@@ -24,7 +24,8 @@ fn statement_text(sql: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-fn is_plsql(sql: &str) -> bool {
+/// The words of `sql` in upper case, after its leading comments.
+fn words(sql: &str) -> impl Iterator<Item = String> + '_ {
     let mut rest = sql.trim_start();
     loop {
         if let Some(after) = rest.strip_prefix("--") {
@@ -35,10 +36,20 @@ fn is_plsql(sql: &str) -> bool {
             break;
         }
     }
-    let mut words = rest
-        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+    rest.split(|c: char| !(c.is_alphanumeric() || c == '_'))
         .filter(|w| !w.is_empty())
-        .map(str::to_ascii_uppercase);
+        .map(str::to_ascii_uppercase)
+}
+
+fn runs_a_block(sql: &str) -> bool {
+    matches!(
+        words(sql).next().as_deref(),
+        Some("BEGIN" | "DECLARE" | "CALL")
+    )
+}
+
+fn is_plsql(sql: &str) -> bool {
+    let mut words = words(sql);
     match words.next().as_deref() {
         Some("BEGIN" | "DECLARE") => true,
         Some("CREATE") => {
@@ -77,7 +88,13 @@ pub(crate) async fn execute(
         return Err(program::compile_error(&conn, sql).await);
     }
     if result.columns.is_empty() {
-        return Ok(Execution::Affected(result.rows_affected));
+        // For a block the server counts its runs, not rows.
+        let count = if runs_a_block(sql) {
+            0
+        } else {
+            result.rows_affected
+        };
+        return Ok(Execution::Affected(count));
     }
     let metas: Arc<[ColumnMeta]> = result
         .columns
