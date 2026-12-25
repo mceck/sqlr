@@ -17,6 +17,7 @@ use crate::app::{SqlrApp, tab_mut};
 use crate::closed_tabs::ClosedTab;
 use crate::tab_layout::SavedLayout;
 use crate::tabs::{QueryTab, TabCommand};
+use crate::view_layout::ViewLayout;
 
 const FILE: &str = "open-tabs.json";
 /// Held by the window that owns `open-tabs.json`: a second window neither restores nor
@@ -42,6 +43,7 @@ struct Snapshot {
     /// How the tabs are arranged in groups; none for a single group.
     #[serde(skip_serializing_if = "Option::is_none")]
     layout: Option<SavedLayout>,
+    view: ViewLayout,
 }
 
 /// The file as read: each tab is parsed on its own, so one this version does not know
@@ -52,6 +54,8 @@ struct Stored {
     tabs: Vec<serde_json::Value>,
     #[serde(default)]
     layout: Option<serde_json::Value>,
+    #[serde(default)]
+    view: Option<serde_json::Value>,
 }
 
 /// A restored tab that shows an object, a diagram or a panel of its connection: it opens
@@ -174,6 +178,12 @@ fn read(dir: &Path) -> Result<Stored, String> {
     })
 }
 
+/// The window and panel sizes in the file, if it can be read.
+pub(crate) fn read_view(dir: &Path) -> Option<ViewLayout> {
+    let stored: Stored = serde_json::from_slice(&std::fs::read(dir.join(FILE)).ok()?).ok()?;
+    serde_json::from_value(stored.view?).ok()
+}
+
 /// The `n` of a title "Query n".
 fn query_number(title: &str) -> Option<u64> {
     title.strip_prefix("Query ")?.parse().ok()
@@ -195,6 +205,14 @@ impl SqlrApp {
                 return;
             }
         };
+        if let Some(view) = stored
+            .view
+            .and_then(|v| serde_json::from_value::<ViewLayout>(v).ok())
+        {
+            self.show_value_panel = view.show_value;
+            self.show_history = view.show_history;
+            self.view = view;
+        }
         let layout = stored
             .layout
             .and_then(|l| serde_json::from_value::<SavedLayout>(l).ok());
@@ -281,6 +299,7 @@ impl SqlrApp {
     fn open_tabs_mark(&mut self) -> u64 {
         let mut h = DefaultHasher::new();
         self.active_key().hash(&mut h);
+        self.view_now().mark().hash(&mut h);
         SavedLayout::of(&self.dock, &|tab| Some(tab.key as usize)).hash(&mut h);
         for (_, tab) in self.dock.iter_all_tabs() {
             (tab.key, &tab.title, &tab.conn, &tab.database).hash(&mut h);
@@ -293,6 +312,14 @@ impl SqlrApp {
             }
         }
         h.finish()
+    }
+
+    fn view_now(&self) -> ViewLayout {
+        ViewLayout {
+            show_value: self.show_value_panel,
+            show_history: self.show_history,
+            ..self.view
+        }
     }
 
     fn open_tabs_snapshot(&mut self) -> Snapshot {
@@ -322,6 +349,7 @@ impl SqlrApp {
             active,
             tabs,
             layout: layout.filter(|l| matches!(l, SavedLayout::Split { .. })),
+            view: self.view_now(),
         }
     }
 

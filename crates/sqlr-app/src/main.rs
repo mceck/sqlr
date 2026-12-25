@@ -100,12 +100,16 @@ fn main() -> eframe::Result {
         Some(diagnostics.clone()),
     );
     let diagnostics_warning = logging.warning();
-    let app_data_dir = data_dir;
     let app_diagnostics = diagnostics.clone();
 
+    let (size, maximized) = data_dir
+        .as_deref()
+        .and_then(sqlr_app::last_window)
+        .unwrap_or(([1280.0, 800.0], false));
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("sqlr")
-        .with_inner_size([1280.0, 800.0])
+        .with_inner_size(size)
+        .with_maximized(maximized)
         .with_min_inner_size([640.0, 400.0]);
     // macOS: the toolbar is the title bar, as in VS Code. The content runs behind a
     // transparent title bar and the traffic lights sit on the toolbar's left.
@@ -119,6 +123,7 @@ fn main() -> eframe::Result {
     if let Some(icon) = sqlr_app::window_icon() {
         viewport = viewport.with_icon(icon);
     }
+    let app_data_dir = data_dir;
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()

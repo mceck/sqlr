@@ -7,6 +7,7 @@ mod actions;
 pub mod agent_install;
 mod agents;
 pub use actions::dispatch_actions;
+pub use view_layout::last_window;
 mod admin;
 mod app;
 mod approval_alert;
@@ -60,6 +61,7 @@ mod transfer_dialogs;
 mod transfer_wizard;
 mod tree_snapshot;
 mod updates;
+mod view_layout;
 mod welcome;
 pub mod window_focus;
 

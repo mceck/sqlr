@@ -738,7 +738,7 @@ impl SqlrApp {
                     for e in entries.iter() {
                         let conn = self
                             .connection(&e.conn_id)
-                            .map_or(e.conn_id.as_str(), |c| c.name.as_str());
+                            .map_or(sqlr_ui::DELETED_CONNECTION, |c| c.name.as_str());
                         push(
                             format!(
                                 "History: {}",

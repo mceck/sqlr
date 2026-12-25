@@ -212,6 +212,8 @@ pub struct SqlrApp {
     /// Open the toolbar's list of connections: something was run without one.
     pub(crate) choose_connection: bool,
     pub(crate) show_history: bool,
+    /// The sizes the window and its panels have, for the next start.
+    pub(crate) view: crate::view_layout::ViewLayout,
     pub(crate) work_focus: crate::window_focus::WorkFocus,
     pub(crate) show_operations: bool,
     pub(crate) cancel_all_operations: bool,
@@ -434,6 +436,7 @@ impl SqlrApp {
             about_open: false,
             choose_connection: false,
             show_history: false,
+            view: Default::default(),
             work_focus: Default::default(),
             show_operations: false,
             cancel_all_operations: false,
@@ -648,20 +651,25 @@ impl SqlrApp {
         let side = |style: &egui::Style| {
             egui::Frame::side_top_panel(style).inner_margin(Margin::same(Spacing::M as i8))
         };
-        let sidebar = (ui.available_width() * 0.2).clamp(200.0, 270.0);
+        self.view.note_window(ui.ctx());
+        // However wide a panel was made, a smaller window leaves the editors some room.
+        let room = ui.available_size();
+        let sidebar = (room.x * 0.2).clamp(200.0, 270.0);
         if self.show_explorer {
-            egui::Panel::left("connections")
+            let shown = egui::Panel::left("connections")
                 .resizable(true)
-                .default_size(sidebar)
+                .default_size(self.view.explorer.unwrap_or(sidebar))
                 .min_size(160.0)
+                .max_size((room.x * 0.5).max(160.0))
                 .frame(side(ui.style()))
                 .show(ui, |ui| self.left_panel(ui));
+            self.view.explorer = Some(shown.response.rect.width());
         }
         self.operations_ui(ui);
         if self.terminal.is_open() {
-            egui::Panel::bottom("terminal")
+            let shown = egui::Panel::bottom("terminal")
                 .resizable(true)
-                .default_size(340.0)
+                .default_size(self.view.terminal.unwrap_or(340.0))
                 .min_size(120.0)
                 .frame(
                     egui::Frame::side_top_panel(ui.style())
@@ -672,26 +680,31 @@ impl SqlrApp {
                     ui.set_min_height(ui.available_height());
                     self.terminal_ui(ui);
                 });
+            self.view.terminal = Some(shown.response.rect.height());
         }
         if self.show_history {
-            egui::Panel::bottom("history")
+            let shown = egui::Panel::bottom("history")
                 .resizable(true)
-                .default_size(220.0)
+                .default_size(self.view.history.unwrap_or(220.0))
                 .min_size(100.0)
+                .max_size((room.y * 0.6).max(100.0))
                 .frame(
                     egui::Frame::side_top_panel(ui.style())
                         .inner_margin(Margin::same(Spacing::M as i8)),
                 )
                 .show(ui, |ui| self.history_ui(ui));
+            self.view.history = Some(shown.response.rect.height());
         }
         // Document results own their inspector; Redis has its own value editor.
         if self.show_value_panel && !self.active_is_nosql_tab() {
-            egui::Panel::right("value")
+            let shown = egui::Panel::right("value")
                 .resizable(true)
-                .default_size(280.0)
+                .default_size(self.view.value.unwrap_or(280.0))
                 .min_size(160.0)
+                .max_size((ui.available_width() * 0.6).max(160.0))
                 .frame(side(ui.style()))
                 .show(ui, |ui| self.value(ui));
+            self.view.value = Some(shown.response.rect.width());
         }
         egui::CentralPanel::no_frame().show(ui, |ui| self.tabs(ui));
         self.dialogs(ui.ctx());

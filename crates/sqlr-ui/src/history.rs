@@ -16,6 +16,8 @@ use crate::theme::{self, Spacing, icons};
 
 /// Entries asked for per search.
 const SEARCH_LIMIT: usize = 200;
+/// Stands for the name of a connection that history outlived.
+pub const DELETED_CONNECTION: &str = "deleted";
 /// Chars of a statement shown in a row.
 const LINE_CHARS: usize = 200;
 
@@ -282,9 +284,11 @@ fn entry_row(
             let conn = conns
                 .iter()
                 .find(|(id, _)| *id == entry.conn_id)
-                .map_or(entry.conn_id.as_str(), |(_, name)| name.as_str());
+                .map(|(_, name)| RichText::new(name.as_str()));
+            // Its id would say nothing.
+            let conn = conn.unwrap_or_else(|| RichText::new(DELETED_CONNECTION).color(muted));
             column(ui, CONN_W, |ui| {
-                ui.add(plain(RichText::new(conn)).truncate());
+                ui.add(plain(conn).truncate());
             });
             let took = plain(RichText::new(format_duration(entry.duration_ms)).color(muted));
             column(ui, TOOK_W, |ui| ui.add(took.truncate()));

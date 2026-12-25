@@ -292,6 +292,8 @@ Results, pending edits and transactions belong to the closed tab and end with it
 - The first window owns the file. A second window opened meanwhile neither restores tabs nor saves its own.
 - A file that cannot be read is renamed to `open-tabs.unreadable.json`, and a Toast says where it is. A tab this version does not know is skipped alone.
 
+**Window and panels across restarts.** The same file keeps the size of the window (and whether it was maximized), the sizes of the explorer, value, history and terminal panels, and whether the value and history panels were open. The window's place is left to the operating system, so it never opens on a display that is no longer there, and the terminal stays closed, because opening it starts a shell. A panel wider than a smaller window allows gives way: the explorer takes at most half of the window and the value panel and the history at most 60% of the room left to them, so the editors stay in sight.
+
 **Quitting** asks "Quit and discard 2 pending changes of orders, Query 3?" when any tab holds edits that are not applied, and names the running queries (by their tabs), exports and Jobs it would stop. Open transactions are asked about next.
 
 ### Themes and fonts

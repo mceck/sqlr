@@ -1998,6 +1998,42 @@ fn quitting_asks_before_dropping_pending_changes() {
 }
 
 #[test]
+fn the_panels_keep_their_size_after_a_restart_and_leave_room_in_a_small_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_driver(&dir);
+    let width = |h: &Harness<'static, SqlrApp>| h.get_by_label("Tab: Query 1").rect().left();
+    replace_text(&mut h, "select 1");
+    let before = width(&h);
+    // The edge between the explorer and the tabs, dragged to the right.
+    let from = egui::pos2(before - 8.0, 500.0);
+    h.event(egui::Event::PointerMoved(from));
+    h.step();
+    h.drag_at(from);
+    h.step();
+    for i in 1..=6 {
+        h.event(egui::Event::PointerMoved(
+            from + egui::vec2(20.0 * i as f32, 0.0),
+        ));
+        h.step();
+    }
+    h.drop_at(from + egui::vec2(120.0, 0.0));
+    h.run_steps(3);
+    let wide = width(&h);
+    assert!(wide > before + 80.0, "{before} -> {wide}");
+    h.get_by_label("Toggle history panel").click();
+    wait_for_label(&mut h, "Query history");
+    assert!(close_window(&mut h));
+    drop(h);
+
+    let (mut h, _driver) = start_again(dir.path());
+    assert!((width(&h) - wide).abs() < 2.0, "{} of {wide}", width(&h));
+    h.get_by_label("Query history");
+    h.set_size(egui::vec2(640.0, 400.0));
+    h.run_steps(4);
+    assert!(width(&h) < 340.0, "the explorer takes {}", width(&h));
+}
+
+#[test]
 fn quitting_names_the_tab_whose_query_runs() {
     let dir = tempfile::tempdir().unwrap();
     let (mut h, _driver) = blocking_harness(&dir);
