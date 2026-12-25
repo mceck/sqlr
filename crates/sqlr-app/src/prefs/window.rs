@@ -385,15 +385,32 @@ impl PrefsWindow {
         scopes: &Scopes,
         agent_rows: &[AgentAccessRow],
     ) {
-        if self.section == "Connections"
+        let searching = !self.query.trim().is_empty();
+        let layered = searching
+            || self.section == "Connections"
             || setting_defs()
                 .iter()
-                .any(|d| d.section == self.section && d.levels == sqlr_core::Levels::All)
-        {
+                .any(|d| d.section == self.section && d.levels == sqlr_core::Levels::All);
+        if layered {
             self.scope_picker(ui, scopes);
             ui.add_space(Spacing::L);
+            self.page_at_scope(ui, live, scopes, agent_rows, searching);
+        } else {
+            // The same for every connection; the chosen level waits for the other sections.
+            let chosen = std::mem::replace(&mut self.scope, Level::Global);
+            self.page_at_scope(ui, live, scopes, agent_rows, searching);
+            self.scope = chosen;
         }
-        let searching = !self.query.trim().is_empty();
+    }
+
+    fn page_at_scope(
+        &mut self,
+        ui: &mut egui::Ui,
+        live: &mut LayeredSettings,
+        scopes: &Scopes,
+        agent_rows: &[AgentAccessRow],
+        searching: bool,
+    ) {
         if searching {
             let found = search_settings(&self.query);
             let mut any = false;
@@ -415,7 +432,14 @@ impl PrefsWindow {
                 ui.add_space(Spacing::M);
             }
             if !any {
-                theme::hint(ui, "No setting matches the search.");
+                theme::hint(
+                    ui,
+                    if found.is_empty() {
+                        "No setting matches the search."
+                    } else {
+                        "What matches is the same for every connection: choose Global above."
+                    },
+                );
             }
             return;
         }

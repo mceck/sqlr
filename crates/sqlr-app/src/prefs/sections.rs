@@ -47,8 +47,10 @@ impl Editing<'_> {
     /// The rows of `defs` that apply here, under their group titles. The rows of a group are
     /// kept together, in the order the group first appears.
     pub(super) fn rows(&mut self, ui: &mut egui::Ui, defs: &[&'static SettingDef]) {
+        let mut ordered = defs.to_vec();
+        ordered.retain(|def| self.applies(def));
         let mut groups: Vec<&str> = Vec::new();
-        for def in defs {
+        for def in &ordered {
             let g = group_of(def);
             if !groups.contains(&g) {
                 groups.push(g);
@@ -59,7 +61,6 @@ impl Editing<'_> {
             let updates = groups.remove(i);
             groups.push(updates);
         }
-        let mut ordered: Vec<&'static SettingDef> = defs.to_vec();
         ordered.sort_by_key(|def| groups.iter().position(|g| *g == group_of(def)));
         let mut group = "";
         for def in ordered {
@@ -69,9 +70,7 @@ impl Editing<'_> {
                 ui.add_space(Spacing::M);
                 theme::section_title(ui, group);
             }
-            if self.applies(def) {
-                self.row(ui, def);
-            }
+            self.row(ui, def);
         }
     }
 

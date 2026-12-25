@@ -5738,6 +5738,30 @@ fn the_settings_of_a_connection_show_the_flags_of_its_profile() {
             "{level}: writes and destructive statements"
         );
     }
+    // Of the groups of a section only those with something to set are named.
+    h.get_by_label("General").click();
+    h.run_steps(3);
+    h.get_by_label("Execution");
+    assert!(h.query_by_label("Updates").is_none());
+    assert!(h.query_by_label("Operations").is_none());
+    // A section that is the same for every connection shows its settings all the same.
+    h.get_by_label("Appearance").click();
+    h.run_steps(3);
+    h.get_by_label("Dark");
+    assert!(
+        h.query(By::new().role(Role::ComboBox).value(shown))
+            .is_none()
+    );
+    // The level is still the chosen one where it counts, and a search says where to look.
+    h.get_by_label("Result grid").click();
+    h.run_steps(3);
+    h.get(By::new().role(Role::ComboBox).value(shown));
+    h.get(By::new().predicate(|n| n.placeholder() == Some("Search settings")))
+        .click();
+    h.run_steps(2);
+    type_text(&mut h, "accent");
+    h.run_steps(3);
+    h.get_by_label("What matches is the same for every connection: choose Global above.");
 }
 
 #[test]
