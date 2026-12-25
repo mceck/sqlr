@@ -386,6 +386,12 @@ impl Engine {
         *self.shared.ssh.known_hosts.lock() = Some(path);
     }
 
+    /// Whether the connection's last connect failed at its SSH tunnel: the database said
+    /// nothing about its own secrets.
+    pub fn tunnel_failed(&self, conn_id: &str) -> bool {
+        self.shared.ssh.tunnel_failed(conn_id)
+    }
+
     /// The SSH host key the connection's last connect was refused for: in no `known_hosts`,
     /// and the connection does not trust new ones.
     pub fn unknown_host_key(&self, conn_id: &str) -> Option<UnknownHostKey> {

@@ -50,6 +50,11 @@ pub(crate) fn test_summary(
     out
 }
 
+/// Whether the secret field `key` is for the SSH tunnel.
+pub(crate) fn is_ssh_secret(key: &str) -> bool {
+    key.starts_with("ssh_")
+}
+
 /// Asks for the secrets of a connection that does not save them, or whose secrets the server
 /// refused; they are kept in memory for the app's lifetime, and saved when the user wants.
 pub struct SecretPrompt {
@@ -64,6 +69,8 @@ pub struct SecretPrompt {
     refused: Option<String>,
     /// Whether that connect had no secret to send: nothing was refused yet.
     nothing_sent: bool,
+    /// It was the SSH tunnel that could not log in, not the database.
+    tunnel: bool,
     /// Whether to save the secrets once they worked; `None` for a connection that keeps them
     /// in memory only.
     save: Option<bool>,
@@ -95,26 +102,34 @@ impl SecretPrompt {
             resume: None,
             refused: None,
             nothing_sent: false,
+            tunnel: false,
             save: None,
             focused: false,
         }
     }
 
     /// Asks again after the server answered `message` to the secrets it was given; `resume`
-    /// is the run that waited for them.
+    /// is the run that waited for them. Only the side that refused is asked about: the
+    /// `tunnel`, or the database behind it.
     pub(crate) fn refused(
         cfg: &ConnectionConfig,
         manifest: &DriverManifest,
         message: String,
         nothing_sent: bool,
+        tunnel: bool,
         resume: Option<crate::login::WaitingRun>,
     ) -> Self {
+        let mut prompt = Self::new(cfg, manifest);
+        prompt
+            .fields
+            .retain(|(key, _)| is_ssh_secret(key) == tunnel);
         Self {
+            tunnel,
             resume,
             refused: Some(message),
             nothing_sent,
             save: cfg.save_secrets.then_some(true),
-            ..Self::new(cfg, manifest)
+            ..prompt
         }
     }
 
@@ -1474,6 +1489,7 @@ impl SqlrApp {
         let title = format!("Connect to {}", prompt.name);
         let response = theme::Dialog::new("secret_prompt", icons::KEY, &title)
             .subtitle(match prompt.save {
+                _ if prompt.tunnel => "The SSH tunnel could not log in",
                 Some(_) if prompt.nothing_sent => "No password was sent yet",
                 Some(_) => "The server refused the login",
                 None => "Secrets stay in memory until sqlr quits",
@@ -1793,6 +1809,7 @@ mod tests {
             resume: None,
             refused: Some("Access denied".into()),
             nothing_sent: false,
+            tunnel: false,
             save,
             focused: true,
         };
@@ -1801,6 +1818,30 @@ mod tests {
         assert_eq!(one.get("password").map(String::as_str), Some(""));
         // With several, "Leave empty to use the saved one".
         assert!(entered(prompt(&["password", "ssh_password"], Some(true))).is_empty());
+    }
+
+    /// Who types the passphrase of the SSH key must not find the field of the database
+    /// password first.
+    #[test]
+    fn a_refused_login_asks_only_for_the_secrets_of_who_refused_it() {
+        let manifest = sqlr_driver_postgres::PostgresDriver::new()
+            .manifest()
+            .clone();
+        let mut manifests = sqlr_engine::DriverRegistry::default();
+        manifests.register(sqlr_driver_postgres::PostgresDriver::new());
+        let engine = Engine::new(manifests, std::sync::Arc::new(|| {}));
+        let full = engine.manifests().remove(0);
+        let mut form = FormState::new(&manifest);
+        for (key, value) in [("ssh_enabled", "true"), ("ssh_auth", "key")] {
+            form.values.insert(key.into(), value.into());
+        }
+        let (cfg, _) = form.to_config("c".into(), &full);
+        let fields = |tunnel| {
+            let p = SecretPrompt::refused(&cfg, &full, "no".into(), false, tunnel, None);
+            p.fields.into_iter().map(|(k, _)| k).collect::<Vec<_>>()
+        };
+        assert_eq!(fields(true), ["ssh_key_passphrase"]);
+        assert_eq!(fields(false), ["password"]);
     }
 
     #[test]

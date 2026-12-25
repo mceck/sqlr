@@ -379,6 +379,7 @@ async fn ssh_bad_auth_fails_cleanly() {
     };
     assert_eq!(e.kind, ErrorKind::Auth, "{e:?}");
     assert!(e.message.contains("authentication"), "{e:?}");
+    assert!(engine.tunnel_failed("c"), "not the database's password");
     assert!(engine.connect_report("c").is_none());
     assert_eq!(fake.open_connections(), 0, "the driver was never called");
     // The SSH session was closed, and no tunnel was left listening.

@@ -119,9 +119,15 @@ pub(crate) struct SshContext {
     pub known_hosts: Mutex<Option<PathBuf>>,
     memory: Arc<Mutex<HashMap<(String, u16), PublicKey>>>,
     asks: Arc<Mutex<HostKeyAsks>>,
+    /// The connections whose last connect got no further than its tunnel.
+    failed: Mutex<HashSet<String>>,
 }
 
 impl SshContext {
+    pub(crate) fn tunnel_failed(&self, conn: &str) -> bool {
+        self.failed.lock().contains(conn)
+    }
+
     /// The host keys, for a new tunnel of `conn`.
     fn known_hosts(&self, conn: &str) -> KnownHosts {
         self.forget_unknown(conn);
@@ -453,6 +459,7 @@ impl Shared {
         manifest: &DriverManifest,
         slot: &TunnelSlot,
     ) -> Result<(ConnectionConfig, Option<Arc<Tunnel>>), DriverError> {
+        self.ssh.failed.lock().remove(&cfg.id);
         let cfg = &with_home(cfg, manifest, std::env::home_dir().as_deref());
         if !ssh_enabled(cfg) {
             return Ok((cfg.clone(), None));
@@ -480,7 +487,10 @@ impl Shared {
                         self.ssh.known_hosts(&cfg.id),
                         trust_new,
                     )
-                    .await?,
+                    .await
+                    .inspect_err(|_| {
+                        self.ssh.failed.lock().insert(cfg.id.clone());
+                    })?,
                 );
                 *guard = Arc::downgrade(&tunnel);
                 tunnel

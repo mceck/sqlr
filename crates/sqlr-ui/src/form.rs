@@ -775,7 +775,14 @@ fn field_edit(
         }
         FieldType::Text => {
             form_row(ui, &caption, |ui| {
-                let edit = TextEdit::singleline(value).desired_width(field_width(ui));
+                let hint = match field.key.as_str() {
+                    "ssh_jump_host" => "Optional",
+                    "ssh_jump_user" => "Same as SSH user",
+                    _ => "",
+                };
+                let edit = TextEdit::singleline(value)
+                    .hint_text(hint)
+                    .desired_width(field_width(ui));
                 Some(if field.secret && !show_secrets {
                     focused(crate::text_menu::text_edit_secret(ui, edit.password(true)))
                 } else {

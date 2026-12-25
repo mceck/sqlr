@@ -203,6 +203,7 @@ impl SqlrApp {
             &manifest,
             message,
             self.engine.sent_no_secret(id),
+            self.engine.tunnel_failed(id),
             run,
         );
         if prompt.asks() {
@@ -228,9 +229,11 @@ impl SqlrApp {
         })
     }
 
-    /// The secrets the prompt gave are used from now on (over the saved ones).
+    /// The secrets the prompt gave are used from now on (over the saved ones), with those
+    /// entered before that it did not ask for.
     pub(crate) fn enter_secrets(&mut self, conn: &str, secrets: Secrets, save: bool) {
         self.logins.save_when_connected(conn, save);
-        self.entered_secrets.insert(conn.to_string(), secrets);
+        let entered = self.entered_secrets.entry(conn.to_string()).or_default();
+        entered.0.extend(secrets.0);
     }
 }

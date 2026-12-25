@@ -1889,19 +1889,27 @@ impl SqlrApp {
     /// Entered secrets of a connection whose connect failed are forgotten, so the next
     /// connect asks again (a mistyped password is not retried forever). A lost or
     /// unreachable server says nothing about the secrets: they are kept, so the next run
-    /// reconnects without asking.
+    /// reconnects without asking. A refused login forgets those of the side that refused
+    /// it, the SSH tunnel or the database.
     pub(crate) fn forget_failed_secrets(&mut self) {
         let engine = &self.engine;
-        self.entered_secrets
-            .retain(|id, _| match engine.session_status(id) {
-                Some(SessionStatus::Failed(e)) => matches!(
-                    e.kind,
-                    sqlr_core::ErrorKind::Connection
-                        | sqlr_core::ErrorKind::Timeout
-                        | sqlr_core::ErrorKind::Cancelled
-                ),
-                _ => true,
-            });
+        self.entered_secrets.retain(|id, entered| {
+            let Some(SessionStatus::Failed(e)) = engine.session_status(id) else {
+                return true;
+            };
+            match e.kind {
+                sqlr_core::ErrorKind::Connection
+                | sqlr_core::ErrorKind::Timeout
+                | sqlr_core::ErrorKind::Cancelled => true,
+                sqlr_core::ErrorKind::Auth => {
+                    let tunnel = engine.tunnel_failed(id);
+                    let refused = |key: &str| crate::dialogs::is_ssh_secret(key) == tunnel;
+                    entered.0.retain(|key, _| !refused(key));
+                    !entered.0.is_empty()
+                }
+                _ => false,
+            }
+        });
     }
 
     /// Connects the connection's explorer session; the engine reads saved secrets from the
