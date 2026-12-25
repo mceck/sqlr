@@ -429,6 +429,40 @@ fn account_privileges_say_global_ones_are_not_shown() {
     wait_for_label(&mut h, "Global privileges (ON *.*) are not listed here");
 }
 
+/// A click on a cell changes what is written above the grid; the next click must find the
+/// same cell, not the one of the table below.
+#[test]
+fn the_privileges_stay_where_they_are_while_they_change() {
+    let (mut h, driver, _dir) = harness(full_admin());
+    open_users(&mut h);
+    h.get_by_label("reader").click();
+    step_until(&mut h, "the grants", |_| {
+        driver.admin_calls().iter().any(|c| c == "grants reader")
+    });
+    h.run_steps(5);
+    let cell = "INSERT on s.orders";
+    h.get_by_label(cell).click();
+    h.run_steps(3);
+    h.get_by_label("Preview").click();
+    h.run_steps(3);
+    let place = h.get_by_label(cell).rect();
+    h.get_by_label("SELECT on s.orders").click();
+    h.run_steps(3);
+    // Two statements fit in the least the preview takes; this makes three.
+    h.get_by_label("Login").click();
+    h.run_steps(3);
+    assert_eq!(h.get_by_label(cell).rect(), place, "with the preview open");
+
+    h.get_by_label("Apply").click();
+    wait_for_label(&mut h, "3 statements applied");
+    h.run_steps(5);
+    let place = h.get_by_label(cell).rect();
+    h.get_by_label(cell).click();
+    h.run_steps(3);
+    assert!(h.query_by_label("3 statements applied").is_none());
+    assert_eq!(h.get_by_label(cell).rect(), place, "after an apply");
+}
+
 #[test]
 fn revoking_and_dropping_ask_first() {
     let (mut h, driver, _dir) = harness(full_admin());

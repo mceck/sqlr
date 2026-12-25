@@ -53,6 +53,9 @@ pub(crate) struct RoleChanges {
     pub options: ApplyOptions,
 }
 
+/// The most the preview of the statements takes, and what is kept for it while it is open.
+const PREVIEW_HEIGHT: f32 = 160.0;
+
 pub struct UsersTab {
     pub conn: String,
     support: AdminSupport,
@@ -74,6 +77,9 @@ pub struct UsersTab {
     pub apply: Option<JobId>,
     /// `(text, is_error)`.
     message: Option<(String, bool)>,
+    /// The height of the message drawn last, kept free once it is gone: the first change
+    /// takes the message away, and the next click must find the cell where it was.
+    message_height: f32,
     /// The edits there were when an error came; it goes with the next one.
     message_edits: Option<(usize, Option<RoleDef>)>,
     preview: bool,
@@ -109,6 +115,7 @@ impl UsersTab {
             schema: None,
             apply: None,
             message: None,
+            message_height: 0.0,
             message_edits: None,
             preview: false,
             loaded_generation: 0,
@@ -177,6 +184,7 @@ impl UsersTab {
         self.set_loaded(Vec::new());
         self.preview = false;
         self.message = None;
+        self.message_height = 0.0;
     }
 
     /// Does what drops the pending edits (asked first when there are any).
@@ -583,15 +591,20 @@ impl UsersTab {
             page.show(ui, |ui| {
                 if let Some((text, error)) = &self.message {
                     let color = if *error { p.error } else { p.success };
-                    ui.label(RichText::new(text).color(color));
+                    let label = ui.label(RichText::new(text).color(color));
+                    self.message_height = label.rect.height() + ui.spacing().item_spacing.y;
+                } else {
+                    ui.add_space(self.message_height);
                 }
+                let above_preview = ui.cursor().top();
                 if self.preview {
                     let syntax = dialect.map_or_else(SqlSyntax::ansi, |d| d.syntax());
                     // How the statements run does not change what they say.
                     match self.changes(engine, false) {
                         Ok(Some(c)) => {
                             let shown = c.options.masking.map(|m| m.shown).unwrap_or_default();
-                            sql_view(ui, "role_preview", &script(&shown), &syntax, 160.0);
+                            let text = script(&shown);
+                            sql_view(ui, "role_preview", &text, &syntax, PREVIEW_HEIGHT);
                         }
                         Ok(None) => {
                             theme::hint(ui, "No pending changes");
@@ -600,6 +613,9 @@ impl UsersTab {
                             ui.colored_label(p.error, e.to_string());
                         }
                     }
+                    // As high with one statement as with many: the grid below stays.
+                    let room = PREVIEW_HEIGHT + 2.0 * Spacing::M + ui.spacing().item_spacing.y;
+                    ui.add_space((above_preview + room - ui.cursor().top()).max(0.0));
                 }
                 ui.add_space(Spacing::S);
                 let roles = joinable(&self.roles, &self.support);
