@@ -77,6 +77,20 @@ pub struct RunMessage {
 }
 
 impl RunMessage {
+    /// What the server said beside its answer. PostgreSQL ("WARNING: …"), MySQL and MariaDB
+    /// ("Warning 1265: …") begin a warning with its severity.
+    pub(crate) fn from_server(text: String) -> Self {
+        let warning = text
+            .get(..7)
+            .is_some_and(|start| start.eq_ignore_ascii_case("warning"));
+        let level = if warning {
+            MessageLevel::Warning
+        } else {
+            MessageLevel::Notice
+        };
+        Self::new(level, text)
+    }
+
     pub fn new(level: MessageLevel, text: impl Into<String>) -> Self {
         Self {
             at_ms: crate::library::now_ms(),
