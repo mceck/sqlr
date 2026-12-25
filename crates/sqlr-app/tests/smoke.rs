@@ -3363,6 +3363,55 @@ fn breadcrumb_switches_the_query_database() {
 }
 
 #[test]
+fn many_databases_can_be_filtered_in_the_breadcrumb() {
+    let dir = tempfile::tempdir().unwrap();
+    let names: Vec<String> = (0..40).map(|i| format!("base_{i:02}")).collect();
+    let mut tree = vec![node(&NodePath::root(), "zeta", NodeKind::Database, true)];
+    tree.extend(
+        names
+            .iter()
+            .map(|n| node(&NodePath::root(), n, NodeKind::Database, true)),
+    );
+    let (mut h, _) = harness_with_script(
+        &dir,
+        FakeScript {
+            own_database: Some("zeta".into()),
+            tree,
+            databases: names,
+            ..Default::default()
+        },
+    );
+    expand_to_orders(&mut h);
+    context_menu(&mut h, "zeta", "New query");
+    h.run_steps(3);
+    let item = |h: &Harness<'static, SqlrApp>, label: &str| {
+        h.query_all_by_label(label)
+            .map(|n| n.rect())
+            .find(|r| r.left() > 270.0 && r.top() > 110.0)
+    };
+    h.get_all_by_label("zeta")
+        .find(|n| n.rect().left() > 270.0)
+        .expect("database breadcrumb")
+        .click();
+    step_until(&mut h, "the list", |h| item(h, "base_00").is_some());
+    // The one in use comes first, wherever its name falls.
+    let current = item(&h, "zeta").expect("the current database");
+    assert!(current.top() < item(&h, "base_00").unwrap().top());
+    // The filter has the keyboard; Enter takes the first match.
+    type_text(&mut h, "SE_3");
+    h.run_steps(2);
+    assert!(item(&h, "base_00").is_none());
+    assert!(item(&h, "base_31").is_some());
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    h.run_steps(3);
+    assert_eq!(
+        h.state().tab_databases().last(),
+        Some(&Some("base_30".into()))
+    );
+    assert!(item(&h, "base_31").is_none(), "the list is closed");
+}
+
+#[test]
 fn breadcrumb_reveals_the_connection() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = harness(&dir);

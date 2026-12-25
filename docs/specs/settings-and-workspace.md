@@ -65,7 +65,7 @@ The right side of the toolbar holds, in order, Settings, the value panel toggle,
 
 #### Connection chip and breadcrumb
 
-The chip carries the Connection's color and state: connected, connecting, failed or disconnected. The breadcrumb under it reads Connection, database and current tab, with a database picker. The picker is disabled while a statement runs or a transaction is open. Clicking the Connection reveals it in the Explorer. On the right the breadcrumb shows the run shortcut, `⌘↵ to run`.
+The chip carries the Connection's color and state: connected, connecting, failed or disconnected. The breadcrumb under it reads Connection, database and current tab, with a database picker. The picker lists the database in use first, has a filter when there are more than 10 (it takes the keyboard, and Enter chooses the first match), and is disabled while a statement runs or a transaction is open. Clicking the Connection reveals it in the Explorer. On the right the breadcrumb shows the run shortcut, `⌘↵ to run`.
 
 #### Toasts
 

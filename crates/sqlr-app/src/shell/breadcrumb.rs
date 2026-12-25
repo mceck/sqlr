@@ -3,7 +3,7 @@
 
 use sqlr_core::{NodeKind, NodePath};
 use sqlr_engine::{Engine, LoadState, TxPhase};
-use sqlr_ui::theme::icons;
+use sqlr_ui::theme::{self, icons};
 use sqlr_ui::{Crumb, breadcrumb_with_response};
 
 use crate::app::{LeftPane, SqlrApp};
@@ -27,6 +27,34 @@ pub(crate) fn crumbs(tab: &QueryTab, name: Option<&str>, database: Option<String
         icon: None,
     });
     crumbs
+}
+
+/// With more databases than this, their list has a filter.
+const FILTERED_FROM: usize = 10;
+
+/// The filter above the databases, empty and with the keyboard each time the list opens.
+/// Returns its text in lower case, and whether Enter asks for the first match.
+fn database_filter(ui: &mut egui::Ui) -> (String, bool) {
+    let id = ui.id().with("database_filter");
+    let frame = ui.ctx().cumulative_frame_nr();
+    let (seen, mut text): (u64, String) = ui.data(|d| d.get_temp(id)).unwrap_or((0, String::new()));
+    let opened = seen + 1 < frame;
+    if opened {
+        text.clear();
+    }
+    let field = sqlr_ui::text_edit(
+        ui,
+        egui::TextEdit::singleline(&mut text)
+            .hint_text("Filter databases…")
+            .desired_width(200.0),
+    );
+    if opened {
+        field.request_focus();
+    }
+    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    ui.data_mut(|d| d.insert_temp(id, (frame, text.clone())));
+    ui.add_space(theme::Spacing::XS);
+    (text.trim().to_lowercase(), enter)
 }
 
 /// Draws the breadcrumb, including the query database selector.
@@ -54,6 +82,8 @@ pub(crate) fn tab_breadcrumb(
         };
         egui::Popup::menu(response)
             .style(sqlr_ui::theme::menu_style(&response.ctx))
+            // A click in the filter is not a choice.
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 engine.browse(conn, NodePath::root());
                 let blocked = tab.is_running(engine)
@@ -75,6 +105,18 @@ pub(crate) fn tab_breadcrumb(
                         }
                         databases.sort();
                         databases.dedup();
+                        // The one in use first: it is the one looked for among many.
+                        databases.sort_by_key(|db| database.as_ref() != Some(db));
+                        let (filter, first) = if databases.len() > FILTERED_FROM && !blocked {
+                            database_filter(ui)
+                        } else {
+                            (String::new(), false)
+                        };
+                        databases.retain(|db| db.to_lowercase().contains(&filter));
+                        if databases.is_empty() {
+                            theme::hint(ui, "No matches");
+                        }
+                        let mut chosen = databases.first().filter(|_| first).cloned();
                         egui::ScrollArea::vertical()
                             .max_height(300.0)
                             .show(ui, |ui| {
@@ -86,14 +128,17 @@ pub(crate) fn tab_breadcrumb(
                                         .ui(ui)
                                         .clicked()
                                     {
-                                        action = Some(TabCommand::ChangeDatabase {
-                                            tab: tab.key,
-                                            database: db,
-                                        });
-                                        ui.close();
+                                        chosen = Some(db);
                                     }
                                 }
                             });
+                        if let Some(database) = chosen {
+                            action = Some(TabCommand::ChangeDatabase {
+                                tab: tab.key,
+                                database,
+                            });
+                            ui.close();
+                        }
                     }
                     Some(LoadState::Failed(error)) => {
                         ui.label(&error.message);

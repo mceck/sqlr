@@ -345,3 +345,4 @@ Ticked when fixed.
 - [x] Settings: descriptions at uneven distances from their controls, an eye for Agents, a disabled Apply that looked enabled.
 - [x] "Operations (1)" appeared in the toolbar and pushed the icons and the connection aside, under the pointer: it is at the end of the status bar's right group, and hides the panel too.
 - [x] Read-only switched on in the settings or in a profile did nothing until the next connect: open sessions, menus and grids kept offering writes. It reaches them at once.
+- [x] The breadcrumb's list of databases hid the one in use among hundreds and had no filter.
