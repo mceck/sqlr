@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use sqlr_core::{ConnectionConfig, Secrets};
 
 use super::{
-    ClientFormat, ExportDocument, ExportError, ImportBatch, ImportError, blank, driver, portable,
-    supports_export,
+    ClientFormat, ExportDocument, ExportError, ImportBatch, ImportError, blank, driver,
+    import::no_driver, opens_file, portable, supports_export,
 };
 
 type Credentials = BTreeMap<String, Secrets>;
@@ -94,25 +94,26 @@ pub(super) fn decode(format: ClientFormat, bytes: &[u8]) -> Result<ImportBatch, 
                 object.entry(camel).or_insert(value);
             }
         }
+        let name = text(&row, "name");
         let p = if tab { &row["params"] } else { &row };
         let driver_name = text(p, if tab { "driver" } else { "connectionType" });
         let Some(d) = driver(&driver_name) else {
-            batch
-                .warnings
-                .push("A connection with an unsupported driver was excluded.".into());
+            batch.warnings.push(no_driver(&name));
             continue;
         };
         if tab && (p["k8s_enabled"] == true || p["ssm_enabled"] == true) {
-            batch.warnings.push(
-                "A connection requiring Kubernetes or AWS SSM tunneling was excluded.".into(),
-            );
+            batch.warnings.push(format!(
+                "{name}: it needs a Kubernetes or AWS SSM tunnel; not imported."
+            ));
             continue;
         }
         if !tab && p["sshEnabled"] == true && !text(p, "sshBastionHost").is_empty() {
-            batch.warnings.push("A Beekeeper connection requiring an SSH bastion was excluded; SSH jump hosts are not supported by this adapter.".into());
+            batch.warnings.push(format!(
+                "{name}: its SSH bastion cannot be read from this file; not imported."
+            ));
             continue;
         }
-        let mut c = blank(&text(&row, "name"), d);
+        let mut c = blank(&name, d);
         let mut secrets = Secrets::default();
         copy(
             &mut c,
@@ -122,15 +123,18 @@ pub(super) fn decode(format: ClientFormat, bytes: &[u8]) -> Result<ImportBatch, 
         if tab {
             let database = &p["database"];
             let db = if let Some(dbs) = database.as_array() {
+                let first = dbs.first().and_then(Value::as_str).unwrap_or_default();
                 if dbs.len() > 1 {
-                    batch.warnings.push("Only the primary database is imported from multi-database Tabularis connections.".into());
+                    batch.warnings.push(format!(
+                        "{name}: only its first database, {first}, is imported."
+                    ));
                 }
-                dbs.first().and_then(Value::as_str).unwrap_or_default()
+                first
             } else {
                 database.as_str().unwrap_or_default()
             };
             c.values.insert(
-                if d == "sqlite" { "path" } else { "database" }.into(),
+                if opens_file(d) { "path" } else { "database" }.into(),
                 db.into(),
             );
             copy(
@@ -182,7 +186,9 @@ pub(super) fn decode(format: ClientFormat, bytes: &[u8]) -> Result<ImportBatch, 
                     .as_array()
                     .and_then(|rows| rows.iter().find(|r| text(r, "id") == ssh_id));
                 let Some(ssh) = ssh else {
-                    batch.warnings.push("A connection with a missing linked SSH profile was excluded. Export it from Tabularis with SSH profiles included.".into());
+                    batch.warnings.push(format!(
+                        "{name}: its SSH profile is not in the file; not imported. Export it from Tabularis with the SSH profiles."
+                    ));
                     continue;
                 };
                 copy(
@@ -230,7 +236,7 @@ pub(super) fn decode(format: ClientFormat, bytes: &[u8]) -> Result<ImportBatch, 
                 &[
                     (
                         "defaultDatabase",
-                        if d == "sqlite" { "path" } else { "database" },
+                        if opens_file(d) { "path" } else { "database" },
                     ),
                     ("sshEnabled", "ssh_enabled"),
                     ("sshHost", "ssh_host"),
@@ -526,6 +532,6 @@ pub(super) fn read_beekeeper_db(path: &std::path::Path) -> Result<ImportBatch, I
     }
     let bytes = serde_json::to_vec(&values).map_err(|_| ImportError::BeekeeperConnections)?;
     let mut batch = decode(ClientFormat::Beekeeper, &bytes)?;
-    batch.warnings.push("Beekeeper app.db passwords are encrypted and are not imported. Use plaintext connection JSON to transfer credentials.".into());
+    batch.warnings.push("Beekeeper Studio encrypts its passwords: they are not imported. A connection exported as JSON brings its own.".into());
     Ok(batch)
 }

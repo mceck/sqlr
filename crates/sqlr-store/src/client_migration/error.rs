@@ -12,17 +12,19 @@ pub enum ImportError {
     EncryptedTablePlus,
     #[error("This XML file does not contain JetBrains data sources or a TablePlus property list.")]
     UnknownXml,
-    #[error("Invalid connection JSON file.")]
+    #[error("There is nothing in it: it is empty.")]
+    Empty,
+    #[error("This is not valid JSON: the file is cut or damaged.")]
     InvalidJson,
     #[error(
         "Encrypted connection backups are not supported. Export plaintext JSON from Tabularis first."
     )]
     EncryptedBackup,
     #[error(
-        "Unrecognized connection file. Choose DBeaver data-sources.json, DataGrip XML, TablePlus Connections.plist / URLs, pgAdmin servers.json, or a sqlr backup."
+        "No connections were recognized here. sqlr reads files of DBeaver, DataGrip, TablePlus, pgAdmin, Beekeeper Studio and Tabularis, its own backups, and connection URLs."
     )]
     Unrecognized,
-    #[error("Unsupported sqlr backup version.")]
+    #[error("This backup comes from a newer sqlr. Update sqlr to import it.")]
     UnsupportedSqlrVersion,
     #[error("Invalid sqlr connection definitions.")]
     InvalidSqlrConnections,

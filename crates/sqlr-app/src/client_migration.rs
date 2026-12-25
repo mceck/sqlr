@@ -48,6 +48,31 @@ pub(crate) struct MigrationDialog {
     paste_pending: bool,
     include_credentials: bool,
     secret_fields: std::collections::BTreeMap<String, Vec<String>>,
+    /// The height of what stood over the connection list in the last frame.
+    above_list: f32,
+}
+
+/// `path` with the home folder as `~`, as people read it.
+fn short_path(path: &std::path::Path) -> String {
+    std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .and_then(|home| path.strip_prefix(home).ok())
+        .map_or_else(
+            || path.display().to_string(),
+            |rest| std::path::Path::new("~").join(rest).display().to_string(),
+        )
+}
+
+fn source_name(s: &DetectedSource) -> String {
+    format!("{} · {}", s.format.label(), short_path(&s.path))
+}
+
+/// The name of a driver that is not installed.
+fn missing_driver_name(id: &str) -> String {
+    sqlr_core::known_databases()
+        .iter()
+        .find(|d| d.driver() == Some(id))
+        .map_or_else(|| id.to_string(), |d| d.name.to_string())
 }
 
 /// `host · database · group`, skipping what the source did not provide.
@@ -226,6 +251,7 @@ impl MigrationDialog {
             paste_pending: false,
             include_credentials: false,
             secret_fields: Default::default(),
+            above_list: 0.0,
         }
     }
 
@@ -259,19 +285,26 @@ impl MigrationDialog {
             String::new()
         };
         for (index, config) in batch.connections.into_iter().enumerate() {
-            let duplicate = existing.iter().any(|c| same_connection(c, &config))
-                || self
-                    .rows
-                    .iter()
-                    .any(|r| same_connection(&r.config, &config));
+            let duplicate = if existing.iter().any(|c| same_connection(c, &config)) {
+                Some("Already in sqlr")
+            } else {
+                let mut here = self.rows.iter();
+                here.any(|r| same_connection(&r.config, &config))
+                    .then_some("Same as another one here")
+            };
+            let driver = drivers.get(&config.driver);
             let mut notes = Vec::new();
-            if drivers.get(&config.driver).is_none() {
+            if driver.is_none() {
                 notes.push(Note {
                     badge: "Driver needed",
                     detail: "Driver installation required on connect",
                 });
             }
-            if config.driver != "sqlite" && config.values.get("user").is_none_or(String::is_empty) {
+            let needs_user = driver.as_ref().is_some_and(|d| {
+                let mut fields = d.manifest().fields.iter();
+                fields.any(|f| f.key == "user" && f.required)
+            });
+            if needs_user && config.values.get("user").is_none_or(String::is_empty) {
                 notes.push(Note {
                     badge: "No username",
                     detail: "Username unavailable in source; review connection settings",
@@ -283,16 +316,17 @@ impl MigrationDialog {
                 .get(index)
                 .cloned()
                 .unwrap_or_else(|| default_origin.clone());
-            let driver_name = drivers
-                .get(&config.driver)
-                .map_or_else(|| config.driver.clone(), |d| d.manifest().name.clone());
+            let driver_name = driver.map_or_else(
+                || missing_driver_name(&config.driver),
+                |d| d.manifest().name.clone(),
+            );
             self.rows.push(Row {
                 origin,
                 driver_name,
                 credentials,
                 config,
-                selected: !duplicate,
-                disabled: duplicate.then(|| "Already saved / duplicate".into()),
+                selected: duplicate.is_none(),
+                disabled: duplicate.map(str::to_string),
                 notes,
             });
         }
@@ -340,7 +374,7 @@ impl MigrationDialog {
             }
             MigrationResult::Exported { path, warnings } => {
                 self.warnings = warnings;
-                self.done = Some(format!("Connections exported to {}", path.display()));
+                self.done = Some(format!("Connections exported to {}", short_path(&path)));
             }
             MigrationResult::Error(e) => {
                 self.error = Some(e.to_string());
@@ -377,7 +411,7 @@ impl MigrationDialog {
             if let Some(path) =
                 ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()))
             {
-                self.source_label = path.display().to_string();
+                self.source_label = short_path(&path);
                 self.source = usize::MAX;
                 request = Some(MigrationRequest::Read(path));
             }
@@ -406,7 +440,7 @@ impl MigrationDialog {
             self.ask = None;
             if let Some(path) = path {
                 if self.importing {
-                    self.source_label = path.display().to_string();
+                    self.source_label = short_path(&path);
                     self.source = usize::MAX;
                     request = Some(MigrationRequest::Read(path));
                 } else {
@@ -441,12 +475,15 @@ impl MigrationDialog {
             "Move connections to another client or save a portable backup"
         };
         // The connection list scrolls within the window; the body scrolls past it if needed.
-        let list_height = (ctx.content_rect().height() - 400.0).max(110.0);
+        const FRAME: f32 = 190.0;
+        let list_height =
+            (ctx.content_rect().height() - FRAME - self.above_list).clamp(110.0, 520.0);
         let response = theme::Dialog::new("client_migration", icon, title)
             .subtitle(subtitle)
             .width(820.0)
             .show(ctx, |d| {
             d.body(|ui| {
+                let body_top = ui.cursor().top();
                 if let Some(done) = &self.done {
                     ui.add_space(Spacing::XL);
                     ui.vertical_centered(|ui| {
@@ -483,13 +520,14 @@ impl MigrationDialog {
                                     ComboBox::from_id_salt("migration-source")
                                         .width((ui.available_width() - 300.0).max(180.0))
                                         .selected_text(&self.source_label)
+                                        .truncate()
                                         .show_ui(ui, |ui| {
                                             ui.selectable_value(&mut self.source, 0, "All detected sources");
                                             for (i, s) in self.sources.iter().enumerate() {
                                                 ui.selectable_value(
                                                     &mut self.source,
                                                     i + 1,
-                                                    format!("{} · {}", s.format.label(), s.path.display()),
+                                                    source_name(s),
                                                 );
                                             }
                                         });
@@ -497,8 +535,7 @@ impl MigrationDialog {
                                         if self.source == 0 {
                                             request = Some(MigrationRequest::Discover);
                                         } else if let Some(s) = self.sources.get(self.source - 1) {
-                                            self.source_label =
-                                                format!("{} · {}", s.format.label(), s.path.display());
+                                            self.source_label = source_name(s);
                                             request = Some(MigrationRequest::Read(s.path.clone()));
                                         }
                                     }
@@ -567,7 +604,7 @@ impl MigrationDialog {
                         });
                         if self.importing && self.rows.iter().any(|r| !r.credentials.0.is_empty()) {
                             ui.add_space(Spacing::S);
-                            ui.small("This backup includes credentials. Importing will save them in sqlr's credential store.");
+                            ui.small("Some of these connections bring their password. Importing saves it in sqlr's credential store.");
                         } else if !self.include_credentials {
                             ui.add_space(Spacing::S);
                             ui.label(
@@ -582,6 +619,10 @@ impl MigrationDialog {
                         }
                     });
                 ui.add_space(Spacing::L);
+                if let Some(error) = &self.error {
+                    ui.colored_label(p.error, error);
+                    ui.add_space(Spacing::M);
+                }
                 if self.importing && self.rows.is_empty() {
                     if waiting {
                         ui.add_space(Spacing::XL);
@@ -591,12 +632,23 @@ impl MigrationDialog {
                             ui.label(RichText::new("Looking for connections…").color(p.text_muted));
                         });
                     } else {
-                        theme::empty_panel(
-                            ui,
-                            theme::icons::IMPORT,
-                            "No connections yet",
-                            "Choose a client connection file. Its format is detected automatically.",
-                        );
+                        // Read without a connection to bring: why comes under it.
+                        let read = self.source != 0 && self.recognized && self.error.is_none();
+                        if read {
+                            theme::empty_panel(
+                                ui,
+                                theme::icons::IMPORT,
+                                "Nothing to import here",
+                                "It was read, but it has no connection that sqlr can take.",
+                            );
+                        } else if self.error.is_none() {
+                            theme::empty_panel(
+                                ui,
+                                theme::icons::IMPORT,
+                                "No connections yet",
+                                "Choose a client connection file. Its format is detected automatically.",
+                            );
+                        }
                         ui.collapsing("Where to find connection files", |ui| {
                             ui.label("DBeaver: <workspace>/<project>/.dbeaver/data-sources.json");
                             ui.label("DataGrip: <project>/.idea/dataSources.xml, or save Copy Data Source XML to a file.");
@@ -608,6 +660,8 @@ impl MigrationDialog {
                     }
                 }
                 if !self.rows.is_empty() {
+                    // Over the list, which may be longer than the window.
+                    self.warning_ui(ui);
                     theme::section_title(ui, "Connections");
                     ui.add_space(Spacing::S);
                     ui.add_enabled_ui(!waiting, |ui| {
@@ -640,6 +694,7 @@ impl MigrationDialog {
                             });
                         });
                         ui.add_space(Spacing::S);
+                        self.above_list = ui.cursor().top() - body_top;
                         egui::ScrollArea::vertical()
                             .id_salt("migration-connections")
                             .max_height(list_height)
@@ -659,9 +714,8 @@ impl MigrationDialog {
                             });
                     });
                 }
-                self.warning_ui(ui);
-                if let Some(error) = &self.error {
-                    ui.colored_label(p.error, error);
+                if self.rows.is_empty() && !waiting {
+                    self.warning_ui(ui);
                 }
             });
             d.footer(|f| {
@@ -693,6 +747,10 @@ impl MigrationDialog {
                     Some("")
                 } else if self.rows.is_empty() {
                     Some("Choose a file or paste the connections")
+                } else if self.importing && self.rows.iter().all(|r| r.disabled.is_some()) {
+                    Some("Every connection here is already in sqlr")
+                } else if self.rows.iter().all(|r| r.disabled.is_some()) {
+                    Some("This format takes none of them")
                 } else if selected == 0 {
                     Some("Select at least one connection")
                 } else {
@@ -728,9 +786,12 @@ impl MigrationDialog {
 
     fn warning_ui(&self, ui: &mut egui::Ui) {
         if !self.warnings.is_empty() {
-            ui.collapsing(
-                sqlr_core::counted(self.warnings.len(), "migration note"),
-                |ui| {
+            // Alone in the dialog, the notes are what there is to read.
+            let title = sqlr_core::counted(self.warnings.len(), "note");
+            egui::CollapsingHeader::new(title)
+                .id_salt("migration-notes-header")
+                .default_open(self.rows.is_empty() && self.done.is_none())
+                .show(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("migration-notes")
                         .max_height(120.0)
@@ -739,8 +800,8 @@ impl MigrationDialog {
                                 ui.label(warning);
                             }
                         });
-                },
-            );
+                });
+            ui.add_space(Spacing::M);
         }
     }
 }
@@ -773,7 +834,7 @@ impl SqlrApp {
                 origin: String::new(),
                 driver_name: self
                     .manifest(&c.driver)
-                    .map_or_else(|| c.driver.clone(), |m| m.name),
+                    .map_or_else(|| missing_driver_name(&c.driver), |m| m.name),
                 config: c.clone(),
                 selected: true,
                 disabled: None,
@@ -804,6 +865,32 @@ mod tests {
     use egui_kittest::{Harness, kittest::Queryable};
     use sqlr_store::{ConnectionRepo, MemorySecretStore};
     use std::time::{Duration, Instant};
+
+    fn config(name: &str, driver: &str) -> ConnectionConfig {
+        ConnectionConfig {
+            id: name.into(),
+            name: name.into(),
+            driver: driver.into(),
+            group: None,
+            color: None,
+            values: Default::default(),
+            profile: None,
+            save_secrets: true,
+            agent_access: Default::default(),
+        }
+    }
+
+    fn row(name: &str) -> Row {
+        Row {
+            origin: String::new(),
+            driver_name: "PostgreSQL".into(),
+            config: config(name, "postgres"),
+            selected: true,
+            disabled: None,
+            notes: vec![],
+            credentials: Default::default(),
+        }
+    }
 
     const CLIPBOARD_XML: &str = r#"<data-sources><data-source name="Sales" uuid="external">
         <driver-ref>postgresql</driver-ref><jdbc-url>jdbc:postgresql://db.example/sales</jdbc-url>
@@ -949,25 +1036,6 @@ mod tests {
     fn select_none_and_all_act_on_what_the_search_shows() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = harness(dir.path(), (900.0, 700.0));
-        let row = |name: &str| Row {
-            origin: String::new(),
-            driver_name: "PostgreSQL".into(),
-            config: ConnectionConfig {
-                id: name.into(),
-                name: name.into(),
-                driver: "postgres".into(),
-                group: None,
-                color: None,
-                values: Default::default(),
-                profile: None,
-                save_secrets: true,
-                agent_access: Default::default(),
-            },
-            selected: true,
-            disabled: None,
-            notes: vec![],
-            credentials: Default::default(),
-        };
         h.state_mut().dialog.importing = false;
         h.state_mut().dialog.rows = vec![row("sales"), row("stock")];
         h.state_mut().dialog.filter = "sal".into();
@@ -1003,6 +1071,161 @@ mod tests {
         h.run_steps(2);
         assert!(!h.state().open);
         assert!(h.state().saved.is_empty());
+    }
+
+    fn decoded(format: ClientFormat, text: &str) -> ImportBatch {
+        sqlr_store::client_migration::decode(format, text.as_bytes()).unwrap()
+    }
+
+    fn bundled() -> DriverRegistry {
+        let mut drivers = DriverRegistry::default();
+        drivers.register(sqlr_driver_postgres::PostgresDriver::new());
+        drivers.register(sqlr_driver_mysql::MysqlDriver::new());
+        drivers.register(sqlr_driver_mssql::SqlServerDriver::new());
+        drivers.register(sqlr_driver_oracle::OracleDriver::new());
+        drivers.register(sqlr_driver_sqlite::SqliteDriver::new());
+        drivers.register(sqlr_driver_snowflake::SnowflakeDriver::new());
+        drivers.register(sqlr_driver_clickhouse::ClickHouseDriver::new());
+        drivers.register(sqlr_driver_elastic::ElasticDriver::new());
+        drivers.register(sqlr_driver_redis::RedisDriver::new());
+        drivers
+    }
+
+    #[test]
+    fn a_backup_keeps_every_field_of_every_bundled_driver() {
+        let mut lost = Vec::new();
+        for m in bundled().manifests() {
+            let mut c = config(&m.id, &m.id);
+            for f in m.fields.iter().filter(|f| !f.secret && !f.free_form) {
+                c.values.insert(f.key.clone(), "1".into());
+            }
+            let kept = sqlr_store::client_migration::portable(c.clone());
+            for key in c.values.keys() {
+                if !kept.values.contains_key(key) {
+                    lost.push(format!("{}.{key}", m.id));
+                }
+            }
+        }
+        assert_eq!(lost, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_missing_user_is_noted_only_where_one_is_needed() {
+        let mut d = MigrationDialog::new(true);
+        let mut batch = ImportBatch::default();
+        for driver in ["postgres", "redis", "elasticsearch", "sqlite", "mongodb"] {
+            batch.connections.push(config(driver, driver));
+        }
+        d.load(batch, &[], &bundled());
+        let noted: Vec<_> = d
+            .rows
+            .iter()
+            .filter(|r| r.notes.iter().any(|n| n.badge == "No username"))
+            .map(|r| r.config.driver.as_str())
+            .collect();
+        assert_eq!(noted, ["postgres"]);
+        assert_eq!(d.rows[4].driver_name, "MongoDB");
+    }
+
+    #[test]
+    fn a_file_with_nothing_to_import_says_what_it_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = harness(dir.path(), (1100.0, 760.0));
+        h.state_mut().dialog.source = usize::MAX;
+        h.state_mut().dialog.recognized = true;
+        let text =
+            r#"{"connections":{"x":{"provider":"generic","driver":"teradata","name":"TD"}}}"#;
+        let batch = decoded(ClientFormat::Dbeaver, text);
+        h.state_mut()
+            .dialog
+            .load(batch, &[], &DriverRegistry::default());
+        h.run_steps(4);
+        h.get_by_label("Nothing to import here");
+        // Without a click: it is the only thing there is to know.
+        h.get_by_label("TD: sqlr has no driver for it; not imported.");
+        assert!(h.query_by_label("No connections yet").is_none());
+    }
+
+    #[test]
+    fn a_failure_is_in_view_and_takes_the_place_of_the_hint() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = harness(dir.path(), (800.0, 600.0));
+        h.state_mut().dialog.error = Some("This backup comes from a newer sqlr.".into());
+        h.run_steps(3);
+        h.get_by_label("This backup comes from a newer sqlr.");
+        assert!(h.query_by_label("No connections yet").is_none());
+
+        // With a long list the reason of a failed export stays over it.
+        h.state_mut().dialog.importing = false;
+        h.state_mut().dialog.rows = (0..30).map(|i| row(&format!("c{i}"))).collect();
+        h.run_steps(3);
+        let error = h
+            .get_by_label("This backup comes from a newer sqlr.")
+            .rect();
+        assert!(error.bottom() < h.get_by_label("Select all").rect().top());
+    }
+
+    #[test]
+    fn a_file_that_brings_nothing_new_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = harness(dir.path(), (1100.0, 760.0));
+        let text = "mysql://u@h/shop\nmysql://u@h/shop\nmysql://u@h/other\n";
+        let saved =
+            vec![decoded(ClientFormat::TablePlus, "mysql://u@h/shop").connections[0].clone()];
+        let batch = decoded(ClientFormat::TablePlus, text);
+        h.state_mut()
+            .dialog
+            .load(batch, &saved, &DriverRegistry::default());
+        let reasons = |h: &Harness<State>| -> Vec<Option<String>> {
+            let rows = &h.state().dialog.rows;
+            rows.iter().map(|r| r.disabled.clone()).collect()
+        };
+        let already = || Some("Already in sqlr".to_string());
+        assert_eq!(reasons(&h), [already(), already(), None]);
+        let batch = decoded(ClientFormat::TablePlus, text);
+        h.state_mut()
+            .dialog
+            .load(batch, &[], &DriverRegistry::default());
+        assert_eq!(
+            reasons(&h),
+            [None, Some("Same as another one here".to_string()), None]
+        );
+        let batch = decoded(ClientFormat::TablePlus, "mysql://u@h/shop");
+        h.state_mut()
+            .dialog
+            .load(batch, &saved, &DriverRegistry::default());
+        h.run_steps(3);
+        h.get_by_label("Every connection here is already in sqlr");
+    }
+
+    #[test]
+    fn a_backup_with_credentials_goes_on_without_a_driver_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = harness(dir.path(), (1100.0, 760.0));
+        let path = dir.path().join("export.json");
+        let s = h.state_mut();
+        s.dialog.importing = false;
+        s.dialog.rows = vec![row("shop"), row("docs")];
+        s.dialog.include_credentials = true;
+        s.dialog
+            .secret_fields
+            .insert("shop".into(), vec!["password".into()]);
+        s.answer = Some(path.clone());
+        h.run_steps(3);
+        h.get_by_label("Export 2 connections…").click();
+        wait(&mut h, |s| {
+            s.dialog.done.is_some() || s.dialog.error.is_some()
+        });
+        assert_eq!(h.state().dialog.error, None);
+        assert!(path.exists());
+        assert!(
+            h.state().dialog.warnings.contains(
+                &"docs: its driver is not installed, so the file does not hold its credentials."
+                    .to_string()
+            ),
+            "{:?}",
+            h.state().dialog.warnings
+        );
     }
 
     #[test]

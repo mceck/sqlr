@@ -302,7 +302,11 @@ fn unsupported_network_handlers_are_not_silently_dropped() {
     )
     .unwrap();
     assert!(b.connections.is_empty());
-    assert!(b.warnings.iter().any(|s| s.contains("network handler")));
+    assert!(
+        b.warnings
+            .iter()
+            .any(|s| s.contains("have no match in sqlr"))
+    );
 }
 
 #[test]
@@ -641,6 +645,109 @@ fn migration_errors_keep_their_messages() {
     let import = sqlr_store::client_migration::detect(b"plain words").unwrap_err();
     assert_eq!(
         import.to_string(),
-        "Unrecognized connection file. Choose DBeaver data-sources.json, DataGrip XML, TablePlus Connections.plist / URLs, pgAdmin servers.json, or a sqlr backup."
+        "No connections were recognized here. sqlr reads files of DBeaver, DataGrip, TablePlus, pgAdmin, Beekeeper Studio and Tabularis, its own backups, and connection URLs."
     );
+}
+
+#[test]
+fn clickhouse_and_duckdb_connections_are_imported() {
+    let batch = decode(
+        ClientFormat::Dbeaver,
+        br#"{"connections": {
+        "c": {"provider":"clickhouse","driver":"com_clickhouse","name":"Events","configuration":{
+          "host":"ch","port":"8123","database":"default","user":"u",
+          "url":"jdbc:clickhouse://ch:8123/default"}},
+        "d": {"provider":"duckdb","driver":"duckdb_jdbc","name":"Local","configuration":{
+          "database":"/data/a.duckdb","url":"jdbc:duckdb:/data/a.duckdb"}}}}"#,
+    )
+    .unwrap();
+    assert_eq!(batch.warnings, Vec::<String>::new());
+    let by = |driver: &str| {
+        let found = batch.connections.iter().find(|c| c.driver == driver);
+        found.unwrap_or_else(|| panic!("no {driver} connection"))
+    };
+    assert_eq!(by("clickhouse").values["host"], "ch");
+    assert_eq!(by("clickhouse").values["port"], "8123");
+    assert_eq!(by("clickhouse").values["database"], "default");
+    assert_eq!(by("duckdb").values["path"], "/data/a.duckdb");
+    assert!(!by("duckdb").values.contains_key("database"));
+
+    let batch = decode(
+        ClientFormat::Datagrip,
+        br#"<data-sources><data-source name="CH" uuid="1"><driver-ref>clickhouse</driver-ref>
+        <jdbc-url>jdbc:clickhouse:http://ch:8123/shop</jdbc-url></data-source></data-sources>"#,
+    )
+    .unwrap();
+    assert_eq!(batch.warnings, Vec::<String>::new());
+    assert_eq!(batch.connections[0].values["host"], "ch");
+    assert_eq!(batch.connections[0].values["database"], "shop");
+}
+
+#[test]
+fn a_connection_without_a_name_is_called_by_where_it_leads() {
+    let names = |format, bytes: &[u8]| -> Vec<String> {
+        let batch = decode(format, bytes).unwrap();
+        batch.connections.into_iter().map(|c| c.name).collect()
+    };
+    assert_eq!(
+        names(
+            ClientFormat::TablePlus,
+            b"mysql://u@h3:3307/shop\npostgres://u@h4\npostgres://u@h5/a?name=Mine\n"
+        ),
+        ["shop@h3", "h4", "Mine"]
+    );
+    assert_eq!(
+        names(
+            ClientFormat::TablePlus,
+            br#"[{"ConnectionName":"","Driver":"SQLite","DatabasePath":"/data/other.db"}]"#
+        ),
+        ["other"]
+    );
+}
+
+#[test]
+fn the_color_of_a_tableplus_connection_is_kept() {
+    for key in ["statusColor", "StatusColor"] {
+        let rows = format!(
+            r##"[{{"ConnectionName":"a","Driver":"MySQL","DatabaseHost":"h","{key}":"#FF8000"}}]"##
+        );
+        let batch = decode(ClientFormat::TablePlus, rows.as_bytes()).unwrap();
+        assert_eq!(batch.connections[0].color, Some([255, 128, 0]), "{key}");
+    }
+}
+
+#[test]
+fn what_is_left_out_is_named() {
+    let beekeeper = decode(
+        ClientFormat::Beekeeper,
+        br#"[{"name":"Ring","connectionType":"cassandra","host":"c"},
+             {"name":"Kept","connectionType":"mysql","host":"h"}]"#,
+    )
+    .unwrap();
+    assert_eq!(
+        beekeeper.warnings,
+        ["Ring: sqlr has no driver for it; not imported."]
+    );
+    let tabularis = decode(
+        ClientFormat::Tabularis,
+        br#"{"version":1,"connections":[
+          {"id":"1","name":"Pod","params":{"driver":"mysql","host":"k","database":"x","k8s_enabled":true}},
+          {"id":"2","name":"Many","params":{"driver":"mysql","host":"k","database":["a","b"]}}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        tabularis.warnings,
+        [
+            "Pod: it needs a Kubernetes or AWS SSM tunnel; not imported.",
+            "Many: only its first database, a, is imported."
+        ]
+    );
+}
+
+#[test]
+fn an_empty_file_says_so() {
+    for text in ["", " \n"] {
+        let error = sqlr_store::client_migration::detect(text.as_bytes()).unwrap_err();
+        assert_eq!(error.to_string(), "There is nothing in it: it is empty.");
+    }
 }

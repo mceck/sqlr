@@ -32,11 +32,6 @@ pub(crate) enum StoreWorkerError {
     /// The pasted text is over the size limit.
     #[error("Clipboard contents exceed the 16 MiB limit.")]
     ClipboardTooLarge,
-    /// Credentials cannot be exported without knowing the driver's secret fields.
-    #[error(
-        "Cannot export credentials without the connection's driver manifest. Install the driver first."
-    )]
-    NoManifest,
 }
 
 pub(crate) enum MigrationRequest {
@@ -525,9 +520,17 @@ fn migrate(
         } => {
             let warnings = if let Some(fields) = secret_fields {
                 let mut credentials = std::collections::BTreeMap::new();
+                let mut unknown = Vec::new();
                 for c in &connections {
                     let mut secrets = Secrets::default();
-                    let keys = fields.get(&c.id).ok_or(StoreWorkerError::NoManifest)?;
+                    // Without its driver nobody knows which fields are secret.
+                    let Some(keys) = fields.get(&c.id) else {
+                        unknown.push(format!(
+                            "{}: its driver is not installed, so the file does not hold its credentials.",
+                            c.name
+                        ));
+                        continue;
+                    };
                     for key in keys.iter().filter(|_| c.save_secrets) {
                         if let Some(value) =
                             repo.secret_store().get(&c.id, key).map_err(store_error)?
@@ -539,7 +542,9 @@ fn migrate(
                 }
                 let doc =
                     client_migration::encode_with_credentials(format, &connections, &credentials)?;
-                client_migration::save_document(&path, doc)?
+                let mut warnings = client_migration::save_document(&path, doc)?;
+                warnings.append(&mut unknown);
+                warnings
             } else {
                 client_migration::save_export(&path, format, &connections)?
             };
@@ -607,7 +612,7 @@ mod tests {
         );
         assert_eq!(
             StoreWorkerError::from(ImportError::InvalidJson).to_string(),
-            "Invalid connection JSON file."
+            "This is not valid JSON: the file is cut or damaged."
         );
     }
 

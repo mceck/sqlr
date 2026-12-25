@@ -193,6 +193,10 @@ pub(super) fn driver(id: &str) -> Option<&'static str> {
         Some("redis")
     } else if id.starts_with("elastic") {
         Some("elasticsearch")
+    } else if id.contains("clickhouse") {
+        Some("clickhouse")
+    } else if id.starts_with("duckdb") {
+        Some("duckdb")
     } else {
         None
     }
@@ -253,7 +257,45 @@ const PORTABLE_FIELDS: &[&str] = &[
     "ssh_jump_port",
     "ssh_jump_user",
     "show_all_databases",
+    "schema",
+    "warehouse",
+    "role",
+    "auth_type",
+    "application_name",
+    "create_if_missing",
+    "separator",
+    "pit_keep_alive",
+    // The settings the SQLite form offers; other properties may be anything.
+    "property.busy_timeout",
+    "property.cache_size",
+    "property.foreign_keys",
+    "property.journal_mode",
 ];
+
+/// Whether `driver` opens a file, named in `path`.
+pub(super) fn opens_file(driver: &str) -> bool {
+    matches!(driver, "sqlite" | "duckdb")
+}
+
+/// What a connection without a name is called: `database@host`, or its file's name.
+pub(crate) fn name_by_target(c: &ConnectionConfig) -> String {
+    let value = |key: &str| {
+        c.values
+            .get(key)
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty())
+    };
+    let file = || {
+        let stem = std::path::Path::new(value("path")?).file_stem()?;
+        Some(stem.to_string_lossy().into_owned())
+    };
+    match (value("database").or(value("service")), value("host")) {
+        (Some(database), Some(host)) => Some(format!("{database}@{host}")),
+        (None, Some(host)) => Some(host.to_string()),
+        (database, None) => file().or(database.map(str::to_string)),
+    }
+    .unwrap_or_else(|| "Imported connection".into())
+}
 
 pub fn portable(mut cfg: ConnectionConfig) -> ConnectionConfig {
     cfg.values
@@ -278,6 +320,7 @@ pub fn same_connection(a: &ConnectionConfig, b: &ConnectionConfig) -> bool {
                 "mongodb" => "27017",
                 "redis" => "6379",
                 "elasticsearch" => "9200",
+                "clickhouse" => "8123",
                 _ => "",
             },
             p => p,

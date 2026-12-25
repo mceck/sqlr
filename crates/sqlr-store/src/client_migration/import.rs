@@ -1,7 +1,9 @@
 use serde_json::Value;
 use sqlr_core::{ConnectionConfig, ConnectionProfile, parse_connection_url};
 
-use super::{ClientFormat, ImportBatch, ImportError, blank, driver, portable};
+use super::{
+    ClientFormat, ImportBatch, ImportError, blank, driver, name_by_target, opens_file, portable,
+};
 
 fn text(v: &Value, key: &str) -> String {
     match &v[key] {
@@ -66,12 +68,24 @@ fn color(c: &mut ConnectionConfig, s: &str) {
     }
 }
 
+pub(super) fn no_driver(name: &str) -> String {
+    let name = if name.is_empty() {
+        "A connection"
+    } else {
+        name
+    };
+    format!("{name}: sqlr has no driver for it; not imported.")
+}
+
 pub fn detect(bytes: &[u8]) -> Result<ClientFormat, ImportError> {
     if bytes.starts_with(b"bplist00") {
         return Ok(ClientFormat::TablePlus);
     }
     let s = std::str::from_utf8(bytes).map_err(|_| ImportError::EncryptedTablePlus)?;
     let s = s.trim_start_matches('\u{feff}').trim();
+    if s.is_empty() {
+        return Err(ImportError::Empty);
+    }
     if s.starts_with('<') {
         return if s.contains("<plist") {
             Ok(ClientFormat::TablePlus)
@@ -159,20 +173,33 @@ pub fn decode(format: ClientFormat, bytes: &[u8]) -> Result<ImportBatch, ImportE
         }
     }?;
     // Never reuse foreign identifiers or carry explicit agent consent across a migration.
+    settle(&mut batch);
+    Ok(batch)
+}
+
+fn settle(batch: &mut ImportBatch) {
     for c in &mut batch.connections {
         c.id.clear();
+        if c.name.trim().is_empty() {
+            c.name = name_by_target(c);
+        }
     }
-    Ok(batch)
 }
 
 /// Convert endpoint URLs without ever persisting the URL or its embedded credentials.
 /// Drop passwords before handing the endpoint to the core's strict parser.
 fn url_into(c: &mut ConnectionConfig, raw: &str) -> Result<(), ImportError> {
     let raw = raw.strip_prefix("jdbc:").unwrap_or(raw);
-    // JDBC SQLite paths are not URL-encoded, unlike sqlite: URLs.
-    if c.driver == "sqlite" && !raw.starts_with("sqlite://") {
-        put(c, "path", raw.strip_prefix("sqlite:").unwrap_or(raw));
+    // JDBC paths are not URL-encoded, unlike sqlite: URLs.
+    if opens_file(&c.driver) && !raw.starts_with(&format!("{}://", c.driver)) {
+        let path = raw.strip_prefix(&format!("{}:", c.driver));
+        put(c, "path", path.unwrap_or(raw));
         return Ok(());
+    }
+    if c.driver == "clickhouse" {
+        // `clickhouse:http://host`, `ch://host` and `clickhouse://host` name the same server.
+        let rest = raw.split_once("//").map_or(raw, |(_, rest)| rest);
+        return url_parts(c, &format!("clickhouse://{rest}"));
     }
     if let Some(rest) = raw.strip_prefix("sqlserver://") {
         let mut parts = rest.split(';');
@@ -210,6 +237,10 @@ fn url_into(c: &mut ConnectionConfig, raw: &str) -> Result<(), ImportError> {
         put(c, "service", service);
         return Ok(());
     }
+    url_parts(c, raw)
+}
+
+fn url_parts(c: &mut ConnectionConfig, raw: &str) -> Result<(), ImportError> {
     let mut safe = url::Url::parse(raw).map_err(|_| ImportError::UnsupportedUrl)?;
     if safe.password().is_some() {
         safe.set_password(None)
@@ -291,15 +322,14 @@ fn dbeaver(v: &Value) -> Result<ImportBatch, ImportError> {
         let name = text(row, "name");
         let Some(d) = driver(&text(row, "driver")).or_else(|| driver(&text(row, "provider")))
         else {
-            b.warnings
-                .push(format!("{name}: unsupported database driver; skipped."));
+            b.warnings.push(no_driver(&name));
             continue;
         };
         let mut c = blank(&name, d);
         let cfg = &row["configuration"];
         if !text(cfg, "config-profile").is_empty() {
             b.warnings.push(format!(
-                "{name}: external network profile requires manual setup; skipped."
+                "{name}: it uses a network profile of DBeaver; not imported."
             ));
             continue;
         }
@@ -315,7 +345,7 @@ fn dbeaver(v: &Value) -> Result<ImportBatch, ImportError> {
             )
         {
             b.warnings.push(format!(
-                "{name}: authentication method requires manual setup; skipped."
+                "{name}: sqlr does not have its way to log in; not imported."
             ));
             continue;
         }
@@ -336,14 +366,14 @@ fn dbeaver(v: &Value) -> Result<ImportBatch, ImportError> {
             && let Err(e) = url_into(&mut c, &u)
         {
             if cfg["configurationType"] == "URL" || c.values.is_empty() {
-                b.warnings.push(format!("{name}: {e} Skipped."));
+                b.warnings.push(format!("{name}: {e} Not imported."));
                 continue;
             }
             b.warnings.push(format!(
                 "{name}: URL could not be migrated; used explicit host/database fields."
             ));
         }
-        if d == "sqlite"
+        if opens_file(d)
             && let Some(path) = c.values.remove("database")
         {
             put(&mut c, "path", path);
@@ -376,7 +406,7 @@ fn dbeaver(v: &Value) -> Result<ImportBatch, ImportError> {
         color(&mut c, &text(row, "color"));
         if row["read-only"] == true {
             b.warnings.push(format!(
-                "{name}: read-only policy needs a sqlr profile; skipped to preserve that policy."
+                "{name}: it is read-only in DBeaver; not imported. Create it with a read-only profile."
             ));
             continue;
         }
@@ -452,7 +482,7 @@ fn dbeaver(v: &Value) -> Result<ImportBatch, ImportError> {
             }
             if unsupported {
                 b.warnings.push(format!(
-                    "{name}: unsupported network handler; skipped to preserve connection security."
+                    "{name}: its tunnel, proxy or TLS settings have no match in sqlr; not imported."
                 ));
                 continue;
             }
@@ -475,7 +505,7 @@ fn datagrip(bytes: &[u8]) -> Result<ImportBatch, ImportError> {
     let doc = roxmltree::Document::parse(s).map_err(|_| ImportError::InvalidDatagripXml)?;
     let mut b = ImportBatch::default();
     for n in doc.descendants().filter(|n| n.has_tag_name("data-source")) {
-        let name = n.attribute("name").unwrap_or("Imported connection");
+        let name = n.attribute("name").unwrap_or_default();
         let url = xml_text(n, "jdbc-url");
         let dr = xml_text(n, "driver-ref");
         let hint = url
@@ -485,13 +515,12 @@ fn datagrip(bytes: &[u8]) -> Result<ImportBatch, ImportError> {
             .next()
             .unwrap_or_default();
         let Some(d) = driver(&dr).or_else(|| driver(hint)) else {
-            b.warnings
-                .push(format!("{name}: unsupported database driver; skipped."));
+            b.warnings.push(no_driver(name));
             continue;
         };
         let mut c = blank(name, d);
         if let Err(e) = url_into(&mut c, &url) {
-            b.warnings.push(format!("{name}: {e} Skipped."));
+            b.warnings.push(format!("{name}: {e} Not imported."));
             continue;
         }
         put(&mut c, "user", xml_text(n, "user-name"));
@@ -503,7 +532,7 @@ fn datagrip(bytes: &[u8]) -> Result<ImportBatch, ImportError> {
                 && n.attribute("enabled") == Some("true")
         }) {
             b.warnings.push(format!(
-                "{name}: embedded SSH/TLS settings require manual review; skipped."
+                "{name}: its SSH or TLS settings cannot be read from this file; not imported."
             ));
             continue;
         }
@@ -554,7 +583,7 @@ pub(super) fn merge_datagrip_local(
             .any(|n| n.has_tag_name("ssl-config") && n.attribute("enabled") == Some("true"))
         {
             batch.warnings.push(format!(
-                "{}: local TLS configuration requires manual setup; skipped to preserve verification settings.",
+                "{}: its TLS settings cannot be read from this file; not imported.",
                 c.name
             ));
             excluded.push(c.id.clone());
@@ -572,9 +601,7 @@ pub(super) fn datagrip_file(
     if let Some(bytes) = local {
         merge_datagrip_local(&mut b, bytes)?;
     }
-    for c in &mut b.connections {
-        c.id.clear();
-    }
+    settle(&mut b);
     Ok(b)
 }
 
@@ -601,17 +628,15 @@ fn tableplus(bytes: &[u8]) -> Result<ImportBatch, ImportError> {
         let scheme = line.split(':').next().unwrap_or_default();
         let Some(d) = driver(scheme) else {
             b.warnings.push(format!(
-                "URL {}: unsupported database driver; skipped.",
+                "URL {}: sqlr has no driver for it; not imported.",
                 i + 1
             ));
             continue;
         };
-        let mut c = blank("Imported connection", d);
+        let mut c = blank("", d);
         if url_into(&mut c, line).is_err() {
-            b.warnings.push(format!(
-                "URL {}: invalid or credential-bearing URL; skipped.",
-                i + 1
-            ));
+            b.warnings
+                .push(format!("URL {}: it cannot be read; not imported.", i + 1));
             continue;
         }
         b.connections.push(c);
@@ -619,6 +644,7 @@ fn tableplus(bytes: &[u8]) -> Result<ImportBatch, ImportError> {
     if b.connections.is_empty() && b.warnings.is_empty() {
         return Err(ImportError::NoConnectionUrls);
     }
+    b.origins = vec!["a URL".into(); b.connections.len()];
     Ok(b)
 }
 
@@ -628,8 +654,7 @@ fn tableplus_rows(v: &Value) -> Result<ImportBatch, ImportError> {
     for row in rows {
         let name = text(row, "ConnectionName");
         let Some(d) = driver(&text(row, "Driver")) else {
-            b.warnings
-                .push(format!("{name}: unsupported database driver; skipped."));
+            b.warnings.push(no_driver(&name));
             continue;
         };
         let mut c = blank(&name, d);
@@ -648,7 +673,10 @@ fn tableplus_rows(v: &Value) -> Result<ImportBatch, ImportError> {
         if c.profile.is_none() {
             profile(&mut c, &text(row, "Environment"));
         }
-        color(&mut c, &text(row, "StatusColor"));
+        color(&mut c, &text(row, "statusColor"));
+        if c.color.is_none() {
+            color(&mut c, &text(row, "StatusColor"));
+        }
         if row["OverSSH"] == true || row["OverSSH"] == 1 {
             put(&mut c, "ssh_enabled", "true");
             fields(
@@ -666,7 +694,7 @@ fn tableplus_rows(v: &Value) -> Result<ImportBatch, ImportError> {
         // Numeric TLS modes vary between TablePlus drivers; do not guess their meaning.
         if row.get("TLSMode").is_some_and(|m| m != 0 && m != "0") {
             b.warnings.push(format!(
-                "{name}: TablePlus TLS mode needs manual configuration; skipped."
+                "{name}: its TLS mode cannot be read from this file; not imported."
             ));
             continue;
         }
@@ -711,7 +739,7 @@ fn pgadmin(v: &Value) -> Result<ImportBatch, ImportError> {
         }
         if !c.values.contains_key("host") {
             b.warnings.push(format!(
-                "{}: service-only definitions are not supported; skipped.",
+                "{}: it names a service file and no host; not imported.",
                 c.name
             ));
             continue;

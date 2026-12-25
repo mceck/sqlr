@@ -104,7 +104,7 @@ impl ConnectionRepo {
             }
             cfg.group = normalize_group(cfg.group.as_deref());
             let name = if cfg.name.trim().is_empty() {
-                "Imported connection".to_string()
+                crate::client_migration::name_by_target(&cfg)
             } else {
                 cfg.name.trim().to_string()
             };
