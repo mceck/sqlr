@@ -1099,26 +1099,29 @@ impl TransferWizard {
         } else {
             current.as_str()
         };
-        ui.label("Database");
+        let shown = shown.to_string();
         let mut changed = false;
-        ComboBox::from_id_salt(id)
-            .selected_text(shown)
-            .width(180.0)
-            .show_ui(ui, |ui| {
-                if ui.selectable_label(current.is_empty(), &own).clicked() {
-                    current.clear();
-                    changed = true;
-                }
-                for database in databases.iter().filter(|d| d.as_str() != own.as_str()) {
-                    if ui
-                        .selectable_label(current.as_str() == database.as_str(), database)
-                        .clicked()
-                    {
-                        *current = database.clone();
+        ui.horizontal(|ui| {
+            ui.label("Database");
+            ComboBox::from_id_salt(id)
+                .selected_text(shown)
+                .width(180.0)
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(current.is_empty(), &own).clicked() {
+                        current.clear();
                         changed = true;
                     }
-                }
-            });
+                    for database in databases.iter().filter(|d| d.as_str() != own.as_str()) {
+                        if ui
+                            .selectable_label(current.as_str() == database.as_str(), database)
+                            .clicked()
+                        {
+                            *current = database.clone();
+                            changed = true;
+                        }
+                    }
+                });
+        });
         changed
     }
 
