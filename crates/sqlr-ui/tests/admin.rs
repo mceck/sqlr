@@ -118,6 +118,16 @@ fn privilege_grid_virtualized() {
         (vec![alice_t0("SELECT", false)], vec![])
     );
     h.get_by_label("1 pending change");
+    // The keyboard's place shows on a changed cell too.
+    let rings = |h: &Harness<'static, GridApp>| {
+        let shapes = &h.output().shapes;
+        let ring = |s: &&egui::epaint::ClippedShape| matches!(&s.shape, egui::Shape::Rect(r) if !r.stroke.is_empty());
+        shapes.iter().filter(ring).count()
+    };
+    let before = rings(&h);
+    h.get_by_label("SELECT on public.t0").focus();
+    h.run_steps(3);
+    assert_eq!(rings(&h), before + 1);
     // granted → grantable → none: back to nothing pending.
     h.get_by_label("SELECT on public.t0").click();
     h.run_steps(2);

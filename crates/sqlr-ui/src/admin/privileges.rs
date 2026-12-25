@@ -339,9 +339,10 @@ fn privilege_cell(
     if state.changed(&r.grantee, &r.object, privilege) {
         ui.painter()
             .rect_filled(rect.shrink(1.0), 2.0, change_tint(p.warning));
-    } else if response.hovered() || response.has_focus() {
+    } else if response.hovered() {
         ui.painter().rect_filled(rect.shrink(1.0), 2.0, p.hover);
     }
+    theme::focus_ring(ui, rect.shrink(1.0), &response);
     let center = rect.center();
     match current {
         PrivilegeCell::None => {
