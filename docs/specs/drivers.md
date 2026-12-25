@@ -197,7 +197,7 @@ Every Bundled driver is registered at startup. Installed Sidecar drivers are reg
 - `BIT(n)` up to 63 bits is a number; `BIT(64)`, which can exceed a signed 64-bit integer, is carried as its eight bytes.
 - A `ZEROFILL` column keeps its display width in its type (`int(6) unsigned zerofill`), and the grid shows the value with its zeros (`000042`), as it shows the year 0 as `0000`; the value itself stays a number.
 - The server gives the place of an error only in words. A syntax error ("near '…' at line `n`") and an unknown name that the statement holds exactly once get a position.
-- A procedure may return several row sets. The first one is the Result; a notice says how many more there were.
+- A procedure may return several row sets: the stream hands them over one after another. A later one has no edit target, since the call does not say which tables it reads. An error that follows rows is told after them.
 - TCP keepalive starts after 60 s of silence, so a network that drops without closing the socket fails a waiting statement instead of holding the Session forever.
 - Databases are schemas. Without Show all databases the root lists the connection's database and a **System** folder holding `information_schema`, `mysql`, `performance_schema` and `sys`; with it, every database. Under a database: `tables`, `views`, `functions`, `procedures`, `triggers` (functions and procedures have separate folders because they may share a name), `events`, and `sequences` on MariaDB; tables have `columns` and `indexes`.
 - Loads run in UTC: the session time zone is saved, set to `+00:00` and restored afterwards. Bulk loads turn `FOREIGN_KEY_CHECKS` and `UNIQUE_CHECKS` off and back on.

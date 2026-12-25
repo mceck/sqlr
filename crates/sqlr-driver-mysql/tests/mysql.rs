@@ -42,6 +42,7 @@ suite!(
     streams_100k_rows,
     closing_a_partial_stream_frees_the_session,
     procedure_call_returns_rows,
+    every_result_of_a_call_is_handed_over,
     kill_query_cancels_within_2s,
     typed_values_matrix,
     origins_on_table_select,
@@ -442,21 +443,70 @@ async fn procedure_call_returns_rows(server: Server) {
         Execution::Rows(_) => panic!("rows from a procedure without results"),
     }
     assert_eq!(query(&conn, "SELECT 6").await, [[Value::Int(6)]]);
-    // Only the first of several row sets is shown, and the messages say so.
     let rel = conn.relational().unwrap();
-    rel.take_notices().await;
-    let two = "CREATE PROCEDURE shop.p_two() BEGIN SELECT 1; SELECT 2; END";
-    run(&conn, &[two]).await;
-    assert_eq!(query(&conn, "CALL shop.p_two()").await, [[Value::Int(1)]]);
-    assert_eq!(
-        rel.take_notices().await,
-        ["The statement returned 1 more result set. Only the first is shown"]
-    );
     // The place of an error is known.
     let error = rel.execute("SELECT 1,\n  2 FRM t").await.err().unwrap();
     assert_eq!(error.position, Some(18), "{}", error.message);
     let error = rel.execute("SELECT nope").await.err().unwrap();
     assert_eq!(error.position, Some(7), "{}", error.message);
+}
+
+async fn every_result_of_a_call_is_handed_over(server: Server) {
+    let (_c, cfg, sec) = start(server).await;
+    let conn = connect(&cfg, &sec).await;
+    // Every result set is handed over, an empty one too, each with its own columns.
+    let rel = conn.relational().unwrap();
+    rel.take_notices().await;
+    let many = "CREATE PROCEDURE p_many() BEGIN SELECT 1 AS a; DO 1; \
+                SELECT 2 AS b, 'x' AS c; SELECT 3 AS d FROM (SELECT 1) t WHERE FALSE; \
+                SELECT CAST('abc' AS SIGNED) AS e; END";
+    run(&conn, &[many]).await;
+    let mut stream = rows(&conn, "CALL p_many()").await;
+    let mut results = Vec::new();
+    loop {
+        let names: Vec<String> = stream
+            .columns()
+            .iter()
+            .map(|c| c.name.to_string())
+            .collect();
+        let mut len = 0;
+        while let Some(chunk) = stream.next_chunk(10).await.unwrap() {
+            len += chunk.len();
+        }
+        results.push((names.join(","), len));
+        if !stream.next_result().await.unwrap() {
+            break;
+        }
+    }
+    let expected = [("a", 1), ("b,c", 1), ("d", 0), ("e", 1)];
+    assert_eq!(results, expected.map(|(n, len)| (n.to_string(), len)));
+    assert!(!stream.next_result().await.unwrap());
+    stream.close().await.unwrap();
+    let notices = rel.take_notices().await;
+    assert!(
+        notices.len() == 1 && notices[0].contains("abc"),
+        "{notices:?}"
+    );
+    // Left after the first one: the next statement runs.
+    let mut stream = rows(&conn, "CALL p_many()").await;
+    while stream.next_chunk(10).await.unwrap().is_some() {}
+    stream.close().await.unwrap();
+    assert_eq!(query(&conn, "SELECT 7").await, [[Value::Int(7)]]);
+    // What came before an error is not lost.
+    let fails = "CREATE PROCEDURE p_fails() BEGIN SELECT 1; \
+                 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'no more'; END";
+    run(&conn, &[fails]).await;
+    let mut stream = rows(&conn, "CALL p_fails()").await;
+    assert_eq!(stream.next_chunk(10).await.unwrap().unwrap().len(), 1);
+    let error = stream.next_chunk(10).await.err().unwrap();
+    assert!(error.message.contains("no more"), "{}", error.message);
+    drop(stream);
+    assert_eq!(query(&conn, "SELECT 8").await, [[Value::Int(8)]]);
+    run(
+        &conn,
+        &[&format!("DROP DATABASE `{}`", cfg.values["database"])],
+    )
+    .await;
 }
 
 async fn kill_query_cancels_within_2s(server: Server) {

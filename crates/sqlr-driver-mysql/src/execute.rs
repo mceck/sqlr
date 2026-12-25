@@ -69,18 +69,18 @@ impl QueryConn {
         }
     }
 
-    /// Whether more result sets follow (a procedure call, several statements).
-    fn more_results(&mut self, binary: bool) -> bool {
+    /// The columns of the next set of rows (a procedure call can return several); `None` when
+    /// nothing is left on the wire. What a call says of itself has no columns and is skipped.
+    async fn next_set(&mut self, binary: bool) -> mysql_async::Result<Option<Arc<[Column]>>> {
         if binary {
-            !QueryResult::<'_, '_, BinaryProtocol>::new(&mut self.conn).is_empty()
+            next_set(QueryResult::<'_, '_, BinaryProtocol>::new(&mut self.conn)).await
         } else {
-            !QueryResult::<'_, '_, TextProtocol>::new(&mut self.conn).is_empty()
+            next_set(QueryResult::<'_, '_, TextProtocol>::new(&mut self.conn)).await
         }
     }
 
-    /// Reads and drops whatever is left of the last statement's results; returns how many
-    /// sets of rows that was.
-    async fn drain(&mut self, binary: bool) -> mysql_async::Result<usize> {
+    /// Reads and drops whatever is left of the last statement's results.
+    async fn drain(&mut self, binary: bool) -> mysql_async::Result<()> {
         if binary {
             drain(QueryResult::<'_, '_, BinaryProtocol>::new(&mut self.conn)).await
         } else {
@@ -114,16 +114,31 @@ impl QueryConn {
     }
 }
 
-async fn drain<P>(mut result: QueryResult<'_, '_, P>) -> mysql_async::Result<usize>
+async fn drain<P>(mut result: QueryResult<'_, '_, P>) -> mysql_async::Result<()>
 where
     P: mysql_async::prelude::Protocol,
 {
-    let mut sets = 0;
     while !result.is_empty() {
-        sets += usize::from(result.columns().is_some_and(|c| !c.is_empty()));
         while result.next().await?.is_some() {}
     }
-    Ok(sets)
+    Ok(())
+}
+
+async fn next_set<P>(
+    mut result: QueryResult<'_, '_, P>,
+) -> mysql_async::Result<Option<Arc<[Column]>>>
+where
+    P: mysql_async::prelude::Protocol,
+{
+    while !result.is_empty() {
+        if let Some(columns) = result.columns().filter(|c| !c.is_empty()) {
+            return Ok(Some(columns));
+        }
+        result.next().await?;
+    }
+    // The client holds back the error of a call that failed after its last set of rows.
+    result.next().await?;
+    Ok(None)
 }
 
 /// Appends the server's `SHOW WARNINGS` to `notices`.
@@ -226,6 +241,9 @@ pub(crate) async fn execute(
         raw,
         binary,
         done: false,
+        warnings: false,
+        next: None,
+        failed: None,
         notices,
         killer,
     })))
@@ -243,31 +261,36 @@ struct MyRowStream {
     binary: bool,
     /// The result set ended (or failed).
     done: bool,
+    /// A result set so far came with warnings.
+    warnings: bool,
+    /// The columns of the result set that follows this one, once this one ended.
+    next: Option<Arc<[Column]>>,
+    /// An error that came after rows not handed over yet: told once they are.
+    failed: Option<DriverError>,
     notices: Notices,
     killer: Arc<Killer>,
 }
 
 impl MyRowStream {
-    /// After the last row: drops further result sets and collects warnings.
+    /// After the last row: finds the result set that follows, or collects the warnings.
     async fn end(&mut self) -> Result<(), DriverError> {
         self.done = true;
         let Some(guard) = self.guard.as_mut() else {
             return Ok(());
         };
-        let more = guard.more_results(self.binary);
-        let warnings = guard.conn.get_warnings();
-        guard.pending = None;
-        if more {
-            let sets = guard.drain(self.binary).await.map_err(map_error)?;
-            if sets > 0 {
-                let sets = sqlr_core::counted(sets as u64, "more result set");
-                self.notices.lock().push(format!(
-                    "The statement returned {sets}. Only the first is shown"
-                ));
+        self.warnings |= guard.conn.get_warnings() > 0;
+        match guard.next_set(self.binary).await {
+            Ok(Some(next)) => self.next = Some(next),
+            Ok(None) => {
+                guard.pending = None;
+                if self.warnings {
+                    collect_warnings(&mut guard.conn, &self.notices).await;
+                }
             }
-        }
-        if warnings > 0 {
-            collect_warnings(&mut guard.conn, &self.notices).await;
+            Err(e) => {
+                guard.pending = None;
+                return Err(map_error(e));
+            }
         }
         Ok(())
     }
@@ -284,6 +307,9 @@ impl RowStream for MyRowStream {
     }
 
     async fn next_chunk(&mut self, max_rows: usize) -> Result<Option<ResultChunk>, DriverError> {
+        if let Some(e) = self.failed.take() {
+            return Err(e);
+        }
         if self.done {
             return Ok(None);
         }
@@ -303,7 +329,11 @@ impl RowStream for MyRowStream {
                     // An error packet ends the result; nothing is left on the wire.
                     self.done = true;
                     guard.pending = None;
-                    return Err(map_error(e));
+                    if builder.is_empty() {
+                        return Err(map_error(e));
+                    }
+                    self.failed = Some(map_error(e));
+                    break;
                 }
             };
             if row.len() != self.raw.len() {
@@ -325,10 +355,27 @@ impl RowStream for MyRowStream {
         }
         let empty = builder.is_empty();
         let chunk = builder.finish();
-        if ended {
-            self.end().await?;
+        if ended && let Err(e) = self.end().await {
+            if empty {
+                return Err(e);
+            }
+            self.failed = Some(e);
         }
         Ok((!empty).then_some(chunk))
+    }
+
+    async fn next_result(&mut self) -> Result<bool, DriverError> {
+        let Some(raw) = self.next.take() else {
+            return Ok(false);
+        };
+        let (metas, decoders): (Vec<ColumnMeta>, Vec<Decode>) =
+            raw.iter().map(types::column).unzip();
+        // The statement (a call) does not say which tables a later result reads.
+        self.columns = metas.into_iter().map(|m| m.with_origin(None)).collect();
+        self.decoders = decoders;
+        self.raw = raw;
+        self.done = false;
+        Ok(true)
     }
 
     async fn close(&mut self) -> Result<(), DriverError> {
