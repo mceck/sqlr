@@ -15,6 +15,13 @@ pub(crate) fn map_error(e: Error) -> DriverError {
         Error::Driver(MyDriverError::NoClientSslFlagFromServer) => {
             DriverError::new(ErrorKind::Connection, NO_TLS)
         }
+        Error::Driver(MyDriverError::UnknownAuthPlugin { name }) => DriverError::new(
+            ErrorKind::Auth,
+            format!(
+                "The server asks for the login method {name}, which sqlr does not have. \
+                 It also does so for a user that does not exist: check the user name."
+            ),
+        ),
         Error::Driver(MyDriverError::ConnectionClosed) => DriverError::server_closed(),
         Error::Io(IoError::Io(io)) if DriverError::is_server_closed(io.kind()) => {
             DriverError::server_closed()
@@ -209,6 +216,20 @@ mod tests {
         assert!(
             refused.message.contains("Connection refused"),
             "{refused:?}"
+        );
+    }
+
+    /// MySQL gives a user that does not exist one of its login methods, not to tell.
+    #[test]
+    fn a_login_method_sqlr_does_not_know_points_at_the_user_name() {
+        let e = map_error(Error::Driver(MyDriverError::UnknownAuthPlugin {
+            name: "sha256_password".into(),
+        }));
+        assert_eq!(e.kind, ErrorKind::Auth);
+        assert_eq!(
+            e.message,
+            "The server asks for the login method sha256_password, which sqlr does not have. \
+             It also does so for a user that does not exist: check the user name."
         );
     }
 

@@ -190,7 +190,7 @@ Every Bundled driver is registered at startup. Installed Sidecar drivers are reg
 
 #### MySQL and MariaDB
 
-- One Driver (`mysql`) serves both; the MariaDB Known database uses it too. Connection form: host (`localhost`), port (3306), database (optional), user (`root`), password, **Show all databases** (off); TLS group: SSL mode (`disabled`, `preferred` (default), `required`, `verify_ca`, `verify_identity`), CA certificate, client certificate, client key. URL schemes `mysql` and `mariadb`.
+- One Driver (`mysql`) serves both; the MariaDB Known database uses it too. Connection form: host (`localhost`), port (3306), database (optional), user (`root`), password, **Show all databases** (off); TLS group: SSL mode (`disabled`, `preferred` (default), `required`, `verify_ca`, `verify_identity`), CA certificate, client certificate, client key. URL schemes `mysql` and `mariadb`. MySQL answers an unknown user with any of its login methods; one that sqlr lacks (`sha256_password`) is a refused login whose message says to check the user name.
 - Results stream row by row off the wire. The protocol cannot abandon a result, so a stream closed early first stops the statement with `KILL QUERY` from the control connection, then reads what is left.
 - The Driver holds an explorer connection (browse, catalog, describe, DDL, administration and ping) and a query connection (user statements). Ping checks both, because the idle ping keeps the explorer connection alive and must still notice a query connection the server closed while idle.
 - Cancel is `KILL QUERY <id>` from a separate connection.
