@@ -215,6 +215,8 @@ pub struct SqlrApp {
     /// The sizes the window and its panels have, for the next start.
     pub(crate) view: crate::view_layout::ViewLayout,
     pub(crate) work_focus: crate::window_focus::WorkFocus,
+    /// The active tab of the last frame, and whether it still has to be given the keyboard.
+    keyboard_tab: (Option<u64>, bool),
     pub(crate) show_operations: bool,
     pub(crate) cancel_all_operations: bool,
     pub(crate) left: LeftPane,
@@ -438,6 +440,7 @@ impl SqlrApp {
             show_history: false,
             view: Default::default(),
             work_focus: Default::default(),
+            keyboard_tab: (None, false),
             show_operations: false,
             cancel_all_operations: false,
             left: LeftPane::Connections,
@@ -557,6 +560,7 @@ impl SqlrApp {
         // Sampled before anything else sees the key: what is open now gets Esc first.
         let esc_stop = self.esc_may_stop(ui.ctx());
         self.work_focus.begin(ui.ctx());
+        self.keyboard_follows_tab(ui.ctx());
         let sent = crate::palette::take_sent_events(ui.ctx());
         if !sent.is_empty() {
             self.work_focus.restore(ui.ctx());
@@ -2171,9 +2175,57 @@ impl SqlrApp {
 
     /// Makes an already-open tab active and focuses its leaf, so the app's active tab is
     /// the one that was asked for even when it sits in another group.
+    ///
+    /// An editor of another group that had the keyboard hands it over: what is typed goes to
+    /// the tab that the commands act on.
     pub(crate) fn focus_path(&mut self, path: egui_dock::TabPath) {
         let _ = self.dock.set_active_tab(path);
         self.dock.set_focused_node_and_surface(path.node_path());
+        let active = self.active_key();
+        let mut had_keyboard = false;
+        for (_, tab) in self.dock.iter_all_tabs_mut() {
+            if Some(tab.key) != active {
+                had_keyboard |= tab.editor.has_focus();
+                tab.editor.release_focus();
+            }
+        }
+        if had_keyboard {
+            self.keyboard_to_active_tab();
+        }
+    }
+
+    /// Makes `key`'s tab the active one and gives it the keyboard, for a command that goes
+    /// to a tab.
+    pub(crate) fn go_to(&mut self, key: u64) {
+        self.focus_tab(key);
+        self.keyboard_to_active_tab();
+    }
+
+    /// A click on a tab's title, or closing the tab in front of it, makes a tab the active
+    /// one with the keyboard nowhere. It goes to that tab's text once the click is over and
+    /// no menu or dialog is open, unless something else took it.
+    fn keyboard_follows_tab(&mut self, ctx: &egui::Context) {
+        let active = self.active_key();
+        if self.keyboard_tab.0 != active {
+            self.keyboard_tab = (active, true);
+        }
+        let busy = ctx.input(|i| i.pointer.any_down())
+            || egui::Popup::is_any_open(ctx)
+            || ctx.memory(|m| m.top_modal_layer()).is_some();
+        if self.keyboard_tab.1 && !busy {
+            self.keyboard_tab.1 = false;
+            if ctx.memory(|m| m.focused()).is_none() && self.tab_rename.is_none() {
+                self.keyboard_to_active_tab();
+            }
+        }
+    }
+
+    fn keyboard_to_active_tab(&mut self) {
+        match self.active_tab() {
+            Some(tab) if tab.has_editor() => tab.editor.request_focus(),
+            // Nothing to type in, and the editor that was left does not get it back.
+            _ => self.work_focus.forget(),
+        }
     }
 
     /// Points the tab at another connection (its database no longer applies) and switches

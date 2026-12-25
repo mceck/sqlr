@@ -151,6 +151,7 @@ pub struct EditorState {
     /// Created on the first frame, so it can request repaints.
     worker: Option<ScopeWorker>,
     focus_requested: bool,
+    focus_released: bool,
     focused: bool,
     /// The (revision, carets) last seen and when they last changed, to restart the blink.
     blink_key: (u64, Vec<Caret>),
@@ -227,6 +228,7 @@ impl EditorState {
             notice: None,
             worker: None,
             focus_requested: false,
+            focus_released: false,
             focused: false,
             blink_key: (0, Vec::new()),
             blink_start: 0.0,
@@ -589,6 +591,15 @@ impl EditorState {
 
     pub fn request_focus(&mut self) {
         self.focus_requested = true;
+        self.focus_released = false;
+    }
+
+    /// Takes the keyboard away, for another editor to have it. One that is drawn at the
+    /// same time would keep it otherwise.
+    pub fn release_focus(&mut self) {
+        self.focus_requested = false;
+        self.focus_released = true;
+        self.focused = false;
     }
 
     /// Whether the find bar is open.
@@ -1244,6 +1255,9 @@ pub fn query_editor(
             let view = viewport.translate(rect.min.to_vec2());
             let page = ((viewport.height() / rh) as usize).max(1);
 
+            if std::mem::take(&mut state.focus_released) {
+                response.surrender_focus();
+            }
             if std::mem::take(&mut state.focus_requested) {
                 response.request_focus();
             }

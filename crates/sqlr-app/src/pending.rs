@@ -287,7 +287,7 @@ impl SqlrApp {
             None => keys.last(),
         };
         if let Some(&key) = key {
-            self.focus_tab(key);
+            self.go_to(key);
         }
     }
 }

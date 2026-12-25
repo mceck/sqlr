@@ -254,7 +254,7 @@ impl SqlrApp {
         if let Some(tab) = self.dock.remove_tab(path) {
             let group = Node::leaf_with(vec![tab]);
             self.dock.split(path.node_path(), side, 0.5, group);
-            self.focus_tab(key);
+            self.go_to(key);
         }
     }
 
@@ -271,7 +271,7 @@ impl SqlrApp {
         let step = 24.0 * (1 + windows.saturating_sub(1) % 5) as f32;
         let rect = leaf.rect.translate(egui::vec2(step, step));
         self.dock.detach_tab(path, rect);
-        self.focus_tab(key);
+        self.go_to(key);
     }
 
     /// Moves a tab of a window of its own back to the main window: the end of its focused
@@ -294,7 +294,7 @@ impl SqlrApp {
             }
             None => self.dock.move_tab(path, surface),
         }
-        self.focus_tab(key);
+        self.go_to(key);
     }
 
     /// Moves every tab of a window of its own back, in their order.
@@ -305,7 +305,7 @@ impl SqlrApp {
             self.attach_tab(key);
         }
         if let Some(key) = front {
-            self.focus_tab(key);
+            self.go_to(key);
         }
     }
 
@@ -323,7 +323,7 @@ impl SqlrApp {
             !surface.is_main() && before.iter().any(|(k, s)| k == key && s.is_main())
         });
         if let Some((key, _)) = moved {
-            self.focus_tab(*key);
+            self.go_to(*key);
         }
     }
 }

@@ -270,6 +270,8 @@ The Keymap is stored as the preset plus the differences from it. Each action is 
 
 Refresh does nothing while the tab's query runs or its Changeset is being applied. In an Editor tab it reruns the shown Result and leaves the editor text alone; with no Result shown, or a Result produced by a statement that writes, such as `DELETE … RETURNING`, it does nothing, so a refresh never repeats a write without the profile's confirmation. An Object editor refreshes once its load or apply has finished, and a document tab once its JSON views are not editing or saving. Apply, Discard, Refresh and Reopen closed tab act only while no modal dialog is open, so a chord pressed under a prompt never reaches the tab behind it.
 
+**The keyboard follows the active tab.** Whatever makes a tab the active one (Next tab, Go to tab, the Palette, a click on its title, a split, closing the tab in front of it, the start of the app) gives the keyboard to its editor, and takes it from an editor that stays in sight in another group, so what is typed always goes to the tab that the commands act on. A click inside a tab leaves the keyboard with what was clicked, and a tab without an editor takes nothing.
+
 **Go to tab** focuses a tab by its position in the order Next tab cycles through: every tab group in turn, each group's tabs left to right. A position past the last tab does nothing; Go to the last tab always lands on the last one.
 
 **Reopen closed tab** reopens the most recently closed tab of this session, and each further press the one closed before it. sqlr remembers up to 20 closed tabs in memory for the session. A reopened tab gets back what identifies it:

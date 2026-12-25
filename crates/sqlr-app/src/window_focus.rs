@@ -77,6 +77,12 @@ impl WorkFocus {
         }
     }
 
+    /// The keyboard went elsewhere on purpose: nobody gets it back.
+    pub(crate) fn forget(&mut self) {
+        self.taken_from = None;
+        self.outside = None;
+    }
+
     /// Now, for a menu command that is a key press in the widget the click took the focus
     /// from.
     pub(crate) fn restore(&mut self, ctx: &egui::Context) {

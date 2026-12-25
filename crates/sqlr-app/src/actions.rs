@@ -59,7 +59,7 @@ impl SqlrApp {
                     } else {
                         (index + keys.len() - 1) % keys.len()
                     };
-                    self.focus_tab(keys[next]);
+                    self.go_to(keys[next]);
                 }
                 return;
             }

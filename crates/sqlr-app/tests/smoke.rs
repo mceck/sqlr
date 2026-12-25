@@ -604,6 +604,62 @@ fn replace_text(h: &mut Harness<'static, SqlrApp>, text: &str) {
     type_text(h, text);
 }
 
+/// What is typed goes to the tab that the commands act on, also when the tab that had the
+/// keyboard stays in sight in another group.
+#[test]
+fn the_keyboard_follows_the_active_tab_across_groups_and_restarts() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _driver) = harness_with_driver(&dir);
+    replace_text(&mut h, "one");
+    press(&mut h, Modifiers::COMMAND, Key::T);
+    type_text(&mut h, "two");
+    h.get_by_label("Tab: Query 2").click_secondary();
+    wait_for_label(&mut h, "Split right");
+    h.get_by_label("Split right").click();
+    h.run_steps(5);
+
+    // Both editors are drawn: the keyboard must leave the one it was in.
+    let typed_into_the_active_tab = |h: &mut Harness<'static, SqlrApp>, text: &str| {
+        type_text(h, text);
+        let (_, title, active, _) = h.state_mut().active_tab_for_tests().unwrap();
+        assert!(
+            active.contains(text),
+            "{title} is active and holds {active:?}"
+        );
+        title
+    };
+    let first = typed_into_the_active_tab(&mut h, "a1");
+    press(&mut h, Modifiers::CTRL, Key::Tab);
+    let second = typed_into_the_active_tab(&mut h, "b2");
+    assert_ne!(first, second);
+    press(&mut h, Modifiers::CTRL, Key::Tab);
+    assert_eq!(typed_into_the_active_tab(&mut h, "c3"), first);
+
+    // The other group's tab is the last one restored, and is not the active one.
+    for _ in 0..2 {
+        press(&mut h, Modifiers::CTRL, Key::Tab);
+        let active = typed_into_the_active_tab(&mut h, "d4");
+        h.run_steps(300);
+        assert!(close_window(&mut h));
+        drop(h);
+        h = start_again(dir.path()).0;
+        assert_eq!(typed_into_the_active_tab(&mut h, "e5"), active);
+    }
+
+    // A click on a tab, and closing one, leave the keyboard with the tab in front.
+    press(&mut h, Modifiers::COMMAND, Key::T);
+    typed_into_the_active_tab(&mut h, "f6");
+    for title in ["Query 1", "Query 2"] {
+        h.get_by_label(&format!("Tab: {title}")).click();
+        h.run_steps(3);
+        assert_eq!(typed_into_the_active_tab(&mut h, "g7"), title);
+    }
+    press(&mut h, Modifiers::COMMAND, Key::T);
+    press(&mut h, Modifiers::COMMAND, Key::W);
+    h.run_steps(3);
+    typed_into_the_active_tab(&mut h, "h8");
+}
+
 /// The explorer, the editor and the result, without the mouse.
 #[test]
 fn f6_goes_from_pane_to_pane() {

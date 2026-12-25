@@ -368,6 +368,11 @@ impl QueryTab {
             && self.restored.is_none()
     }
 
+    /// Whether the tab has a text to type in: a SQL Editor's or a document query's.
+    pub(crate) fn has_editor(&self) -> bool {
+        self.is_sql_editor() || self.doc.is_some()
+    }
+
     /// The icon of what the tab holds, and its color when it is the kind's own rather than
     /// the connection's. A tab of the last session has the one it will have once opened.
     pub(crate) fn icon(&self) -> (&'static str, Option<KindColor>) {

@@ -243,7 +243,7 @@ impl SqlrApp {
             layout.apply(&mut self.dock);
         }
         if let Some(key) = active {
-            self.focus_tab(key);
+            self.go_to(key);
         }
         self.open_tabs.seen = self.open_tabs_mark();
     }
