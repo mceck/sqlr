@@ -260,7 +260,7 @@ Every Bundled driver is registered at startup. Installed Sidecar drivers are reg
 - The session writes dates, times and numbers the way cells show them (`NLS_DATE_FORMAT` and the like), so the text of a cell can be written back.
 - A `VARCHAR2` or `CHAR` column whose length counts characters is shown with it, `VARCHAR2(40 CHAR)`; without the word the length counts bytes.
 - National text (`NCHAR`, `NVARCHAR2`, `NCLOB`), intervals, `XMLTYPE`, `JSON`, `VECTOR` and ROWIDs are shown as text, `BINARY_FLOAT` and `BINARY_DOUBLE` as numbers. `TIMESTAMP WITH TIME ZONE` keeps its offset; a named region is shown in UTC. `TIMESTAMP WITH LOCAL TIME ZONE` is shown in the time zone of the session. Objects and collections are shown as `[collection]`.
-- Rows are read 100 at a time first, then a page at a time from the open cursor. The lists of the Explorer page in SQL, and each page closes its cursor: a session has 300 of them.
+- Rows are read 100 at a time first, then a page at a time from the open cursor. A session has 300 cursors, so everything closes its own: a page of an Explorer list, a row of a load, and the reading of `DBMS_OUTPUT` after each write.
 - Tree from the `ALL_*` dictionary views: schema → `tables`, `views`, `sequences`, `functions`, `procedures`, `triggers`; tables have `columns`, `indexes`, `triggers`. A materialized view is among the tables and says so; the sequence of an identity column is not listed. Only the connection's own pluggable database is browsed.
 - A whole schema is read for Schema compare in five queries.
 - A routine that does not compile is listed with its status (`INVALID`).

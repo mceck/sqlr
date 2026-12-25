@@ -1874,7 +1874,15 @@ impl Connection {
             .receive_parsed(|payload, caps| self.parse_plsql_response(payload, caps, params))
             .await?;
         match received {
-            Ok(result) => Ok(result),
+            Ok((result, statement_cursor)) => {
+                // Cursors the block gives back can hang from its own: that one stays open.
+                let returns_cursors =
+                    result.cursor_id.is_some() || !result.implicit_results.is_empty();
+                if statement_cursor != 0 && !returns_cursors {
+                    inner.cursors_to_close.push(statement_cursor);
+                }
+                Ok(result)
+            }
             Err(_marker) => {
                 let error_response = inner.handle_marker_reset().await?;
                 let _: QueryResult =
@@ -2864,7 +2872,7 @@ impl Connection {
         payload: &[u8],
         caps: &Capabilities,
         params: &[BindParam],
-    ) -> Result<PlsqlResult> {
+    ) -> Result<(PlsqlResult, u16)> {
         if payload.len() < 3 {
             return Err(Error::Protocol("PL/SQL response too short".to_string()));
         }
@@ -2878,6 +2886,7 @@ impl Connection {
         let mut _out_indices: Vec<usize> = Vec::new();
         let mut row_count: u64 = 0;
         let mut cursor_id: Option<u16> = None;
+        let mut statement_cursor: u16 = 0;
         let mut end_of_response = false;
         let mut implicit_results = ImplicitResults::new();
 
@@ -2942,7 +2951,8 @@ impl Connection {
 
                 // Error (4) - completion or error
                 x if x == MessageType::Error as u8 => {
-                    let (error_code, error_msg, _cid, rc) = self.parse_error_info_with_rowcount(&mut buf)?;
+                    let (error_code, error_msg, cid, rc) = self.parse_error_info_with_rowcount(&mut buf)?;
+                    statement_cursor = cid;
                     row_count = rc;
                     if error_code != 0 {
                         return Err(Error::OracleError {
@@ -2990,12 +3000,13 @@ impl Connection {
 
         // If no IoVector was received, all params might be IN-only
         // In that case, out_values should be empty
-        Ok(PlsqlResult {
+        let result = PlsqlResult {
             out_values,
             rows_affected: row_count,
             cursor_id,
             implicit_results,
-        })
+        };
+        Ok((result, statement_cursor))
     }
 
     /// Parse implicit result sets from DBMS_SQL.RETURN_RESULT

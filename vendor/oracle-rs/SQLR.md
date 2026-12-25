@@ -10,7 +10,8 @@ What is different:
 - An answer is read to its end. What was left of one larger than a packet was taken as the
   answer to the next statement.
 - A large answer is not read again from its start at every packet: 20 MB took 13 s.
-- Rows after the first 100 can be fetched. Cursors that are done are closed.
+- Rows after the first 100 can be fetched. Cursors that are done are closed, also the one of a
+  PL/SQL block.
 - Requests larger than a packet are split.
 - A connection whose last answer was not read (the call was given up) is closed.
 - The place of an error, and the warning of a program that does not compile, can be read.

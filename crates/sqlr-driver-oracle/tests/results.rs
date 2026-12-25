@@ -260,6 +260,35 @@ async fn statements_do_not_use_up_the_cursors_of_the_session() {
     }
 }
 
+/// A load writes its rows one INSERT at a time, each with its values as binds.
+#[tokio::test]
+async fn a_load_does_not_use_up_the_cursors_of_the_session() {
+    sqlr_testkit::skip_container_tests!();
+    let conn = support::connect().await;
+    let name = unique_name("SQLR_LOAD").to_uppercase();
+    for (ty, value) in [
+        ("NUMBER(9)", Value::Int(7)),
+        ("NUMBER(10,2)", text("12.50")),
+        ("BINARY_DOUBLE", Value::Float(1.5)),
+        ("VARCHAR2(20)", text("Ada")),
+        ("DATE", text("2024-01-31")),
+        ("TIMESTAMP", text("2024-01-31 10:20:30")),
+        ("CLOB", text("a few words")),
+    ] {
+        run(&conn, &format!("CREATE TABLE {name} (v {ty})")).await;
+        let sql = format!("INSERT INTO {name} (v) VALUES (:1)");
+        // The server allows 300 open cursors.
+        for row in 0..320 {
+            conn.relational()
+                .unwrap()
+                .execute_with(&sql, std::slice::from_ref(&value))
+                .await
+                .unwrap_or_else(|e| panic!("{ty}, row {row}: {e:?}"));
+        }
+        run(&conn, &format!("DROP TABLE {name} PURGE")).await;
+    }
+}
+
 /// The lists of the Explorer are read page by page, each with a cursor of its own.
 #[tokio::test]
 async fn long_lists_do_not_use_up_the_cursors_of_the_session() {
