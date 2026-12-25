@@ -1005,7 +1005,10 @@ fn object_editor_body(
         let (icon, color) = kind_icon(kind);
         icons::paint(ui, icon, color(&p));
         caption(ui, &kind.keyword().to_lowercase());
-        let can_rename = state.is_new() || editing.rename.contains(&kind);
+        let can_rename = match &state.before {
+            None => true,
+            Some(loaded) => editing.renames(&loaded.object_ref()),
+        };
         let name = name_mut(&mut state.after);
         let response = ui
             .add_enabled(

@@ -72,6 +72,9 @@ pub fn outcome_text(sql: &str, affected: u64) -> String {
         format!("{} without columns", sqlr_core::counted(affected, "row"))
     } else if affected == 0 && !WRITES.iter().any(|w| word.eq_ignore_ascii_case(w)) {
         "Done".into()
+    } else if word.eq_ignore_ascii_case("CREATE") {
+        // The rows a new table or materialized view starts with.
+        format!("{} written", sqlr_core::counted(affected, "row"))
     } else {
         format!("{} affected", sqlr_core::counted(affected, "row"))
     }
@@ -110,10 +113,14 @@ mod outcome_tests {
             outcome_text("select id into copy from t", 4),
             "4 rows affected"
         );
-        // A server that counts them is believed.
+        // A server that counts them is believed; they are the rows of the new object.
         assert_eq!(
             outcome_text("create table t as select 1", 3),
-            "3 rows affected"
+            "3 rows written"
+        );
+        assert_eq!(
+            outcome_text("create materialized view v as select 1", 1),
+            "1 row written"
         );
     }
 }

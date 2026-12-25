@@ -133,6 +133,9 @@ impl DataFormats {
         cell: Cell<'a>,
         max_bytes: Option<usize>,
     ) -> Cow<'a, str> {
+        if let Some(text) = zero_filled(meta, cell) {
+            return Cow::Owned(text);
+        }
         match cell {
             Cell::Null => Cow::Owned(self.null_text.clone()),
             Cell::Bool(b) => Cow::Borrowed(match (self.boolean, b) {
@@ -295,6 +298,22 @@ fn compact(s: &str) -> Option<String> {
 
 /// Inserts `sep` between the thousands of the integer part of `s` (`-1234.50` → `-1,234.50`).
 /// Text that is not a plain number is returned as it is.
+/// A whole number of a type whose zeros count (MySQL's `int(6) unsigned zerofill` and
+/// `year`), with all its digits: it is a code, so it is not grouped. `None` for the others.
+pub fn zero_filled(meta: &ColumnMeta, cell: Cell<'_>) -> Option<String> {
+    let digits = if meta.type_name == "year" {
+        4
+    } else {
+        let width = meta.type_name.strip_suffix(" zerofill")?;
+        width.split_once('(')?.1.split_once(')')?.0.parse().ok()?
+    };
+    match cell {
+        Cell::Int(i) => Some(format!("{i:0digits$}")),
+        Cell::Text(s) => Some(format!("{s:0>digits$}")),
+        _ => None,
+    }
+}
+
 fn group(s: &str, sep: &str) -> String {
     if sep.is_empty() {
         return s.to_string();
@@ -543,5 +562,30 @@ mod tests {
         assert_ne!(a.revision(), b.revision());
         assert_eq!(a.revision(), DataFormats::default().revision());
         assert!(!b.is_default());
+    }
+
+    #[test]
+    fn a_zero_filled_number_keeps_its_zeros() {
+        let f = DataFormats {
+            grouping: ",",
+            ..Default::default()
+        };
+        let show = |type_name: &str, kind, cell| {
+            f.format(&meta(type_name, kind, DisplayHint::Plain), cell)
+                .into_owned()
+        };
+        let int = |type_name, n| show(type_name, ColumnKind::Int, Cell::Int(n));
+        assert_eq!(int("int(8) unsigned zerofill", 1234), "00001234");
+        assert_eq!(int("int(3) unsigned zerofill", 12345), "12345");
+        assert_eq!(int("year", 0), "0000");
+        assert_eq!(int("year", 2024), "2024");
+        assert_eq!(int("int unsigned", 1234), "1,234");
+        let big = meta(
+            "bigint(20) unsigned zerofill",
+            ColumnKind::Text,
+            DisplayHint::Decimal,
+        );
+        assert_eq!(f.format(&big, Cell::Text("7")), format!("{:020}", 7));
+        assert_eq!(f.format(&big, Cell::Null), "NULL");
     }
 }

@@ -49,6 +49,7 @@ suite!(
     a_view_over_another_database_keeps_its_own,
     events_are_listed_with_their_ddl,
     a_sequence_is_created_where_the_server_has_them,
+    zero_filled_columns_say_their_width,
     describe_keys,
     ddl_of_objects,
     execute_with_binds_every_value_kind,
@@ -485,6 +486,40 @@ async fn kill_query_cancels_within_2s(server: Server) {
     assert_eq!(err.kind, ErrorKind::Cancelled, "{err:?}");
     assert!(started.elapsed() < Duration::from_secs(2));
     assert_eq!(query(&conn, "SELECT 1").await, [[Value::Int(1)]]);
+}
+
+/// The type of a zero-filled column says how many digits it is shown with.
+async fn zero_filled_columns_say_their_width(server: Server) {
+    let (_c, cfg, sec) = start(server).await;
+    let conn = connect(&cfg, &sec).await;
+    run(
+        &conn,
+        &[
+            "CREATE TABLE z (a INT(6) ZEROFILL, b BIGINT(12) UNSIGNED ZEROFILL, y YEAR)",
+            "INSERT INTO z VALUES (42, 7, 0)",
+        ],
+    )
+    .await;
+    let s = rows(&conn, "SELECT * FROM z").await;
+    let columns = s.columns();
+    let types: Vec<&str> = columns.iter().map(|c| c.type_name.as_str()).collect();
+    assert_eq!(
+        types,
+        [
+            "int(6) unsigned zerofill",
+            "bigint(12) unsigned zerofill",
+            "year"
+        ]
+    );
+    assert_eq!(
+        collect(s).await,
+        [[
+            Value::Int(42),
+            // Past 64 signed bits: as the server prints it.
+            Value::Text("000000000007".into()),
+            Value::Int(0)
+        ]]
+    );
 }
 
 async fn typed_values_matrix(server: Server) {

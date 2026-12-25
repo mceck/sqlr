@@ -102,7 +102,7 @@ pub(crate) fn node_menu(
             && (editing.create.contains(&kind) || editing.alter.contains(&kind)),
         new,
         drop: writable && editing.drop.contains(&kind),
-        rename: writable && editing.rename.contains(&kind),
+        rename: writable && editing.renames(&object),
         truncate: writable && kind == ObjectKind::Table,
         refresh_view: writable
             && kind == ObjectKind::MaterializedView
@@ -116,6 +116,26 @@ mod tests {
     use sqlr_core::{NodePath, ObjectKind};
 
     use super::*;
+
+    #[test]
+    fn a_primary_key_the_server_names_is_not_renamed() {
+        let mut editing = ObjectEditing {
+            rename: vec![ObjectKind::Index],
+            ..Default::default()
+        };
+        let index = |name: &str| {
+            let table = sqlr_core::TableRef {
+                database: None,
+                schema: Some("s".into()),
+                name: "t".into(),
+            };
+            sqlr_core::ObjectRef::child(ObjectKind::Index, &table, name)
+        };
+        assert!(editing.renames(&index("PRIMARY")));
+        editing.forms.primary_key_name = false;
+        assert!(!editing.renames(&index("PRIMARY")));
+        assert!(editing.renames(&index("by_name")));
+    }
 
     fn folder(name: &str) -> Node {
         Node {

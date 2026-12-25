@@ -42,13 +42,18 @@ pub(crate) fn column(col: &Column) -> (ColumnMeta, Decode) {
     let binary = col.character_set() == BINARY_CHARSET;
     let unsigned = flags.contains(ColumnFlags::UNSIGNED_FLAG);
     let decimals = col.decimals().min(6);
-    let int = |name: &str| -> (String, ColumnKind, DisplayHint, Decode) {
-        let name = if unsigned {
+    // The width only means something with ZEROFILL: how many digits are shown.
+    let typed = |name: &str| {
+        if flags.contains(ColumnFlags::ZEROFILL_FLAG) {
+            format!("{name}({}) unsigned zerofill", col.column_length())
+        } else if unsigned {
             format!("{name} unsigned")
         } else {
             name.to_string()
-        };
-        (name, ColumnKind::Int, H::Plain, Decode::Int)
+        }
+    };
+    let int = |name: &str| -> (String, ColumnKind, DisplayHint, Decode) {
+        (typed(name), ColumnKind::Int, H::Plain, Decode::Int)
     };
     let text = |name: &str, hint| (name.to_string(), ColumnKind::Text, hint, Decode::Text);
     let bytes = |name: &str, hint| (name.to_string(), ColumnKind::Bytes, hint, Decode::Bytes);
@@ -58,7 +63,7 @@ pub(crate) fn column(col: &Column) -> (ColumnMeta, Decode) {
         MYSQL_TYPE_INT24 => int("mediumint"),
         MYSQL_TYPE_LONG => int("int"),
         MYSQL_TYPE_LONGLONG if unsigned => (
-            "bigint unsigned".to_string(),
+            typed("bigint"),
             ColumnKind::Text,
             H::Decimal,
             Decode::Unsigned,

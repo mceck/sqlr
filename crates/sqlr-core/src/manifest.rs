@@ -1,6 +1,6 @@
 //! Static description of a driver: identity, capabilities and connection form.
 
-use crate::schema::{Identity, ObjectKind};
+use crate::schema::{Identity, ObjectKind, ObjectRef};
 
 /// The shape of a driver's data and operations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -128,6 +128,17 @@ pub struct ObjectEditing {
     /// What the forms of indexes, foreign keys and triggers offer.
     #[serde(default)]
     pub forms: EditingForms,
+}
+
+impl ObjectEditing {
+    /// Whether `object` can be renamed: its kind can, and it is no primary key that the
+    /// server names itself (MySQL's index `PRIMARY`).
+    pub fn renames(&self, object: &ObjectRef) -> bool {
+        self.rename.contains(&object.kind)
+            && (self.forms.primary_key_name
+                || object.kind != ObjectKind::Index
+                || object.name != "PRIMARY")
+    }
 }
 
 /// The choices of the index, foreign key and trigger forms: only what the database has.

@@ -833,6 +833,9 @@ pub(crate) fn grid_text<'a>(
     if let Some(formats) = formats {
         return Cow::Owned(text_display(&formats.format(meta, cell)).into_owned());
     }
+    if let Some(text) = sqlr_core::zero_filled(meta, cell) {
+        return Cow::Owned(text);
+    }
     if let (DisplayHint::Json, Cell::Text(raw)) = (meta.hint, cell)
         && raw.len() <= COMPACT_JSON_BYTES
         && raw.contains(['\n', '\r'])
@@ -2390,6 +2393,17 @@ mod format_tests {
 
     fn formats(pairs: &[(&str, SettingValue)]) -> DataFormats {
         DataFormats::from_values(|id| pairs.iter().find(|(k, _)| *k == id).map(|(_, v)| v.clone()))
+    }
+
+    #[test]
+    fn zeros_that_count_are_shown_without_any_format() {
+        let meta = ColumnMeta::new(
+            "z",
+            "int(6) unsigned zerofill",
+            ColumnKind::Int,
+            DisplayHint::Plain,
+        );
+        assert_eq!(grid_text(None, &meta, Cell::Int(42)), "000042");
     }
 
     #[test]

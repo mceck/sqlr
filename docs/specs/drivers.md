@@ -195,6 +195,7 @@ Every Bundled driver is registered at startup. Installed Sidecar drivers are reg
 - The Driver holds an explorer connection (browse, catalog, describe, DDL, administration and ping) and a query connection (user statements). Ping checks both, because the idle ping keeps the explorer connection alive and must still notice a query connection the server closed while idle.
 - Cancel is `KILL QUERY <id>` from a separate connection.
 - `BIT(n)` up to 63 bits is a number; `BIT(64)`, which can exceed a signed 64-bit integer, is carried as its eight bytes.
+- A `ZEROFILL` column keeps its display width in its type (`int(6) unsigned zerofill`), and the grid shows the value with its zeros (`000042`), as it shows the year 0 as `0000`; the value itself stays a number.
 - The server gives the place of an error only in words. A syntax error ("near '…' at line `n`") and an unknown name that the statement holds exactly once get a position.
 - A procedure may return several row sets. The first one is the Result; a notice says how many more there were.
 - TCP keepalive starts after 60 s of silence, so a network that drops without closing the socket fails a waiting statement instead of holding the Session forever.
