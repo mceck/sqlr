@@ -171,10 +171,16 @@ impl CompareDialog {
     ) -> CompareEvent {
         self.poll(engine);
         let mut event = CompareEvent::None;
+        // Two definitions side by side take what the window has.
+        let width = if self.diffs.as_ref().is_some_and(|d| !d.is_empty()) {
+            (ctx.content_rect().width() - 80.0).clamp(900.0, 1400.0)
+        } else {
+            900.0
+        };
         let response =
             theme::Dialog::new("compare_dialog", theme::icons::COMPARE, "Compare schemas")
                 .subtitle("Compare a reference schema with the schema you want to update")
-                .width(900.0)
+                .width(width)
                 .show(ctx, |d| {
                     d.body(|ui| {
                         if self.diffs.is_none() {

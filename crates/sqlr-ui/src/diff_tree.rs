@@ -320,11 +320,11 @@ pub fn text_diff(ui: &mut egui::Ui, left: &str, right: &str) {
         }
     };
     let row_height = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0;
+    let spacing = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
     egui::ScrollArea::vertical()
         .id_salt("text-diff")
         .auto_shrink([false, false])
         .show_rows(ui, row_height, rows.len(), |ui, range| {
-            ui.spacing_mut().item_spacing.y = 0.0;
             for (kind, cells) in &rows[range] {
                 let size = egui::vec2(ui.available_width(), row_height);
                 let (line, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -354,4 +354,5 @@ pub fn text_diff(ui: &mut egui::Ui, left: &str, right: &str) {
                 }
             }
         });
+    ui.spacing_mut().item_spacing.y = spacing;
 }

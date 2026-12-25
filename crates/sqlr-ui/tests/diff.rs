@@ -192,3 +192,17 @@ fn a_long_line_is_shown_whole() {
     let next = h.get_all_by_label_contains("3  );").next().unwrap().rect();
     assert!(next.top() > end.top());
 }
+
+/// Every line that fits is drawn, down to the last.
+#[test]
+fn the_lines_that_fit_are_all_drawn() {
+    let text: String = (1..=16).map(|i| format!("line_{i}\n")).collect();
+    let mut h = Harness::builder()
+        .with_size(vec2(420.0, 330.0))
+        .build_ui(|ui| {
+            theme::apply(ui.ctx(), &Palette::dark(), 13.0);
+            text_diff(ui, &text, "");
+        });
+    h.run_steps(2);
+    h.get_by_label_contains("line_16");
+}
